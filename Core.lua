@@ -1600,7 +1600,10 @@ SlashCmdList.GATHERCRAFT = function(msg)
     elseif cmd == "sync" then
         if ns.SyncCommand then
             ns.SyncCommand(rest)
+            ns.WaysSync.Refresh()
         end
+    elseif cmd == "ways" then
+        ns.WaysSync.Command(rest)
     elseif cmd == "shareways" then
         if ns.OpenWaysDonation then ns.OpenWaysDonation() end
     elseif cmd == "paths" then

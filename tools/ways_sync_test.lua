@@ -69,6 +69,16 @@ return function(part, ns)
         assert(ok,err)
     elseif part=="touch" then
         assert(ns.PathsToday and ns.PathsGrid and ns.WaysTouched)
+        local hbd=LibStub("HereBeDragons-2.0")
+        local size=hbd.GetZoneSize
+        hbd.GetZoneSize=function(_,id)
+            if id==1434 then return 250,251 elseif id==99 then return 25601,1 end
+            return 0,0
+        end
+        local w,h=ns.PathsGrid(1434)
+        local huge,missing=ns.PathsGrid(99),ns.PathsGrid(10)
+        hbd.GetZoneSize=size
+        assert(w==10 and h==11 and not huge and not missing and type(ns.PathsToday())=="number")
         local function findFunc(root,name,seen)
             seen=seen or {}
             if seen[root] then return end
@@ -103,10 +113,22 @@ return function(part, ns)
         ns.WaysTouched=old
         assert(ok,err)
     elseif part=="controls" then
-        local old=ns.db
+        local send,write,grid=C_ChatInfo.SendAddonMessage,ns.Print,ns.PathsGrid
+        C_ChatInfo.SendAddonMessage=function() error("offline controls used the channel") end
+        local lines={}
+        ns.Print=function(msg) lines[#lines+1]=msg end
+        local old, full, realm = ns.db, UnitFullName, GetNormalizedRealmName
+        UnitFullName = function() return "Alice","Realm" end
+        GetNormalizedRealmName = function() return "Realm" end
         local db={sync={enabled=true,public=true},paths={total=0,zones={}}}
         local ok,err=pcall(function()
             ns.db=db
+            ns.PathsGrid=function(map) if map==1434 then return 2,2 end end
+            db.paths.zones[1434]={e={[key(0,0,5)]=pack(100,0),[key(1,0,5)]=pack(100,0)}}
+            db.paths.zones[99]={e={[key(0,0,5)]=pack(100,0)}}
+            SlashCmdList.GATHERCRAFT("ways")
+            assert(lines[1]==ns.L["Own ways: %d. Outside the map grid: %d. Shared ways: 0."]:format(3,1))
+            assert(lines[2]==ns.L["Ways with unknown map size: %d."]:format(1))
             local state=W.State()
             assert(state.share and state.use and not state.collector)
             W.Set("share",false); W.Set("use",false)
@@ -117,11 +139,19 @@ return function(part, ns)
             db.sync.enabled=false; assert(W.State().generation>generation)
             db.sync.enabled=true; assert(not W.State().send)
             W.Command("collector on"); assert(W.State().receive and not W.State().use)
+            UnitFullName=function() end
+            assert(not W.State().receive,"unsafe own identity")
+            UnitFullName=function() return "Alice","Realm" end
             W.Command("collector off"); assert(not W.State().receive)
             assert(not db.waysShareNotices)
+            W.Set("share",true)
+            local who=assert(ns.PlayerKey())
+            local first=assert(db.waysShareNotices[who])
+            W.Refresh(); assert(db.waysShareNotices[who]==first and not W.State().send)
             ns.db={sync=db.sync}; assert(not W.WasTouched(1434,8))
         end)
-        ns.db=old
+        C_ChatInfo.SendAddonMessage,ns.Print,ns.PathsGrid=send,write,grid
+        ns.db,UnitFullName,GetNormalizedRealmName=old,full,realm
         W.State()
         assert(ok,err)
     end

@@ -283,6 +283,7 @@ local function AddCheck(label, get, set)
     cb.get = get
     controls[#controls + 1] = cb
     nextY = nextY - 26
+    return cb
 end
 
 -- Farm runs: how close you must get before the arrow moves to the next node
@@ -1182,12 +1183,12 @@ local function Build()
     Section("sync")
     AddCheck("Share nodes with other players",
         function() return ns.db.sync and ns.db.sync.enabled end,
-        function(on) ns.SyncCommand(on and "on" or "off") end)
+        function(on) ns.SyncCommand(on and "on" or "off"); ns.WaysSync.Refresh() end)
     AddHint("Only node spots are shared. Spots learned from the minimap follow once you harvest them.")
     AddCheck("Public channel (off = guild and friends only)",
         function() return ns.db.sync and ns.db.sync.public end,
         function(on)
-            if ns.db.sync.public ~= on then ns.SyncCommand("public") end
+            if ns.db.sync.public ~= on then ns.SyncCommand("public"); ns.WaysSync.Refresh() end
         end)
     AddCheck("Tell me in chat when spots of other players arrive",
         function() return (ns.db.sync and ns.db.sync.announceOn) == true end,
@@ -1218,6 +1219,21 @@ local function Build()
     AddHint("Uses the ways you have ridden yourself. Gaps between them are guessed.")
     AddHint("The run window shows the guessed share, without the first and last yards (always straight).")
     AddHint("Without height, a way may cross under a bridge or into a cave.")
+    -- Both short labels fit on one row; the explanations are in their tooltips.
+    local function WaysCheck(label, detail, field)
+        local cb = AddCheck(label, function() return ns.WaysSync.State()[field] end,
+            function(on) ns.WaysSync.Set(field, on) end)
+        cb:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetText(L[detail], nil, nil, nil, nil, true)
+            GameTooltip:Show()
+        end)
+        cb:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    end
+    WaysCheck("Share ridden ways", "Shares your ways from earlier days. A sender code is stored with them. Your character is visible in the channel.", "share")
+    nextY, colX = nextY + 26, 235
+    WaysCheck("Use shared ways", "Use ways reported by at least two other characters. Reports can be wrong. Your own ways take priority.", "use")
+    colX = 0
     -- what sharing did so far, kept up to date while the section is open
     nextY = nextY - 10
     AddHeader("Right now")

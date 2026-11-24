@@ -773,6 +773,16 @@ ns.Locales.koKR = {
     ["Path: straight line"] = "길: 직선",
 
     ["Ways"] = "경로",
+    ["Share ridden ways"] = "이동 경로 공유",
+    ["Use shared ways"] = "공유 경로 사용",
+    ["Shares your ways from earlier days. A sender code is stored with them. Your character is visible in the channel."] = "지난날의 이동 경로를 발신자 코드와 함께 공유합니다. 채널에 내 캐릭터가 표시됩니다.",
+    ["Use ways reported by at least two other characters. Reports can be wrong. Your own ways take priority."] = "다른 캐릭터 둘 이상이 보고한 경로를 사용합니다. 보고에 오류가 있을 수 있으며 내 경로가 우선입니다.",
+    ["Way sharing is on. This build sends no ways. Shared ways from earlier days carry a sender code; your character is visible in the channel. Turn off in Options > Sharing."] = "경로 공유가 켜져 있습니다. 이 빌드는 경로를 전송하지 않습니다. 지난날의 공유 경로에는 발신자 코드가 붙고 채널에 내 캐릭터가 표시됩니다. 옵션 > Sharing에서 끌 수 있습니다.",
+    ["Own ways: %d. Outside the map grid: %d. Shared ways: 0."] = "내 경로: %d. 지도 격자 밖: %d. 공유 경로: 0.",
+    ["Ways with unknown map size: %d."] = "지도 크기를 모르는 경로: %d.",
+    ["Way collector on."] = "경로 수집 켜짐.",
+    ["Way collector off."] = "경로 수집 꺼짐.",
+    ["  /gcr ways         - way counts; collector on or off"] = "  /gcr ways         - 경로 수 확인; collector on 또는 off",
     -- Manual ways donation (0.2.3).
     ["Share my ways..."] = "내 경로 공유...",
     ["Help build the path network for everyone. This text contains only the ways you have ridden, as 25-yard steps: no names, no prices, no times, no character. Copy it (Ctrl+C) and paste it into the form at the link below."] = "모두를 위한 경로망 만들기에 참여하세요. 이 텍스트에는 직접 이동한 경로만 25야드 단위로 담깁니다. 이름, 가격, 시간, 캐릭터 정보는 없습니다. 복사(Ctrl+C)한 뒤 아래 링크의 양식에 붙여 넣으세요.",

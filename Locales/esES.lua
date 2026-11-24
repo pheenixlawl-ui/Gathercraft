@@ -773,6 +773,16 @@ ns.Locales.esES = {
     ["Path: straight line"] = "Camino: línea recta",
 
     ["Ways"] = "Caminos",
+    ["Share ridden ways"] = "Compartir mis caminos",
+    ["Use shared ways"] = "Usar caminos compartidos",
+    ["Shares your ways from earlier days. A sender code is stored with them. Your character is visible in the channel."] = "Comparte tus caminos de días anteriores con un código de remitente. Tu personaje es visible en el canal.",
+    ["Use ways reported by at least two other characters. Reports can be wrong. Your own ways take priority."] = "Usa caminos registrados por al menos otros dos personajes. Pueden contener errores. Tus caminos tienen prioridad.",
+    ["Way sharing is on. This build sends no ways. Shared ways from earlier days carry a sender code; your character is visible in the channel. Turn off in Options > Sharing."] = "Compartir caminos está activado. Esta versión no envía caminos. Los caminos compartidos de días anteriores llevan un código de remitente y tu personaje es visible en el canal. Desactívalo en Opciones > Sharing.",
+    ["Own ways: %d. Outside the map grid: %d. Shared ways: 0."] = "Caminos propios: %d. Fuera de la cuadrícula: %d. Compartidos: 0.",
+    ["Ways with unknown map size: %d."] = "Caminos con tamaño de mapa desconocido: %d.",
+    ["Way collector on."] = "Recopilación de caminos activada.",
+    ["Way collector off."] = "Recopilación de caminos desactivada.",
+    ["  /gcr ways         - way counts; collector on or off"] = "  /gcr ways         - recuento de caminos; collector on u off",
     -- Manual ways donation (0.2.3).
     ["Share my ways..."] = "Compartir mis caminos...",
     ["Help build the path network for everyone. This text contains only the ways you have ridden, as 25-yard steps: no names, no prices, no times, no character. Copy it (Ctrl+C) and paste it into the form at the link below."] = "Ayuda a crear la red de caminos para todos. Este texto solo contiene los caminos que has recorrido, en tramos de 25 yardas: sin nombres, precios, horas ni personaje. Cópialo (Ctrl+C) y pégalo en el formulario del enlace de abajo.",

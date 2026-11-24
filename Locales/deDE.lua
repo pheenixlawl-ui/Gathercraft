@@ -802,6 +802,16 @@ ns.Locales.deDE = {
     ["Path: straight line"] = "Weg: Luftlinie",
 
     ["Ways"] = "Wege",
+    ["Share ridden ways"] = "Gerittene Wege teilen",
+    ["Use shared ways"] = "Geteilte Wege nutzen",
+    ["Shares your ways from earlier days. A sender code is stored with them. Your character is visible in the channel."] = "Teilt deine Wege von früheren Tagen. Eine Absenderkennung wird mitgespeichert. Dein Charakter ist im Kanal sichtbar.",
+    ["Use ways reported by at least two other characters. Reports can be wrong. Your own ways take priority."] = "Nutzt Wege, die mindestens zwei andere Charaktere gemeldet haben. Meldungen können falsch sein. Deine eigenen Wege haben Vorrang.",
+    ["Way sharing is on. This build sends no ways. Shared ways from earlier days carry a sender code; your character is visible in the channel. Turn off in Options > Sharing."] = "Das Teilen von Wegen ist an. Dieser Build sendet keine Wege. Geteilte Wege früherer Tage tragen eine Absenderkennung. Dein Charakter ist im Kanal sichtbar. Abschalten unter Optionen > Sharing.",
+    ["Own ways: %d. Outside the map grid: %d. Shared ways: 0."] = "Eigene Wege: %d. Außerhalb des Kartenrasters: %d. Geteilte Wege: 0.",
+    ["Ways with unknown map size: %d."] = "Wege mit unbekannter Kartengröße: %d.",
+    ["Way collector on."] = "Wegesammler an.",
+    ["Way collector off."] = "Wegesammler aus.",
+    ["  /gcr ways         - way counts; collector on or off"] = "  /gcr ways         - Wege zählen; collector on oder off",
     -- Manual ways donation (0.2.3).
     ["Share my ways..."] = "Meine Wege spenden...",
     ["Help build the path network for everyone. This text contains only the ways you have ridden, as 25-yard steps: no names, no prices, no times, no character. Copy it (Ctrl+C) and paste it into the form at the link below."] = "Hilf, das Wegenetz für alle aufzubauen. Dieser Text enthält nur deine gefahrenen Wege in 25-Yard-Schritten: keine Namen, Preise, Zeiten oder Charakterangaben. Kopiere ihn (Strg+C) und füge ihn in das Formular unter dem Link unten ein.",

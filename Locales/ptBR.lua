@@ -773,6 +773,16 @@ ns.Locales.ptBR = {
     ["Path: straight line"] = "Caminho: linha reta",
 
     ["Ways"] = "Caminhos",
+    ["Share ridden ways"] = "Compartilhar caminhos",
+    ["Use shared ways"] = "Usar caminhos recebidos",
+    ["Shares your ways from earlier days. A sender code is stored with them. Your character is visible in the channel."] = "Compartilha seus caminhos de dias anteriores com um código de remetente. Seu personagem fica visível no canal.",
+    ["Use ways reported by at least two other characters. Reports can be wrong. Your own ways take priority."] = "Usa caminhos registrados por pelo menos dois outros personagens. Os registros podem conter erros. Seus caminhos têm prioridade.",
+    ["Way sharing is on. This build sends no ways. Shared ways from earlier days carry a sender code; your character is visible in the channel. Turn off in Options > Sharing."] = "O compartilhamento está ativado. Esta versão não envia caminhos. Caminhos compartilhados de dias anteriores levam um código de remetente e seu personagem fica visível no canal. Desative em Opções > Sharing.",
+    ["Own ways: %d. Outside the map grid: %d. Shared ways: 0."] = "Caminhos próprios: %d. Fora da grade: %d. Compartilhados: 0.",
+    ["Ways with unknown map size: %d."] = "Caminhos com tamanho de mapa desconhecido: %d.",
+    ["Way collector on."] = "Coleta de caminhos ativada.",
+    ["Way collector off."] = "Coleta de caminhos desativada.",
+    ["  /gcr ways         - way counts; collector on or off"] = "  /gcr ways         - contagem de caminhos; collector on ou off",
     -- Manual ways donation (0.2.3).
     ["Share my ways..."] = "Compartilhar meus caminhos...",
     ["Help build the path network for everyone. This text contains only the ways you have ridden, as 25-yard steps: no names, no prices, no times, no character. Copy it (Ctrl+C) and paste it into the form at the link below."] = "Ajude a construir a rede de caminhos para todos. Este texto contém apenas os caminhos que você percorreu, em trechos de 25 jardas: sem nomes, preços, horários ou personagem. Copie (Ctrl+C) e cole no formulário pelo link abaixo.",

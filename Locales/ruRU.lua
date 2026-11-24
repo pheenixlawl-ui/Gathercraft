@@ -773,6 +773,16 @@ ns.Locales.ruRU = {
     ["Path: straight line"] = "Путь: по прямой",
 
     ["Ways"] = "Пути",
+    ["Share ridden ways"] = "Делиться путями",
+    ["Use shared ways"] = "Использовать общие пути",
+    ["Shares your ways from earlier days. A sender code is stored with them. Your character is visible in the channel."] = "Передаёт ваши пути за прошлые дни вместе с кодом отправителя. Ваш персонаж виден в канале.",
+    ["Use ways reported by at least two other characters. Reports can be wrong. Your own ways take priority."] = "Использует пути, отмеченные как минимум двумя другими персонажами. В данных возможны ошибки. У ваших путей приоритет.",
+    ["Way sharing is on. This build sends no ways. Shared ways from earlier days carry a sender code; your character is visible in the channel. Turn off in Options > Sharing."] = "Обмен путями включён. Эта сборка не отправляет пути. При обмене путями за прошлые дни сохраняется код отправителя, а персонаж виден в канале. Отключить можно в настройках > Sharing.",
+    ["Own ways: %d. Outside the map grid: %d. Shared ways: 0."] = "Своих путей: %d. Вне сетки карты: %d. Полученных путей: 0.",
+    ["Ways with unknown map size: %d."] = "Путей с неизвестным размером карты: %d.",
+    ["Way collector on."] = "Сбор путей включён.",
+    ["Way collector off."] = "Сбор путей выключен.",
+    ["  /gcr ways         - way counts; collector on or off"] = "  /gcr ways         - число путей; collector on или off",
     -- Manual ways donation (0.2.3).
     ["Share my ways..."] = "Поделиться моими путями...",
     ["Help build the path network for everyone. This text contains only the ways you have ridden, as 25-yard steps: no names, no prices, no times, no character. Copy it (Ctrl+C) and paste it into the form at the link below."] = "Помоги создать сеть путей для всех. Этот текст содержит только пройденные тобой пути, отрезками по 25 ярдов: без имён, цен, времени и персонажа. Скопируй его (Ctrl+C) и вставь в форму по ссылке ниже.",

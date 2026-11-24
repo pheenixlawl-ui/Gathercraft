@@ -773,6 +773,16 @@ ns.Locales.itIT = {
     ["Path: straight line"] = "Via: linea retta",
 
     ["Ways"] = "Percorsi",
+    ["Share ridden ways"] = "Condividi percorsi",
+    ["Use shared ways"] = "Usa percorsi condivisi",
+    ["Shares your ways from earlier days. A sender code is stored with them. Your character is visible in the channel."] = "Condivide i percorsi dei giorni precedenti con un codice mittente. Il tuo personaggio è visibile nel canale.",
+    ["Use ways reported by at least two other characters. Reports can be wrong. Your own ways take priority."] = "Usa percorsi segnalati da almeno due altri personaggi. Le segnalazioni possono essere errate. I tuoi percorsi hanno la priorità.",
+    ["Way sharing is on. This build sends no ways. Shared ways from earlier days carry a sender code; your character is visible in the channel. Turn off in Options > Sharing."] = "La condivisione dei percorsi è attiva. Questa versione non invia percorsi. I percorsi condivisi dei giorni precedenti hanno un codice mittente e il tuo personaggio è visibile nel canale. Disattiva in Opzioni > Sharing.",
+    ["Own ways: %d. Outside the map grid: %d. Shared ways: 0."] = "Percorsi propri: %d. Fuori griglia: %d. Condivisi: 0.",
+    ["Ways with unknown map size: %d."] = "Percorsi con dimensioni della mappa sconosciute: %d.",
+    ["Way collector on."] = "Raccolta percorsi attiva.",
+    ["Way collector off."] = "Raccolta percorsi disattiva.",
+    ["  /gcr ways         - way counts; collector on or off"] = "  /gcr ways         - conteggio percorsi; collector on o off",
     -- Manual ways donation (0.2.3).
     ["Share my ways..."] = "Condividi i miei percorsi...",
     ["Help build the path network for everyone. This text contains only the ways you have ridden, as 25-yard steps: no names, no prices, no times, no character. Copy it (Ctrl+C) and paste it into the form at the link below."] = "Aiuta a costruire la rete di percorsi per tutti. Questo testo contiene solo i percorsi che hai seguito, in passi di 25 iarde: nessun nome, prezzo, orario o personaggio. Copialo (Ctrl+C) e incollalo nel modulo al link qui sotto.",

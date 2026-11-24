@@ -773,6 +773,16 @@ ns.Locales.frFR = {
     ["Path: straight line"] = "Chemin : ligne droite",
 
     ["Ways"] = "Chemins",
+    ["Share ridden ways"] = "Partager mes trajets",
+    ["Use shared ways"] = "Utiliser les trajets partagés",
+    ["Shares your ways from earlier days. A sender code is stored with them. Your character is visible in the channel."] = "Partage vos trajets des jours précédents avec un identifiant d’expéditeur. Votre personnage est visible dans le canal.",
+    ["Use ways reported by at least two other characters. Reports can be wrong. Your own ways take priority."] = "Utilise les trajets signalés par au moins deux autres personnages. Les signalements peuvent être erronés. Vos trajets sont prioritaires.",
+    ["Way sharing is on. This build sends no ways. Shared ways from earlier days carry a sender code; your character is visible in the channel. Turn off in Options > Sharing."] = "Le partage est activé. Cette version n’envoie aucun trajet. Les trajets partagés des jours précédents portent un identifiant et votre personnage est visible dans le canal. Désactivez le partage dans Options > Sharing.",
+    ["Own ways: %d. Outside the map grid: %d. Shared ways: 0."] = "Trajets personnels : %d. Hors de la grille : %d. Trajets partagés : 0.",
+    ["Ways with unknown map size: %d."] = "Trajets de dimensions de carte inconnues : %d.",
+    ["Way collector on."] = "Collecteur de trajets activé.",
+    ["Way collector off."] = "Collecteur de trajets désactivé.",
+    ["  /gcr ways         - way counts; collector on or off"] = "  /gcr ways         - nombre de trajets ; collector on ou off",
     -- Manual ways donation (0.2.3).
     ["Share my ways..."] = "Partager mes chemins...",
     ["Help build the path network for everyone. This text contains only the ways you have ridden, as 25-yard steps: no names, no prices, no times, no character. Copy it (Ctrl+C) and paste it into the form at the link below."] = "Aide à construire le réseau de chemins pour tous. Ce texte contient seulement tes trajets, par pas de 25 yards : aucun nom, prix, horaire ou personnage. Copie-le (Ctrl+C) et colle-le dans le formulaire au lien ci-dessous.",

@@ -773,6 +773,16 @@ ns.Locales.zhTW = {
     ["Path: straight line"] = "路徑：直線",
 
     ["Ways"] = "路徑",
+    ["Share ridden ways"] = "分享走過的路徑",
+    ["Use shared ways"] = "使用共享路徑",
+    ["Shares your ways from earlier days. A sender code is stored with them. Your character is visible in the channel."] = "分享前幾天走過的路徑，並儲存傳送者代號。頻道中可以看到你的角色。",
+    ["Use ways reported by at least two other characters. Reports can be wrong. Your own ways take priority."] = "使用至少兩個其他角色回報的路徑。回報可能有誤，你自己的路徑優先。",
+    ["Way sharing is on. This build sends no ways. Shared ways from earlier days carry a sender code; your character is visible in the channel. Turn off in Options > Sharing."] = "路徑分享已開啟。此版本不會傳送路徑。分享前幾天的路徑時會附上傳送者代號，你的角色在頻道中可見。可在選項 > Sharing 中關閉。",
+    ["Own ways: %d. Outside the map grid: %d. Shared ways: 0."] = "自己的路徑：%d。地圖格線外：%d。共享路徑：0。",
+    ["Ways with unknown map size: %d."] = "地圖大小未知的路徑：%d。",
+    ["Way collector on."] = "路徑收集已開啟。",
+    ["Way collector off."] = "路徑收集已關閉。",
+    ["  /gcr ways         - way counts; collector on or off"] = "  /gcr ways         - 查看路徑數量；collector on 或 off",
     -- Manual ways donation (0.2.3).
     ["Share my ways..."] = "分享我的路徑...",
     ["Help build the path network for everyone. This text contains only the ways you have ridden, as 25-yard steps: no names, no prices, no times, no character. Copy it (Ctrl+C) and paste it into the form at the link below."] = "幫助大家建立路徑網路。這段文字只包含你親自走過的路徑，以25碼為一段：沒有姓名、價格、時間或角色資訊。複製（Ctrl+C）後，貼到下方連結的表單中。",
