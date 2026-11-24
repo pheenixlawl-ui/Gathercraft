@@ -39,6 +39,7 @@ Sync.lua
 Skills.lua
 Fishing.lua
 Rares.lua
+WaysWire.lua
 WaysDonation.lua
 WaysDonationUI.lua
 Options.lua

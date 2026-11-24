@@ -8,10 +8,8 @@ local MAX_ROWS, MAX_ZONES, MAX_ZONE = 30000, 256, 8000
 local PAYLOAD, MAX_PARTS, MAX_CHARS = 19800, 64, 1280000
 local LINE_LIMIT = 1024
 local GRID, KEY_LIMIT = 1024, 1024 * 1024 * 9
-local ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
-local SYMBOL = {}
-for n = 0, 63 do SYMBOL[n] = ALPHABET:sub(n + 1, n + 1) end
-local PATH_DIRS = { 0, 1, 2, 3, 5, 6, 7, 8 }
+local wire = ns.WaysSync
+local SYMBOL, PATH_DIRS = wire.Symbols, wire.Directions
 local function Int(v, lo, hi)
     if ns.AnySecret and ns.AnySecret("ways donation", v) then return false end
     return type(v) == "number" and v >= lo and v <= hi and v == floor(v)
@@ -77,11 +75,8 @@ local function Scan(j)
     -- Numeric index orders zone then Paths key; it fits exactly in a Lua number.
     -- The lookup keeps only the six wire bits, with no other saved fields.
     local index = j.zone * KEY_LIMIT + key
-    local direction = dir < 4 and dir or dir - 1
-    local stage = cost < 125 and 0 or cost < 175 and 1 or cost < 250 and 2 or 3
-    local fall = falls >= 1 and falls == count and 1 or 0
     j.rows[j.count] = index
-    j.steps[index] = direction * 8 + stage * 2 + fall
+    j.steps[index] = wire.StepValue(dir, cost, falls, count)
     j.key = key
 end
 local function Sort(j)
@@ -125,11 +120,7 @@ local function Flush(j)
     j.parts[#j.parts + 1] = { body = table.concat(j.lines), sum = Hex(j.pa, j.pb) }
     j.lines, j.size, j.pa, j.pb, j.lastZone, j.lineSize = {}, 0, 1, 0, nil, 0
 end
-local function ChainStart(x, y)
-    local word = (x * GRID + y) * 16
-    return SYMBOL[floor(word / 262144)] .. SYMBOL[floor(word / 4096) % 64]
-        .. SYMBOL[floor(word / 64) % 64] .. SYMBOL[word % 64]
-end
+local ChainStart = wire.ChainStart
 local function Encode(j)
     local index = j.follow or j.rows[j.at]
     if not index then

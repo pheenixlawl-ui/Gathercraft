@@ -12,7 +12,7 @@ return function(part, ns)
             assert(id==1434 and n==1 and rows[key(10,20,5)].cost==100 and rows[key(10,20,5)].normal)
             local function encode(edges)
                 local result,why=W.Encode(1434,edges)
-                assert(result,why)
+                assert(result,why or "valid own pieces rejected")
                 return result
             end
             assert(encode({[key(10,20,5)]=pack(124,0)})[1]==example)
@@ -86,12 +86,16 @@ return function(part, ns)
         local repair=assert(findFunc(ns.PathsLook,"LookThrough"))
         local old=ns.WaysTouched
         local z,k,n=1434,key(4,4,5),0
-        ns.WaysTouched=function(zone,id) assert(zone==z and id==k); n=n+1 end
+        ns.WaysTouched=function(zone,id) assert(zone==z); if id==k then n=n+1 end end
         local ok,err=pcall(function()
             local p={total=0,zones={}}
             record(p,z,4,4,1,0,1,false,false); assert(n==1,"new")
             record(p,z,4,4,1,0,1,false,false); assert(n==2,"repeat")
             fall(p,z,k); assert(n==3,"fall")
+            local _,limit=ns.PathsLimits()
+            for i=1,limit do p.zones[z].e[i]=pack(100,0)+1 end
+            p.zones[z].e[k]=pack(100,0)
+            p.zones[z].n,p.total=limit+1,limit+1
             prune(p,z); assert(n==4,"prune")
             p.zones[z]={n=1,e={[k]=-1}}
             repair(p); assert(n==5,"repair")
