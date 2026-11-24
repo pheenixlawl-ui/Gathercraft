@@ -40,6 +40,7 @@ Skills.lua
 Fishing.lua
 Rares.lua
 WaysWire.lua
+WaysIdentity.lua
 WaysDonation.lua
 WaysDonationUI.lua
 Options.lua
