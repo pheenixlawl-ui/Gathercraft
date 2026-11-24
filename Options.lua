@@ -1230,7 +1230,7 @@ local function Build()
         end)
         cb:SetScript("OnLeave", function() GameTooltip:Hide() end)
     end
-    WaysCheck("Share ridden ways", "Shares your ways from earlier days. A sender code is stored with them. Your character is visible in the channel.", "share")
+    WaysCheck("Share ridden ways", "Shares the ways you rode on earlier days with other Gathercraft players. A pseudonymous sender code is stored with them, and players in the channel can see which character sends. Turn off to stop sharing.", "share")
     nextY, colX = nextY + 26, 235
     WaysCheck("Use shared ways", "Use ways reported by at least two other characters. Reports can be wrong. Your own ways take priority.", "use")
     colX = 0

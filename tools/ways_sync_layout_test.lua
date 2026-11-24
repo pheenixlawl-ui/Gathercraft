@@ -36,5 +36,15 @@ return function(ns, frames)
         local fs=assert(findOn(pages.sync,label,"FontString"),label)
         assert(width(fs:GetText())<=235-28,label.." overlaps the next control")
     end
+    local detail = "Shares the ways you rode on earlier days with other Gathercraft players. A pseudonymous sender code is stored with them, and players in the channel can see which character sends. Turn off to stop sharing."
+    for lang, dict in pairs(ns.Locales) do
+        assert(type(dict[detail])=="string" and dict[detail]~="", lang.." lacks the Share explanation")
+    end
+    local label = findOn(pages.sync,"Share ridden ways","FontString")
+    local anchor = label.__pts.LEFT or label.__pts.TOPLEFT
+    local box = assert(anchor[1])
+    box:GetScript("OnEnter")(box)
+    assert(GameTooltip:GetText()==ns.L[detail], "Share tooltip differs from section 10")
+    box:GetScript("OnLeave")(box)
     ns.ShowOptionsSection("general")
 end
