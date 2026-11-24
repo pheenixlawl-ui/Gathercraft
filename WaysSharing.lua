@@ -24,6 +24,10 @@ end
 
 local L = ns.L
 local state = { generation = 0 }
+-- Dropping all own paths invalidates even packets encoded before the clear.
+function W.OwnPathsCleared()
+    state.generation = state.generation + 1
+end
 local owner, loggedAt
 local flags = {share="waysShareOff",use="waysUseOff",collector="waysCollector"}
 function W.State()

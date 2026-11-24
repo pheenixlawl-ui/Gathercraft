@@ -175,6 +175,15 @@ return function(part, ns)
                 end
                 assert(not defaults.waysShareNotices and not sharing.State().send, "first notice consumed")
             end
+            -- A packet already encoded before a confirmed clear must become stale.
+            local queued = assert(W.Encode(1434,db.paths.zones[1434].e))[1]
+            assert(queued, "missing queued test packet")
+            local beforeClear=W.State().generation
+            SlashCmdList.GATHERCRAFT("paths clear")
+            assert(W.State().generation==beforeClear and db.paths.total>0, "clear prompt invalidated own ways")
+            SlashCmdList.GATHERCRAFT("paths clear yes")
+            assert(W.State().generation>beforeClear and db.paths.total==0 and next(db.paths.zones)==nil,
+                "confirmed clear left queued ways valid")
             ns.db={sync=db.sync}; assert(not W.WasTouched(1434,8))
         end)
         C_ChatInfo.SendAddonMessage,ns.Print,ns.PathsGrid=send,write,grid

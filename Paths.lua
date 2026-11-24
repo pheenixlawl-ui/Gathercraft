@@ -495,6 +495,7 @@ local function Command(rest)
         local total = p.total
         if arg == "yes" then
             p.zones, p.total = {}, 0
+            if ns.WaysSync then ns.WaysSync.OwnPathsCleared() end
             Forget()
             Changed(nil, "gone")
             ns.Print((L["Recorded paths deleted (%d path pieces). Your nodes and everything else are untouched."]):format(total))
