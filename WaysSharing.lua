@@ -53,20 +53,9 @@ function W.State()
     return state
 end
 
-local function notice()
-    local s=W.State()
-    if not loggedAt or not (s.share and s.enabled and s.public) then return end
-    local who=ns.PlayerKey()
-    if not who then return end
-    local db=ns.db
-    if db.waysShareNotices and db.waysShareNotices[who] then return end
-    db.waysShareNotices=db.waysShareNotices or {}
-    db.waysShareNotices[who]=time()
-    ns.Print(L["Way sharing is on. This build sends no ways. Shared ways from earlier days carry a sender code; your character is visible in the channel. Turn off in Options > Sharing."])
-end
+-- The real first notice and its timestamp belong to the transport in S4a-2.
 function W.Refresh()
     W.State()
-    notice()
 end
 function W.Set(which,on)
     local field=flags[which]

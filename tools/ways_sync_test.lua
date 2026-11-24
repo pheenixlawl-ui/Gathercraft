@@ -3,6 +3,20 @@ return function(part, ns)
     local W = assert(ns.WaysSync, "W module missing")
     local function key(x,y,d) return (y*1024+x)*9+d end
     local function pack(cost,falls) return ((falls*1024+cost)*256+2)*16384+17 end
+    -- Load only this module into a fresh mock session, as on /reload. Keep
+    -- the supplied profile across sessions and dispatch its real event handler.
+    local function sharingSession(db, printLine)
+        local isolated = setmetatable({db=db, WaysSync={SelfID=W.SelfID}, Print=printLine}, {__index=ns})
+        local create, onEvent = CreateFrame
+        CreateFrame = function()
+            return {RegisterEvent=function() end,
+                SetScript=function(_, script, fn) if script=="OnEvent" then onEvent=fn end end}
+        end
+        local ok, err = pcall(assert(loadfile(arg[1] .. "/WaysSharing.lua")), "Gathercraft", isolated)
+        CreateFrame = create
+        assert(ok,err)
+        return isolated.WaysSync, function(event) onEvent(nil,event) end
+    end
     if part == "format" then
         local grid = ns.PathsGrid
         ns.PathsGrid = function(id) if id==1434 then return 512,32 end end
@@ -145,9 +159,22 @@ return function(part, ns)
             W.Command("collector off"); assert(not W.State().receive)
             assert(not db.waysShareNotices)
             W.Set("share",true)
-            local who=assert(ns.PlayerKey())
-            local first=assert(db.waysShareNotices[who])
-            W.Refresh(); assert(db.waysShareNotices[who]==first and not W.State().send)
+            W.Refresh()
+            assert(not db.waysShareNotices and not W.State().send, "Share created a first-notice marker")
+
+            local defaults={sync={enabled=true, public=true}}
+            local function unexpected() error("unexpected way-sharing announcement") end
+            for login=1,2 do
+                local sharing,event=sharingSession(defaults,unexpected)
+                event("PLAYER_LOGIN")
+                event("PLAYER_ENTERING_WORLD")
+                event("CHANNEL_UI_UPDATE")
+                for _,flag in ipairs({"enabled","public"}) do
+                    defaults.sync[flag]=false; sharing.Refresh()
+                    defaults.sync[flag]=true; sharing.Refresh()
+                end
+                assert(not defaults.waysShareNotices and not sharing.State().send, "first notice consumed")
+            end
             ns.db={sync=db.sync}; assert(not W.WasTouched(1434,8))
         end)
         C_ChatInfo.SendAddonMessage,ns.Print,ns.PathsGrid=send,write,grid
