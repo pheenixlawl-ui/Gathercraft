@@ -49,6 +49,21 @@ return function(part, ns)
             for _,bad in ipairs({"",example.."|",example..".",example.."..AoFAg","WBAWaAoFAg",
                 "WAAAAAoFAg","WAAWaAoFBg","WAAWaAAAAA","WAAWaAoFA"..string.rep("g",241),
                 example..".AAAAA"}) do assert(W.Decode(bad)==nil,"accepted "..bad) end
+            -- Two chains put the byte limit before the independent 240-step limit.
+            local prefix = "WAAWaAAAQg.AAAg"
+            local exact = prefix .. string.rep("g",235)
+            local over = exact .. "g"
+            assert(#exact==250 and #over==251)
+            local map,_,countAtLimit = W.Decode(exact)
+            assert(map==1434 and countAtLimit==236, "decoder rejected 250 bytes")
+            assert(W.Decode(over)==nil, "decoder accepted 251 bytes")
+            local splitEdges = {[key(0,1,5)]=pack(100,0)}
+            for x=0,235 do splitEdges[key(x,2,5)] = pack(100,0) end
+            local split = encode(splitEdges)
+            assert(#split==2 and split[1]==exact, "encoder did not split at 250 bytes")
+            local nextMap,tail,tailCount=W.Decode(split[2])
+            assert(nextMap==1434 and tailCount==1 and tail[key(235,2,5)], "lost split edge")
+
             local edges={}
             for x=1,241 do edges[key(x,2,5)]=pack(100,0) end
             local parts=encode(edges)
@@ -175,6 +190,35 @@ return function(part, ns)
                 end
                 assert(not defaults.waysShareNotices and not sharing.State().send, "first notice consumed")
             end
+            local clock, wallClock, getChannel = GetTime, time, GetChannelName
+            local age, sinceNotice = 0, 0
+            local who=assert(ns.PlayerKey())
+            local timed={sync={enabled=true,public=true},waysShareNotices={[who]=10000}}
+            local timedOK,timedError=pcall(function()
+                GetTime=function() return 1000+age end
+                time=function() return 10000+sinceNotice end
+                GetChannelName=function() return 1 end
+                local sharing,event=sharingSession(timed,unexpected)
+                event("PLAYER_LOGIN")
+                age,sinceNotice=299,900
+                assert(not sharing.State().send, "send before 300 seconds after login")
+                age=300
+                assert(sharing.State().send, "send still blocked at 300 seconds after login")
+                age,sinceNotice=900,599
+                assert(not sharing.State().send, "send before 600 seconds after notice")
+                sinceNotice=600
+                assert(sharing.State().send, "send still blocked at 600 seconds after notice")
+                timed.waysShareNotices=nil
+                assert(not sharing.State().send, "send without notice")
+                local gen=sharing.State().generation
+                sharing.Set("use",false)
+                assert(sharing.State().generation>gen, "Use off kept the generation")
+                gen=sharing.State().generation
+                sharing.Set("use",true)
+                assert(sharing.State().generation>gen, "Use on kept the generation")
+            end)
+            GetTime,time,GetChannelName=clock,wallClock,getChannel
+            assert(timedOK,timedError)
             -- A packet already encoded before a confirmed clear must become stale.
             local queued = assert(W.Encode(1434,db.paths.zones[1434].e))[1]
             assert(queued, "missing queued test packet")
