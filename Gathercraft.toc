@@ -41,6 +41,7 @@ Fishing.lua
 Rares.lua
 WaysWire.lua
 WaysIdentity.lua
+WaysSharing.lua
 WaysDonation.lua
 WaysDonationUI.lua
 Options.lua

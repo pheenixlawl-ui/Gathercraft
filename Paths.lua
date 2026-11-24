@@ -121,7 +121,10 @@ local function LookThrough(p)
                 end
             end
             if bad then
-                for _, key in ipairs(bad) do z.e[key] = nil end
+                for _, key in ipairs(bad) do
+                    z.e[key] = nil
+                    if ns.WaysTouched then ns.WaysTouched(mapID, key) end
+                end
             end
             z.n = n
         end
@@ -234,7 +237,10 @@ local function Prune(p, onlyZone)
                     if day == cut then fromCut = fromCut - 1 end
                 end
             end
-            for _, key in ipairs(gone) do z.e[key] = nil end
+            for _, key in ipairs(gone) do
+                z.e[key] = nil
+                if ns.WaysTouched then ns.WaysTouched(mapID, key) end
+            end
             z.n = z.n - #gone
             removed = removed + #gone
             if z.n <= 0 then p.zones[mapID] = nil end
@@ -279,6 +285,7 @@ local function Record(p, mapID, tx, ty, dx, dy, cost, fell, swam)
             mean = mean + (diff > 0 and step or -step)
         end
         z.e[key] = Pack(count, max(100, min(COST_MAX, mean)), falls, swims, Today())
+        if ns.WaysTouched then ns.WaysTouched(mapID, key) end
         if class and class ~= FallClass(count, falls) then Changed(mapID, "class") end
         return counted, key
     end
@@ -299,6 +306,7 @@ local function Record(p, mapID, tx, ty, dx, dy, cost, fell, swam)
         end
     end
     z.e[key] = Pack(1, hundredths, fell and 1 or 0, swam and 1 or 0, Today())
+    if ns.WaysTouched then ns.WaysTouched(mapID, key) end
     z.n = z.n + 1
     p.total = p.total + 1
     Changed(mapID, "new")
@@ -314,6 +322,7 @@ local function AddFall(p, mapID, key)
     local count, cost, falls, swims, day = Unpack(v)
     if falls < count then
         z.e[key] = Pack(count, cost, falls + 1, swims, day)
+        if ns.WaysTouched then ns.WaysTouched(mapID, key) end
         if listener and FallClass(count, falls) ~= FallClass(count, falls + 1) then Changed(mapID, "class") end
     end
 end
@@ -552,6 +561,14 @@ ns.PathsZone = function(mapID)
     if z then return z.e, z.n end
 end
 ns.PathsZoneSize = ZoneSize
+ns.PathsToday = Today
+function ns.PathsGrid(mapID)
+    if ns.AnySecret("ways grid", mapID) or type(mapID) ~= "number" or mapID <= 0 or mapID ~= floor(mapID) then return end
+    local w,h = ZoneSize(mapID)
+    if not w then return end
+    w,h = math.ceil(w/TILE), math.ceil(h/TILE)
+    if w <= GRID and h <= GRID then return w,h end
+end
 -- The square of a place in a zone (map coordinates 0-1), nil where the zone has no size
 ns.PathsSquare = function(mapID, x, y)
     local w, h = ZoneSize(mapID)
