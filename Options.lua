@@ -234,6 +234,7 @@ local function AddHeader(text)
     local fs = page:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     fs:SetPoint("TOPLEFT", colX + 2, nextY)
     ns.LText(fs, text)
+    if page.rows then page.rows[#page.rows + 1] = { holder = fs, x = colX + 2, h = 26 } end
     nextY = nextY - 20
 end
 
@@ -1290,6 +1291,20 @@ local function Build()
         function() return ns.db.fishLoudSplash end,
         function(on) ns.db.fishLoudSplash = on or nil end)
     AddHint("Sound effects at full volume, music and ambience quiet, while your line is out. Afterwards your volumes are back.")
+
+    AddHeader("Ways")
+    AddCheck("Donation hint in chat",
+        function() return not ns.db.waysDonationHintOff end,
+        function(on) ns.WaysDonationHintSet(on) end)
+    local share = CreateFrame("Button", nil, page, "UIPanelButtonTemplate")
+    share:SetSize(240, 24)
+    share:SetPoint("TOPLEFT", colX + 6, nextY)
+    ns.LText(share, "Share my ways...")
+    share:SetScript("OnClick", function() ns.OpenWaysDonation() end)
+    share:SetShown(ns.WaysDonationLink() ~= nil)
+    page:HookScript("OnShow", function() share:SetShown(ns.WaysDonationLink() ~= nil) end)
+    page.rows[#page.rows + 1] = { holder = share, x = colX + 6, h = 28 }
+    nextY = nextY - 28
 
     Section("general")
     AddHeader("Language")

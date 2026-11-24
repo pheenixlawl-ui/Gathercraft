@@ -30105,7 +30105,7 @@ step("Version 0.2.4-a3: the TOC says it, /gcr shows it, no What's new window aft
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has no entry for it, nor for 0.2.3 or 0.2.4 yet: the build is not a release; 0.2.2's stays
     local welcome = Read("Welcome.lua")
-    for _, mark in ipairs({ "0.2.3-a1", "0.2.3-a2", "0.2.3-a3", "0.2.3-a4", "0.2.3-a5", "0.2.3-a6", "0.2.3-a7", "0.2.3-a8", "0.2.3-a9", "0.2.3-a10", "0.2.3-a11", "0.2.3-a12", "0.2.3", "0.2.4-a1", "0.2.4-a2", "0.2.4-a3", "0.2.4" }) do
+    for _, mark in ipairs({ "0.2.3-a1", "0.2.3-a2", "0.2.3-a3", "0.2.3-a4", "0.2.3-a5", "0.2.3-a6", "0.2.3-a7", "0.2.3-a8", "0.2.3-a9", "0.2.3-a10", "0.2.3-a11", "0.2.3-a12", "0.2.3-a13", "0.2.3", "0.2.4-a1", "0.2.4-a2", "0.2.4-a3", "0.2.4" }) do
         assert(not welcome:find('["' .. mark .. '"]', 1, true), "Welcome.lua has a What's new entry for " .. mark)
     end
     assert(welcome:find('["0.2.2"]', 1, true), "the What's new of 0.2.2 is gone")
@@ -30119,7 +30119,7 @@ step("Version 0.2.4-a3: the TOC says it, /gcr shows it, no What's new window aft
     local ok, err = pcall(function()
         C_AddOns.GetAddOnMetadata = function(_, field) if field == "Version" then return version end end
         ns.freshInstall = false
-        for _, before in ipairs({ "0.2.4-a2", "0.2.4-a1", "0.2.3-a12", "0.2.3-a11", "0.2.3-a10", "0.2.3-a9", "0.2.3-a8", "0.2.3-a7", "0.2.3-a6", "0.2.3-a5", "0.2.3-a4", "0.2.3-a3", "0.2.3-a2", "0.2.3-a1", "0.2.2", "0.2.2-a8", "0.2.2-a7", "0.2.2-a6", "0.2.2-a5", "0.2.2-a4", "0.2.2-a3", "0.2.2-a2", "0.2.2-a1", "0.2.1", "0.2.1-a1", "0.2.0", "0.1.23" }) do
+        for _, before in ipairs({ "0.2.4-a2", "0.2.4-a1", "0.2.3-a13", "0.2.3-a12", "0.2.3-a11", "0.2.3-a10", "0.2.3-a9", "0.2.3-a8", "0.2.3-a7", "0.2.3-a6", "0.2.3-a5", "0.2.3-a4", "0.2.3-a3", "0.2.3-a2", "0.2.3-a1", "0.2.2", "0.2.2-a8", "0.2.2-a7", "0.2.2-a6", "0.2.2-a5", "0.2.2-a4", "0.2.2-a3", "0.2.2-a2", "0.2.2-a1", "0.2.1", "0.2.1-a1", "0.2.0", "0.1.23" }) do
             local win = _G.GathercraftWhatsNew
             if win then win:Hide() end
             ns.db.lastVersion = before
@@ -35007,6 +35007,50 @@ end)
 -- (0.2.4 a2) how many collects of farm runs were compared with a full collect (see step)
 note("MEASURE collect check:", ns.RouteCollectCheck.checks, "collects compared with a full collect,", ns.RouteCollectCheck.partial,
     "of them by zones,", #ns.RouteCollectCheck.bad, "differed")
+step("Ways donation: canonical own pieces, no private fields, bounds and sliced multipart export", function()
+    assert(loadfile(ROOT .. "/tools/ways_donation_test.lua"))()("codec", {ns=ns})
+end)
+step("Ways donation: copy window, focus, Escape, hint once per character, no channel traffic", function()
+    assert(loadfile(ROOT .. "/tools/ways_donation_ui_test.lua"))()({ns=ns,fire=fire,sent=sentMessages,slash=slash})
+end)
+step("Ways donation: no form hides the button, all nine translations and unchanged idle data", function()
+    local keys = {
+        "Share my ways...", "Donation hint in chat", "The form is not ready yet",
+        "Form link (Ctrl+C)", "Part %d of %d", "Previous part", "Next part", "Preparing...",
+        "Could not prepare the ways. Close this window and try again.",
+        "Help build the path network for everyone. This text contains only the ways you have ridden, as 25-yard steps: no names, no prices, no times, no character. Copy it (Ctrl+C) and paste it into the form at the link below.",
+        "Includes today's ways and this session. Nothing is uploaded by the addon; this is a submission for manual review.",
+        "You have recorded %d path steps. Help build the path network for everyone: /gcr shareways (this hint will not show again)",
+        "  /gcr shareways    - copy your ridden ways for the donation form",
+    }
+    for lang, dict in pairs(ns.Locales) do
+        for _, key in ipairs(keys) do
+            assert(type(dict[key])=="string" and dict[key]~="",lang .. ": missing " .. key)
+            assert(not dict[key]:find("→",1,true) and not dict[key]:find("\\",1,true),lang .. ": forbidden character")
+            local _,a=key:gsub("%%d","") local _,b=dict[key]:gsub("%%d","")
+            assert(a==b,lang .. ": format arguments")
+        end
+    end
+    local keep=ns.WaysDonationFormURL
+    ns.WaysDonationFormURL=""
+    ns.ShowOptionsSection("general") ns.ShowOptionsSection("fishing")
+    local found
+    for _, f in ipairs(allFrames) do
+        if f.__kind=="Button" and f:GetText()==ns.L["Share my ways..."] and f:GetParent()~=GathercraftWaysDonation then
+            found=f
+        end
+    end
+    assert(found,"options button missing")
+    assert(not found:IsShown(),"button visible without a form")
+    ns.WaysDonationFormURL="https://example.invalid/manual-form"
+    ns.ShowOptionsSection("general") ns.ShowOptionsSection("fishing")
+    assert(found:IsShown(),"button absent with a form")
+    ns.WaysDonationFormURL=keep
+    ns.ShowOptionsSection("general") ns.ShowOptionsSection("fishing")
+    ns.WaysDonationHintRefresh()
+    if not keep or keep=="" then assert(not ns.WaysDonationHintFrame:GetScript("OnUpdate"),"idle polling without form") end
+end)
+
 io.write("\n--- errors: " .. #errors .. "\n")
 for _, e in ipairs(errors) do io.write("  " .. e .. "\n") end
 io.write("\n--- notable log lines:\n")
