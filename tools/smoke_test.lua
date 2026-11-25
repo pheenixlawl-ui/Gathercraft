@@ -5750,7 +5750,7 @@ step("Places: your faction cannot be read - only a trainer or vendor friendly to
     fire("ZONE_CHANGED_NEW_AREA")
     if not ok then error(err, 0) end
 end)
-step("Skill plan 2.0: texts in every language, the release 0.2.0 - its what's new stays, the TOC and the changelog are 0.2.2's (v0.2 A7)", function()
+step("Skill plan 2.0: texts in every language, the release 0.2.0 - its what's new stays, the TOC and the changelog are 0.2.3's (v0.2 A7)", function()
     -- 0.2 was built block by block under internal marks (b1 ... b3) and was
     -- published as one release: the TOC said 0.2.0, "What's new" has its
     -- entry and the changelog had its section with the date.
@@ -5758,7 +5758,7 @@ step("Skill plan 2.0: texts in every language, the release 0.2.0 - its what's ne
     -- 0.2.1: the TOC says 0.2.1; what follows checks the What's new of 0.2.0,
     -- which stays for players who skip a version. The changelog holds the
     -- current version only: the 0.2.0 section is in the history (tag v0.2.0).
-    -- the changelog is 0.2.2's (0.2.1's is in the history, tag v0.2.1); the TOC says the build's version
+    -- the changelog is 0.2.3's (0.2.2's is in the history, tag v0.2.2); the TOC says the build's version
     assert(version == "0.2.5-a2", "TOC version: " .. tostring(version))
     version = "0.2.0"
     -- the two files of building block 2 load last: they read the data files only after login
@@ -5773,12 +5773,13 @@ step("Skill plan 2.0: texts in every language, the release 0.2.0 - its what's ne
     local entry = welcome:match('%["0%.2%.0"%] = "([^"]+)"')
     assert(entry, "What's new has no entry for 0.2.0")
     assert(not welcome:find('%["0%.2%.0%-'), "What's new has an entry for an internal build")
-    -- "Coming next" names what comes after 0.2.0 (Sven, 20.11.2026), not what 0.2.0 ships
-    assert(welcome:find('local COMING_NEXT = "Smoother Loop routes · More spawn points for the new Forever zones · Disenchant values"', 1, true),
-        "Coming next is not the three points after 0.2.0")
+    -- "Coming next" names what comes after 0.2.0 (Sven, 20.11.2026), not what 0.2.0 ships; since the
+    -- release 0.2.3 the three points of the README's "Next up" that lead it (the roadmap of 24.11.2026)
+    assert(welcome:find('local COMING_NEXT = "Routes that follow the ways you ride · More spawn points for the new Forever zones · Disenchant values"', 1, true),
+        "Coming next is not the three points of Next up")
     assert(not welcome:find("Shopping list on the map", 1, true), "Coming next still names what 0.2.0 ships")
     local heading = changelog:match("^(## v[^\r\n]*)")
-    assert(heading == "## v0.2.2 – 2026-11-23", "CHANGELOG heading: " .. tostring(heading))
+    assert(heading == "## v0.2.3 – 2026-11-26", "CHANGELOG heading: " .. tostring(heading))
     -- the release shows "what's new" at the first login after 0.1.23, with the text of 0.2.0
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
     C_AddOns.GetAddOnMetadata = function() return version end
@@ -9334,8 +9335,9 @@ step("README says what the addon does, no more (v0.1.18 S8)", function()
     -- the price order: its own step since F3 (Codex M3)
     assert(text:find("An optional louder splash helps in busy spots.", 1, true), "README: the louder splash")
     local nextUp = text:match("Next up.-\n\n(.-)\n\n")
-    -- (0.2.0: the rebuilt skill plan is published - it stands under "Live now", see the release step)
-    assert(nextUp and not nextUp:find("Skill plan rebuilt", 1, true) and nextUp:find("Smoother Loop routes", 1, true)
+    -- (0.2.0: the rebuilt skill plan is published - it stands under "Live now", see the release step;
+    -- 0.2.3: the roadmap of 24.11.2026 - routes that follow your ways lead "Next up")
+    assert(nextUp and not nextUp:find("Skill plan rebuilt", 1, true) and nextUp:find("Routes that follow the ways you ride", 1, true)
         and nextUp:find("Disenchant values", 1, true) and nextUp:find("new Forever zones", 1, true), "README: Next up")
 end)
 step("README: the price text says what Prices.lua does (v0.1.18 F3)", function()
@@ -13741,6 +13743,52 @@ step("Paths: a jump is no fall - the time in the air counts from the second look
     W.Done()
     if not ok then error(err, 0) end
 end)
+step("Paths: /gcr paths diag on - one line in chat for every time in the air, at the landing: its looks, the time seen, the time before the first look, how far apart the looks were and whether it is a fall; off by default and again with off, this session only, nothing saved (0.2.4 r1, jump diagnosis)", function()
+    -- Order 0.2.4 r1, part 5 (Sven's live probe of 23.11.: in Tanaris about every jump still
+    -- counted as a fall): first the cause, then a change - a line for Sven to measure with.
+    local W = PathsWorld()
+    local ok, err = pcall(function()
+        local function Lines(mark)
+            local t = {}
+            for i = mark + 1, #log do
+                if log[i]:find("^PRINT") and log[i]:find("paths diag: in the air", 1, true) then t[#t + 1] = log[i] end
+            end
+            return t
+        end
+        W.Start(100, 200)
+        -- off by default: a time in the air gives no line
+        local mark = #log
+        W.falling = true W.Step(3.5, 0) W.Step(3.5, 0) W.falling = false W.Step(3.5, 0)
+        assert(#Lines(mark) == 0, "a line while the diagnosis is off")
+        ns.PathsCommand("diag on")
+        -- on: the switch is in no saved table either
+        for k in pairs(ns.db.paths) do assert(not tostring(k):find("diag"), "the diagnosis is saved: " .. tostring(k)) end
+        for k in pairs(ns.db) do assert(not tostring(k):lower():find("diag"), "the diagnosis is saved: " .. tostring(k)) end
+        -- a jump seen at two looks: one line at the landing - 2 looks, 0.50 s seen, no fall
+        mark = #log
+        W.falling = true W.Step(3.5, 0) W.Step(3.5, 0) W.falling = false W.Step(3.5, 0)
+        local l = Lines(mark)
+        assert(#l == 1 and l[1]:find("in the air 2 looks, 0.50 s seen", 1, true) and l[1]:find("a look every 0.50 s - no fall", 1, true),
+            "a jump: " .. table.concat(l, " / "))
+        -- a fall seen at four looks: 1.50 s seen, a fall
+        mark = #log
+        W.falling = true
+        for _ = 1, 4 do W.Step(3.5, 0) end
+        W.falling = false W.Step(3.5, 0)
+        l = Lines(mark)
+        assert(#l == 1 and l[1]:find("in the air 4 looks, 1.50 s seen", 1, true) and l[1]:find("- a fall", 1, true), "a fall: " .. table.concat(l, " / "))
+        -- off again: no line; the switch is not in the saved data
+        ns.PathsCommand("diag off")
+        mark = #log
+        W.falling = true W.Step(3.5, 0) W.Step(3.5, 0) W.falling = false W.Step(3.5, 0)
+        assert(#Lines(mark) == 0, "a line after the diagnosis was turned off")
+        for k in pairs(ns.db.paths) do assert(not tostring(k):find("diag"), "the diagnosis is saved: " .. tostring(k)) end
+        for k in pairs(ns.db) do assert(not tostring(k):lower():find("pathsdiag"), "the diagnosis is saved: " .. tostring(k)) end
+    end)
+    ns.PathsCommand("diag off")
+    W.Done()
+    if not ok then error(err, 0) end
+end)
 step("Paths: nothing is learned where you are carried, dead, in an instance, teleported or where the client hides values (v0.1.22 W3)", function()
     local W = PathsWorld()
     local SECRET = newproxy(true)
@@ -15743,6 +15791,15 @@ step("Route: the store of a run's points lives no longer than its nodes and its 
         StartStop()
         Full()
         assert(store.it == nil, "the store of a stopped run's points is still reachable" .. (held.run and " (the run is still held)" or ""))
+        -- (0.2.4 r1, Codex H-N1) and the lists the bites and the plan keep from plan to plan hold none
+        -- of its points: emptied at the stop, the lists themselves kept for the next plan (no new garbage)
+        local R = ns.RouteRefine()
+        local lists = { R.bufs[1], R.bufs[2], R.bufs[3] }
+        StartStop()
+        for k = 1, 3 do
+            assert(R.bufs[k] == lists[k], "the bites' list " .. k .. " was made anew")
+            assert(next(R.bufs[k]) == nil, ("the bites' list %d still holds %d points of the stopped run"):format(k, #R.bufs[k]))
+        end
     end)
     if ns.run then ns.StopRun(true) end
     player.map, player.x, player.y = saved.map, saved.x, saved.y
@@ -16205,6 +16262,287 @@ step("Route 0.2.4: a plan's 2-opt and Untangle in bites - the target at once (as
     advance(1)
     if not ok then error(err, 0) end
 end)
+step("Route 0.2.4: no bite has more than 1.0 ms of planning work - 2-opt's and Untangle's rows, the take-over's lists and Prune's passes go in pieces, a bite may end in the middle of them and the next one goes on there: 2-opt's budget used up beforehand or by itself (Codex' 100 points, seeds 17 and 19), 160 candidates, a run's first plan of 300 points; the time inside Prune, the lists and the lengths is counted, Show's from its first step; in pieces the same paths as in whole rows and passes (0.2.4 r1/r2, Codex H-M1)", function()
+    local Z = 1441
+    local R = ns.RouteRefine()
+    local saved = { map = player.map, x = player.x, y = player.y, list = ns.db.nodes[Z], clock = ns.RouteClock, getTime = GetTime,
+        refine = ns.RouteTune.refine, sqrt = math.sqrt }
+    local CLK, COST, FRAME = 0, 0.0015, 5000
+    local function Node(x, y) return { name = "Peacebloom", type = "herb", id = "o1618", x = x, y = y, count = 1, last = time() - 86400 } end
+    -- from the moment it is hooked every square root costs the test's clock 0.0015 ms: Prune, the rows
+    -- of 2-opt and Untangle and Show's lengths take time where they work, not where the clock is read
+    local function Hook() math.sqrt = function(x) CLK = CLK + COST return saved.sqrt(x) end end
+    -- n points on a band to the east, in an order with crossings for 2-opt and Untangle; their plan's bites,
+    -- a frame each, up to the improved path shown
+    local function Case(label, n, seed, preset, first)
+        math.sqrt = saved.sqrt
+        if ns.run then ns.StopRun(true) end
+        local list = {}
+        local function Rand() seed = (seed * 1103515245 + 12345) % 2147483648 return seed / 2147483648 end
+        for i = 1, n do list[i] = Node(0.3 + 0.6 * Rand(), 0.3 + 0.4 * Rand()) end
+        ns.db.nodes[Z] = list
+        ns.NotifyNodesChanged()
+        player.map, player.x, player.y = Z, 0.2, 0.5
+        FRAME = FRAME + 1
+        -- a run's first plan: its bites from the start (the plan itself, in its own frame, is no bite)
+        if first then Hook() end
+        ns.StartRun("herb", Z) advance(1)
+        local run = ns.run
+        assert(run and #run.points == n, ("%s: test setup: a run with the %d points"):format(label, n))
+        if not first then
+            run.target, run.targetPoint = nil, nil
+            FRAME = FRAME + 1
+            ns.RouteReplan()
+            Hook()
+        end
+        local job = R.job
+        assert(job and job.phase == 1 and #job.opt.t >= 50, label .. ": test setup: bites to come")
+        assert(job.opt.budget == (first and 150 or 10), ("%s: test setup: a budget of %s ms"):format(label, tostring(job.opt.budget)))
+        -- (the old test: 2-opt's next row ends it, then the take-over and Untangle)
+        if preset then job.opt.used = job.opt.budget end
+        local most, bites, used, before, after = 0, 0, nil, #job.opt.t, nil
+        while R.job == job and job.phase ~= 4 and bites < 3000 do
+            FRAME = FRAME + 1
+            local phase = job.phase
+            local t0 = CLK
+            R.Step()
+            local spent = CLK - t0
+            bites = bites + 1
+            if spent > most then most = spent end
+            if phase == 1 and job.phase ~= 1 then used = job.opt.used end
+            if job.phase == 3 and not after then after = #job.opt.t end
+            assert(spent <= R.FRAME_MS + 1e-9, ("%s: bite %d (phase %d to %d) had %.4f ms of planning work, at most %.1f (Codex' probes: 1.0365 and 1.7730 ms)"):format(label, bites, phase, job.phase, spent, R.FRAME_MS))
+            assert(R.frameAt == FRAME and R.frameMs <= R.FRAME_MS + 1e-9, ("%s: a frame had %.4f ms of planning work"):format(label, R.frameMs))
+        end
+        assert(R.job == job and job.phase == 4, ("%s: test setup: Untangle is done: phase %s after %d bites"):format(label, tostring(job.phase), bites))
+        assert(used and used > job.budget, ("%s: test setup: 2-opt ends at its budget (%s ms of %d)"):format(label, tostring(used), job.budget))
+        -- Show, in a frame of its own: all of its work is counted - the lists and the lengths too
+        FRAME = FRAME + 1
+        local t0 = CLK
+        R.Step()
+        local show = CLK - t0
+        assert(not R.job, label .. ": test setup: shown")
+        assert(R.frameAt == FRAME and R.frameMs >= show - 1e-9, ("%s: Show's work not all counted: %.3f ms of %.3f"):format(label, R.frameAt == FRAME and R.frameMs or -1, show))
+        assert(R.frameMs <= show + 1e-9, ("%s: Show counted more than it did: %.3f ms of %.3f"):format(label, R.frameMs, show))
+        math.sqrt = saved.sqrt
+        local shown = {}
+        for i, q in ipairs(ns.run.path) do shown[i] = q.node.x .. "," .. q.node.y end -- (each case has nodes of its own)
+        return { most = most, bites = bites, used = used, before = before, after = after, shown = shown }
+    end
+    local ok, err = pcall(function()
+        ns.RouteTune.refine = true
+        GetTime = function() return FRAME end
+        ns.RouteClock = function() return CLK end
+        Case("100 points, budget used up", 100, 17, true)
+        -- Codex' probes (review of 0.2.4-a4): 2-opt reaches its budget by itself; the first row of
+        -- Untangle is longer than the last of 2-opt (17), the take-over with three passes of Prune
+        -- alone is longer than a frame (19)
+        Case("100 points, seed 17", 100, 17)
+        local c = Case("100 points, seed 19", 100, 19)
+        assert(c.after < c.before - 1, ("test setup: Prune left out no point (%d of %d)"):format(c.after, c.before))
+        -- where a bite ends changes nothing: the same plan in bites with no limit (so in one go) shows the same path
+        R.FRAME_MS = 1000
+        local ok2, one = pcall(Case, "100 points, seed 19, in one go", 100, 19)
+        R.FRAME_MS = 1.0
+        assert(ok2, one)
+        assert(one.bites < c.bites and #one.shown == #c.shown and #c.shown > 50, ("test setup: %d bites, %d in one go"):format(c.bites, one.bites))
+        for i = 1, #c.shown do
+            assert(c.shown[i] == one.shown[i], ("the path in bites is another than in one go at its point %d"):format(i))
+        end
+        Case("160 candidates", 160, 17, true)
+        -- a first plan: 300 points, rows of 300 (one row is longer than a frame), a budget of 150 ms each
+        Case("first plan of 300 points", 300, 23, false, true)
+        -- the same plans with the clock held (no frame cuts anything): in pieces of 16 and in pieces as long as a
+        -- whole row or pass, a new target and a kept one - the same paths (a piece goes on exactly where the one
+        -- before it ended: the rows of 2-opt and Untangle, Prune's sums and its choices)
+        local function Held(n, seed)
+            if ns.run then ns.StopRun(true) end
+            local list = {}
+            local function Rand() seed = (seed * 1103515245 + 12345) % 2147483648 return seed / 2147483648 end
+            for i = 1, n do list[i] = Node(0.3 + 0.6 * Rand(), 0.3 + 0.4 * Rand()) end
+            ns.db.nodes[Z] = list
+            ns.NotifyNodesChanged()
+            player.map, player.x, player.y = Z, 0.2, 0.5
+            FRAME = FRAME + 1
+            ns.StartRun("herb", Z) advance(1)
+            local run = ns.run
+            local out = { points = #run.points }
+            for round = 1, 2 do
+                if round == 1 then run.target, run.targetPoint = nil, nil end
+                FRAME = FRAME + 1
+                ns.RouteReplan()
+                local kept = R.job and R.job.keep
+                local k = 0
+                while R.job and k < 10 do FRAME = FRAME + 1 R.Step() k = k + 1 end
+                assert(not R.job, "test setup: the bites with the clock held are done")
+                local t = {}
+                for i, q in ipairs(run.path) do t[i] = q.node.x .. "," .. q.node.y end
+                out[round], out["kept" .. round] = t, kept
+                player.x = player.x + 0.05
+            end
+            return out
+        end
+        local left = 0
+        for _, seed in ipairs({ 19, 77, 5 }) do
+            local a = Held(100, seed)
+            R.PIECE = 1000000
+            local ok2, b = pcall(Held, 100, seed)
+            R.PIECE = 16
+            assert(ok2, b)
+            assert(not a.kept1 and a.kept2, "test setup: a plan with a new target, then one with the target kept")
+            for round = 1, 2 do
+                assert(#a[round] == #b[round], ("seed %d, plan %d: %d points shown in pieces, %d in whole ones"):format(seed, round, #a[round], #b[round]))
+                for i = 1, #a[round] do
+                    assert(a[round][i] == b[round][i], ("seed %d, plan %d: in pieces another path than in whole ones, at its point %d"):format(seed, round, i))
+                end
+            end
+            left = left + a.points - #a[1]
+        end
+        assert(left >= 5, ("test setup: Prune left out only %d points in the three plans"):format(left))
+    end)
+    math.sqrt = saved.sqrt
+    if ns.run then ns.StopRun(true) end
+    GetTime, ns.RouteClock, ns.RouteTune.refine = saved.getTime, saved.clock, saved.refine
+    ns.db.nodes[Z] = saved.list
+    ns.NotifyNodesChanged()
+    player.map, player.x, player.y = saved.map, saved.x, saved.y
+    advance(1)
+    if not ok then error(err, 0) end
+end)
+
+step("Route 0.2.4: after a new plan the bites' lists hold no node that is gone - 100 points cut to two while the bites work (Codex' case) and past their take-over, nodes gone after the improved path was shown and a plan that ends before it looks at the points; the job's lists empty after the improved path, drawn or in the same order; the two-point plan works, the lists stay the same tables (0.2.4 r2, Codex H-N1)", function()
+    local Z = 1441
+    local R = ns.RouteRefine()
+    local H = libs["HereBeDragons-2.0"]
+    local saved = { map = player.map, x = player.x, y = player.y, list = ns.db.nodes[Z], clock = ns.RouteClock, getTime = GetTime,
+        refine = ns.RouteTune.refine, me = H.GetPlayerWorldPosition }
+    local FRAME = 7000
+    local function Node(x, y) return { name = "Peacebloom", type = "herb", id = "o1618", x = x, y = y, count = 1, last = time() - 86400 } end
+    -- the points of the lists whose node is one of these (a point of a run is a table with its node)
+    local function Held(gone)
+        local n = 0
+        for k = 1, 3 do
+            for _, q in ipairs(R.bufs[k]) do
+                if gone[q] or q.node and gone[q.node] then n = n + 1 end
+            end
+        end
+        return n
+    end
+    local function Sizes() return ("%d / %d / %d"):format(#R.bufs[1], #R.bufs[2], #R.bufs[3]) end
+    local ok, err = pcall(function()
+        local list = {}
+        local seed = 17
+        local function Rand() seed = (seed * 1103515245 + 12345) % 2147483648 return seed / 2147483648 end
+        for i = 1, 100 do list[i] = Node(0.3 + 0.6 * Rand(), 0.3 + 0.4 * Rand()) end
+        local gone = {}
+        for i = 3, 100 do gone[list[i]] = true end
+        ns.db.nodes[Z] = list
+        ns.NotifyNodesChanged()
+        player.map, player.x, player.y = Z, 0.2, 0.5
+        ns.RouteTune.refine = true
+        GetTime = function() return FRAME end
+        ns.RouteClock = function() return 0 end -- (the bites of a plan in one frame)
+        ns.StartRun("herb", Z) advance(1)
+        local run = ns.run
+        assert(run and #run.points == 100, "test setup: a run with the 100 points")
+        local lists = { R.bufs[1], R.bufs[2], R.bufs[3] }
+        -- A. Codex' case: bites under way, 98 of the nodes gone, a new plan with the two left, the next frame
+        run.target, run.targetPoint = nil, nil
+        FRAME = FRAME + 1
+        ns.RouteReplan()
+        assert(R.job and R.job.phase == 1 and Held(gone) > 0, "test setup: bites under way with the 100 points")
+        ns.db.nodes[Z] = { list[1], list[2] }
+        ns.NotifyNodesChanged()
+        run.target, run.targetPoint = nil, nil
+        FRAME = FRAME + 1
+        ns.RouteReplan()
+        FRAME = FRAME + 1
+        R.Step()
+        assert(not R.job and #run.points == 2, ("test setup: two points and no bites (%d points)"):format(#run.points))
+        assert(Held(gone) == 0, ("after the plan with two points the lists hold %d points of the 98 nodes that are gone (lists %s)"):format(Held(gone), Sizes()))
+        -- the plan with two points works: its path goes to the two nodes left
+        assert(#run.path == 2 and (run.path[1].node == list[1] or run.path[1].node == list[2]) and run.path[1].node ~= run.path[2].node
+            and (run.path[2].node == list[1] or run.path[2].node == list[2]) and run.target == run.path[1].node,
+            "the plan with the two points left is not a path to them")
+        -- A2. the same, the bites past their take-over (both of the job's lists filled)
+        ns.db.nodes[Z] = list
+        ns.NotifyNodesChanged()
+        run.target, run.targetPoint = nil, nil
+        FRAME = FRAME + 1
+        ns.RouteReplan()
+        FRAME = FRAME + 1
+        R.Step()
+        FRAME = FRAME + 1
+        R.Step()
+        assert(R.job and R.job.phase == 4 and #R.bufs[1] > 50 and #R.bufs[2] > 50, ("test setup: bites past the take-over (lists %s)"):format(Sizes()))
+        ns.db.nodes[Z] = { list[1], list[2] }
+        ns.NotifyNodesChanged()
+        run.target, run.targetPoint = nil, nil
+        FRAME = FRAME + 1
+        ns.RouteReplan()
+        FRAME = FRAME + 1
+        R.Step()
+        assert(not R.job and #run.points == 2, "test setup: two points and no bites")
+        assert(Held(gone) == 0, ("bites past the take-over, then the plan with two points: the lists hold %d points of the 98 nodes that are gone (lists %s)"):format(Held(gone), Sizes()))
+        -- B. the 100 points again: bites to the improved path shown; then 98 nodes gone and a plan that ends before
+        -- it looks at the points (no position right now)
+        ns.db.nodes[Z] = list
+        ns.NotifyNodesChanged()
+        run.target, run.targetPoint = nil, nil
+        FRAME = FRAME + 1
+        ns.RouteReplan()
+        assert(R.job and #run.points == 100, "test setup: bites with the 100 points again")
+        local frames = 0
+        while R.job and frames < 50 do FRAME = FRAME + 1 R.Step() frames = frames + 1 end
+        assert(not R.job and #run.path >= 50, "test setup: the improved path shown")
+        assert(#R.bufs[1] == 0 and #R.bufs[2] == 0, ("the improved path drawn: the job's lists still hold %d / %d points"):format(#R.bufs[1], #R.bufs[2]))
+        ns.db.nodes[Z] = { list[1], list[2] }
+        ns.NotifyNodesChanged()
+        H.GetPlayerWorldPosition = function() return nil end
+        FRAME = FRAME + 1
+        ns.RouteReplan()
+        H.GetPlayerWorldPosition = saved.me
+        FRAME = FRAME + 1
+        R.Step()
+        assert(Held(gone) == 0, ("nodes gone after the improved path was shown, a plan with no position: the lists hold %d points of them (lists %s)"):format(Held(gone), Sizes()))
+        -- C. and with the position back the plan with the two points, then the 100 again in bites: the same lists
+        FRAME = FRAME + 1
+        ns.RouteReplan()
+        assert(#run.points == 2 and #run.path == 2 and not R.job, "test setup: the plan with the two points")
+        ns.db.nodes[Z] = list
+        ns.NotifyNodesChanged()
+        run.target, run.targetPoint = nil, nil
+        FRAME = FRAME + 1
+        ns.RouteReplan()
+        frames = 0
+        while R.job and frames < 50 do FRAME = FRAME + 1 R.Step() frames = frames + 1 end
+        assert(not R.job and #run.points == 100 and #run.path >= 50, "after the plan with two points the bites of 100 do not come to their end")
+        for k = 1, 3 do assert(R.bufs[k] == lists[k], "the bites' list " .. k .. " was made anew") end
+        -- D. six points in a row: the bites keep the quick plan's order (nothing drawn again) - their lists are emptied too
+        local row = {}
+        for i = 1, 6 do row[i] = Node(0.2 + 0.03 * i, 0.5) end
+        ns.db.nodes[Z] = row
+        ns.NotifyNodesChanged()
+        player.x, player.y = 0.2, 0.5
+        run.target, run.targetPoint = nil, nil
+        local same = R.stats.same
+        FRAME = FRAME + 1
+        ns.RouteReplan()
+        frames = 0
+        while R.job and frames < 10 do FRAME = FRAME + 1 R.Step() frames = frames + 1 end
+        assert(not R.job and R.stats.same == same + 1 and #run.path == 6, "test setup: the improved path in the quick one's order")
+        assert(#R.bufs[1] == 0 and #R.bufs[2] == 0, ("the improved path in the quick one's order: the job's lists still hold %d / %d points"):format(#R.bufs[1], #R.bufs[2]))
+    end)
+    H.GetPlayerWorldPosition = saved.me
+    if ns.run then ns.StopRun(true) end
+    GetTime, ns.RouteClock, ns.RouteTune.refine = saved.getTime, saved.clock, saved.refine
+    ns.db.nodes[Z] = saved.list
+    ns.NotifyNodesChanged()
+    player.map, player.x, player.y = saved.map, saved.x, saved.y
+    advance(1)
+    if not ok then error(err, 0) end
+end)
+
 step("Settings: no game setting is changed in combat - the gathering help and the bobber settings follow at the end of the fight (v0.1.22 R1, combat)", function()
     -- Sven, 13.11.2026 (live, 0.1.22 a62cefe): the questing mode switched on
     -- in a fight - "[ADDON_ACTION_BLOCKED] AddOn 'Gathercraft' tried to call
@@ -18431,107 +18769,105 @@ step("Welcome, what's new and the run summary (v0.1.13)", function()
     ns.db.summaryOff = nil
     SendChatMessage = nil
 end)
-step("What's new: 0.2.2 after an update, in this language and all translations", function()
+step("What's new: 0.2.3 after an update, in this language and all translations; the README and the changelog of 0.2.3", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
-    -- the release 0.2.2 (Sven, 22.11.2026); a 0.2.3 test build: the TOC says its mark, the window checked is 0.2.2's
+    -- the release 0.2.3 (Sven, 25.11.2026); a 0.2.5 test build: the TOC says its mark, the window checked is 0.2.3's
     assert(version == "0.2.5-a2", "TOC version: " .. tostring(version))
-    version = "0.2.2"
+    version = "0.2.3"
     assert(toc:match("## Interface: (%d+)") == "16001", "TOC interface changed")
     local f = assert(io.open(ROOT .. "/Welcome.lua"))
     local src = f:read("*a") f:close()
-    local key = src:match('%["0%.2%.2"%] = "([^"]+)"')
-    assert(key and key:find("Lighter on the game while you farm", 1, true)
-        and key:find("the route line no longer piles up world map pins", 1, true)
-        and key:find("map and minimap pins are only updated where they show", 1, true)
-        and key:find("New in Options, Map & minimap: World map tooltip and Minimap tooltip", 1, true)
-        and key:find("only with Shift, or not at all on the minimap", 1, true),
-        "no entry for 0.2.2 in Welcome.lua")
-    assert(not src:find('%["0%.2%.2%-'), "What's new has an entry for an internal build")
-    -- said as it is: what changes, no promise - no frame rates, no "no lag"
-    for _, word in ipairs({ "cheapest", "fastest", "guarantee", "fps", "no lag", "lag-free", "smooth", "%", "every node", "best", "correct", "forever", "for ever", "park", "always" }) do
-        assert(not key:lower():find(word, 1, true), "what's new 0.2.2 says \"" .. word .. "\"")
+    local key = src:match('%["0%.2%.3"%] = "([^"]+)"')
+    -- the donation first, with its command; then the smoother runs, the best runs, the search range ring
+    assert(key and key:find("Share your ridden ways: /gcr shareways turns them into text you can send through a short form", 1, true)
+        and key:find("nothing is sent by itself", 1, true)
+        and key:find("Also new: smoother farm runs, your best runs per zone in the run summary", 1, true)
+        and key:find("a light-blue ring when the next node of a run is within search range", 1, true),
+        "no entry for 0.2.3 in Welcome.lua")
+    assert(not src:find('%["0%.2%.3%-'), "What's new has an entry for an internal build")
+    -- said as it is: nothing goes out by itself, no promise - no frame rates, no "no lag"
+    for _, word in ipairs({ "cheapest", "fastest", "guarantee", "fps", "no lag", "lag-free", "%", "every node", "correct", "forever", "for ever", "park", "always", "automatic" }) do
+        assert(not key:lower():find(word, 1, true), "what's new 0.2.3 says \"" .. word .. "\"")
     end
     -- no longer than the longest entry before (0.1.22, 404 characters; the
     -- height of the window in this language is a step of its own)
-    assert(#key <= 404, "what's new 0.2.2 is long: " .. #key .. " characters")
+    assert(#key <= 404, "what's new 0.2.3 is long: " .. #key .. " characters")
     -- the entries before stay for players who skip a version
-    assert(src:match('%["0%.2%.0"%] = "([^"]+)"') and src:match('%["0%.2%.1"%] = "([^"]+)"'), "the 0.2.0 or 0.2.1 entry is gone")
-    -- every translation names the options page and the two rows as the addon shows them
+    assert(src:match('%["0%.2%.1"%] = "([^"]+)"') and src:match('%["0%.2%.2"%] = "([^"]+)"'), "the 0.2.1 or 0.2.2 entry is gone")
+    -- every translation: the command as it is typed, no sign that does not belong into the text
     for _, code in ipairs({ "deDE", "esES", "frFR", "itIT", "koKR", "ptBR", "ruRU", "zhCN", "zhTW" }) do
         local loc = ns.Locales[code]
         local t = loc and loc[key]
         assert(type(t) == "string" and t ~= "" and t ~= key, "no translation in " .. code)
-        for _, name in ipairs({ "Map & minimap", "World map tooltip", "Minimap tooltip" }) do
-            assert(loc[name] and t:find(loc[name], 1, true), ("%s: %s is not named as the addon shows it"):format(code, name))
-        end
-        assert(t:find("Shift", 1, true) or t:find(loc["With Shift"]:gsub("^.-([^%s]+)$", "%1"), 1, true), code .. ": the Shift key is not named")
+        assert(t:find("/gcr shareways", 1, true), code .. ": the command is not named")
         assert(not t:find('"', 1, true) and not t:find("\\", 1, true) and not t:find("%", 1, true), code .. ": a sign that does not belong into the text")
     end
-    -- README: unchanged (0.2.2 has no line of its own there)
+    -- README (the roadmap of 24.11.2026 with Sven's changes of 25.11.2026): the line on top, Live now,
+    -- Next up, the FAQ on the ways you ride, no roadmap picture
     local rf = assert(io.open(ROOT .. "/README.md"))
     local readme = rf:read("*a") rf:close()
+    assert(readme:find("\n**New in 0.2.3:** share your ridden paths (`/gcr shareways`) · smoother farm runs · your best runs per zone · search range ring. Coming soon: routes that follow the ways you ride.\n", 1, true),
+        "README: no line New in 0.2.3 under the banner")
     assert(readme:find("Questing mode – gather along the way", 1, true) and readme:find("`/gcr quest`", 1, true), "README: no questing mode")
+    assert(readme:find("Gathercraft is **actively developed** – expect **updates every week**.", 1, true) and not readme:find("almost every day", 1, true),
+        "README: not \"updates every week\"")
     local live = readme:match("Live now.-\n\n(.-)\n\n")
     assert(live, "README: no list \"Live now\"")
-    for _, said in ipairs({ "- **Skill plan 2.0** – ", "- **Farm for plan** – ", "- **Item tooltips for herbs, ores and reagents** – ", "- **Nearest trainer and recipe vendor** – " }) do
+    for _, said in ipairs({ "- **Skill plan 2.0** – ", "- **Farm for plan** – ", "- **Item tooltips** for herbs, ores and reagents", "- **Trainers and recipe vendors on your map** – ",
+        "- **Smoother farm runs** – ", "- **Your best runs per zone** and a **search range ring** around your target", "- **Skill plan counts what's in your bags** at its market value",
+        "- **Share your ridden paths** – `/gcr shareways` turns your recorded ways into text you can send through a short form, to help build a path network for everyone" }) do
         assert(live:find(said, 1, true), "README, Live now: no line " .. said)
     end
-    -- the changelog: 0.2.2 only, with the date of the release
+    local nextUp = readme:match("Next up.-\n\n(.-)\n\n")
+    assert(nextUp and nextUp:find("- **Routes that follow the ways you ride** – ", 1, true) and nextUp:find("- **Ways shared between players automatically**", 1, true)
+        and not nextUp:find("Share your ridden paths", 1, true) and not nextUp:find("Smoother farm runs", 1, true) and not nextUp:find("Best time", 1, true),
+        "README: Next up")
+    assert(readme:find('\n**"Does Gathercraft record where I ride?"**\n\nYes – on your own computer only. It notes the ways you ride as rough 25-yard steps, so your routes can follow real paths instead of cutting across cliffs. Nothing is sent automatically. If you want to help, `/gcr shareways` shows your ways as text you can send through a short form – only the ways, no names, no times.\n', 1, true),
+        "README, FAQ: no question on the ways you ride")
+    assert(not readme:find("roadmap.jpg", 1, true) and not io.open(ROOT .. "/docs/roadmap.jpg"), "README: the roadmap picture is still there")
+    -- the changelog: 0.2.3 only, with the date of the release
     local cf = assert(io.open(ROOT .. "/CHANGELOG.md"))
     local changelog = cf:read("*a") cf:close()
-    assert(changelog:find("^## v0%.2%.2") and not changelog:find("## v0.2.1", 1, true), "CHANGELOG: not 0.2.2 only")
-    local heading = changelog:match("^(## v0%.2%.2[^\r\n]*)")
-    assert(heading == "## v0.2.2 – 2026-11-23", "CHANGELOG heading: " .. tostring(heading))
-    -- three groups, in this order
-    local added, changed, fixed = changelog:find("\n### Added\n", 1, true), changelog:find("\n### Changed\n", 1, true), changelog:find("\n### Fixed\n", 1, true)
-    assert(added and changed and fixed and added < changed and changed < fixed, "CHANGELOG: not the groups Added, Changed, Fixed")
+    assert(changelog:find("^## v0%.2%.3") and not changelog:find("## v0.2.2", 1, true), "CHANGELOG: not 0.2.3 only")
+    local heading = changelog:match("^(## v0%.2%.3[^\r\n]*)")
+    assert(heading == "## v0.2.3 – 2026-11-26", "CHANGELOG heading: " .. tostring(heading))
+    -- two groups, in this order: "Fixed" holds what was seen broken and seen mended in the game - nothing
+    -- of 0.2.3 (the jump of the path recording is not confirmed in the game: not named, Sven 25.11.2026)
+    local added, changed, fixed = changelog:find("\n### Added\n", 1, true), changelog:find("\n### Changed\n", 1, true), changelog:find("### Fixed", 1, true)
+    assert(added and changed and not fixed and added < changed, "CHANGELOG: not the groups Added, Changed")
+    assert(not changelog:lower():find("jump", 1, true), "CHANGELOG names the jump of the path recording")
     for _, said in ipairs({
-        -- P1 1 and 2: the two rows, by their names
-        "**Tooltip options for the map pins:**", "Options › Map & minimap", "\"World map tooltip\": Always or With Shift",
-        "the world map pins let the mouse through to what lies below them, such as quest symbols", "\"Minimap tooltip\": Always, With Shift or Never",
-        "Learning the nodes you point at works with every setting",
-        -- P1 3: off unless turned on, only on this computer
-        "**`/gcr visitlog`:**", "off unless you turn it on", "`/gcr visitlog on`", "only on this computer", "nothing is sent",
-        -- P1: the questing block
-        "**Questing options on Leveling:**", "Options › Leveling",
-        -- P2e, W1-W4: what changes, and an honest note
-        "**World map and minimap pins do less work:**", "looks only at the pins that are shown", "a login builds the world map pins once",
-        "adds only its own pins", "the 3-second pass looks only at the pins near you", "Very dense zones can still cost performance on the world map",
-        "turn off \"Show nodes on the world map\"",
-        -- d1 and d4
-        "**Sharing:**", "`/gcr sync` shows which Gathercraft versions", "what the game refused to send", "what was received but not counted",
-        "at most 4 reporter names instead of 8",
-        -- P1 5
-        "**Starter data refreshed:**", "Mount Hyjal, Riverglades and Zephras Isle", "every spot shipped before stays",
-        -- P2a and P2b
-        "**Professions on German and other clients:**", "by its skill line, not by its name",
-        "**A profession you gave up:**", "leaves the Crafting tab's profit list (\"Mine\")", "its recipes stay saved",
-        -- W5
-        "**The route line no longer piles up world map pins:**", "the addon's memory kept growing while you rode",
-        "drawn only while the world map is open" }) do
+        -- the donation (a14): the command, the button, nothing sent, what the text holds
+        "**Share your ridden ways:**", "`/gcr shareways`", "\"Share my ways...\" in Options › Sharing", "Copy each part with Ctrl+C and send it through a short form",
+        "the window shows the form's link for you to copy", "Nothing is sent by itself, and no browser opens",
+        "rough 25-yard steps, how hard each was to ride and where you fell", "a random code for this submission: no names, no times, no prices",
+        -- the hint
+        "**A hint, once:**", "when you have recorded 2,000 path steps", "once per character, a minute after login and not in combat",
+        "\"Donation hint in chat\" (Options › Sharing)",
+        -- P3
+        "**Your best runs per zone:**", "your best of the last 20 runs in a zone", "nodes per hour and gold per hour, each on its own",
+        "a new personal best", "A run counts from 10 minutes of riding", "per character, filter and route goal, on this computer only",
+        -- P4
+        "**Search range:**", "150 yards unless you change \"Search range\" in Options › Rares & prices", "its gold pin gets a light-blue ring",
+        "\"In search range - no yellow dot? Press Skip.\"", "\"Show the search range on the minimap during farm runs\", off by default", "Nothing is skipped by itself",
+        -- mapdiag
+        "**`/gcr mapdiag`:** switches for testing map performance",
+        -- lauf-last, the skill plan, perf
+        "**Smoother farm runs:**", "less work and less memory while you ride", "a run keeps its points from plan to plan",
+        "**The skill plan counts your stock:**", "count at their market value", "the one that uses your stock comes first",
+        "**`/gcr perf on`**", "how much garbage each part of the addon makes" }) do
         assert(changelog:find(said, 1, true), "CHANGELOG: nothing about \"" .. said .. "\"")
     end
     -- what the changelog must not promise: no frame rates (Codex), no "no lag"
-    for _, said in ipairs({ "cheapest", "fastest", "FPS", "fps", "frames per second", "no lag", "lag-free", "always", "the best", "all nodes", "forever", "for ever" }) do
+    for _, said in ipairs({ "cheapest", "fastest", "FPS", "fps", "frames per second", "no lag", "lag-free", "always", "the best", "all nodes", "forever", "for ever", "automatically" }) do
         assert(not changelog:find(said, 1, true), "CHANGELOG says \"" .. said .. "\"")
     end
-    -- "Fixed" holds what was seen broken and seen mended in the game: one
-    -- point, the route line (Sven, 22.11.2026: 99 -> 155 MB before; after it
-    -- 82 MB before and after 4 minutes of riding). The profession given up
-    -- was not tested live: "Changed" (Sven, 22.11.2026)
-    local changedPart = changelog:sub(changed + 1, fixed)
-    assert(changedPart:find("**A profession you gave up:**", 1, true), "CHANGELOG: the profession given up is not under Changed")
-    local fixedPart = changelog:sub(fixed + 1)
-    local points = 0
-    for line in fixedPart:gmatch("[^\n]+") do if line:sub(1, 2) == "- " then points = points + 1 end end
-    assert(points == 1 and fixedPart:find("**The route line no longer piles up world map pins:**", 1, true), "CHANGELOG, Fixed: " .. points .. " points")
+    -- the numbers it gives are the code's
+    assert(ns.RUN_HISTORY_KEEP == 20 and ns.RUN_HISTORY_MIN_ACTIVE == 600, "test setup: the run history keeps 20 runs, from 10 minutes")
     -- the texts the changelog quotes are the ones the addon shows
-    for _, name in ipairs({ "Map & minimap", "World map tooltip", "Minimap tooltip", "Always", "With Shift", "Never", "Show nodes on the world map", "Leveling",
-        "Learning the nodes you point at works with every setting." }) do
+    for _, name in ipairs({ "Share my ways...", "Sharing", "Donation hint in chat", "Search range", "Rares & prices",
+        "In search range - no yellow dot? Press Skip.", "Show the search range on the minimap during farm runs" }) do
         assert(ns.Locales.deDE[name], "the changelog quotes \"" .. name .. "\", which the addon does not show")
-    end
-    local function said(text)
-        for _, l in ipairs(log) do if l:find(text, 1, true) then return l end end
     end
     local keepMeta, keepVersion, keepFresh = C_AddOns.GetAddOnMetadata, ns.db.lastVersion, ns.freshInstall
     local ok, err = pcall(function()
@@ -18542,7 +18878,7 @@ step("What's new: 0.2.2 after an update, in this language and all translations",
         -- the login after the update shows it once, in this language
         local win = _G.GathercraftWhatsNew
         if win then win:Hide() end
-        ns.db.lastVersion = "0.2.1"
+        ns.db.lastVersion = "0.2.2"
         ns.WelcomeOnLogin()
         win = _G.GathercraftWhatsNew
         assert(win and win:IsShown() and win.body:GetText() == text and win.title:GetText():find(version, 1, true),
@@ -18563,7 +18899,7 @@ end)
 step("What's new: a window with a box \"Coming next\", once per update, /gcr news (v0.1.19 Q5)", function()
     local L = ns.L
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall, height = methods.GetStringHeight }
-    local version = "0.2.2" -- the release: its text is the one that has to fit the window
+    local version = "0.2.3" -- the release: its text is the one that has to fit the window
     local ok, err = pcall(function()
         C_AddOns.GetAddOnMetadata = function() return version end
         ns.freshInstall = false
@@ -18589,8 +18925,9 @@ step("What's new: a window with a box \"Coming next\", once per update, /gcr new
         end
         assert(points == 3, "Coming next: " .. points .. " points")
         local oldKey = "Skill plan 2.0 · Item tooltips · Shopping list on the map"
+        local oldKey2 = "Smoother Loop routes · More spawn points for the new Forever zones · Disenchant values" -- (0.2.0 to 0.2.2)
         for _, code in ipairs({ "deDE", "esES", "frFR", "itIT", "koKR", "ptBR", "ruRU", "zhCN", "zhTW" }) do
-            assert(ns.Locales[code] and ns.Locales[code][oldKey] == nil, code .. " still has the old Coming next line")
+            assert(ns.Locales[code] and ns.Locales[code][oldKey] == nil and ns.Locales[code][oldKey2] == nil, code .. " still has an old Coming next line")
             local tr = ns.Locales[code][coming]
             local _, dots = tostring(tr):gsub(" · ", "")
             assert(dots == 2 and tr:find("Forever", 1, true), ("%s: Coming next has to name three points and Forever: %s"):format(code, tostring(tr)))
@@ -18936,8 +19273,8 @@ step("Starter data: the new Forever kinds are pins with names, and are never sha
     -- the beta data loaded at login: Poor Copper, Wilted Peacebloom, Stunted Silverleaf
     local data = GathercraftStarterData
     -- (0.2.0 data, 20.11.2026: the spots of the new Forever zones joined the
-    -- beta data; 0.2.2 P1 point 5, 21.11.2026: refreshed from Sven's saved data)
-    assert(data and data.version == "forever-2026-11-21", "starter data version " .. tostring(data and data.version))
+    -- beta data; 0.2.2 P1 point 5, 21.11.2026, and the 0.2.3 release, 25.11.2026: refreshed from Sven's saved data)
+    assert(data and data.version == "forever-2026-11-25", "starter data version " .. tostring(data and data.version))
     local want = { o562111 = "Poor Copper Vein", o656160 = "Wilted Peacebloom", o656161 = "Stunted Silverleaf" }
     local shipped = {}
     for _, list in pairs(data.nodes) do
@@ -25955,7 +26292,7 @@ step("Farm for plan: every text in nine languages with the same placeholders, th
     -- The order's part 6; concept test 10 (long names in all 11 language
     -- codes). Since the release 0.2.0 the changelog and "What's new" name it.
     local toc = assert(io.open(ROOT .. "/Gathercraft.toc")):read("*a")
-    assert(toc:match("## Version: ([%w%.%-]+)") == "0.2.5-a2", "TOC version: " .. tostring(toc:match("## Version: ([%w%.%-]+)"))) -- (0.2.2)
+    assert(toc:match("## Version: ([%w%.%-]+)") == "0.2.5-a2", "TOC version: " .. tostring(toc:match("## Version: ([%w%.%-]+)"))) -- (0.2.2, 0.2.3)
     local function Read(name) return assert(io.open(ROOT .. "/" .. name)):read("*a") end
     local farm = Read("PlanFarm.lua")
     -- ---- the texts: every L["..."] of PlanFarm.lua, the reasons it looks up, and the three in Route.lua and UI.lua
@@ -26585,6 +26922,130 @@ step("Item tooltip: the auction house scan that starts on opening (0.1.23) gives
         assert(#errors == before, "an error: " .. tostring(errors[#errors]))
     end)
     AHX.ReplicateItems, AHX.GetNumReplicateItems, AHX.GetReplicateItemInfo = keep.rep, keep.num, keep.info
+    ns.db.autoScanOff, p.lastScanStart, p.scanned, p.items, p.qty, p.seen, p.meta = keep.off, keep.last, keep.scanned, keep.items, keep.qty, keep.seen, keep.meta
+    for id in pairs(p.history) do p.history[id] = nil end
+    for id, text in pairs(keep.history) do p.history[id] = text end
+    ns.db.tooltipPrices, IsShiftKeyDown, Auctionator, TSM_API = keep.option, keep.shift, keep.atr, keep.tsm
+    fire("AUCTION_HOUSE_CLOSED") advance(1)
+    if not ok then error(err, 0) end
+end)
+step("Auction house 0.2.4: gear gets its cheapest buyout, as a lowest offer with the number listed; trade goods keep the five-item rule - Sven's Boots of Avoidance (14549), five single offers 10g 47s to 20g 48s: 10g 47s, 5 listed; in the scan and in an item search, the offers in either order, a bid apart; offers of several items are divided; a trade good with the same offers, and one with a lure, as before (0.2.4 a6, Codex' AH diagnosis 25.11.2026)", function()
+    -- Sven, 25.11.2026: the tooltip of the Boots of Avoidance said 20g 48s (own scan, 5 listed) while the
+    -- cheapest of the five offers was 10g 47s. The market price is the lowest price with five items behind
+    -- it (against a lure); with five single offers that is the dearest one. One piece of gear is what you
+    -- buy: weapons and armour (the game's item class) get their cheapest buyout.
+    local L, AHX = ns.L, C_AuctionHouse
+    ns.GetPrice(2447)
+    local p = ns.db.prices[next(ns.db.prices)]
+    local BOOTS, GEAR2, GOOD, LURE, NOCLASS = 14549, 9206, 9205, 9207, 9208 -- armour; armour sold in stacks; trade goods; an item the game tells no class of
+    local keep = { rep = AHX.ReplicateItems, num = AHX.GetNumReplicateItems, info = AHX.GetReplicateItemInfo, off = ns.db.autoScanOff,
+        last = p.lastScanStart, scanned = p.scanned, items = p.items, qty = p.qty, seen = p.seen, meta = p.meta, option = ns.db.tooltipPrices,
+        shift = IsShiftKeyDown, atr = Auctionator, tsm = TSM_API, instant = C_Item.GetItemInfoInstant,
+        nres = AHX.GetNumItemSearchResults, res = AHX.GetItemSearchResultInfo }
+    keep.history = {}
+    for id, text in pairs(p.history) do keep.history[id] = text end
+    local before = #errors
+    local SVEN = { 104700, 104800, 104800, 107900, 204800 } -- copper: 10g 47s, 10g 48s, 10g 48s, 10g 79s, 20g 48s
+    local ok, err = pcall(function()
+        Auctionator, TSM_API = nil, nil
+        ns.db.tooltipPrices, ns.db.autoScanOff = true, nil
+        IsShiftKeyDown = function() return false end
+        C_Item.GetItemInfoInstant = function(id, ...)
+            if id == BOOTS or id == GEAR2 then return id, nil, nil, nil, nil, 4, 2 end -- armour
+            if id == GOOD or id == LURE then return id, nil, nil, nil, nil, 7, 9 end   -- trade goods
+            if id == NOCLASS then return nil end
+            return keep.instant(id, ...)
+        end
+        local fx = TT.Load("tdp", true)
+        fx.Event("PLAYER_LOGIN") advance(10)
+        assert(fx.State() == "ready", "test setup: the tooltip is not ready: " .. fx.State())
+        local tip = fx.game
+        local function Line(id)
+            -- (herbs, ores and reagents: "AH price = ..."; any other item with a price of ours: "Gathercraft AH ...")
+            for _, l in ipairs(fx.Hover(tip, id)) do
+                local plain = TT.Plain(l)
+                if plain:find(L["AH price"], 1, true) or plain:find(TT.Plain(L["|cffffd060Gathercraft|r AH"]), 1, true) then return plain end
+            end
+        end
+        local function Expect(id, price, kind, qty, label)
+            local info = ns.PriceInfo(id)
+            assert(info and info.own == price and info.kind == kind and info.qty == qty,
+                ("%s: %s (%s, %s listed), want %d (%s, %d listed)"):format(label, tostring(info and info.own), tostring(info and info.kind),
+                    tostring(info and info.qty), price, kind, qty))
+            local used = ns.GetPrice(id)
+            assert(used == price, ("%s: the price used is %s, want %d"):format(label, tostring(used), price))
+        end
+        -- the scan: Sven's five boots, a bid of 25,000 copper on each (never the price); armour in stacks;
+        -- a trade good with the same five offers; a trade good with one lure and twenty normal offers
+        local function Scan(reverse)
+            local auctions = {}
+            for _, u in ipairs(SVEN) do auctions[#auctions + 1] = { id = BOOTS, count = 1, buyout = u } end
+            auctions[#auctions + 1] = { id = GEAR2, count = 2, buyout = 300000 } -- 15g each
+            auctions[#auctions + 1] = { id = GEAR2, count = 1, buyout = 160000 }
+            for _, u in ipairs(SVEN) do auctions[#auctions + 1] = { id = GOOD, count = 1, buyout = u } end
+            for _, u in ipairs(SVEN) do auctions[#auctions + 1] = { id = NOCLASS, count = 1, buyout = u } end
+            auctions[#auctions + 1] = { id = LURE, count = 1, buyout = 50 }
+            for _ = 1, 20 do auctions[#auctions + 1] = { id = LURE, count = 1, buyout = 1000 } end
+            if reverse then
+                local r = {}
+                for i = #auctions, 1, -1 do r[#r + 1] = auctions[i] end
+                auctions = r
+            end
+            AHX.ReplicateItems = function() end
+            AHX.GetNumReplicateItems = function() return #auctions end
+            AHX.GetReplicateItemInfo = function(i)
+                local a = auctions[i + 1]
+                if not a then return nil end
+                return "Item", 1, a.count, 1, true, 1, 0, 25000, 0, a.buyout, 25000, false, nil, "Seller", nil, 0, a.id, true
+            end
+            AuctionHouseFrame = AuctionHouseFrame or CreateFrame("Frame", "AuctionHouseFrame", UIParent)
+            fire("AUCTION_HOUSE_CLOSED") advance(1)
+            p.lastScanStart = 0
+            fire("AUCTION_HOUSE_SHOW") advance(1)
+            p.scanned = 0
+            fire("REPLICATE_ITEM_LIST_UPDATE") advance(3)
+            assert(p.scanned and p.scanned > 0 and p.items[BOOTS], "test setup: the scan's answer was not read")
+        end
+        for _, reverse in ipairs({ false, true }) do
+            local how = reverse and "the scan, offers the other way round" or "the scan"
+            Scan(reverse)
+            Expect(BOOTS, 104700, "lowest", 5, how .. ", Boots of Avoidance")
+            Expect(GEAR2, 150000, "lowest", 3, how .. ", armour in stacks")
+            Expect(GOOD, 204800, "market", 5, how .. ", a trade good with the boots' offers")
+            Expect(LURE, 1000, "market", 21, how .. ", a trade good with a lure")
+            Expect(NOCLASS, 204800, "market", 5, how .. ", an item without a class from the game")
+            local line = Line(BOOTS)
+            assert(line and line:find(TT.Plain(ns.Money(104700)), 1, true) and line:find("(" .. L["lowest offer"] .. ", " .. L["just now"], 1, true)
+                and line:find((L["%s listed"]):format("5"), 1, true), how .. ": the tooltip of the boots: " .. tostring(line))
+            line = Line(GOOD)
+            assert(line and line:find(TT.Plain(ns.Money(204800)), 1, true) and line:find("(" .. L["own scan"] .. ", ", 1, true), how .. ": the tooltip of the trade good: " .. tostring(line))
+        end
+        -- an item search: the same offers, as the game gives them for one item, a bid apart
+        local function Search(id, units, reverse)
+            local list = {}
+            for _, u in ipairs(units) do list[#list + 1] = { buyoutAmount = u, quantity = 1, bidAmount = 25000 } end
+            if reverse then
+                local r = {}
+                for i = #list, 1, -1 do r[#r + 1] = list[i] end
+                list = r
+            end
+            AHX.GetNumItemSearchResults = function(key) return key and key.itemID == id and #list or 0 end
+            AHX.GetItemSearchResultInfo = function(key, i) return key and key.itemID == id and list[i] or nil end
+            p.items[id], p.qty[id], p.seen[id], p.meta[id] = 1, 1, 0, 1
+            fire("ITEM_SEARCH_RESULTS_UPDATED", { itemID = id })
+        end
+        for _, reverse in ipairs({ false, true }) do
+            local how = reverse and "an item search, the other way round" or "an item search"
+            Search(BOOTS, SVEN, reverse)
+            Expect(BOOTS, 104700, "lowest", 5, how .. ", Boots of Avoidance")
+            Search(GOOD, SVEN, reverse)
+            Expect(GOOD, 204800, "market", 5, how .. ", a trade good")
+        end
+        assert(#errors == before, "an error: " .. tostring(errors[#errors]))
+    end)
+    AHX.ReplicateItems, AHX.GetNumReplicateItems, AHX.GetReplicateItemInfo = keep.rep, keep.num, keep.info
+    AHX.GetNumItemSearchResults, AHX.GetItemSearchResultInfo = keep.nres, keep.res
+    C_Item.GetItemInfoInstant = keep.instant
     ns.db.autoScanOff, p.lastScanStart, p.scanned, p.items, p.qty, p.seen, p.meta = keep.off, keep.last, keep.scanned, keep.items, keep.qty, keep.seen, keep.meta
     for id in pairs(p.history) do p.history[id] = nil end
     for id, text in pairs(keep.history) do p.history[id] = text end
@@ -28139,12 +28600,14 @@ end
 -- ores, no quest objects); a shipped spot other players confirmed live
 -- counts 1 + their number as its reporters. No player names. Shen'dralas
 -- stays out (10 spots).
-step("Starter data 0.2.2: every spot shipped before stays; new spots in Riverglades, Mount Hyjal and Zephras Isle; confirmed spots count their reporters; kind names only (0.2.2 P1 point 5)", function()
+step("Starter data 0.2.3: every spot shipped before stays; new spots in Riverglades, Mount Hyjal and Zephras Isle; confirmed spots count their reporters; kind names only (0.2.2 P1 point 5, 0.2.3 release)", function()
+    -- 0.2.3 release: refreshed from the saved data of 25.11.2026 (tools/export_starter.py --refresh,
+    -- 04-Sicherungen/2026-11-25_vor-0.2.3-a-6b6782d): 897 -> 1181 rows, none lost
     local data = GathercraftStarterData
-    assert(data and data.version == "forever-2026-11-21", "starter data version " .. tostring(data and data.version))
+    assert(data and data.version == "forever-2026-11-25", "starter data version " .. tostring(data and data.version))
     -- rows per zone and type
-    local want = { [1411] = { o = 1 }, [1412] = { h = 24, o = 30 }, [2482] = { h = 81, o = 59 }, [2521] = { h = 285, o = 151, c = 4 },
-        [2548] = { h = 125, o = 137 } }
+    local want = { [1411] = { o = 1 }, [1412] = { h = 24, o = 30 }, [2482] = { h = 127, o = 130 }, [2521] = { h = 337, o = 176, c = 4 },
+        [2548] = { h = 193, o = 159 } }
     for z, list in pairs(data.nodes) do
         assert(want[z], "a zone that should not be in the starter data: " .. tostring(z))
         local got = {}
@@ -28168,12 +28631,12 @@ step("Starter data 0.2.2: every spot shipped before stays; new spots in Rivergla
             if not have[line] then lost[#lost + 1] = line end
         end
     end
-    assert(rows >= 897 and #lost == 0, ("%d of the %d rows ever shipped are missing, e.g. %s"):format(#lost, rows, tostring(lost[1])))
+    assert(rows >= 1181 and #lost == 0, ("%d of the %d rows ever shipped are missing, e.g. %s"):format(#lost, rows, tostring(lost[1])))
     -- the zones of the beta data (only their counts changed), and the whole file as built (fingerprints)
     local h, n = StarterHash({ [1411] = true, [1412] = true })
-    assert(h == 1776672293 and n == 55, ("Durotar and Mulgore changed: %d (%d rows)"):format(h, n))
+    assert(h == 560572667 and n == 55, ("Durotar and Mulgore changed: %d (%d rows)"):format(h, n))
     h, n = StarterHash()
-    assert(h == 75843913 and n == 897, ("the starter data are not the ones built: %d (%d rows)"):format(h, n))
+    assert(h == 923827983 and n == 1181, ("the starter data are not the ones built: %d (%d rows)"):format(h, n))
     -- every row: a game object, its type, a place on the map, a count of 1 or
     -- more (1 + the players who confirmed it), and the name of its kind
     local kinds, counted = GathercraftQuestieData.kinds, 0
@@ -28190,7 +28653,7 @@ step("Starter data 0.2.2: every spot shipped before stays; new spots in Rivergla
             assert(t ~= "c" or z == 2521, ("zone %d: a chest (only herbs and ores come in)"):format(z))
         end
     end
-    assert(counted == 53, ("%d rows count more than one reporter, 53 were confirmed live"):format(counted))
+    assert(counted == 55, ("%d rows count more than one reporter, 55 were confirmed live"):format(counted))
 end)
 step("Starter data 0.2.0: a fresh profile gets every spot of the new zones; an old profile only what it lacks, once; pins and routes use them; never shared (0.2.0 data)", function()
     local data = GathercraftStarterData
@@ -28275,22 +28738,14 @@ end)
 -- import, also in zones never visited (the first spots on 11 December), and
 -- it is gone (A1). It does not say starter spots are parked: the sync
 -- self-healing parks spots that came by sync only, never a starter spot.
-step("Starter data 0.2.2: the changelog says where the new spots are, that every spot shipped before stays, no promise and nothing of parking (0.2.2)", function()
-    -- 0.2.2 P1 point 5: the starter data refreshed from the saved data of
-    -- 21.11.2026, 797 -> 897 rows, none lost (tools/starter_shipped.txt). What
-    -- 0.2.1 said about the 21 days is in the history (tag v0.2.1).
+step("Starter data: the changelog makes no promise of completeness and says nothing of parking (0.2.2, 0.2.3)", function()
+    -- 0.2.2 P1 point 5: the starter data refreshed from the saved data of 21.11.2026, 797 -> 897 rows;
+    -- the 0.2.3 release again, from 25.11.2026, 897 -> 1181 rows, none lost (tools/starter_shipped.txt).
+    -- What 0.2.2 said of it is in the history (tag v0.2.2); the changelog of 0.2.3 is Sven's list of
+    -- 25.11.2026, without a point on it.
     local f = assert(io.open(ROOT .. "/CHANGELOG.md"))
     local changelog = f:read("*a") f:close()
-    local changed = changelog:match("\n### Changed\n(.-)\n### ")
-    assert(changed, "CHANGELOG: no Changed")
-    local point = changed:match("%- %*%*Starter data refreshed:%*%*[^\n]*")
-    assert(point, "CHANGELOG, Changed: no point about the starter data")
-    for _, said in ipairs({ "new herb and ore spots", "Mount Hyjal, Riverglades and Zephras Isle", "gathered and shared up to 21 November",
-        "every spot shipped before stays" }) do
-        assert(point:find(said, 1, true), "CHANGELOG, starter data: nothing about \"" .. said .. "\"")
-    end
-    -- the data it speaks of: the version of the shipped file is of that day
-    assert(GathercraftStarterData and GathercraftStarterData.version == "forever-2026-11-21", "test setup: the starter data are not those of 21.11.2026")
+    assert(GathercraftStarterData and GathercraftStarterData.version >= "forever-2026-11-21", "test setup: the starter data are older than 21.11.2026")
     -- no promise of completeness, not parked: no word of it, nor of the self-healing
     local low = changelog:lower()
     for _, said in ipairs({ "complete", "all spots", "every spot in", "park", "self-heal", "self heal", "selfheal" }) do
@@ -28706,7 +29161,7 @@ step("Version 0.2.1: the TOC says it, /gcr shows it, the What's new window of 0.
     assert(entry, "Welcome.lua has no What's new entry for 0.2.1")
     assert(not welcome:find('["0.2.1-a1"]', 1, true), "Welcome.lua has a What's new entry for the test build")
     -- the changelog is the next release's: 0.2.1's section is in the history (tag v0.2.1)
-    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.2 – 2026-11-23", "the changelog is not 0.2.2's")
+    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.3 – 2026-11-26", "the changelog is not 0.2.3's")
     -- /gcr: the main window shows the TOC version ("v" and it)
     assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
@@ -30057,7 +30512,7 @@ end)
 -- with the date.
 step("Version 0.2.2: the TOC says it, /gcr shows it, the What's new window of 0.2.2 once after 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.2)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
-    -- a 0.2.3 test build: the TOC says its mark (own step); the window checked is 0.2.2's
+    -- a 0.2.5 test build: the TOC says its mark (own step); the window checked is 0.2.2's
     assert(version == "0.2.5-a2", "TOC version: " .. tostring(version))
     version = "0.2.2"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
@@ -30068,8 +30523,8 @@ step("Version 0.2.2: the TOC says it, /gcr shows it, the What's new window of 0.
     for _, mark in ipairs({ "0.2.2-a8", "0.2.2-a7", "0.2.2-a6", "0.2.2-a5", "0.2.2-a4", "0.2.2-a3", "0.2.2-a2", "0.2.2-a1" }) do
         assert(not welcome:find('["' .. mark .. '"]', 1, true), "Welcome.lua has a What's new entry for the test build " .. mark)
     end
-    -- the changelog has its section, with the date
-    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.2 – 2026-11-23", "the changelog has no section for 0.2.2")
+    -- the changelog is the next release's: 0.2.2's section is in the history (tag v0.2.2)
+    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.3 – 2026-11-26", "the changelog is not 0.2.3's")
     -- /gcr: the main window shows the TOC version ("v" and it)
     assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
@@ -30095,31 +30550,78 @@ step("Version 0.2.2: the TOC says it, /gcr shows it, the What's new window of 0.
     if not ok then error(err, 0) end
 end)
 -- 0.2.3: test builds under their own marks after the release 0.2.2 - 0.2.3-a1 for 0.2.3 P3, 0.2.3-a2 for P4, 0.2.3-a3 for the P3 R1 fixes, 0.2.3-a4 for /gcr perf on, 0.2.3-a5 for the skill plan fix, 0.2.3-a6 for 0.2.3 set onto 0.2.2, 0.2.3-a7 for the path net's S0, 0.2.3-a8 for the measured map hooks of W5, 0.2.3-a9 for the load of a ride (lauf-last), 0.2.3-a10 for the jump that is no fall (paths), 0.2.3-a11 for the R1 fix of the point store, 0.2.3-a12 for the switches to measure the world map pins (mapdiag).
--- 0.2.4: test builds on top of them, while 0.2.3 is not released yet - 0.2.4-a1 for S1 (the route line's head and the arrow follow the paths you rode),
--- 0.2.4-a2 for the hitch after a harvest (a run collects again only the zones that changed; 2-opt and Untangle in bites),
--- 0.2.4-a3 for 0.2.3-a12 merged in (/gcr mapdiag, the switches to measure the world map pins).
--- No What's new window for them: 0.2.3 and 0.2.4, their changelogs and their What's new come with their release commits.
-step("Version 0.2.5-a2: the TOC says it, /gcr shows it, no What's new window after 0.2.5-a1, 0.2.4-a3, 0.2.3-a13, 0.2.4-a2, 0.2.4-a1, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.4 a3)", function()
+-- No What's new window for them. The release (Sven, 25.11.2026) says 0.2.3, has its What's new and the
+-- changelog with the date: the first login after any of them shows the window of 0.2.3, once.
+step("Version 0.2.3: the TOC says it, /gcr shows it, the What's new window of 0.2.3 once after 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.3)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
+    -- a 0.2.5 test build: the TOC says its mark (own step); the window checked is 0.2.3's
     assert(version == "0.2.5-a2", "TOC version: " .. tostring(version))
+    version = "0.2.3"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
-    -- "What's new" has no entry for it, nor for 0.2.3 or 0.2.4 yet: the build is not a release; 0.2.2's stays
+    -- "What's new" has the entry of 0.2.3, none for a test build; 0.2.2's stays
     local welcome = Read("Welcome.lua")
-    for _, mark in ipairs({ "0.2.3-a1", "0.2.3-a2", "0.2.3-a3", "0.2.3-a4", "0.2.3-a5", "0.2.3-a6", "0.2.3-a7", "0.2.3-a8", "0.2.3-a9", "0.2.3-a10", "0.2.3-a11", "0.2.3-a12", "0.2.3-a13", "0.2.3", "0.2.4-a1", "0.2.4-a2", "0.2.4-a3", "0.2.4", "0.2.5-a1", "0.2.5-a2" }) do
-        assert(not welcome:find('["' .. mark .. '"]', 1, true), "Welcome.lua has a What's new entry for " .. mark)
+    local entry = welcome:match('%["0%.2%.3"%] = "([^"]+)"')
+    assert(entry, "Welcome.lua has no What's new entry for 0.2.3")
+    for _, mark in ipairs({ "0.2.3-a14", "0.2.3-a13", "0.2.3-a12", "0.2.3-a11", "0.2.3-a10", "0.2.3-a9", "0.2.3-a8", "0.2.3-a7", "0.2.3-a6", "0.2.3-a5", "0.2.3-a4", "0.2.3-a3", "0.2.3-a2", "0.2.3-a1" }) do
+        assert(not welcome:find('["' .. mark .. '"]', 1, true), "Welcome.lua has a What's new entry for the test build " .. mark)
     end
     assert(welcome:find('["0.2.2"]', 1, true), "the What's new of 0.2.2 is gone")
-    -- the changelog is still 0.2.2's
-    local changelog = Read("CHANGELOG.md")
-    assert(changelog:match("^(## v[^\r\n]*)") == "## v0.2.2 – 2026-11-23" and not changelog:find("0.2.3", 1, true) and not changelog:find("0.2.4", 1, true),
-        "the changelog has a 0.2.3 or a 0.2.4 section")
+    -- the changelog has its section, with the date
+    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.3 – 2026-11-26", "the changelog has no section for 0.2.3")
     -- /gcr: the main window shows the TOC version ("v" and it)
     assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
     local ok, err = pcall(function()
         C_AddOns.GetAddOnMetadata = function(_, field) if field == "Version" then return version end end
         ns.freshInstall = false
-        for _, before in ipairs({ "0.2.5-a1", "0.2.4-a3", "0.2.4-a2", "0.2.4-a1", "0.2.3-a13", "0.2.3-a12", "0.2.3-a11", "0.2.3-a10", "0.2.3-a9", "0.2.3-a8", "0.2.3-a7", "0.2.3-a6", "0.2.3-a5", "0.2.3-a4", "0.2.3-a3", "0.2.3-a2", "0.2.3-a1", "0.2.2", "0.2.2-a8", "0.2.2-a7", "0.2.2-a6", "0.2.2-a5", "0.2.2-a4", "0.2.2-a3", "0.2.2-a2", "0.2.2-a1", "0.2.1", "0.2.1-a1", "0.2.0", "0.1.23" }) do
+        for _, before in ipairs({ "0.2.3-a14", "0.2.3-a13", "0.2.3-a12", "0.2.3-a11", "0.2.3-a10", "0.2.3-a9", "0.2.3-a8", "0.2.3-a7", "0.2.3-a6", "0.2.3-a5", "0.2.3-a4", "0.2.3-a3", "0.2.3-a2", "0.2.3-a1", "0.2.2", "0.2.2-a8", "0.2.2-a7", "0.2.2-a6", "0.2.2-a5", "0.2.2-a4", "0.2.2-a3", "0.2.2-a2", "0.2.2-a1", "0.2.1", "0.2.1-a1", "0.2.0", "0.1.23" }) do
+            local win = _G.GathercraftWhatsNew
+            if win then win:Hide() end
+            ns.db.lastVersion = before
+            ns.WelcomeOnLogin()
+            win = _G.GathercraftWhatsNew
+            assert(win and win:IsShown() and win.body:GetText() == ns.L[entry], "no What's new window of 0.2.3 after " .. before)
+            assert(ns.db.lastVersion == "0.2.3", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
+            win:Hide()
+            ns.WelcomeOnLogin()
+            assert(not win:IsShown(), "the What's new window again at the next login after " .. before)
+        end
+    end)
+    local win = _G.GathercraftWhatsNew
+    if win then win:Hide() end
+    C_AddOns.GetAddOnMetadata, ns.db.lastVersion, ns.freshInstall = keep.meta, keep.last, keep.fresh
+    if not ok then error(err, 0) end
+end)
+-- 0.2.4: test builds on top of them (0.2.3 released on 26.11.2026, merged in) - 0.2.4-a1 for S1 (the route line's head and the arrow follow the paths you rode),
+-- 0.2.4-a2 for the hitch after a harvest (a run collects again only the zones that changed; 2-opt and Untangle in bites),
+-- 0.2.4-a3 for 0.2.3-a12 merged in (/gcr mapdiag, the switches to measure the world map pins),
+-- 0.2.4-a4 for the fixes after Codex round 1 (S1-M1, S1-N1, H-M1, H-N1) and the jump diagnosis,
+-- 0.2.4-a5 for the fixes after Codex' review of a4 (H-M1: the bites' work in pieces; the rest of H-N1),
+-- 0.2.4-a6 for the release 0.2.3 merged in (the donation's controls on Fishing) and gear's cheapest buyout,
+-- 0.2.4-a7 for S1.1 (the way's line pulled tight through its squares: the centre line, then the thread);
+-- 0.2.5-a1 and 0.2.5-a2 for the ways' sharing S4a-1 on 0.2.4-a3, with 0.2.4-a7 merged in (0.2.5 a2).
+-- No What's new window for them: 0.2.4, its changelog and its What's new come with its release commit.
+step("Version 0.2.5-a2: the TOC says it, /gcr shows it, no What's new window after 0.2.5-a1, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.5 a2)", function()
+    local version = toc:match("## Version: ([%w%.%-]+)")
+    assert(version == "0.2.5-a2", "TOC version: " .. tostring(version))
+    local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
+    -- "What's new" has no entry for it, nor for 0.2.4 yet: the build is not a release; 0.2.3's and 0.2.2's stay
+    local welcome = Read("Welcome.lua")
+    for _, mark in ipairs({ "0.2.3-a1", "0.2.3-a2", "0.2.3-a3", "0.2.3-a4", "0.2.3-a5", "0.2.3-a6", "0.2.3-a7", "0.2.3-a8", "0.2.3-a9", "0.2.3-a10", "0.2.3-a11", "0.2.3-a12", "0.2.3-a13", "0.2.3-a14", "0.2.4-a1", "0.2.4-a2", "0.2.4-a3", "0.2.4-a4", "0.2.4-a5", "0.2.4-a6", "0.2.4-a7", "0.2.4", "0.2.5-a1", "0.2.5-a2", "0.2.5" }) do
+        assert(not welcome:find('["' .. mark .. '"]', 1, true), "Welcome.lua has a What's new entry for " .. mark)
+    end
+    assert(welcome:find('["0.2.3"]', 1, true) and welcome:find('["0.2.2"]', 1, true), "the What's new of 0.2.3 or 0.2.2 is gone")
+    -- the changelog is 0.2.3's (the release merged in)
+    local changelog = Read("CHANGELOG.md")
+    assert(changelog:match("^(## v[^\r\n]*)") == "## v0.2.3 – 2026-11-26" and not changelog:find("0.2.4", 1, true),
+        "the changelog is not 0.2.3's, or has a 0.2.4 section")
+    -- /gcr: the main window shows the TOC version ("v" and it)
+    assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
+    local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
+    local ok, err = pcall(function()
+        C_AddOns.GetAddOnMetadata = function(_, field) if field == "Version" then return version end end
+        ns.freshInstall = false
+        for _, before in ipairs({ "0.2.5-a1", "0.2.4-a7", "0.2.4-a6", "0.2.4-a5", "0.2.4-a4", "0.2.4-a3", "0.2.4-a2", "0.2.4-a1", "0.2.3", "0.2.3-a14", "0.2.3-a13", "0.2.3-a12", "0.2.3-a11", "0.2.3-a10", "0.2.3-a9", "0.2.3-a8", "0.2.3-a7", "0.2.3-a6", "0.2.3-a5", "0.2.3-a4", "0.2.3-a3", "0.2.3-a2", "0.2.3-a1", "0.2.2", "0.2.2-a8", "0.2.2-a7", "0.2.2-a6", "0.2.2-a5", "0.2.2-a4", "0.2.2-a3", "0.2.2-a2", "0.2.2-a1", "0.2.1", "0.2.1-a1", "0.2.0", "0.1.23" }) do
             local win = _G.GathercraftWhatsNew
             if win then win:Hide() end
             ns.db.lastVersion = before
@@ -33228,6 +33730,14 @@ function WAYS.World(pieces)
         return ns.run
     end
     function W.Read() return ns.WaysRead(ns.run) end
+    -- (0.2.4 a7, S1.1) the navigation's way - the a5 buffer the progress reads - as W.Way gives the way shown
+    function W.NavWay()
+        local nav = ns.WaysState()
+        if not (nav and nav.core.state == "net") then return "none" end
+        local b, t = nav.core.front, {}
+        for i = 1, b.n do t[#t + 1] = ("%.0f,%.0f"):format(b.wx[i] - (Z - 1400) * 6000, b.wy[i]) end
+        return table.concat(t, " ")
+    end
     -- the way shown as text: its points in zone yards, rounded
     function W.Way()
         local r = ns.WaysRead(ns.run)
@@ -33289,217 +33799,223 @@ function WAYS.U()
 end
 
 step("Ways 0.2.4: a farm run asks for its way at one place and shows it only for the run, the node, the node's place, the zone and the net it was found in - a late or stale result is dropped; off the way by more than 25 yd it is taken back and asked anew; what cannot be read is never worked with (S1 W3)", function()
-    local Core, Near = ns.WaysCore, WAYS.Near
-    local W = WAYS.World(WAYS.U())
-    local HBD = LibStub("HereBeDragons-2.0")
-    local ok, err = pcall(function()
-        local diag = ns.WaysDiag()
-        local A, B = W.Node(10, 20), W.Node(20, 15, 0, 0)
-        -- 1. the run starts on the U: the way of the net, the U's three corners
-        W.At(10, 10)
-        local run = W.Run({ A })
-        assert(run and run.target == A, "test setup: the run rides to A")
-        local r = W.Read()
-        assert(r.state == "net" and r.source == "net", "a way of the net is shown: " .. r.state)
-        assert(W.Way() == "263,263 513,263 513,513 263,513", "you, the two corners, the node: " .. W.Way())
-        assert(Near(r.yards, 750) and Near(r.cost, 750) and r.guessed == 0 and r.percent == 0 and r.n == 4, "750 yd, nothing guessed")
-        assert(ns.WaysSource(run) == ns.L["Path: your ridden ways"], "the run window's line: " .. tostring(ns.WaysSource(run)))
-        assert(W.Read() == r, "the same table every time")
-        local nav, net, req, ctx = ns.WaysState()
-        assert(nav and net.mapID == W.Z and net.ready and not req.active and ctx and ctx.active == 1, "one navigation, the net of the zone")
-        local builds, requests = diag.builds, diag.requests
-        -- 2. riding along it: no new request, no new build; the progress goes on
-        for x = 10, 19 do
-            W.At(x, 10)
-            advance(0.3)
-        end
-        r = W.Read()
-        assert(r.state == "net" and diag.requests == requests and diag.builds == builds, "riding the way: nothing is asked again")
-        assert(r.seg == 1 and Near(r.pos, 225), "9 squares along: " .. r.pos)
-        -- 3. more than 25 yd off: taken back at once, asked anew from where you are
-        W.At(19, 10, 0, -26)
-        advance(0.1)
-        r = W.Read()
-        assert(diag.requests == requests + 1, "off the way: a new request")
-        advance(1)
-        r = W.Read()
-        assert(r.state == "net" and W.Way():match("^488,237 "), "the new way starts where you are: " .. W.Way())
-        -- back onto a later part of the way: the old way is not taken up again, the new one is followed
-        requests = diag.requests
-        for _, sq in ipairs({ { 19, 10 }, { 20, 10 }, { 20, 11 }, { 20, 12 } }) do
-            W.At(sq[1], sq[2])
-            advance(0.3)
-        end
-        r = W.Read()
-        assert(r.state == "net" and diag.requests == requests, "on the new way: " .. r.state .. " " .. diag.requests - requests)
-        assert(W.Way():match("^488,237 ") and r.pos > 90, "it is the way asked from off the old one, followed on: " .. r.pos)
-        -- 4. another node: the way to A is gone in the same frame; B gets its own
-        ns.db.nodes[W.Z] = { A, B }
-        run.target, run.targetPoint = nil, nil
-        ns.db.nodes[W.Z] = { B }
-        ns.RouteNodeListChanged()
-        for _, f in ipairs(ns.nodeListeners) do f("add", W.Z, B) end
-        advance(1.5)
-        assert(ns.run.target == B, "test setup: the run rides to B now")
-        W.At(10, 10)
-        advance(1)
-        r = W.Read()
-        assert(r.state == "net" and W.Way():match(" 513,388$"), "the way to B ends at B: " .. W.Way())
-        local toB = W.Way()
-        -- the target is swapped behind the navigation's back (as a plan does): the very next read shows nothing of B's way
-        local tpB = ns.run.targetPoint
-        local wxA, wyA = W.World(262.5, 512.5)
-        ns.run.target, ns.run.targetPoint = A, { node = A, mapID = W.Z, wx = wxA, wy = wyA }
-        ns.run.path[1] = ns.run.targetPoint
-        r = W.Read()
-        assert(r.state == "line" and r.points == nil and r.n == 0, "another node: the way is taken back by the read itself: " .. r.state)
-        assert(ns.WaysSource(ns.run) == ns.L["Path: straight line"], "and the run window says the straight line")
-        advance(1)
-        r = W.Read()
-        assert(r.state == "net" and W.Way():match(" 263,513$"), "A's own way, asked anew: " .. W.Way())
-        -- and back to B: asked anew again (nothing is kept per node)
-        requests = diag.requests
-        ns.run.target, ns.run.targetPoint = B, tpB
-        ns.run.path[1] = tpB
-        advance(1)
-        assert(W.Way() == toB and diag.requests == requests + 1, "back to B: the same way, found anew")
-        -- 5. the same node at another place: its old way is gone, the new one ends at the new place
-        B.x = B.x + 30 / W.w
-        r = W.Read()
-        assert(r.state == "line", "the node moved: the way to its old place is taken back at once")
-        tpB.wx = tpB.wx + 30
-        advance(1)
-        assert(W.Way():match(" 543,388$"), "the way to its new place: " .. W.Way())
-        -- another node at the very same place (an ore where a herb grows): still another node - its way is asked for anew
-        local twin = { id = "o1731", name = "Copper Vein", type = "ore", x = B.x, y = B.y, count = 3, last = 1 }
-        local tpTwin = { node = twin, mapID = W.Z, wx = tpB.wx, wy = tpB.wy }
-        requests = diag.requests
-        ns.run.target, ns.run.targetPoint = twin, tpTwin
-        ns.run.path[1] = tpTwin
-        assert(W.Read().state == "line", "another node at the same place: the way shown was the other node's - taken back")
-        advance(1)
-        assert(W.Read().state == "net" and diag.requests == requests + 1, "and asked anew for this one")
-        ns.run.target, ns.run.targetPoint = B, tpB
-        ns.run.path[1] = tpB
-        advance(1)
-
-        -- 6. a result that comes late is dropped: you moved into another square while it was worked out
-        W.Clock("search")
-        W.At(10, 10)
-        advance(3)
-        assert(W.Read().state == "net", "(a way from (10,10) with the slow clock)")
-        local dropped = diag.dropped
-        W.At(12, 10, 0, -30)
-        advance(0.1)
-        assert(req.active, "off the way: a request is on its way")
-        W.At(14, 10, 0, -30)
-        local t = 0
-        while req.active and req.field ~= 10 * 1024 + 14 - 1024 and t < 50 do
+    -- (0.2.4 a7, S1.1 B5: the thread's job gives up at once here - this step is about S1's work on the line shown, the centre line whenever no thread is done; the thread shown is the S1.1 steps' part)
+    ns.WaysCore.threadFactor = 0
+    local held, heldErr = pcall(function()
+        local Core, Near = ns.WaysCore, WAYS.Near
+        local W = WAYS.World(WAYS.U())
+        local HBD = LibStub("HereBeDragons-2.0")
+        local ok, err = pcall(function()
+            local diag = ns.WaysDiag()
+            local A, B = W.Node(10, 20), W.Node(20, 15, 0, 0)
+            -- 1. the run starts on the U: the way of the net, the U's three corners
+            W.At(10, 10)
+            local run = W.Run({ A })
+            assert(run and run.target == A, "test setup: the run rides to A")
+            local r = W.Read()
+            assert(r.state == "net" and r.source == "net", "a way of the net is shown: " .. r.state)
+            assert(W.Way() == "263,263 513,263 513,513 263,513", "you, the two corners, the node: " .. W.Way())
+            assert(Near(r.yards, 750) and Near(r.cost, 750) and r.guessed == 0 and r.percent == 0 and r.n == 4, "750 yd, nothing guessed")
+            assert(ns.WaysSource(run) == ns.L["Path: your ridden ways"], "the run window's line: " .. tostring(ns.WaysSource(run)))
+            assert(W.Read() == r, "the same table every time")
+            local nav, net, req, ctx = ns.WaysState()
+            assert(nav and net.mapID == W.Z and net.ready and not req.active and ctx and ctx.active == 1, "one navigation, the net of the zone")
+            local builds, requests = diag.builds, diag.requests
+            -- 2. riding along it: no new request, no new build; the progress goes on
+            for x = 10, 19 do
+                W.At(x, 10)
+                advance(0.3)
+            end
+            r = W.Read()
+            assert(r.state == "net" and diag.requests == requests and diag.builds == builds, "riding the way: nothing is asked again")
+            assert(r.seg == 1 and Near(r.pos, 225), "9 squares along: " .. r.pos)
+            -- 3. more than 25 yd off: taken back at once, asked anew from where you are
+            W.At(19, 10, 0, -26)
             advance(0.1)
-            t = t + 1
-        end
-        assert(diag.dropped == dropped + 1, "the result for the square you left is dropped: " .. diag.dropped - dropped)
-        assert(W.Read().state == "line", "and nothing of it is shown")
-        advance(3)
-        assert(W.Way():match("^363,23[23] "), "the next request starts in the square you are in: " .. W.Way())
-        -- 7. stop and start with the same node while a request runs: the old request's result never shows
-        W.At(10, 10, 0, -30)
-        advance(0.1)
-        assert(req.active, "a request is on its way")
-        local cancelled, gen0 = diag.cancelled, select(6, ns.WaysState())
-        ns.StopRun(true)
-        assert(not req.active and diag.cancelled == cancelled + 1 and ns.WaysRead(nil).state == "none", "the run stopped: the request is gone, nothing is shown")
-        assert(select(6, ns.WaysState()) == gen0 + 1 and ns.WaysState() == nil, "the run's number counts at the stop; no navigation is left")
-        W.Clock("fast")
-        run = W.Run({ B }, 0.05)
-        assert(select(6, ns.WaysState()) >= gen0 + 2, "and at the start")
-        advance(2)
-        assert(W.Read().state == "net" and W.Way():match("^263,23[23] "), "the new run's own way: " .. W.Way())
-
-        -- 8. what cannot be read: no error, nothing worked out with it, never an old way
-        local SECRET = setmetatable({}, { __eq = function() error("a hidden value was compared") end, __lt = function() error("a hidden value was compared") end,
-            __add = function() error("a hidden value was used") end, __mul = function() error("a hidden value was used") end,
-            __sub = function() error("a hidden value was used") end, __div = function() error("a hidden value was used") end })
-        issecretvalue = function(v) return rawequal(v, SECRET) end
-        local world, best = W.keep.world, W.keep.best
-        local function Shown() return W.Read().state, ns.WaysSource(ns.run) end
-        local function Normal()
-            HBD.GetPlayerWorldPosition, C_Map.GetBestMapForUnit = world, best
+            r = W.Read()
+            assert(diag.requests == requests + 1, "off the way: a new request")
+            advance(1)
+            r = W.Read()
+            assert(r.state == "net" and W.Way():match("^488,237 "), "the new way starts where you are: " .. W.Way())
+            -- back onto a later part of the way: the old way is not taken up again, the new one is followed
+            requests = diag.requests
+            for _, sq in ipairs({ { 19, 10 }, { 20, 10 }, { 20, 11 }, { 20, 12 } }) do
+                W.At(sq[1], sq[2])
+                advance(0.3)
+            end
+            r = W.Read()
+            assert(r.state == "net" and diag.requests == requests, "on the new way: " .. r.state .. " " .. diag.requests - requests)
+            assert(W.Way():match("^488,237 ") and r.pos > 90, "it is the way asked from off the old one, followed on: " .. r.pos)
+            -- 4. another node: the way to A is gone in the same frame; B gets its own
+            ns.db.nodes[W.Z] = { A, B }
+            run.target, run.targetPoint = nil, nil
+            ns.db.nodes[W.Z] = { B }
+            ns.RouteNodeListChanged()
+            for _, f in ipairs(ns.nodeListeners) do f("add", W.Z, B) end
             advance(1.5)
-            do local nav2, net2, req2, ctx2 = ns.WaysState() assert(W.Read().state == "net", "(readable again: the way of the net) " .. W.Read().state .. " ready=" .. tostring(net2.ready) .. " over=" .. tostring(net2.over) .. " asked=" .. tostring(nav2 and nav2.asked) .. " req=" .. tostring(req2.active) .. " reason=" .. tostring(ctx2 and ctx2.q.reason) .. " map=" .. tostring(net2.mapID)) end
-        end
-        W.At(10, 10)
-        Normal()
-        local cases = {
-            { "no position", function() HBD.GetPlayerWorldPosition = function() return nil end end, "none" },
-            -- (a hidden place in the world is handed to the navigation alone: the run's own checks of today
-            -- work with what HereBeDragons gives them)
-            { "a hidden x", function() local x, y, i = world() ns.WaysTick(ns.run, SECRET, y, i) end, "none", true },
-            { "a hidden y", function() local x, y, i = world() ns.WaysTick(ns.run, x, SECRET, i) end, "none", true },
-            { "a hidden instance", function() local x, y = world() ns.WaysTick(ns.run, x, y, SECRET) end, "none", true },
-            { "another instance", function() HBD.GetPlayerWorldPosition = function() local x, y = world() return x, y, 7 end end, "none" },
-            { "no map", function() C_Map.GetBestMapForUnit = function() return nil end end, "line" },
-            { "a hidden map", function() C_Map.GetBestMapForUnit = function() return SECRET end end, "line" },
-            { "only the continent's map", function() C_Map.GetBestMapForUnit = function() return 1414 end end, "line" },
-            { "a city's map", function() C_Map.GetBestMapForUnit = function() return 1454 end end, "line" },
-        }
-        for _, c in ipairs(cases) do
-            local before = #errors
-            c[2]()
-            if not c[4] then advance(0.5) end
-            local state, source = Shown()
-            assert(#errors == before, c[1] .. ": an error - " .. tostring(errors[#errors]))
-            assert(state == c[3], c[1] .. ": " .. state .. ", want " .. c[3])
-            assert(source == (c[3] == "line" and ns.L["Path: straight line"] or nil), c[1] .. ": the run window says " .. tostring(source))
-            Normal()
-        end
-        -- the node's own coordinates
-        local keepX, keepY = B.x, B.y
-        for _, c in ipairs({ { "the node's x hidden", "x", SECRET }, { "the node's y hidden", "y", SECRET }, { "the node's x missing", "x", "?" } }) do
-            local before = #errors
-            B[c[2]] = c[3]
-            ns.WaysTick(ns.run, world())
-            local state = W.Read().state
-            assert(#errors == before and state == "line", c[1] .. ": " .. state .. " " .. tostring(errors[#errors]))
-            B.x, B.y = keepX, keepY
-            Normal()
-        end
-        -- the node on the map next door: the straight line as before
-        local other = { id = "o1731", name = "Copper Vein", type = "ore", x = 0.02, y = 0.5, count = 3, last = 1 }
-        local wx, wy = HBD:GetWorldCoordinatesFromZone(other.x, other.y, W.Z + 1)
-        local tp = ns.run.targetPoint
-        ns.run.target, ns.run.targetPoint = other, { node = other, mapID = W.Z + 1, wx = wx, wy = wy }
-        ns.run.path[1] = ns.run.targetPoint
-        ns.WaysTick(ns.run, world())
-        assert(W.Read().state == "line" and ns.WaysSource(ns.run) == ns.L["Path: straight line"], "a node in the zone next door: the straight line")
-        assert(not select(3, ns.WaysState()).active, "and nothing is asked for it")
-        ns.run.target, ns.run.targetPoint = B, tp
-        ns.run.path[1] = tp
-        Normal()
-        issecretvalue = W.keep.secret
+            assert(ns.run.target == B, "test setup: the run rides to B now")
+            W.At(10, 10)
+            advance(1)
+            r = W.Read()
+            assert(r.state == "net" and W.Way():match(" 513,388$"), "the way to B ends at B: " .. W.Way())
+            local toB = W.Way()
+            -- the target is swapped behind the navigation's back (as a plan does): the very next read shows nothing of B's way
+            local tpB = ns.run.targetPoint
+            local wxA, wyA = W.World(262.5, 512.5)
+            ns.run.target, ns.run.targetPoint = A, { node = A, mapID = W.Z, wx = wxA, wy = wyA }
+            ns.run.path[1] = ns.run.targetPoint
+            r = W.Read()
+            assert(r.state == "line" and r.points == nil and r.n == 0, "another node: the way is taken back by the read itself: " .. r.state)
+            assert(ns.WaysSource(ns.run) == ns.L["Path: straight line"], "and the run window says the straight line")
+            advance(1)
+            r = W.Read()
+            assert(r.state == "net" and W.Way():match(" 263,513$"), "A's own way, asked anew: " .. W.Way())
+            -- and back to B: asked anew again (nothing is kept per node)
+            requests = diag.requests
+            ns.run.target, ns.run.targetPoint = B, tpB
+            ns.run.path[1] = tpB
+            advance(1)
+            assert(W.Way() == toB and diag.requests == requests + 1, "back to B: the same way, found anew")
+            -- 5. the same node at another place: its old way is gone, the new one ends at the new place
+            B.x = B.x + 30 / W.w
+            r = W.Read()
+            assert(r.state == "line", "the node moved: the way to its old place is taken back at once")
+            tpB.wx = tpB.wx + 30
+            advance(1)
+            assert(W.Way():match(" 543,388$"), "the way to its new place: " .. W.Way())
+            -- another node at the very same place (an ore where a herb grows): still another node - its way is asked for anew
+            local twin = { id = "o1731", name = "Copper Vein", type = "ore", x = B.x, y = B.y, count = 3, last = 1 }
+            local tpTwin = { node = twin, mapID = W.Z, wx = tpB.wx, wy = tpB.wy }
+            requests = diag.requests
+            ns.run.target, ns.run.targetPoint = twin, tpTwin
+            ns.run.path[1] = tpTwin
+            assert(W.Read().state == "line", "another node at the same place: the way shown was the other node's - taken back")
+            advance(1)
+            assert(W.Read().state == "net" and diag.requests == requests + 1, "and asked anew for this one")
+            ns.run.target, ns.run.targetPoint = B, tpB
+            ns.run.path[1] = tpB
+            advance(1)
 
-        -- 9. nothing shown at all: no work. The arrow alone is enough to want the way
-        ns.db.routeLineHidden, ns.db.routeLineMiniHidden = true, true
-        advance(0.5)
-        assert(W.Read().state == "net", "the lines hidden, the arrow shown: the way is still found")
-        ns.db.arrowHidden = true
-        advance(0.5)
-        assert(ns.WaysState() == nil and ns.WaysRead(ns.run).state == "none" and ns.WaysSource(ns.run) == nil, "neither line nor arrow: no navigation, no line in the run window")
-        ns.db.arrowHidden = nil
-        ns.db.routeLineLength = "off"
-        advance(1.5)
-        assert(W.Read().state == "net", "the arrow back: the way again")
-        ns.db.routeLineHidden, ns.db.routeLineMiniHidden, ns.db.routeLineLength = nil, nil, nil
-        -- no run: no navigation; a preview starts none
-        ns.StopRun(true)
-        builds = diag.builds
-        slash("route ore")
-        advance(1)
-        assert(ns.WaysState() == nil and diag.builds == builds and ns.WaysRead(nil).state == "none", "a preview without a run: no S1 work")
-        slash("route")
+            -- 6. a result that comes late is dropped: you moved into another square while it was worked out
+            W.Clock("search")
+            W.At(10, 10)
+            advance(3)
+            assert(W.Read().state == "net", "(a way from (10,10) with the slow clock)")
+            local dropped = diag.dropped
+            W.At(12, 10, 0, -30)
+            advance(0.1)
+            assert(req.active, "off the way: a request is on its way")
+            W.At(14, 10, 0, -30)
+            local t = 0
+            while req.active and req.field ~= 10 * 1024 + 14 - 1024 and t < 50 do
+                advance(0.1)
+                t = t + 1
+            end
+            assert(diag.dropped == dropped + 1, "the result for the square you left is dropped: " .. diag.dropped - dropped)
+            assert(W.Read().state == "line", "and nothing of it is shown")
+            advance(3)
+            assert(W.Way():match("^363,23[23] "), "the next request starts in the square you are in: " .. W.Way())
+            -- 7. stop and start with the same node while a request runs: the old request's result never shows
+            W.At(10, 10, 0, -30)
+            advance(0.1)
+            assert(req.active, "a request is on its way")
+            local cancelled, gen0 = diag.cancelled, select(6, ns.WaysState())
+            ns.StopRun(true)
+            assert(not req.active and diag.cancelled == cancelled + 1 and ns.WaysRead(nil).state == "none", "the run stopped: the request is gone, nothing is shown")
+            assert(select(6, ns.WaysState()) == gen0 + 1 and ns.WaysState() == nil, "the run's number counts at the stop; no navigation is left")
+            W.Clock("fast")
+            run = W.Run({ B }, 0.05)
+            assert(select(6, ns.WaysState()) >= gen0 + 2, "and at the start")
+            advance(2)
+            assert(W.Read().state == "net" and W.Way():match("^263,23[23] "), "the new run's own way: " .. W.Way())
+
+            -- 8. what cannot be read: no error, nothing worked out with it, never an old way
+            local SECRET = setmetatable({}, { __eq = function() error("a hidden value was compared") end, __lt = function() error("a hidden value was compared") end,
+                __add = function() error("a hidden value was used") end, __mul = function() error("a hidden value was used") end,
+                __sub = function() error("a hidden value was used") end, __div = function() error("a hidden value was used") end })
+            issecretvalue = function(v) return rawequal(v, SECRET) end
+            local world, best = W.keep.world, W.keep.best
+            local function Shown() return W.Read().state, ns.WaysSource(ns.run) end
+            local function Normal()
+                HBD.GetPlayerWorldPosition, C_Map.GetBestMapForUnit = world, best
+                advance(1.5)
+                do local nav2, net2, req2, ctx2 = ns.WaysState() assert(W.Read().state == "net", "(readable again: the way of the net) " .. W.Read().state .. " ready=" .. tostring(net2.ready) .. " over=" .. tostring(net2.over) .. " asked=" .. tostring(nav2 and nav2.asked) .. " req=" .. tostring(req2.active) .. " reason=" .. tostring(ctx2 and ctx2.q.reason) .. " map=" .. tostring(net2.mapID)) end
+            end
+            W.At(10, 10)
+            Normal()
+            local cases = {
+                { "no position", function() HBD.GetPlayerWorldPosition = function() return nil end end, "none" },
+                -- (a hidden place in the world is handed to the navigation alone: the run's own checks of today
+                -- work with what HereBeDragons gives them)
+                { "a hidden x", function() local x, y, i = world() ns.WaysTick(ns.run, SECRET, y, i) end, "none", true },
+                { "a hidden y", function() local x, y, i = world() ns.WaysTick(ns.run, x, SECRET, i) end, "none", true },
+                { "a hidden instance", function() local x, y = world() ns.WaysTick(ns.run, x, y, SECRET) end, "none", true },
+                { "another instance", function() HBD.GetPlayerWorldPosition = function() local x, y = world() return x, y, 7 end end, "none" },
+                { "no map", function() C_Map.GetBestMapForUnit = function() return nil end end, "line" },
+                { "a hidden map", function() C_Map.GetBestMapForUnit = function() return SECRET end end, "line" },
+                { "only the continent's map", function() C_Map.GetBestMapForUnit = function() return 1414 end end, "line" },
+                { "a city's map", function() C_Map.GetBestMapForUnit = function() return 1454 end end, "line" },
+            }
+            for _, c in ipairs(cases) do
+                local before = #errors
+                c[2]()
+                if not c[4] then advance(0.5) end
+                local state, source = Shown()
+                assert(#errors == before, c[1] .. ": an error - " .. tostring(errors[#errors]))
+                assert(state == c[3], c[1] .. ": " .. state .. ", want " .. c[3])
+                assert(source == (c[3] == "line" and ns.L["Path: straight line"] or nil), c[1] .. ": the run window says " .. tostring(source))
+                Normal()
+            end
+            -- the node's own coordinates
+            local keepX, keepY = B.x, B.y
+            for _, c in ipairs({ { "the node's x hidden", "x", SECRET }, { "the node's y hidden", "y", SECRET }, { "the node's x missing", "x", "?" } }) do
+                local before = #errors
+                B[c[2]] = c[3]
+                ns.WaysTick(ns.run, world())
+                local state = W.Read().state
+                assert(#errors == before and state == "line", c[1] .. ": " .. state .. " " .. tostring(errors[#errors]))
+                B.x, B.y = keepX, keepY
+                Normal()
+            end
+            -- the node on the map next door: the straight line as before
+            local other = { id = "o1731", name = "Copper Vein", type = "ore", x = 0.02, y = 0.5, count = 3, last = 1 }
+            local wx, wy = HBD:GetWorldCoordinatesFromZone(other.x, other.y, W.Z + 1)
+            local tp = ns.run.targetPoint
+            ns.run.target, ns.run.targetPoint = other, { node = other, mapID = W.Z + 1, wx = wx, wy = wy }
+            ns.run.path[1] = ns.run.targetPoint
+            ns.WaysTick(ns.run, world())
+            assert(W.Read().state == "line" and ns.WaysSource(ns.run) == ns.L["Path: straight line"], "a node in the zone next door: the straight line")
+            assert(not select(3, ns.WaysState()).active, "and nothing is asked for it")
+            ns.run.target, ns.run.targetPoint = B, tp
+            ns.run.path[1] = tp
+            Normal()
+            issecretvalue = W.keep.secret
+
+            -- 9. nothing shown at all: no work. The arrow alone is enough to want the way
+            ns.db.routeLineHidden, ns.db.routeLineMiniHidden = true, true
+            advance(0.5)
+            assert(W.Read().state == "net", "the lines hidden, the arrow shown: the way is still found")
+            ns.db.arrowHidden = true
+            advance(0.5)
+            assert(ns.WaysState() == nil and ns.WaysRead(ns.run).state == "none" and ns.WaysSource(ns.run) == nil, "neither line nor arrow: no navigation, no line in the run window")
+            ns.db.arrowHidden = nil
+            ns.db.routeLineLength = "off"
+            advance(1.5)
+            assert(W.Read().state == "net", "the arrow back: the way again")
+            ns.db.routeLineHidden, ns.db.routeLineMiniHidden, ns.db.routeLineLength = nil, nil, nil
+            -- no run: no navigation; a preview starts none
+            ns.StopRun(true)
+            builds = diag.builds
+            slash("route ore")
+            advance(1)
+            assert(ns.WaysState() == nil and diag.builds == builds and ns.WaysRead(nil).state == "none", "a preview without a run: no S1 work")
+            slash("route")
+        end)
+        W.Done()
+        if not ok then error(err, 0) end
     end)
-    W.Done()
-    if not ok then error(err, 0) end
+    ns.WaysCore.threadFactor = nil
+    if not held then error(heldErr, 0) end
 end)
 
 step("Ways 0.2.4: a piece that changes its fall class, removed pieces and other saved data take the way back in the same frame and build the net anew; a cost alone changes nothing; 50 new pieces build anew while the way stays; the way shown stays if the new net allows its rest (Codex R3-M2) (S1 W3)", function()
@@ -33919,506 +34435,664 @@ function WAYS.Pins()
 end
 
 step("Ways 0.2.4: the line's head follows the way - its own dots at fixed places along it, 150 a map at the most, 32 segments ahead on the minimap and 48 on the world map, on the world map only while it is open; riding hides the dots behind you and places nothing; the straight head is gone meanwhile (S1 W4)", function()
-    local Near = WAYS.Near
+    -- (0.2.4 a7, S1.1 B5: the thread's job gives up at once here - this step is about S1's work on the line shown, the centre line whenever no thread is done; the thread shown is the S1.1 steps' part)
+    ns.WaysCore.threadFactor = 0
+    local held, heldErr = pcall(function()
+        local Near = WAYS.Near
+        local W = WAYS.World(WAYS.U())
+        local T = WAYS.Pins()
+        local ok, err = pcall(function()
+            local world, mini, wh = ns.RouteWaysHead()
+            if WorldMapFrame:IsShown() then WorldMapFrame:Hide() end
+            local A = W.Node(10, 20)
+            W.At(10, 10)
+            local run = W.Run({ A }, 2)
+            local way = W.Read()
+            assert(way.state == "net" and Near(way.yards, 750), "test setup: the U is shown")
+            -- 1. the minimap: dots along the way from 4 yd ahead of you to 6 yd before the node, the style's distance apart
+            -- (750 yd at 5 yd a dot - 150 dots would not reach at the style's 4 yd; a few are left out
+            -- where a pin sits on the minimap, as with the straight head)
+            local seen = T.Seen("mini")
+            assert(#seen >= 135 and #seen <= 148 and wh.n == 148 and not wh.job, "a dot every 5 yd: " .. #seen .. " seen, " .. wh.n .. " placed")
+            local last = 0
+            for k, d in ipairs(seen) do
+                local off, along = T.Off(way, d[1], d[2])
+                assert(off < 0.001, "dot " .. k .. " lies " .. off .. " yd off the way")
+                assert(Near(along / 5, math.floor(along / 5 + 0.5)) and along > last, ("dot %d lies %.2f yd along the way: not at a fifth yard"):format(k, along))
+                last = along
+            end
+            assert(Near(select(2, T.Off(way, seen[1][1], seen[1][2])), 5), "the first one 5 yd ahead of you")
+            assert(last <= 750 - 6, "the node's own pin stays clear: the last dot at " .. last)
+            local count = #seen
+            -- the world map is closed: not one dot of the line on it; the straight head has none anywhere
+            assert(T.Known("world") == 0 and T.adds.world == 0 and #T.Seen("world") == 0, "world map closed: no dots on it")
+            assert(T.Known("mini", T.HEAD) == 0 and T.Known("world", T.HEAD) == 0, "the straight head is off both maps")
+            assert(T.Known("mini") == count, "the library knows the dots that are shown: " .. T.Known("mini"))
+            -- 2. riding along it: the dots behind you are hidden, nothing is placed or moved
+            local adds = T.adds.mini
+            W.At(11, 10)
+            advance(0.2)
+            seen = T.Seen("mini")
+            assert(T.adds.mini == adds, "25 yd along: nothing placed anew")
+            assert(#seen == count - 5 and Near(select(2, T.Off(way, seen[1][1], seen[1][2])), 30), "the dots up to 4 yd ahead of you are gone: " .. #seen)
+            -- 50 yd along: placed anew from you outwards - at the same places as before
+            W.At(12, 10, 5, 0)
+            advance(0.3)
+            seen = T.Seen("mini")
+            assert(T.adds.mini > adds and not wh.job, "55 yd along: placed anew")
+            assert(Near(select(2, T.Off(way, seen[1][1], seen[1][2])), 60) and #seen == count - 11, "from 4 yd ahead of you on, at the same fixed places: " .. #seen)
+            for k = 2, #seen do
+                local gap = select(2, T.Off(way, seen[k][1], seen[k][2])) - select(2, T.Off(way, seen[k - 1][1], seen[k - 1][2]))
+                assert(Near(gap / 5, math.floor(gap / 5 + 0.5)) and gap > 0, "at every fifth yard")
+            end
+            -- at the bend: placed anew too
+            for xx = 13, 19 do
+                W.At(xx, 10)
+                advance(0.2)
+            end
+            adds = T.adds.mini
+            -- (0.2.4 a7, S1.1 B1: by the forward rule, F4.1 §C, your place on the corner itself belongs to the next
+            -- segment of the line drawn - one tick earlier than a5's projection, which kept the segment before)
+            W.At(20, 10)
+            advance(0.3)
+            assert(W.Read().seg == 2 and wh.seg == 2 and T.adds.mini > adds, "the next segment: placed anew (" .. W.Read().seg .. ", " .. wh.seg .. ")")
+            -- 3. the world map opens: the dots on it too, at the same places; it closes: off it in one call
+            WorldMapFrame:Show()
+            advance(0.3)
+            local onMap, onMini = T.Seen("world"), T.Seen("mini")
+            -- (the minimap leaves out the dots at its pins, the world map has them all)
+            assert(#onMap > 50 and #onMap >= #onMini and #onMap - #onMini < 12, "world map open: the line on it too (" .. #onMap .. " / " .. #onMini .. ")")
+            local byDot = {}
+            for _, d in ipairs(onMap) do byDot[d[3]] = d end
+            for _, d in ipairs(onMini) do
+                assert(byDot[d[3]] and byDot[d[3]][1] == d[1] and byDot[d[3]][2] == d[2], "the same places on both maps")
+            end
+            assert(T.Known("world", T.HEAD) == 0, "no dot of the straight head on the world map")
+            local offAll = T.offAll
+            WorldMapFrame:Hide()
+            advance(0.3)
+            assert(T.Known("world") == 0 and T.offAll >= offAll + 1 and #T.Seen("world") == 0, "world map closed: its dots off in one call")
+            assert(#T.Seen("mini") == #onMini, "the minimap keeps its line")
+            -- 4. another look of the line: every dot anew, in the new size and distance
+            ns.db.routeLineStyle = "dots"
+            ns.RedrawRouteLine()
+            assert(T.Known("mini", T.HEAD) == 0 and T.Known("world", T.HEAD) == 0, "the line drawn again while a way is shown: no dot of the straight head, not for a moment")
+            advance(0.3)
+            seen = T.Seen("mini")
+            assert(#seen > 5 and #seen < 30, "big steps of 25 yd: " .. #seen .. " dots")
+            for k = 2, #seen do
+                local gap = select(2, T.Off(way, seen[k][1], seen[k][2])) - select(2, T.Off(way, seen[k - 1][1], seen[k - 1][2]))
+                assert(Near(gap / 25, math.floor(gap / 25 + 0.5)) and gap > 0, "at every 25th yard")
+            end
+            assert(mini[seen[1][3]].__w == 4 and world[seen[1][3]].__w == 5, "the style's sizes")
+            ns.db.routeLineStyle = nil
+            -- the lines hidden: no dot of the way is seen; shown again: the way again
+            ns.db.routeLineHidden, ns.db.routeLineMiniHidden = true, true
+            ns.RedrawRouteLine()
+            assert(#T.Seen("mini") == 0 and #T.Seen("world") == 0, "lines hidden: no dot is seen, at once")
+            advance(0.5)
+            assert(T.Known("mini") == 0 and W.Read().state == "net", "then they are off the maps; the way itself stays (the arrow follows it)")
+            ns.db.routeLineHidden, ns.db.routeLineMiniHidden = nil, nil
+            ns.RedrawRouteLine()
+            advance(0.5)
+            assert(#T.Seen("mini") > 50, "shown again: the line again")
+            ns.StopRun(true)
+            assert(#T.Seen("mini") == 0, "the run stopped: no dot is seen, at once")
+            advance(1)
+            assert(T.Known("mini") == 0 and T.Known("world") == 0, "and they are off the maps")
+
+            -- 5. a long way with many bends: 32 segments ahead on the minimap, 48 on the world map, 150 dots a map
+            local z, squares = {}, {}
+            local x, y = 10, 10
+            for i = 1, 400 do
+                squares[#squares + 1] = { x, y }
+                if i % 4 < 2 then x = x + 1 else y = y + 1 end
+            end
+            WAYS.Ride(z, squares)
+            W.Pieces(z)
+            local lastSq = squares[#squares]
+            WorldMapFrame:Show()
+            W.At(10, 10)
+            run = W.Run({ W.Node(lastSq[1], lastSq[2]) }, 2)
+            way = W.Read()
+            assert(way.state == "net" and way.n - 1 > 48, "test setup: a way of " .. way.n - 1 .. " segments")
+            onMap, onMini = T.Seen("world"), T.Seen("mini")
+            assert(#onMap <= 150 and #onMini <= 150 and #onMap > 100, "150 dots a map at the most: " .. #onMap .. " / " .. #onMini)
+            local endMap, endMini = way.points.cum[1 + 48], way.points.cum[1 + 32]
+            local farMap = select(2, T.Off(way, onMap[#onMap][1], onMap[#onMap][2]))
+            local farMini = select(2, T.Off(way, onMini[#onMini][1], onMini[#onMini][2]))
+            assert(farMap <= endMap + 0.01 and farMap > endMap - 2 * wh.spacing - 0.01, ("the world map's line ends at segment 48: %.0f of %.0f yd"):format(farMap, endMap))
+            assert(farMini <= endMini + 0.01 and farMini > endMini - 2 * wh.spacing - 0.01, ("the minimap's line ends at segment 32: %.0f of %.0f yd"):format(farMini, endMini))
+            for _, d in ipairs(onMap) do assert(T.Off(way, d[1], d[2]) < 0.001, "every dot on the way - no straight bit to the node") end
+            assert(farMap < way.points.len - 500, "(the line ends long before the node: " .. math.floor(way.points.len - farMap) .. " yd)")
+            -- riding on: the rest follows
+            for i = 2, 30 do
+                W.At(squares[i][1], squares[i][2])
+                advance(0.3)
+            end
+            way = W.Read()
+            onMap = T.Seen("world")
+            local farther = select(2, T.Off(way, onMap[#onMap][1], onMap[#onMap][2]))
+            assert(way.seg > 5 and farther > farMap + 200, ("further along the line reaches further: %.0f after %.0f yd"):format(farther, farMap))
+            assert(Near(farther <= way.points.cum[math.min(way.n, way.seg + 48)] + 0.01 and 1 or 0, 1), "and still 48 segments ahead at the most")
+            ns.StopRun(true)
+
+            -- 6. Never more than 150 dots a map, also when the stretch ahead grows after the way was shown:
+            -- 50 short bits of 50 yd first (the dots' distance is set by them), then six legs of 500 yd.
+            local s2, list = {}, { { 10, 10 } }
+            local sx, sy = 10, 10
+            for i = 1, 50 do
+                for _ = 1, 2 do
+                    if i % 2 == 1 then sx = sx + 1 else sy = sy + 1 end
+                    list[#list + 1] = { sx, sy }
+                end
+            end
+            for i = 1, 6 do
+                for _ = 1, 20 do
+                    if i % 2 == 1 then sx = sx + 1 else sy = sy + 1 end
+                    list[#list + 1] = { sx, sy }
+                end
+            end
+            WAYS.Ride(s2, list)
+            W.Pieces(s2)
+            W.At(10, 10)
+            run = W.Run({ W.Node(sx, sy) }, 2)
+            way = W.Read()
+            assert(way.state == "net" and way.n - 1 == 56, "test setup: 50 short segments and 6 long ones (" .. way.state .. ", " .. way.n - 1 .. ")")
+            local spacing = wh.spacing
+            assert(#T.Seen("world") <= 150 and spacing > 15 and spacing < 18, ("at first 2,400 yd lie ahead: a dot every %.1f yd"):format(spacing))
+            for i = 2, 81 do
+                W.At(list[i][1], list[i][2])
+                advance(0.2)
+            end
+            way = W.Read()
+            local ahead = way.points.cum[math.min(way.n, way.seg + 48)] - way.pos
+            assert(way.state == "net" and way.seg > 38 and ahead > 150 * spacing, ("40 segments on, %.0f yd lie ahead: more than 150 dots at %.1f yd would need"):format(ahead, spacing))
+            -- (150 were placed the last time; the ones you rode past since are hidden)
+            assert(wh.n == 150 and #T.Seen("world") <= 150 and #T.Seen("world") >= 140 and #T.Seen("mini") <= 150,
+                "150 dots are placed, no more: " .. wh.n .. " placed, " .. #T.Seen("world") .. " / " .. #T.Seen("mini") .. " seen")
+            assert(#world <= 150 and #mini <= 150, "150 dots a map were ever made at the most: " .. #world .. " / " .. #mini)
+        end)
+        T.Done()
+        ns.db.routeLineStyle = nil
+        W.Done()
+        if not ok then error(err, 0) end
+    end)
+    ns.WaysCore.threadFactor = nil
+    if not held then error(heldErr, 0) end
+end)
+
+step("Ways 0.2.4: a reader that comes before the head's tick - in another zone, on a world map opened there, in another instance or while your place cannot be read - gets no way: the way shown is taken back by the read itself, in the same frame (0.2.4 r1, Codex S1-M1)", function()
     local W = WAYS.World(WAYS.U())
     local T = WAYS.Pins()
-    local ok, err = pcall(function()
-        local world, mini, wh = ns.RouteWaysHead()
-        if WorldMapFrame:IsShown() then WorldMapFrame:Hide() end
-        local A = W.Node(10, 20)
-        W.At(10, 10)
-        local run = W.Run({ A }, 2)
-        local way = W.Read()
-        assert(way.state == "net" and Near(way.yards, 750), "test setup: the U is shown")
-        -- 1. the minimap: dots along the way from 4 yd ahead of you to 6 yd before the node, the style's distance apart
-        -- (750 yd at 5 yd a dot - 150 dots would not reach at the style's 4 yd; a few are left out
-        -- where a pin sits on the minimap, as with the straight head)
-        local seen = T.Seen("mini")
-        assert(#seen >= 135 and #seen <= 148 and wh.n == 148 and not wh.job, "a dot every 5 yd: " .. #seen .. " seen, " .. wh.n .. " placed")
-        local last = 0
-        for k, d in ipairs(seen) do
-            local off, along = T.Off(way, d[1], d[2])
-            assert(off < 0.001, "dot " .. k .. " lies " .. off .. " yd off the way")
-            assert(Near(along / 5, math.floor(along / 5 + 0.5)) and along > last, ("dot %d lies %.2f yd along the way: not at a fifth yard"):format(k, along))
-            last = along
-        end
-        assert(Near(select(2, T.Off(way, seen[1][1], seen[1][2])), 5), "the first one 5 yd ahead of you")
-        assert(last <= 750 - 6, "the node's own pin stays clear: the last dot at " .. last)
-        local count = #seen
-        -- the world map is closed: not one dot of the line on it; the straight head has none anywhere
-        assert(T.Known("world") == 0 and T.adds.world == 0 and #T.Seen("world") == 0, "world map closed: no dots on it")
-        assert(T.Known("mini", T.HEAD) == 0 and T.Known("world", T.HEAD) == 0, "the straight head is off both maps")
-        assert(T.Known("mini") == count, "the library knows the dots that are shown: " .. T.Known("mini"))
-        -- 2. riding along it: the dots behind you are hidden, nothing is placed or moved
-        local adds = T.adds.mini
-        W.At(11, 10)
-        advance(0.2)
-        seen = T.Seen("mini")
-        assert(T.adds.mini == adds, "25 yd along: nothing placed anew")
-        assert(#seen == count - 5 and Near(select(2, T.Off(way, seen[1][1], seen[1][2])), 30), "the dots up to 4 yd ahead of you are gone: " .. #seen)
-        -- 50 yd along: placed anew from you outwards - at the same places as before
-        W.At(12, 10, 5, 0)
-        advance(0.3)
-        seen = T.Seen("mini")
-        assert(T.adds.mini > adds and not wh.job, "55 yd along: placed anew")
-        assert(Near(select(2, T.Off(way, seen[1][1], seen[1][2])), 60) and #seen == count - 11, "from 4 yd ahead of you on, at the same fixed places: " .. #seen)
-        for k = 2, #seen do
-            local gap = select(2, T.Off(way, seen[k][1], seen[k][2])) - select(2, T.Off(way, seen[k - 1][1], seen[k - 1][2]))
-            assert(Near(gap / 5, math.floor(gap / 5 + 0.5)) and gap > 0, "at every fifth yard")
-        end
-        -- at the bend: placed anew too
-        for xx = 13, 20 do
-            W.At(xx, 10)
-            advance(0.2)
-        end
-        adds = T.adds.mini
-        W.At(20, 10, 0, 10)
-        advance(0.3)
-        assert(W.Read().seg == 2 and T.adds.mini > adds, "the next segment: placed anew (" .. W.Read().seg .. ")")
-        -- 3. the world map opens: the dots on it too, at the same places; it closes: off it in one call
-        WorldMapFrame:Show()
-        advance(0.3)
-        local onMap, onMini = T.Seen("world"), T.Seen("mini")
-        -- (the minimap leaves out the dots at its pins, the world map has them all)
-        assert(#onMap > 50 and #onMap >= #onMini and #onMap - #onMini < 12, "world map open: the line on it too (" .. #onMap .. " / " .. #onMini .. ")")
-        local byDot = {}
-        for _, d in ipairs(onMap) do byDot[d[3]] = d end
-        for _, d in ipairs(onMini) do
-            assert(byDot[d[3]] and byDot[d[3]][1] == d[1] and byDot[d[3]][2] == d[2], "the same places on both maps")
-        end
-        assert(T.Known("world", T.HEAD) == 0, "no dot of the straight head on the world map")
-        local offAll = T.offAll
-        WorldMapFrame:Hide()
-        advance(0.3)
-        assert(T.Known("world") == 0 and T.offAll >= offAll + 1 and #T.Seen("world") == 0, "world map closed: its dots off in one call")
-        assert(#T.Seen("mini") == #onMini, "the minimap keeps its line")
-        -- 4. another look of the line: every dot anew, in the new size and distance
-        ns.db.routeLineStyle = "dots"
-        ns.RedrawRouteLine()
-        assert(T.Known("mini", T.HEAD) == 0 and T.Known("world", T.HEAD) == 0, "the line drawn again while a way is shown: no dot of the straight head, not for a moment")
-        advance(0.3)
-        seen = T.Seen("mini")
-        assert(#seen > 5 and #seen < 30, "big steps of 25 yd: " .. #seen .. " dots")
-        for k = 2, #seen do
-            local gap = select(2, T.Off(way, seen[k][1], seen[k][2])) - select(2, T.Off(way, seen[k - 1][1], seen[k - 1][2]))
-            assert(Near(gap / 25, math.floor(gap / 25 + 0.5)) and gap > 0, "at every 25th yard")
-        end
-        assert(mini[seen[1][3]].__w == 4 and world[seen[1][3]].__w == 5, "the style's sizes")
-        ns.db.routeLineStyle = nil
-        -- the lines hidden: no dot of the way is seen; shown again: the way again
-        ns.db.routeLineHidden, ns.db.routeLineMiniHidden = true, true
-        ns.RedrawRouteLine()
-        assert(#T.Seen("mini") == 0 and #T.Seen("world") == 0, "lines hidden: no dot is seen, at once")
-        advance(0.5)
-        assert(T.Known("mini") == 0 and W.Read().state == "net", "then they are off the maps; the way itself stays (the arrow follows it)")
-        ns.db.routeLineHidden, ns.db.routeLineMiniHidden = nil, nil
-        ns.RedrawRouteLine()
-        advance(0.5)
-        assert(#T.Seen("mini") > 50, "shown again: the line again")
-        ns.StopRun(true)
-        assert(#T.Seen("mini") == 0, "the run stopped: no dot is seen, at once")
-        advance(1)
-        assert(T.Known("mini") == 0 and T.Known("world") == 0, "and they are off the maps")
-
-        -- 5. a long way with many bends: 32 segments ahead on the minimap, 48 on the world map, 150 dots a map
-        local z, squares = {}, {}
-        local x, y = 10, 10
-        for i = 1, 400 do
-            squares[#squares + 1] = { x, y }
-            if i % 4 < 2 then x = x + 1 else y = y + 1 end
-        end
-        WAYS.Ride(z, squares)
-        W.Pieces(z)
-        local lastSq = squares[#squares]
-        WorldMapFrame:Show()
-        W.At(10, 10)
-        run = W.Run({ W.Node(lastSq[1], lastSq[2]) }, 2)
-        way = W.Read()
-        assert(way.state == "net" and way.n - 1 > 48, "test setup: a way of " .. way.n - 1 .. " segments")
-        onMap, onMini = T.Seen("world"), T.Seen("mini")
-        assert(#onMap <= 150 and #onMini <= 150 and #onMap > 100, "150 dots a map at the most: " .. #onMap .. " / " .. #onMini)
-        local endMap, endMini = way.points.cum[1 + 48], way.points.cum[1 + 32]
-        local farMap = select(2, T.Off(way, onMap[#onMap][1], onMap[#onMap][2]))
-        local farMini = select(2, T.Off(way, onMini[#onMini][1], onMini[#onMini][2]))
-        assert(farMap <= endMap + 0.01 and farMap > endMap - 2 * wh.spacing - 0.01, ("the world map's line ends at segment 48: %.0f of %.0f yd"):format(farMap, endMap))
-        assert(farMini <= endMini + 0.01 and farMini > endMini - 2 * wh.spacing - 0.01, ("the minimap's line ends at segment 32: %.0f of %.0f yd"):format(farMini, endMini))
-        for _, d in ipairs(onMap) do assert(T.Off(way, d[1], d[2]) < 0.001, "every dot on the way - no straight bit to the node") end
-        assert(farMap < way.points.len - 500, "(the line ends long before the node: " .. math.floor(way.points.len - farMap) .. " yd)")
-        -- riding on: the rest follows
-        for i = 2, 30 do
-            W.At(squares[i][1], squares[i][2])
-            advance(0.3)
-        end
-        way = W.Read()
-        onMap = T.Seen("world")
-        local farther = select(2, T.Off(way, onMap[#onMap][1], onMap[#onMap][2]))
-        assert(way.seg > 5 and farther > farMap + 200, ("further along the line reaches further: %.0f after %.0f yd"):format(farther, farMap))
-        assert(Near(farther <= way.points.cum[math.min(way.n, way.seg + 48)] + 0.01 and 1 or 0, 1), "and still 48 segments ahead at the most")
-        ns.StopRun(true)
-
-        -- 6. Never more than 150 dots a map, also when the stretch ahead grows after the way was shown:
-        -- 50 short bits of 50 yd first (the dots' distance is set by them), then six legs of 500 yd.
-        local s2, list = {}, { { 10, 10 } }
-        local sx, sy = 10, 10
-        for i = 1, 50 do
-            for _ = 1, 2 do
-                if i % 2 == 1 then sx = sx + 1 else sy = sy + 1 end
-                list[#list + 1] = { sx, sy }
-            end
-        end
-        for i = 1, 6 do
-            for _ = 1, 20 do
-                if i % 2 == 1 then sx = sx + 1 else sy = sy + 1 end
-                list[#list + 1] = { sx, sy }
-            end
-        end
-        WAYS.Ride(s2, list)
-        W.Pieces(s2)
-        W.At(10, 10)
-        run = W.Run({ W.Node(sx, sy) }, 2)
-        way = W.Read()
-        assert(way.state == "net" and way.n - 1 == 56, "test setup: 50 short segments and 6 long ones (" .. way.state .. ", " .. way.n - 1 .. ")")
-        local spacing = wh.spacing
-        assert(#T.Seen("world") <= 150 and spacing > 15 and spacing < 18, ("at first 2,400 yd lie ahead: a dot every %.1f yd"):format(spacing))
-        for i = 2, 81 do
-            W.At(list[i][1], list[i][2])
-            advance(0.2)
-        end
-        way = W.Read()
-        local ahead = way.points.cum[math.min(way.n, way.seg + 48)] - way.pos
-        assert(way.state == "net" and way.seg > 38 and ahead > 150 * spacing, ("40 segments on, %.0f yd lie ahead: more than 150 dots at %.1f yd would need"):format(ahead, spacing))
-        -- (150 were placed the last time; the ones you rode past since are hidden)
-        assert(wh.n == 150 and #T.Seen("world") <= 150 and #T.Seen("world") >= 140 and #T.Seen("mini") <= 150,
-            "150 dots are placed, no more: " .. wh.n .. " placed, " .. #T.Seen("world") .. " / " .. #T.Seen("mini") .. " seen")
-        assert(#world <= 150 and #mini <= 150, "150 dots a map were ever made at the most: " .. #world .. " / " .. #mini)
-    end)
-    T.Done()
-    ns.db.routeLineStyle = nil
-    W.Done()
-    if not ok then error(err, 0) end
-end)
-
-step("Ways 0.2.4: a way that is taken back is unseen in the same frame, on both maps, however full the frame was (1.0 ms for all of S1, 0.25 ms of it kept back for this); a map opened later shows nothing of it; its dots come off the maps in later frames; a new way is drawn from you outwards (S1 W4, Codex R3-M1 and R4-N2)", function()
-    local Near = WAYS.Near
-    local e, squares = {}, {}
-    do
-        local x, y = 10, 10
-        for i = 1, 400 do
-            squares[#squares + 1] = { x, y }
-            if i % 4 < 2 then x = x + 1 else y = y + 1 end
-        end
-        WAYS.Ride(e, squares)
-    end
-    local W = WAYS.World(e)
-    local T = WAYS.Pins()
-    local keepHide = methods.Hide
-    local ok, err = pcall(function()
-        local frameMs, reserveMs, stepMs = ns.WaysLimits()
-        assert(frameMs == 1.0 and reserveMs == 0.25 and stepMs == 0.25, "the limits: " .. frameMs .. " / " .. reserveMs .. " / " .. stepMs)
-        local world, mini, wh = ns.RouteWaysHead()
-        local diag = ns.WaysDiag()
-        local function FrameSum() return select(2, ns.WaysDiag()) end
-        local last = squares[#squares]
-        local A, B = W.Node(last[1], last[2]), W.Node(squares[200][1], squares[200][2])
-        WorldMapFrame:Show()
-        W.At(10, 10)
-        local run = W.Run({ A }, 2)
-        assert(W.Read().state == "net" and #T.Seen("world") == 150 and #T.Seen("mini") > 90, "test setup: the most dots there can be on the world map, " .. #T.Seen("mini") .. " on the minimap")
-        local shown = #T.Seen("world") + #T.Seen("mini")
-        -- hiding a dot's texture takes time by the test's clock: all 300 of them the whole of what is kept back
-        local hides = 0
-        methods.Hide = function(self)
-            if self.__kind == "Texture" and self.__shown then
-                hides = hides + 1
-                W.extra = W.extra + reserveMs / 300
-            end
-            return keepHide(self)
-        end
-        -- 1. the frame is full of ordinary work (a build of 50 new pieces), then the node changes
-        local function FullFrame()
-            W.Clock("build")
-            for i = 1, 50 do
-                WAYS.Piece(W.e, 300 + 2 * i + diag.builds * 120, 300, 1, 0)
-                ns.PathsChanged(W.Z, "new")
-            end
-            local _, net = ns.WaysState()
-            assert(net.building, "(a build is on its way)")
-            -- a frame's work, in the frame that is going on: as many steps as the frame has room for
-            local work = select(7, ns.WaysState())
-            work:GetScript("OnUpdate")(work, 0.016)
-            assert(net.building, "(and still is after a frame's work)")
-            local sum = FrameSum()
-            assert(sum > frameMs - reserveMs - stepMs and sum <= frameMs - reserveMs + 1e-9, ("the ordinary work filled its share of the frame: %.3f ms"):format(sum))
-            return sum
-        end
-        diag.peak = 0
-        local before = FullFrame()
-        hides = 0
-        local tp = run.targetPoint
-        local bx, by = W.World((squares[200][1] + 0.5) * 25, (squares[200][2] + 0.5) * 25)
-        run.target, run.targetPoint = B, { node = B, mapID = W.Z, wx = bx, wy = by }
-        run.targetBest, run.progressBest = nil, nil
-        run.path[1] = run.targetPoint
-        ns.RedrawRouteLine() -- (as the plan does when it takes another node)
-        assert(#T.Seen("world") == 0 and #T.Seen("mini") == 0, "another node: not one dot of the old way is seen, in the same frame")
-        assert(hides == shown, "every dot that was seen was hidden: " .. hides .. " of " .. shown)
-        assert(W.Read().state == "line" and ns.WaysSource(run) == ns.L["Path: straight line"], "the state and the run window in the same frame")
-        local sum = FrameSum()
-        assert(sum <= frameMs + 1e-9 and sum >= before + reserveMs * shown / 300 - 1e-9, ("the whole frame: %.3f ms, hiding included"):format(sum))
-        assert(diag.peak <= frameMs + 1e-9, ("the largest frame so far: %.3f ms"):format(diag.peak))
-        -- the dots are still known to the library; a map that opens now shows none of them
-        assert(T.Known("mini") + T.Known("world") >= shown - 150, "(they are taken off later)")
-        WorldMapFrame:Hide()
-        WorldMapFrame:Show()
-        assert(#T.Seen("world") == 0 and #T.Seen("mini") == 0, "the map closed and opened: the hidden dots stay hidden")
-        -- later frames: off the maps in small steps, the new way's dots from you outwards
-        -- (placing a dot on a map takes a hundredth of a millisecond by the test's clock)
-        W.Clock("draw")
-        local addFrames, addsNow, addsMost, addAt = 0, 0, 0, nil
-        T.onAdd = function()
-            W.extra = W.extra + 0.01
-            if GetTime() ~= addAt then addAt, addsNow, addFrames = GetTime(), 0, addFrames + 1 end
-            addsNow = addsNow + 1
-            if addsNow > addsMost then addsMost = addsNow end
-        end
-        local offBefore = T.offOne
-        local firstNew, mixed, t = nil, false, 0
-        while (W.Read().state ~= "net" or wh.job or wh.n == 0) and t < 3000 do
-            advance(0.01)
-            t = t + 1
-            local way = W.Read()
-            local onMini = T.Seen("mini")
-            if way.state == "net" and #onMini > 0 then
-                firstNew = firstNew or #onMini
-                local prev = 0
-                for _, d in ipairs(onMini) do
-                    local off, along = T.Off(way, d[1], d[2])
-                    if off > 0.001 or along <= prev then mixed = true end
-                    prev = along
-                end
-                -- from you outwards: the dots placed so far are the first ones, none is left out but at a pin
-                if onMini[#onMini][3] > #onMini + 12 then mixed = true end
-            elseif #onMini > 0 then
-                mixed = true
-            end
-            assert(FrameSum() <= frameMs + 1e-9, "a frame over 1.0 ms")
-        end
-        assert(W.Read().state == "net" and not wh.job, "the way to the new node, drawn: " .. W.Read().state .. " after " .. t)
-        assert(firstNew and addFrames >= 4 and addsMost <= 80, ("it came in pieces: its dots were placed in %d frames, %d placements in a frame at the most"):format(addFrames, addsMost))
-        assert(not mixed, "never a dot off the way that is shown, never a gap in the dots from you outwards")
-        assert(diag.peak <= frameMs + 1e-9, ("the largest frame: %.3f ms"):format(diag.peak))
-        T.onAdd = nil
-        W.Clock("fast")
-        advance(1)
-
-        -- 2. the same with the option turned off ...
-        run.target, run.targetPoint = A, tp
-        run.targetBest, run.progressBest = nil, nil
-        run.path[1] = tp
-        advance(2)
-        shown = #T.Seen("world") + #T.Seen("mini")
-        assert(W.Read().state == "net" and shown > 200, "(the long way again: " .. shown .. " dots)")
-        diag.peak = 0
-        FullFrame()
-        ns.db.routeWaysOff = true
-        ns.RedrawRouteLine() -- (the option's switch draws the line again)
-        assert(#T.Seen("world") == 0 and #T.Seen("mini") == 0 and ns.WaysSource(run) == nil, "option off: nothing of the way is seen, no line in the run window, in the same frame")
-        assert(FrameSum() <= frameMs + 1e-9 and diag.peak <= frameMs + 1e-9, ("the whole frame: %.3f ms"):format(FrameSum()))
-        assert(T.Known("mini", T.HEAD) > 0, "and the straight head is drawn as it was")
-        W.Clock("fast")
-        advance(1)
-        assert(T.Known("mini") == 0 and T.Known("world") == 0 and ns.WaysState() == nil, "then its dots are off the maps, nothing is held")
-        ns.db.routeWaysOff = nil
-        advance(2)
-        -- 3. ... and with a piece that changes its class
-        shown = #T.Seen("world") + #T.Seen("mini")
-        assert(W.Read().state == "net" and shown > 200, "(option on: the long way again)")
-        diag.peak = 0
-        FullFrame()
-        ns.PathsChanged(W.Z, "class")
-        assert(#T.Seen("world") == 0 and #T.Seen("mini") == 0 and W.Read().state == "line", "a piece changed its class: nothing of the way is seen in the same frame")
-        assert(FrameSum() <= frameMs + 1e-9 and diag.peak <= frameMs + 1e-9, ("the whole frame: %.3f ms"):format(FrameSum()))
-        -- 4. the run ends in a full frame
-        W.Clock("fast")
-        advance(2)
-        assert(W.Read().state == "net", "(the way again)")
-        diag.peak = 0
-        FullFrame()
-        ns.StopRun(true)
-        assert(#T.Seen("world") == 0 and #T.Seen("mini") == 0, "the run stopped: nothing is seen in the same frame")
-        assert(FrameSum() <= frameMs + 1e-9 and diag.peak <= frameMs + 1e-9, ("the whole frame: %.3f ms"):format(FrameSum()))
-        W.Clock("fast")
-        advance(1)
-        assert(T.Known("mini") == 0 and T.Known("world") == 0, "and its dots come off the maps afterwards")
-        assert(#world <= 150 and #mini <= 150, "150 dots a map were ever made at the most: " .. #world .. " / " .. #mini)
-    end)
-    methods.Hide = keepHide
-    T.Done()
-    W.Done()
-    if not ok then error(err, 0) end
-end)
-
-step("Ways 0.2.4: only the arrow's angle follows the way - it turns to the point 30 yd ahead along it; the distance, the name and Here! stay with the node; at a hairpin it does not jump ahead; near the node, without a way and with the option off it points at the node as before; the game's waypoint is untouched (S1 W5)", function()
-    local Near = WAYS.Near
-    -- a hairpin: east from (10,10) to (20,10), one square south, back west to (10,11) - and on south to
-    -- the node at (10,31). (What lies between the two legs at the start was ridden around, never across.)
-    local e, squares = {}, {}
-    for x = 10, 20 do squares[#squares + 1] = { x, 10 } end
-    for x = 20, 10, -1 do squares[#squares + 1] = { x, 11 } end
-    for y = 12, 31 do squares[#squares + 1] = { 10, y } end
-    WAYS.Ride(e, squares)
-    local W = WAYS.World(e)
-    local T = WAYS.Pins()
     local HBD = LibStub("HereBeDragons-2.0")
-    local keepRot, keepText = methods.SetRotation, methods.SetText
+    local world = HBD.GetPlayerWorldPosition
     local ok, err = pcall(function()
-        -- the mock's HereBeDragons gives every direction as 1.0: here the real formula
-        HBD.GetWorldVector = function(_, _, ox, oy, dx, dy)
-            local ddx, ddy = dx - ox, dy - oy
-            return math.atan2(-ddx, ddy), math.sqrt(ddx * ddx + ddy * ddy)
-        end
-        GetPlayerFacing = function() return 0 end
-        local rot, text
-        methods.SetRotation = function(self, r)
-            if self.__parent == GathercraftArrow then rot = r end
-            return keepRot(self, r)
-        end
-        methods.SetText = function(self, s)
-            if self.__parent == GathercraftArrow and type(s) == "string" and (s:match("^%d") or s == ns.L["Here!"]) then text = s end -- (the distance: "525 yd", "525 m", ...)
-            return keepText(self, s)
-        end
-        local function Arrow()
-            rot, text = nil, nil
-            GathercraftArrow:GetScript("OnUpdate")(GathercraftArrow, 0.25)
-            return rot, text
-        end
-        local function Angle(fromX, fromY, toX, toY) return math.atan2(-(toX - fromX), toY - fromY) end
-        local A = W.Node(10, 31, 20, 0)
+        local A = W.Node(10, 20)
+        WorldMapFrame:Hide()
         W.At(10, 10)
-        local run = W.Run({ A }, 2)
-        local way = W.Read()
-        -- the way: 250 yd east, 25 south, 250 west, 500 south, and 20 yd from the last square's middle to
-        -- the node - for a node 525 yd south of you
-        assert(way.state == "net" and Near(way.yards, 1045), "test setup: the hairpin is the way (" .. way.state .. ", " .. way.yards .. " yd)")
-        -- 1. at the start: the arrow turns east along the way (30 yd ahead), not south to the node
-        local east, south = Angle(0, 0, 30, 0), Angle(0, 0, 20, 525)
-        local r, s = Arrow()
-        assert(Near(r, east), ("the arrow turns along the way: %.3f, east is %.3f, the node lies at %.3f"):format(r, east, south))
-        assert(s == (ns.L["%d yd"]):format(525), "the number is the node's distance: " .. tostring(s))
-        assert(math.floor(ns.DistanceToTarget()) == 525, "DistanceToTarget is the node's: " .. ns.DistanceToTarget())
-        -- the point 30 yd ahead is near, the node far: no Here!
-        assert(s ~= ns.L["Here!"], "no Here! for a point of the way")
-        -- 2. the hairpin: the leg back runs 25 yd south of you - the arrow stays on your leg
-        for x = 11, 15 do
-            W.At(x, 10)
-            advance(0.2)
-            r = Arrow()
-            assert(Near(r, east), "riding east on the first leg at square " .. x .. ": the arrow turns east (" .. r .. ")")
+        local run = W.Run({ A })
+        local function Shown(what)
+            HBD.GetPlayerWorldPosition = world
+            W.At(10, 10)
+            advance(1)
+            local r = W.Read()
+            assert(r.state == "net" and ns.WaysSource(run) == ns.L["Path: your ridden ways"], "test setup (" .. what .. "): a way of the net is shown: " .. r.state)
         end
-        way = W.Read()
-        assert(way.seg == 1 and Near(way.pos, 125), "the progress is on the first leg: " .. way.pos)
-        -- the head and the arrow read the same way, whoever looks first in a frame
-        advance(0.07)
-        W.At(16, 10)
-        local world = HBD.GetPlayerWorldPosition
-        r = Arrow()
-        local pos1 = W.Read().pos
-        ns.WaysTick(run, world())
-        assert(Near(W.Read().pos, pos1) and Near(pos1, 150), "the arrow first, then the head's tick: one progress (" .. pos1 .. ")")
-        advance(0.07)
-        W.At(17, 10)
-        ns.WaysTick(run, world())
-        local pos2 = W.Read().pos
-        local r2 = Arrow()
-        assert(Near(W.Read().pos, pos2) and Near(pos2, 175) and Near(r2, east), "the head's tick first, then the arrow: the same")
-        local ax, ay = ns.WaysArrow(run, world())
-        local off, along = T.Off(W.Read(), ax, ay)
-        assert(off < 0.001 and Near(along, pos2 + 30), "the arrow's point lies on the way that is shown, 30 yd ahead of you")
-        -- around the bend: at the corner it turns south, then west
-        for x = 18, 20 do
-            W.At(x, 10)
-            advance(0.2)
+        -- no time goes by after the change: the head's tick has not seen it yet, only the reader does
+        local function Gone(what)
+            local r = W.Read()
+            assert(r.state ~= "net" and (r.n or 0) == 0, what .. ": the reader still gets the old way (" .. r.state .. ")")
+            assert(ns.WaysSource(run) ~= ns.L["Path: your ridden ways"], what .. ": the run window still names the old way")
+            local ax = ns.WaysArrow(run, W.Where())
+            assert(ax == nil, what .. ": the arrow still follows the old way")
         end
-        r = Arrow()
-        assert(r ~= east and Near(r, Angle(0, 0, -5, 25)), "at the east end: around the bend (5 yd of the leg back are in the 30)")
-        W.At(20, 11)
-        advance(0.3)
-        assert(Near(Arrow(), Angle(0, 0, -30, 0)), "on the leg back: west")
-        -- 3. near the end: the rest is shorter than 30 yd, or the point lies on the last bit - the node itself
-        for x = 19, 10, -1 do
-            W.At(x, 11)
-            advance(0.2)
+        -- 1. another zone (one with a size of its own in this world)
+        Shown("zone")
+        player.map = W.Z + 1
+        Gone("another zone")
+        -- 2. the world map opened in the other zone: what it draws on opening shows nothing of the old way
+        Shown("map")
+        player.map = W.Z + 1
+        WorldMapFrame:Show()
+        assert(#T.Seen("world") == 0, "the world map opened in another zone shows the old way: " .. #T.Seen("world") .. " dots")
+        Gone("the map opened")
+        WorldMapFrame:Hide()
+        -- 3. another instance
+        Shown("instance")
+        HBD.GetPlayerWorldPosition = function(...)
+            local x, y = world(...)
+            return x, y, 2
         end
-        for y = 12, 30 do
-            W.At(10, y)
-            advance(0.2)
-        end
-        -- (one square before the last: 25 yd of way and the 20 yd to the node are left - the point 30 yd
-        -- ahead lies on that last bit)
-        way = W.Read()
-        r, s = Arrow()
-        assert(way.state == "net" and Near(way.points.len - way.pos, 45), "the way is still shown, 45 yd of it are left: " .. way.state)
-        assert(Near(r, Angle(0, 0, 20, 25)), ("the arrow points at the node itself, not along the way: %.3f (the way's point lies at %.3f)"):format(r, Angle(0, 0, 5, 25)))
-        assert(s == (ns.L["%d yd"]):format(32), "and the number is its distance: " .. tostring(s))
-        -- 4. the lines hidden, the arrow shown: it still follows the way; nothing is drawn
-        ns.StopRun(true)
-        ns.db.routeLineHidden, ns.db.routeLineMiniHidden = true, true
-        W.At(10, 10)
-        run = W.Run({ A }, 2)
-        assert(W.Read().state == "net" and T.Known("mini") == 0 and T.Known("world") == 0, "lines hidden: the way is found, no dot is placed")
-        assert(Near(Arrow(), east), "and the arrow follows it")
-        ns.db.routeLineHidden, ns.db.routeLineMiniHidden = nil, nil
-        advance(0.5)
-        -- 5. another node: the very next look of the arrow is the new node's straight direction
-        local B = W.Node(20, 31)
-        local bx, by = W.World((20 + 0.5) * 25, (31 + 0.5) * 25)
-        local tp = run.targetPoint
-        run.target, run.targetPoint = B, { node = B, mapID = W.Z, wx = bx, wy = by }
-        run.targetBest, run.progressBest = nil, nil
-        run.path[1] = run.targetPoint
-        r, s = Arrow()
-        assert(Near(r, Angle(0, 0, 250, 525)), "another node: straight at it, nothing of the old way's direction (" .. r .. ")")
-        run.target, run.targetPoint = A, tp
-        run.path[1] = tp
-        advance(2)
-        assert(Near(Arrow(), east), "(A again: along its way)")
-        -- 6. the option off: the angle is the node's, as it was before S1
-        ns.db.routeWaysOff = true
-        r, s = Arrow()
-        assert(Near(r, south) and s == (ns.L["%d yd"]):format(525), "option off: straight at the node at once")
-        ns.db.routeWaysOff = nil
-        advance(2)
-        -- 7. the game's waypoint: yours stays yours; with our arrow off the run sets it at the node as before
-        local mine = { m = W.Z, x = 0.9, y = 0.9 }
-        USER_WP = mine
-        local sets, clears = WP_SETS or 0, WP_CLEARS or 0
-        for x = 11, 14 do
-            W.At(x, 10)
-            advance(0.3)
-            Arrow()
-        end
-        assert(USER_WP == mine and (WP_SETS or 0) == sets and (WP_CLEARS or 0) == clears, "a waypoint of your own (or another addon's) is not touched while the way is followed")
-        USER_WP = nil
-        ns.db.arrowHidden = true
-        ns.RouteArrowChanged()
-        advance(0.3)
-        assert(USER_WP and Near(USER_WP.x, A.x) and Near(USER_WP.y, A.y), "our arrow off: the game's waypoint at the node itself, as before")
-        assert(W.Read().state == "net", "(the line still follows the way)")
-        ns.db.arrowHidden = nil
-        ns.RouteArrowChanged()
-        -- no run: the arrow asks nothing of the ways
-        ns.StopRun(true)
-        local d = ns.WaysDiag()
-        local requests = d.requests
-        assert(ns.WaysArrow(nil, 1, 2) == nil and ns.WaysArrow(run, 1, 2) == nil and d.requests == requests, "no run: nothing")
-        local src = io.open(ROOT .. "/Ways.lua"):read("*a"):gsub("%-%-[^\n]*", "")
-        assert(not src:find("Waypoint") and not src:find("SuperTrack"), "Ways.lua does not know the game's waypoint")
+        Gone("another instance")
+        -- 4. your place cannot be read for a moment
+        Shown("unreadable")
+        HBD.GetPlayerWorldPosition = function() return nil end
+        Gone("a place that cannot be read")
+        -- 5. readable again, in the zone, in the instance: the way comes back with the next ticks
+        Shown("back again")
     end)
-    methods.SetRotation, methods.SetText = keepRot, keepText
-    USER_WP = nil
+    HBD.GetPlayerWorldPosition = world
+    WorldMapFrame:Hide()
     T.Done()
     W.Done()
     if not ok then error(err, 0) end
+end)
+step("Ways 0.2.4: a way that is taken back is unseen in the same frame, on both maps, however full the frame was (1.0 ms for all of S1, 0.25 ms of it kept back for this); a map opened later shows nothing of it; its dots come off the maps in later frames; a new way is drawn from you outwards (S1 W4, Codex R3-M1 and R4-N2)", function()
+    -- (0.2.4 a7, S1.1 B5: the thread's job gives up at once here - this step is about S1's work on the line shown, the centre line whenever no thread is done; the thread shown is the S1.1 steps' part)
+    ns.WaysCore.threadFactor = 0
+    local held, heldErr = pcall(function()
+        local Near = WAYS.Near
+        local e, squares = {}, {}
+        do
+            local x, y = 10, 10
+            for i = 1, 400 do
+                squares[#squares + 1] = { x, y }
+                if i % 4 < 2 then x = x + 1 else y = y + 1 end
+            end
+            WAYS.Ride(e, squares)
+        end
+        local W = WAYS.World(e)
+        local T = WAYS.Pins()
+        local keepHide = methods.Hide
+        local ok, err = pcall(function()
+            local frameMs, reserveMs, stepMs = ns.WaysLimits()
+            assert(frameMs == 1.0 and reserveMs == 0.25 and stepMs == 0.25, "the limits: " .. frameMs .. " / " .. reserveMs .. " / " .. stepMs)
+            local world, mini, wh = ns.RouteWaysHead()
+            local diag = ns.WaysDiag()
+            local function FrameSum() return select(2, ns.WaysDiag()) end
+            local last = squares[#squares]
+            local A, B = W.Node(last[1], last[2]), W.Node(squares[200][1], squares[200][2])
+            WorldMapFrame:Show()
+            W.At(10, 10)
+            local run = W.Run({ A }, 2)
+            assert(W.Read().state == "net" and #T.Seen("world") == 150 and #T.Seen("mini") > 90, "test setup: the most dots there can be on the world map, " .. #T.Seen("mini") .. " on the minimap")
+            local shown = #T.Seen("world") + #T.Seen("mini")
+            -- hiding a dot's texture takes time by the test's clock: all 300 of them the whole of what is kept back
+            local hides = 0
+            methods.Hide = function(self)
+                if self.__kind == "Texture" and self.__shown then
+                    hides = hides + 1
+                    W.extra = W.extra + reserveMs / 300
+                end
+                return keepHide(self)
+            end
+            -- 1. the frame is full of ordinary work (a build of 50 new pieces), then the node changes
+            local function FullFrame()
+                W.Clock("build")
+                for i = 1, 50 do
+                    WAYS.Piece(W.e, 300 + 2 * i + diag.builds * 120, 300, 1, 0)
+                    ns.PathsChanged(W.Z, "new")
+                end
+                local _, net = ns.WaysState()
+                assert(net.building, "(a build is on its way)")
+                -- a frame's work, in the frame that is going on: as many steps as the frame has room for
+                local work = select(7, ns.WaysState())
+                work:GetScript("OnUpdate")(work, 0.016)
+                assert(net.building, "(and still is after a frame's work)")
+                local sum = FrameSum()
+                assert(sum > frameMs - reserveMs - stepMs and sum <= frameMs - reserveMs + 1e-9, ("the ordinary work filled its share of the frame: %.3f ms"):format(sum))
+                return sum
+            end
+            diag.peak = 0
+            local before = FullFrame()
+            hides = 0
+            local tp = run.targetPoint
+            local bx, by = W.World((squares[200][1] + 0.5) * 25, (squares[200][2] + 0.5) * 25)
+            run.target, run.targetPoint = B, { node = B, mapID = W.Z, wx = bx, wy = by }
+            run.targetBest, run.progressBest = nil, nil
+            run.path[1] = run.targetPoint
+            ns.RedrawRouteLine() -- (as the plan does when it takes another node)
+            assert(#T.Seen("world") == 0 and #T.Seen("mini") == 0, "another node: not one dot of the old way is seen, in the same frame")
+            assert(hides == shown, "every dot that was seen was hidden: " .. hides .. " of " .. shown)
+            assert(W.Read().state == "line" and ns.WaysSource(run) == ns.L["Path: straight line"], "the state and the run window in the same frame")
+            local sum = FrameSum()
+            assert(sum <= frameMs + 1e-9 and sum >= before + reserveMs * shown / 300 - 1e-9, ("the whole frame: %.3f ms, hiding included"):format(sum))
+            assert(diag.peak <= frameMs + 1e-9, ("the largest frame so far: %.3f ms"):format(diag.peak))
+            -- the dots are still known to the library; a map that opens now shows none of them
+            assert(T.Known("mini") + T.Known("world") >= shown - 150, "(they are taken off later)")
+            WorldMapFrame:Hide()
+            WorldMapFrame:Show()
+            assert(#T.Seen("world") == 0 and #T.Seen("mini") == 0, "the map closed and opened: the hidden dots stay hidden")
+            -- later frames: off the maps in small steps, the new way's dots from you outwards
+            -- (placing a dot on a map takes a hundredth of a millisecond by the test's clock)
+            W.Clock("draw")
+            local addFrames, addsNow, addsMost, addAt = 0, 0, 0, nil
+            T.onAdd = function()
+                W.extra = W.extra + 0.01
+                if GetTime() ~= addAt then addAt, addsNow, addFrames = GetTime(), 0, addFrames + 1 end
+                addsNow = addsNow + 1
+                if addsNow > addsMost then addsMost = addsNow end
+            end
+            local offBefore = T.offOne
+            local firstNew, mixed, t = nil, false, 0
+            while (W.Read().state ~= "net" or wh.job or wh.n == 0) and t < 3000 do
+                advance(0.01)
+                t = t + 1
+                local way = W.Read()
+                local onMini = T.Seen("mini")
+                if way.state == "net" and #onMini > 0 then
+                    firstNew = firstNew or #onMini
+                    local prev = 0
+                    for _, d in ipairs(onMini) do
+                        local off, along = T.Off(way, d[1], d[2])
+                        if off > 0.001 or along <= prev then mixed = true end
+                        prev = along
+                    end
+                    -- from you outwards: the dots placed so far are the first ones, none is left out but at a pin
+                    if onMini[#onMini][3] > #onMini + 12 then mixed = true end
+                elseif #onMini > 0 then
+                    mixed = true
+                end
+                assert(FrameSum() <= frameMs + 1e-9, "a frame over 1.0 ms")
+            end
+            assert(W.Read().state == "net" and not wh.job, "the way to the new node, drawn: " .. W.Read().state .. " after " .. t)
+            assert(firstNew and addFrames >= 4 and addsMost <= 80, ("it came in pieces: its dots were placed in %d frames, %d placements in a frame at the most"):format(addFrames, addsMost))
+            assert(not mixed, "never a dot off the way that is shown, never a gap in the dots from you outwards")
+            assert(diag.peak <= frameMs + 1e-9, ("the largest frame: %.3f ms"):format(diag.peak))
+            T.onAdd = nil
+            W.Clock("fast")
+            advance(1)
+
+            -- 2. the same with the option turned off ...
+            run.target, run.targetPoint = A, tp
+            run.targetBest, run.progressBest = nil, nil
+            run.path[1] = tp
+            advance(2)
+            shown = #T.Seen("world") + #T.Seen("mini")
+            assert(W.Read().state == "net" and shown > 200, "(the long way again: " .. shown .. " dots)")
+            diag.peak = 0
+            FullFrame()
+            ns.db.routeWaysOff = true
+            ns.RedrawRouteLine() -- (the option's switch draws the line again)
+            assert(#T.Seen("world") == 0 and #T.Seen("mini") == 0 and ns.WaysSource(run) == nil, "option off: nothing of the way is seen, no line in the run window, in the same frame")
+            assert(FrameSum() <= frameMs + 1e-9 and diag.peak <= frameMs + 1e-9, ("the whole frame: %.3f ms"):format(FrameSum()))
+            assert(T.Known("mini", T.HEAD) > 0, "and the straight head is drawn as it was")
+            W.Clock("fast")
+            advance(1)
+            assert(T.Known("mini") == 0 and T.Known("world") == 0 and ns.WaysState() == nil, "then its dots are off the maps, nothing is held")
+            ns.db.routeWaysOff = nil
+            advance(2)
+            -- 3. ... and with a piece that changes its class
+            shown = #T.Seen("world") + #T.Seen("mini")
+            assert(W.Read().state == "net" and shown > 200, "(option on: the long way again)")
+            diag.peak = 0
+            FullFrame()
+            ns.PathsChanged(W.Z, "class")
+            assert(#T.Seen("world") == 0 and #T.Seen("mini") == 0 and W.Read().state == "line", "a piece changed its class: nothing of the way is seen in the same frame")
+            assert(FrameSum() <= frameMs + 1e-9 and diag.peak <= frameMs + 1e-9, ("the whole frame: %.3f ms"):format(FrameSum()))
+            -- 4. the run ends in a full frame
+            W.Clock("fast")
+            advance(2)
+            assert(W.Read().state == "net", "(the way again)")
+            diag.peak = 0
+            FullFrame()
+            ns.StopRun(true)
+            assert(#T.Seen("world") == 0 and #T.Seen("mini") == 0, "the run stopped: nothing is seen in the same frame")
+            assert(FrameSum() <= frameMs + 1e-9 and diag.peak <= frameMs + 1e-9, ("the whole frame: %.3f ms"):format(FrameSum()))
+            W.Clock("fast")
+            advance(1)
+            assert(T.Known("mini") == 0 and T.Known("world") == 0, "and its dots come off the maps afterwards")
+            assert(#world <= 150 and #mini <= 150, "150 dots a map were ever made at the most: " .. #world .. " / " .. #mini)
+        end)
+        methods.Hide = keepHide
+        T.Done()
+        W.Done()
+        if not ok then error(err, 0) end
+    end)
+    ns.WaysCore.threadFactor = nil
+    if not held then error(heldErr, 0) end
+end)
+
+step("Ways 0.2.4: the run window's line may be the first to take a way back - its hiding counts for the frame once, not missing and not twice, also when taking it back tells the run window again (0.2.4 r1, Codex S1-N1)", function()
+    -- (0.2.4 a7, S1.1 B5: the thread's job gives up at once here - this step is about S1's work on the line shown, the centre line whenever no thread is done; the thread shown is the S1.1 steps' part)
+    ns.WaysCore.threadFactor = 0
+    local held, heldErr = pcall(function()
+        local Near = WAYS.Near
+        local e, squares = {}, {}
+        do
+            local x, y = 10, 10
+            for i = 1, 400 do
+                squares[#squares + 1] = { x, y }
+                if i % 4 < 2 then x = x + 1 else y = y + 1 end
+            end
+            WAYS.Ride(e, squares)
+        end
+        local W = WAYS.World(e)
+        local T = WAYS.Pins()
+        local keepHide = methods.Hide
+        local ok, err = pcall(function()
+            local frameMs, reserveMs, stepMs = ns.WaysLimits()
+            assert(frameMs == 1.0 and reserveMs == 0.25 and stepMs == 0.25, "the limits: " .. frameMs .. " / " .. reserveMs .. " / " .. stepMs)
+            local world, mini, wh = ns.RouteWaysHead()
+            local diag = ns.WaysDiag()
+            local function FrameSum() return select(2, ns.WaysDiag()) end
+            local last = squares[#squares]
+            local A, B = W.Node(last[1], last[2]), W.Node(squares[200][1], squares[200][2])
+            WorldMapFrame:Show()
+            W.At(10, 10)
+            local run = W.Run({ A }, 2)
+            assert(W.Read().state == "net" and #T.Seen("world") == 150 and #T.Seen("mini") > 90, "test setup: the most dots there can be on the world map, " .. #T.Seen("mini") .. " on the minimap")
+            local shown = #T.Seen("world") + #T.Seen("mini")
+            -- hiding a dot's texture takes time by the test's clock: all 300 of them the whole of what is kept back
+            local hides = 0
+            methods.Hide = function(self)
+                if self.__kind == "Texture" and self.__shown then
+                    hides = hides + 1
+                    W.extra = W.extra + reserveMs / 300
+                end
+                return keepHide(self)
+            end
+            -- 1. the frame is full of ordinary work (a build of 50 new pieces), then the node changes
+            local function FullFrame()
+                W.Clock("build")
+                for i = 1, 50 do
+                    WAYS.Piece(W.e, 300 + 2 * i + diag.builds * 120, 300, 1, 0)
+                    ns.PathsChanged(W.Z, "new")
+                end
+                local _, net = ns.WaysState()
+                assert(net.building, "(a build is on its way)")
+                -- a frame's work, in the frame that is going on: as many steps as the frame has room for
+                local work = select(7, ns.WaysState())
+                work:GetScript("OnUpdate")(work, 0.016)
+                assert(net.building, "(and still is after a frame's work)")
+                local sum = FrameSum()
+                assert(sum > frameMs - reserveMs - stepMs and sum <= frameMs - reserveMs + 1e-9, ("the ordinary work filled its share of the frame: %.3f ms"):format(sum))
+                return sum
+            end
+            diag.peak = 0
+            local before = FullFrame()
+            hides = 0
+            local tp = run.targetPoint
+            local bx, by = W.World((squares[200][1] + 0.5) * 25, (squares[200][2] + 0.5) * 25)
+            run.target, run.targetPoint = B, { node = B, mapID = W.Z, wx = bx, wy = by }
+            run.targetBest, run.progressBest = nil, nil
+            run.path[1] = run.targetPoint
+            ns.UpdateRunSource() -- (the run window's line reads first: Codex S1-N1's probe)
+            assert(#T.Seen("world") == 0 and #T.Seen("mini") == 0, "another node: not one dot of the old way is seen, in the same frame")
+            assert(hides == shown, "every dot that was seen was hidden: " .. hides .. " of " .. shown)
+            assert(W.Read().state == "line" and ns.WaysSource(run) == ns.L["Path: straight line"], "the state and the run window in the same frame")
+            local sum = FrameSum()
+            local hiding = reserveMs * shown / 300
+            assert(sum >= before + hiding - 1e-9, ("the hiding is missing in the frame's sum: %.3f ms, at least %.3f"):format(sum, before + hiding))
+            assert(sum <= before + hiding + 1e-6, ("the hiding counted twice: %.3f ms, at most %.3f"):format(sum, before + hiding))
+            assert(diag.peak <= frameMs + 1e-9, ("the largest frame so far: %.3f ms"):format(diag.peak))
+        end)
+        methods.Hide = keepHide
+        T.Done()
+        W.Done()
+        if not ok then error(err, 0) end
+    end)
+    ns.WaysCore.threadFactor = nil
+    if not held then error(heldErr, 0) end
+end)
+step("Ways 0.2.4: only the arrow's angle follows the way - it turns to the point 30 yd ahead along it; the distance, the name and Here! stay with the node; at a hairpin it does not jump ahead; near the node, without a way and with the option off it points at the node as before; the game's waypoint is untouched (S1 W5)", function()
+    -- (0.2.4 a7, S1.1 B5: the thread's job gives up at once here - this step is about S1's work on the line shown, the centre line whenever no thread is done; the thread shown is the S1.1 steps' part)
+    ns.WaysCore.threadFactor = 0
+    local held, heldErr = pcall(function()
+        local Near = WAYS.Near
+        -- a hairpin: east from (10,10) to (20,10), one square south, back west to (10,11) - and on south to
+        -- the node at (10,31). (What lies between the two legs at the start was ridden around, never across.)
+        local e, squares = {}, {}
+        for x = 10, 20 do squares[#squares + 1] = { x, 10 } end
+        for x = 20, 10, -1 do squares[#squares + 1] = { x, 11 } end
+        for y = 12, 31 do squares[#squares + 1] = { 10, y } end
+        WAYS.Ride(e, squares)
+        local W = WAYS.World(e)
+        local T = WAYS.Pins()
+        local HBD = LibStub("HereBeDragons-2.0")
+        local keepRot, keepText = methods.SetRotation, methods.SetText
+        local ok, err = pcall(function()
+            -- the mock's HereBeDragons gives every direction as 1.0: here the real formula
+            HBD.GetWorldVector = function(_, _, ox, oy, dx, dy)
+                local ddx, ddy = dx - ox, dy - oy
+                return math.atan2(-ddx, ddy), math.sqrt(ddx * ddx + ddy * ddy)
+            end
+            GetPlayerFacing = function() return 0 end
+            local rot, text
+            methods.SetRotation = function(self, r)
+                if self.__parent == GathercraftArrow then rot = r end
+                return keepRot(self, r)
+            end
+            methods.SetText = function(self, s)
+                if self.__parent == GathercraftArrow and type(s) == "string" and (s:match("^%d") or s == ns.L["Here!"]) then text = s end -- (the distance: "525 yd", "525 m", ...)
+                return keepText(self, s)
+            end
+            local function Arrow()
+                rot, text = nil, nil
+                GathercraftArrow:GetScript("OnUpdate")(GathercraftArrow, 0.25)
+                return rot, text
+            end
+            local function Angle(fromX, fromY, toX, toY) return math.atan2(-(toX - fromX), toY - fromY) end
+            local A = W.Node(10, 31, 20, 0)
+            W.At(10, 10)
+            local run = W.Run({ A }, 2)
+            local way = W.Read()
+            -- the way: 250 yd east, 25 south, 250 west, 500 south, and 20 yd from the last square's middle to
+            -- the node - for a node 525 yd south of you
+            assert(way.state == "net" and Near(way.yards, 1045), "test setup: the hairpin is the way (" .. way.state .. ", " .. way.yards .. " yd)")
+            -- 1. at the start: the arrow turns east along the way (30 yd ahead), not south to the node
+            local east, south = Angle(0, 0, 30, 0), Angle(0, 0, 20, 525)
+            local r, s = Arrow()
+            assert(Near(r, east), ("the arrow turns along the way: %.3f, east is %.3f, the node lies at %.3f"):format(r, east, south))
+            assert(s == (ns.L["%d yd"]):format(525), "the number is the node's distance: " .. tostring(s))
+            assert(math.floor(ns.DistanceToTarget()) == 525, "DistanceToTarget is the node's: " .. ns.DistanceToTarget())
+            -- the point 30 yd ahead is near, the node far: no Here!
+            assert(s ~= ns.L["Here!"], "no Here! for a point of the way")
+            -- 2. the hairpin: the leg back runs 25 yd south of you - the arrow stays on your leg
+            for x = 11, 15 do
+                W.At(x, 10)
+                advance(0.2)
+                r = Arrow()
+                assert(Near(r, east), "riding east on the first leg at square " .. x .. ": the arrow turns east (" .. r .. ")")
+            end
+            way = W.Read()
+            assert(way.seg == 1 and Near(way.pos, 125), "the progress is on the first leg: " .. way.pos)
+            -- the head and the arrow read the same way, whoever looks first in a frame
+            advance(0.07)
+            W.At(16, 10)
+            local world = HBD.GetPlayerWorldPosition
+            r = Arrow()
+            local pos1 = W.Read().pos
+            ns.WaysTick(run, world())
+            assert(Near(W.Read().pos, pos1) and Near(pos1, 150), "the arrow first, then the head's tick: one progress (" .. pos1 .. ")")
+            advance(0.07)
+            W.At(17, 10)
+            ns.WaysTick(run, world())
+            local pos2 = W.Read().pos
+            local r2 = Arrow()
+            assert(Near(W.Read().pos, pos2) and Near(pos2, 175) and Near(r2, east), "the head's tick first, then the arrow: the same")
+            local ax, ay = ns.WaysArrow(run, world())
+            local off, along = T.Off(W.Read(), ax, ay)
+            assert(off < 0.001 and Near(along, pos2 + 30), "the arrow's point lies on the way that is shown, 30 yd ahead of you")
+            -- around the bend: at the corner it turns south, then west
+            for x = 18, 20 do
+                W.At(x, 10)
+                advance(0.2)
+            end
+            r = Arrow()
+            assert(r ~= east and Near(r, Angle(0, 0, -5, 25)), "at the east end: around the bend (5 yd of the leg back are in the 30)")
+            W.At(20, 11)
+            advance(0.3)
+            assert(Near(Arrow(), Angle(0, 0, -30, 0)), "on the leg back: west")
+            -- 3. near the end: the rest is shorter than 30 yd, or the point lies on the last bit - the node itself
+            for x = 19, 10, -1 do
+                W.At(x, 11)
+                advance(0.2)
+            end
+            for y = 12, 30 do
+                W.At(10, y)
+                advance(0.2)
+            end
+            -- (one square before the last: 25 yd of way and the 20 yd to the node are left - the point 30 yd
+            -- ahead lies on that last bit)
+            way = W.Read()
+            r, s = Arrow()
+            assert(way.state == "net" and Near(way.points.len - way.pos, 45), "the way is still shown, 45 yd of it are left: " .. way.state)
+            assert(Near(r, Angle(0, 0, 20, 25)), ("the arrow points at the node itself, not along the way: %.3f (the way's point lies at %.3f)"):format(r, Angle(0, 0, 5, 25)))
+            assert(s == (ns.L["%d yd"]):format(32), "and the number is its distance: " .. tostring(s))
+            -- 4. the lines hidden, the arrow shown: it still follows the way; nothing is drawn
+            ns.StopRun(true)
+            ns.db.routeLineHidden, ns.db.routeLineMiniHidden = true, true
+            W.At(10, 10)
+            run = W.Run({ A }, 2)
+            assert(W.Read().state == "net" and T.Known("mini") == 0 and T.Known("world") == 0, "lines hidden: the way is found, no dot is placed")
+            assert(Near(Arrow(), east), "and the arrow follows it")
+            ns.db.routeLineHidden, ns.db.routeLineMiniHidden = nil, nil
+            advance(0.5)
+            -- 5. another node: the very next look of the arrow is the new node's straight direction
+            local B = W.Node(20, 31)
+            local bx, by = W.World((20 + 0.5) * 25, (31 + 0.5) * 25)
+            local tp = run.targetPoint
+            run.target, run.targetPoint = B, { node = B, mapID = W.Z, wx = bx, wy = by }
+            run.targetBest, run.progressBest = nil, nil
+            run.path[1] = run.targetPoint
+            r, s = Arrow()
+            assert(Near(r, Angle(0, 0, 250, 525)), "another node: straight at it, nothing of the old way's direction (" .. r .. ")")
+            run.target, run.targetPoint = A, tp
+            run.path[1] = tp
+            advance(2)
+            assert(Near(Arrow(), east), "(A again: along its way)")
+            -- 6. the option off: the angle is the node's, as it was before S1
+            ns.db.routeWaysOff = true
+            r, s = Arrow()
+            assert(Near(r, south) and s == (ns.L["%d yd"]):format(525), "option off: straight at the node at once")
+            ns.db.routeWaysOff = nil
+            advance(2)
+            -- 7. the game's waypoint: yours stays yours; with our arrow off the run sets it at the node as before
+            local mine = { m = W.Z, x = 0.9, y = 0.9 }
+            USER_WP = mine
+            local sets, clears = WP_SETS or 0, WP_CLEARS or 0
+            for x = 11, 14 do
+                W.At(x, 10)
+                advance(0.3)
+                Arrow()
+            end
+            assert(USER_WP == mine and (WP_SETS or 0) == sets and (WP_CLEARS or 0) == clears, "a waypoint of your own (or another addon's) is not touched while the way is followed")
+            USER_WP = nil
+            ns.db.arrowHidden = true
+            ns.RouteArrowChanged()
+            advance(0.3)
+            assert(USER_WP and Near(USER_WP.x, A.x) and Near(USER_WP.y, A.y), "our arrow off: the game's waypoint at the node itself, as before")
+            assert(W.Read().state == "net", "(the line still follows the way)")
+            ns.db.arrowHidden = nil
+            ns.RouteArrowChanged()
+            -- no run: the arrow asks nothing of the ways
+            ns.StopRun(true)
+            local d = ns.WaysDiag()
+            local requests = d.requests
+            assert(ns.WaysArrow(nil, 1, 2) == nil and ns.WaysArrow(run, 1, 2) == nil and d.requests == requests, "no run: nothing")
+            local src = io.open(ROOT .. "/Ways.lua"):read("*a"):gsub("%-%-[^\n]*", "")
+            assert(not src:find("Waypoint") and not src:find("SuperTrack"), "Ways.lua does not know the game's waypoint")
+        end)
+        methods.SetRotation, methods.SetText = keepRot, keepText
+        USER_WP = nil
+        T.Done()
+        W.Done()
+        if not ok then error(err, 0) end
+    end)
+    ns.WaysCore.threadFactor = nil
+    if not held then error(heldErr, 0) end
 end)
 
 step("Ways 0.2.4: the run window says what the line follows - your ridden ways, with the guessed share in percent, or the straight line; only in the whole window; the option is on unless turned off, off it ends everything in the same frame and the window and the line are what they were; nine languages (S1 W6)", function()
@@ -34557,10 +35231,16 @@ step("Ways 0.2.4: /gcr perf on has a part 'Ways' and, at the end of its line, th
         end
         local function Ways(line)
             local peak, limit, step, requests, given, late, dropped, builds, over, back = line:match(
-                "; ways: largest frame ([%d%.]+) ms %(limit ([%d%.]+)%), longest step ([%d%.]+) ms, (%d+) requests %((%d+) given up, (%d+) late, (%d+) dropped%), (%d+) builds %((%d+) over the limits%), (%d+) taken back at once$")
-            assert(peak, "the line does not end with the ways' numbers: " .. line:sub(-220))
+                "; ways: largest frame ([%d%.]+) ms %(limit ([%d%.]+)%), longest step ([%d%.]+) ms, (%d+) requests %((%d+) given up, (%d+) late, (%d+) dropped%), (%d+) builds %((%d+) over the limits%), (%d+) taken back at once; ")
+            assert(peak, "the line does not end with the ways' numbers: " .. line:sub(-320))
+            -- (0.2.4 a7, S1.1 B5) and the threads': done (repaired), on the centre line (by the counter, the guard, another error), booked
+            local threads, repaired, fell, count, guard, other, booked = line:match(
+                "; (%d+) threads %((%d+) repaired%), (%d+) on the centre line %((%d+) counter, (%d+) guard, (%d+) other%), (%d+) booked$")
+            assert(threads, "the line does not end with the threads' numbers: " .. line:sub(-160))
             return { peak = tonumber(peak), limit = tonumber(limit), step = tonumber(step), requests = tonumber(requests), given = tonumber(given),
-                late = tonumber(late), dropped = tonumber(dropped), builds = tonumber(builds), over = tonumber(over), back = tonumber(back) }
+                late = tonumber(late), dropped = tonumber(dropped), builds = tonumber(builds), over = tonumber(over), back = tonumber(back),
+                threads = tonumber(threads), repaired = tonumber(repaired), fell = tonumber(fell), count = tonumber(count), guard = tonumber(guard),
+                other = tonumber(other), booked = tonumber(booked) }
         end
         slash("perf off")
         -- a run on the U, measured: one build, one request, the way shown
@@ -34589,6 +35269,9 @@ step("Ways 0.2.4: /gcr perf on has a part 'Ways' and, at the end of its line, th
         assert(w.step > 0 and w.step <= 0.5, ("the longest step: %.2f ms"):format(w.step))
         assert(w.requests == 3 and w.builds == 2 and w.back == 1, ("3 requests, 2 builds, 1 taken back at once: %d / %d / %d"):format(w.requests, w.builds, w.back))
         assert(w.given == 0 and w.late == 0 and w.dropped == 0 and w.over == 0, "nothing given up, late, dropped or over the limits")
+        -- (S1.1) a thread for every way shown, none given up, the work they booked
+        assert(w.threads >= 1 and w.threads <= w.requests and w.fell == w.count + w.guard + w.other and w.fell == 0 and w.booked > 0,
+            ("the threads: %d done, %d on the centre line, %d booked"):format(w.threads, w.fell, w.booked))
         -- the next minute starts from nothing; a zone above the limits and a search given up are counted
         ns.StopRun(true)
         W.Pieces(WAYS.Snake({}, 40, 40, 100, 81))
@@ -34597,7 +35280,7 @@ step("Ways 0.2.4: /gcr perf on has a part 'Ways' and, at the end of its line, th
         W.At(40, 40)
         run = W.Run({ W.Node(60, 40) }, 2)
         w = Ways(Result())
-        assert(w.requests == 0 and w.builds == 1 and w.over == 1 and w.back == 0, ("a new minute, a zone of 8,100 squares: %d requests, %d builds, %d over the limits"):format(w.requests, w.builds, w.over))
+        assert(w.requests == 0 and w.builds == 1 and w.over == 1 and w.back == 0 and w.threads == 0 and w.booked == 0, ("a new minute, a zone of 8,100 squares: %d requests, %d builds, %d over the limits, %d threads"):format(w.requests, w.builds, w.over, w.threads))
         ns.StopRun(true)
         W.Pieces(WAYS.U())
         W.At(10, 10)
@@ -35003,10 +35686,1064 @@ step("Ways 0.2.4: riding along a way that is shown makes no new garbage - 600 fr
     W.Done()
     if not ok then error(err, 0) end
 end)
+step("Ways 0.2.4 S1.1 B1: the maps and the arrow show the centre line of the way - every square's middle - while the navigation reads the a5 buffer as before; the display has its own place (from the yards you have come), its own revision at every change of what is shown, and its world places only where they are read (0.2.4 a7, F4 §A/§B, F4.1 §B/§C, F4.2)", function()
+    -- (0.2.4 a7, S1.1 B5: the thread's job gives up at once here - this step is about the centre line, shown until a thread is done and whenever none is)
+    ns.WaysCore.threadFactor = 0
+    local held, heldErr = pcall(function()
+        local Near = WAYS.Near
+        local Core = ns.WaysCore
+        local function Tol(a, b, t) return a ~= nil and math.abs(a - b) <= (t or 0.0005) end
+        local function World(squares)
+            local e = {}
+            WAYS.Ride(e, squares)
+            return WAYS.World(e)
+        end
+        local function Nav() return (ns.WaysState()) end
+        local function Shown() return ns.WaysRead(ns.run) end
+        -- 1. Codex' 80 steps (R2, R3): east, then one square diagonally (x + 1, y + 1), from (0,0) to (80,40)
+        do
+            local squares, x, y = { { 0, 0 } }, 0, 0
+            for i = 1, 80 do
+                if i % 2 == 1 then x = x + 1 else x, y = x + 1, y + 1 end
+                squares[#squares + 1] = { x, y }
+            end
+            local W = World(squares)
+            local T = WAYS.Pins()
+            local drawer = ns.RouteWaysDrawer
+            local keepStep = drawer.Step
+            local most, steps = 0, 0
+            local ok, err = pcall(function()
+                -- every step of the maps: how many points of the line it put into world yards
+                drawer.Step = function(ops)
+                    local c0 = Core.convs
+                    local used = keepStep(ops)
+                    if Core.convs > c0 then most, steps = math.max(most, Core.convs - c0), steps + 1 end
+                    return used
+                end
+                WorldMapFrame:Show()
+                W.At(0, 0)
+                local run = W.Run({ W.Node(80, 40) }, 2)
+                local r = Shown()
+                assert(r.state == "net" and r.source == "net", "test setup: a way of the net: " .. r.state)
+                local nav = Nav()
+                -- the navigation: the a5 buffer, simplified to two points (15 yd: more than 32 segments at 5 yd);
+                -- at x = 50 it runs through y = 31.25, through the square (1,1) nobody rode
+                local f = nav.core.front
+                assert(f.n == 2 and Near(f.x[1], 12.5) and Near(f.x[2], 2012.5) and Near(f.y[2], 1012.5), "test setup: a5 makes one stretch: " .. f.n)
+                assert(Near(f.y[1] + (50 - f.x[1]) * (f.y[2] - f.y[1]) / (f.x[2] - f.x[1]), 31.25), "test setup: the a5 line at x = 50")
+                -- the centre line: you, the 81 middles, the node (both end bits of no length) - 83 points
+                local c = nav.core.cf
+                assert(c.n == 83, "the centre line has " .. c.n .. " points")
+                for i = 2, 82 do
+                    local q = squares[i - 1]
+                    assert(Near(c.x[i], (q[1] + 0.5) * 25) and Near(c.y[i], (q[2] + 0.5) * 25), "point " .. i .. " is not the middle of square " .. (i - 1))
+                end
+                -- every diagonal step's corner lies on it (the middle of the stretch between the two middles)
+                local diagonals = 0
+                for i = 2, 81 do
+                    local a, q = squares[i - 1], squares[i]
+                    if a[1] ~= q[1] and a[2] ~= q[2] then
+                        diagonals = diagonals + 1
+                        assert(Near((c.x[i] + c.x[i + 1]) / 2, (a[1] + 1) * 25) and Near((c.y[i] + c.y[i + 1]) / 2, (a[2] + 1) * 25), "a diagonal corner is missed at step " .. i)
+                    end
+                end
+                assert(diagonals == 40, "test setup: 40 diagonal steps, " .. diagonals)
+                assert(Near((c.x[3] + c.x[4]) / 2, 50) and Near((c.y[3] + c.y[4]) / 2, 25), "the first diagonal corner (50 | 25)")
+                -- shown: the centre line as it is drawn - every point but the two that lie on you and on the node
+                -- (every middle here is a bend); its yards are the yards of the way, its end bit a5's
+                local b = r.points
+                assert(b == c.view and r.n == 81 and b.n == 81, "the maps read the centre line: " .. r.n .. " points drawn")
+                local Zx = (W.Z - 1400) * 6000
+                for k = 1, 81 do
+                    local q = squares[k]
+                    assert(Near(b.wx[k] - Zx, (q[1] + 0.5) * 25) and Near(b.wy[k], (q[2] + 0.5) * 25), "drawn point " .. k .. " is not the middle of square " .. k)
+                end
+                assert(Near(b.len, f.yards) and Near(b.cum[81], f.yards) and Near(b.tail, f.tail), "the centre line's yards: " .. b.len .. " / " .. f.yards)
+                -- 2. world places only where they are read: the maps 16 in a step at the most, the arrow 4 at once
+                assert(steps > 0 and most > 0 and most <= 16, ("the maps took %d points into world yards in one step (%d steps)"):format(most, steps))
+                local before = Core.convs
+                local ax, ay = ns.WaysArrow(run, W.World(12.5, 12.5))
+                assert(ax and Core.convs - before <= 4, ("the arrow's point took %d points into world yards"):format(Core.convs - before))
+                local h = 5 / math.sqrt(2) -- (30 yd on: 25 east, then 5 yd into the first diagonal)
+                assert(Near(ax - (W.Z - 1400) * 6000, 37.5 + h) and Near(ay, 12.5 + h),
+                    ("the arrow turns to the point 30 yd along the centre line: %.4f, %.4f"):format(ax - (W.Z - 1400) * 6000, ay))
+            end)
+            drawer.Step = keepStep
+            WorldMapFrame:Hide()
+            T.Done()
+            W.Done()
+            if not ok then error(err, 0) end
+        end
+        -- 3. Codex' L of 100 yd (R1-R3): (0,0) (1,0) (2,0) (2,1) (2,2); you on the first middle, the node on the last
+        do
+            local W = World({ { 0, 0 }, { 1, 0 }, { 2, 0 }, { 2, 1 }, { 2, 2 } })
+            local ok, err = pcall(function()
+                W.At(0, 0)
+                W.Run({ W.Node(2, 2) }, 2)
+                assert(Shown().state == "net", "test setup: the L's way")
+                W.At(1, 0) -- (37.5 | 12.5)
+                advance(0.2)
+                local core = Nav().core
+                local r = Shown()
+                -- the navigation as a5: 25 yd on, 75 yd to go, on the way
+                assert(Tol(core.pos, 25, 0.005) and Tol(core.rest, 75, 0.005) and Tol(math.sqrt(core.offD), 0, 0.005) and core.on,
+                    ("the navigation: %.4f / %.4f / %.4f, want 25 / 75 / 0"):format(core.pos, core.rest, math.sqrt(core.offD)))
+                -- the display on the centre line: at the yards you have come, 25
+                assert(Tol(r.pos, 25, 0.005), ("the display's place: %.4f, want 25 on the centre line"):format(r.pos))
+            end)
+            W.Done()
+            if not ok then error(err, 0) end
+        end
+        -- 4. Codex' entry from the side (R2, R3): you at (12.5 | 14.5), the way from the middle (37.5 | 12.5) to (137.5 | 12.5)
+        do
+            local W = World({ { 1, 0 }, { 2, 0 }, { 3, 0 }, { 4, 0 }, { 5, 0 } })
+            local ok, err = pcall(function()
+                W.Yards(12.5, 14.5)
+                W.Run({ W.Node(5, 0) }, 2)
+                assert(Shown().state == "net", "test setup: the way from the side")
+                W.Yards(37.5, 12.5)
+                advance(0.2)
+                local core = Nav().core
+                local r = Shown()
+                -- a5's two points: 100.0383 yd to go, 1.5998 yd off the way - not 100 / 0 of all the middles
+                assert(core.front.n == 2 and Tol(core.rest, 100.0383) and Tol(math.sqrt(core.offD), 1.5998),
+                    ("the navigation: %.4f yd to go, %.4f off, want 100.0383 / 1.5998"):format(core.rest, math.sqrt(core.offD)))
+                -- the display: d = the way's yards - the rest = 25.0416, still on the first bit (the middle is at 25.0799)
+                local d = core.front.yards - core.rest
+                assert(Tol(d, 25.0416) and Tol(r.pos, 25.0416) and Tol(r.points.cum[2], 25.0799) and ns.WaysDisplay().seg == 1,
+                    ("the display: d %.4f, place %.4f, the middle at %.4f, segment %d"):format(d, r.pos, r.points.cum[2], ns.WaysDisplay().seg))
+            end)
+            W.Done()
+            if not ok then error(err, 0) end
+        end
+        -- 5. the display revision (F4.2): a drawing half done, another geometry for the same way - the maps start
+        -- once on it, a step begun for the old one writes nothing, the navigation is as it was
+        do
+            local e, squares = {}, {}
+            for x = 10, 60 do squares[#squares + 1] = { x, 10 } end
+            WAYS.Ride(e, squares)
+            local W = WAYS.World(e)
+            local T = WAYS.Pins()
+            local _, _, wh = ns.RouteWaysHead()
+            local drawer = ns.RouteWaysDrawer
+            local keepStep = drawer.Step
+            local ok, err = pcall(function()
+                WorldMapFrame:Show()
+                W.At(10, 10)
+                W.Run({ W.Node(60, 10) }, 2)
+                local r = Shown()
+                assert(r.state == "net", "test setup: a way")
+                -- (a straight way of 51 middles is drawn as one stretch: the middles on the straight line between
+                -- their neighbours are no bend, F4 §B)
+                assert(r.n == 2 and r.points.n == 2 and select(1, ns.WaysState()).core.cf.n == 53, "the straight centre line drawn with " .. r.n .. " points")
+                -- a drawing under way: started anew, three dots of it placed, then the work frame places nothing
+                drawer.Step = function() return 1 end
+                ns.WaysPublishDisplay()
+                advance(0.1)
+                assert(wh.job and wh.pub == r.pub, "test setup: a drawing under way")
+                keepStep(3) -- (the first step takes the world map's dots off in one call)
+                keepStep(3)
+                assert(wh.job and wh.top >= 3 and #T.Seen("world") >= 3, "test setup: a drawing half done")
+                local core = Nav().core
+                local pub, gen = r.pub, core.gen
+                local before = { core.pos, core.rest, core.offD, core.on, core.seg, core.state, core.front, core.cf, core.have }
+                ns.WaysPublishDisplay()
+                assert(r.pub == pub + 1 and core.gen == gen, ("another geometry: the display revision %d -> %d, the way's generation %d -> %d"):format(pub, r.pub, gen, core.gen))
+                local after = { core.pos, core.rest, core.offD, core.on, core.seg, core.state, core.front, core.cf, core.have }
+                for i = 1, #before do assert(before[i] == after[i], "PublishDisplay changed the navigation (" .. i .. ")") end
+                -- in the same frame: no dot of the old drawing on either map, its job given up
+                assert(#T.Seen("world") == 0 and #T.Seen("mini") == 0 and not wh.job, "the old drawing is still seen in the frame of the change")
+                -- a step for the old drawing writes nothing
+                local adds = T.adds.world + T.adds.mini
+                keepStep(50)
+                assert(T.adds.world + T.adds.mini == adds, "a step of the old drawing placed dots")
+                -- the next head ticks start the maps once on the new geometry, and not again with the same revision
+                drawer.Step = keepStep
+                local starts, last = 0, wh.pub
+                for _ = 1, 4 do
+                    advance(0.1)
+                    if wh.pub ~= last then starts, last = starts + 1, wh.pub end
+                end
+                assert(starts == 1 and wh.pub == r.pub and #T.Seen("world") > 0, ("the maps started %d times on the new geometry"):format(starts))
+            end)
+            drawer.Step = keepStep
+            WorldMapFrame:Hide()
+            T.Done()
+            W.Done()
+            if not ok then error(err, 0) end
+        end
+    end)
+    ns.WaysCore.threadFactor = nil
+    if not held then error(heldErr, 0) end
+end)
+step("Ways 0.2.4 S1.1 B2: the thread - the line pulled tight through the passages of the way in order, anchored at the end middles, guessed edges and diagonal corners; no U cut short, no square skipped; events checked over the stretches' borders, repaired with protective anchors; one counter of 4 times the passages (0.2.4 a7, F3 §3, F4 §C/§F)", function()
+    local Core = ns.WaysCore
+    local Near = WAYS.Near
+    local function Tol(a, b, t) return a ~= nil and math.abs(a - b) <= (t or 0.0005) end
+    -- a centre line made by hand: you, the squares' middles, the node; kinds of the edges into the squares 2..
+    local function Centre(squares, kinds, player, node)
+        local c = Core.NewCentre()
+        local pts = { player or { (squares[1][1] + 0.5) * 25, (squares[1][2] + 0.5) * 25 } }
+        for _, q in ipairs(squares) do pts[#pts + 1] = { (q[1] + 0.5) * 25, (q[2] + 0.5) * 25 } end
+        pts[#pts + 1] = node or { pts[#pts][1], pts[#pts][2] }
+        local raw = 0
+        for i, p in ipairs(pts) do
+            c.x[i], c.y[i] = p[1], p[2]
+            c.kind[i] = (i <= 2 or i == #pts) and -1 or (kinds and kinds[i - 2] or Core.OBS)
+            if i > 1 then
+                local dx, dy = p[1] - pts[i - 1][1], p[2] - pts[i - 1][2]
+                raw = raw + math.sqrt(dx * dx + dy * dy)
+            end
+            c.raw[i] = raw
+        end
+        local n = #pts
+        c.n, c.len = n, raw
+        c.head, c.tail = c.raw[2], raw - c.raw[n - 1]
+        return c
+    end
+    local T = Core.NewThread()
+    local function Thread(squares, kinds, player, node, limit)
+        local c = Centre(squares, kinds, player, node)
+        Core.ThreadStart(T, c, 1)
+        if limit and T.state == "work" then T.limit = limit end
+        while T.state == "work" do Core.ThreadStep(T, 7) end -- (in pieces of 7: it goes on where it stopped)
+        return T.state, T.reason, c
+    end
+    local function Points()
+        local t, out = T.t, {}
+        for k = 1, t.n do out[k] = ("%g,%g"):format(t.x[k], t.y[k]) end
+        return table.concat(out, " ")
+    end
+    -- every point of the thread inside the closed squares of the way (a check of its own is the Python checker)
+    local function Inside(squares)
+        local t = T.t
+        for k = 2, t.n - 1 do
+            local x, y, ok = t.x[k], t.y[k], false
+            for _, q in ipairs(squares) do
+                if x >= q[1] * 25 - 1e-9 and x <= (q[1] + 1) * 25 + 1e-9 and y >= q[2] * 25 - 1e-9 and y <= (q[2] + 1) * 25 + 1e-9 then ok = true end
+            end
+            if not ok then return false, ("point %d (%g, %g) is off the squares"):format(k, x, y) end
+        end
+        return true
+    end
+    local function Event(slot)
+        for e = 1, T.en do if T.eu[e] == slot then return T.es[e], T.er[e], T.ek[e] end end
+    end
+    -- 1. Codex' L of 100 yd (R2/R3): the corner square is cut at its corner (allowed: two sides at right
+    -- angles), the passages at 13.1762 and 39.5285 yd along the thread (at 12.5 and 37.5 along the way)
+    do
+        local sq = { { 0, 0 }, { 1, 0 }, { 2, 0 }, { 2, 1 }, { 2, 2 } }
+        local state, reason = Thread(sq)
+        assert(state == "done", "the L: " .. tostring(reason))
+        assert(Points() == "12.5,12.5 12.5,12.5 50,25 62.5,62.5 62.5,62.5", "the L's thread: " .. Points())
+        local s1, r1 = Event(5)
+        local s2, r2 = Event(7)
+        local s3, r3, k3 = Event(9)
+        assert(Tol(s1, 13.1762) and Near(r1, 12.5) and Tol(s2, 39.5285) and Near(r2, 37.5), ("the L's passages: %.4f / %.4f at %.1f / %.1f"):format(s1, s2, r1, r2))
+        assert(Near(s3, s2) and Near(r3, 62.5) and k3 == 2, "the L: the two sides at the corner at one point")
+        assert(T.repairs == 0 and T.used <= T.limit, "the L: no repair")
+        -- both ways round
+        state = Thread({ { 2, 2 }, { 2, 1 }, { 2, 0 }, { 1, 0 }, { 0, 0 } })
+        assert(state == "done" and Points() == "62.5,62.5 62.5,62.5 50,25 12.5,12.5 12.5,12.5", "the L the other way: " .. Points())
+    end
+    -- 2. a stair of one ride (Codex' 80 steps): a few straight stretches, every diagonal's corner on it
+    do
+        local sq, x, y = { { 0, 0 } }, 0, 0
+        for i = 1, 80 do
+            if i % 2 == 1 then x = x + 1 else x, y = x + 1, y + 1 end
+            sq[#sq + 1] = { x, y }
+        end
+        local state, reason, c = Thread(sq)
+        assert(state == "done", "the stair: " .. tostring(reason))
+        local t = T.t
+        assert(t.n == 44, "the stair's thread: " .. t.n .. " points")
+        for k = 3, 42 do
+            assert(Near(t.x[k], (k - 2) * 50) and Near(t.y[k], (k - 2) * 25) and T.va[k] == 1, "the stair: point " .. k .. " is not the corner of diagonal " .. (k - 2))
+        end
+        -- one straight line through the corners: three stretches drawn (to the first corner, along the
+        -- corners, from the last one), the corners stay points of it (anchors, F3 §3.6)
+        local bends = 0
+        for k = 3, 42 do
+            local ax, ay, bx, by = t.x[k] - t.x[k - 1], t.y[k] - t.y[k - 1], t.x[k + 1] - t.x[k], t.y[k + 1] - t.y[k]
+            if math.abs(ax * by - ay * bx) > 1e-9 then bends = bends + 1 end
+        end
+        assert(bends == 2 and t.dn == 42, ("the stair: %d bends, %d points drawn"):format(bends, t.dn))
+        assert(t.len < c.len - 100 and Inside(sq), "the stair: shorter than the centre line, on its squares")
+    end
+    -- 3. a cliff with a detour (the squares above and below lie side by side): the thread stays in the detour
+    do
+        local sq = { { 0, 0 }, { 0, 1 }, { 0, 2 }, { 0, 3 }, { 1, 3 }, { 2, 3 }, { 2, 2 }, { 2, 1 }, { 2, 0 } }
+        local state, reason = Thread(sq)
+        assert(state == "done", "the detour: " .. tostring(reason))
+        local ok, why = Inside(sq)
+        assert(ok, "the detour: " .. tostring(why))
+        local top = 0
+        for k = 1, T.t.n do top = math.max(top, T.t.y[k]) end
+        assert(top >= 75, "the detour is cut short: the thread goes no higher than " .. top)
+    end
+    -- 4. two diagonal steps in a row: through both corners
+    do
+        local state = Thread({ { 0, 0 }, { 1, 1 }, { 2, 2 }, { 3, 2 } })
+        assert(state == "done" and Points() == "12.5,12.5 12.5,12.5 25,25 50,50 87.5,62.5 87.5,62.5", "two diagonals: " .. Points())
+    end
+    -- 5. Codex' U (R1): no way round the corner at (25, 25) - the middles of (1,0) and (1,1) are anchors
+    do
+        local sq = { { -2, 0 }, { -1, 0 }, { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 }, { -2, 1 } }
+        local state, reason = Thread(sq)
+        assert(state == "done", "the U: " .. tostring(reason))
+        assert(Points() == "-37.5,12.5 -37.5,12.5 37.5,12.5 37.5,37.5 -37.5,37.5 -37.5,37.5", "the U is cut short: " .. Points())
+        assert(Core.ThreadAnchor(T, 5) and Core.ThreadAnchor(T, 6) and T.repairs == 0, "the U: its protective anchors were looked ahead for")
+    end
+    -- 6. a diagonal's corner and a side back over it (a turn back): the square between is an anchor
+    do
+        local state = Thread({ { -1, 0 }, { 0, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 } })
+        assert(state == "done" and Points() == "-12.5,12.5 -12.5,12.5 25,25 37.5,37.5 -12.5,37.5 -12.5,37.5", "a diagonal and a side back: " .. Points())
+        -- and a side, then a diagonal back over its end
+        state = Thread({ { -1, 0 }, { 0, 0 }, { 1, 0 }, { 0, 1 }, { -1, 1 } })
+        assert(state == "done" and Points() == "-12.5,12.5 -12.5,12.5 37.5,12.5 25,25 -12.5,37.5 -12.5,37.5", "a side and a diagonal back: " .. Points())
+    end
+    -- 7. the same side passed back (A -> B -> A): the middle of B
+    do
+        local state = Thread({ { -1, 0 }, { 0, 0 }, { 1, 0 }, { 0, 0 }, { 0, 1 } })
+        assert(state == "done" and Points():find("37.5,12.5", 1, true), "the same side back: " .. Points())
+    end
+    -- 8. a diagonal passed back over the same corner (A -> B -> A, F4 §C 1: a visit of its own, no new finding)
+    do
+        local state, reason = Thread({ { -1, 0 }, { 0, 0 }, { 1, 1 }, { 0, 0 }, { -1, 0 } }, nil, nil, nil, 100)
+        assert(state == "done", "the diagonal back: " .. tostring(reason))
+        assert(Points() == "-12.5,12.5 -12.5,12.5 25,25 37.5,37.5 25,25 -12.5,12.5 -12.5,12.5", "the diagonal back: " .. Points())
+        local a, b = Event(7), Event(9)
+        assert(a and b and b - a > 30 and T.repairs == 0, "the diagonal back: the corner twice, apart along the thread")
+        -- (with the counter of 4 times the passages: the centre line)
+        state, reason = Thread({ { -1, 0 }, { 0, 0 }, { 1, 1 }, { 0, 0 }, { -1, 0 } })
+        assert(state == "failed" and reason == "count", "the diagonal back with the counter: " .. tostring(reason))
+    end
+    -- 9. the way comes back beside a square it passed (self-touch): no short cut to the later one
+    do
+        local sq = { { 0, 0 }, { 1, 0 }, { 2, 0 }, { 3, 0 }, { 3, 1 }, { 3, 2 }, { 2, 2 }, { 1, 2 }, { 1, 1 } }
+        local state, reason = Thread(sq)
+        assert(state == "done", "self-touch: " .. tostring(reason))
+        local far = 0
+        for k = 1, T.t.n do far = math.max(far, T.t.x[k]) end
+        assert(far >= 75 and Inside(sq), "self-touch: cut short to the later square (" .. far .. ")")
+    end
+    -- 10. along a side (F3 §3.3 4, F4 §C 4): the first point on it counts
+    do
+        local sq = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 2, 1 }, { 3, 1 }, { 3, 0 }, { 4, 0 } }
+        local state, reason = Thread(sq)
+        assert(state == "done" and Inside(sq), "along a side: " .. tostring(reason) .. " " .. Points())
+    end
+    -- 11. the map's borders: x and y apart, 0 .. 1023; a step from the last square of a row to the first
+    -- of the next one is no step between squares side by side (the centre line)
+    do
+        for _, b in ipairs({ { 0, false }, { 1023, false }, { 0, true }, { 1023, true } }) do
+            local sq = {}
+            for i = 0, 9 do sq[#sq + 1] = b[2] and { 100 + i, b[1] } or { b[1], 100 + i } end
+            local inward = b[1] == 0 and 1 or -1
+            sq[#sq + 1] = b[2] and { 110, b[1] + inward } or { b[1] + inward, 110 }
+            sq[#sq + 1] = b[2] and { 111, b[1] } or { b[1], 111 }
+            local state, reason = Thread(sq)
+            assert(state == "done" and Inside(sq), "the map's border " .. b[1] .. (b[2] and " (y)" or " (x)") .. ": " .. tostring(reason))
+        end
+        local state, reason = Thread({ { 1021, 5 }, { 1022, 5 }, { 1023, 5 }, { 0, 6 }, { 1, 6 } })
+        assert(state == "failed" and reason == "step", "a step over the row's end: " .. tostring(reason))
+    end
+    -- 12. you and the node 30 yd off the squares; a bit of no length: the bits stay straight, the middles anchors
+    do
+        local state = Thread({ { 0, 0 }, { 1, 0 }, { 2, 1 }, { 3, 1 } }, nil, { 12.5, 42.5 }, { 87.5, 7.5 })
+        local t = T.t
+        assert(state == "done" and t.x[1] == 12.5 and t.y[1] == 42.5 and t.x[2] == 12.5 and t.y[2] == 12.5
+            and t.x[t.n - 1] == 87.5 and t.y[t.n - 1] == 37.5 and t.x[t.n] == 87.5 and t.y[t.n] == 7.5, "the bits off the squares: " .. Points())
+        assert(Near(t.tail, 30) and Near(T.es[1], 30), "the bits off the squares: 30 yd each")
+    end
+    -- 13. guessed edges stay the straight stretch between their middles (CON, GREV, two in a row)
+    do
+        local CON, GREV = Core.CON, Core.GREV
+        local state = Thread({ { 0, 0 }, { 1, 0 }, { 2, 0 }, { 3, 1 }, { 4, 1 }, { 5, 1 } }, { 1, 1, CON, 1, 1 }, nil, nil, 100)
+        assert(state == "done" and Points():find("62.5,12.5 75,25 87.5,37.5", 1, true), "a connector: " .. Points())
+        state = Thread({ { 0, 0 }, { 1, 0 }, { 2, 0 }, { 3, 0 }, { 4, 0 }, { 5, 1 }, { 6, 1 } }, { 1, GREV, 1, 1, 1, 1 }, nil, nil, 100)
+        assert(state == "done" and Points():find("37.5,12.5 62.5,12.5", 1, true), "the guessed way back: " .. Points())
+        state = Thread({ { 0, 0 }, { 1, 0 }, { 2, 1 }, { 3, 1 }, { 4, 2 }, { 5, 2 } }, { 1, CON, GREV, 1, 1 }, nil, nil, 100)
+        assert(state == "done" and Points():find("37.5,12.5 50,25 62.5,37.5 87.5,37.5", 1, true), "two guessed in a row: " .. Points())
+    end
+    -- 14. the events find what the look ahead would have: with it off, the U is found (three passages at
+    -- one point), repaired with the same anchors, and the thread is the same; the check goes over the
+    -- border of two stretches (a diagonal's corner ends one, the side back over it begins the next)
+    do
+        Core.threadAhead = false
+        local ok, err = pcall(function()
+            local state = Thread({ { -2, 0 }, { -1, 0 }, { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 }, { -2, 1 } }, nil, nil, nil, 100)
+            assert(state == "done" and T.repairs == 1 and Points() == "-37.5,12.5 -37.5,12.5 37.5,12.5 37.5,37.5 -37.5,37.5 -37.5,37.5", "the U repaired: " .. Points() .. ", " .. T.repairs)
+            state = Thread({ { -1, 0 }, { 0, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 } }, nil, nil, nil, 100)
+            assert(state == "done" and T.repairs == 1 and Points() == "-12.5,12.5 -12.5,12.5 25,25 37.5,37.5 -12.5,37.5 -12.5,37.5", "over the border: " .. Points())
+            -- with the counter of 4 times the passages the repair of the U is too much: the centre line
+            local reason
+            state, reason = Thread({ { -2, 0 }, { -1, 0 }, { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 }, { -2, 1 } })
+            assert(state == "failed" and reason == "count", "the U repaired within the counter: " .. tostring(reason))
+            -- a repair that would add no anchor (all squares between taken for anchors): the centre line at once
+            Core.threadAnchorTest = function() return true end
+            state, reason = Thread({ { -2, 0 }, { -1, 0 }, { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 }, { -2, 1 } }, nil, nil, nil, 100)
+            assert(state == "failed" and reason == "repair", "a repair with no new anchor: " .. tostring(reason))
+        end)
+        Core.threadAhead, Core.threadAnchorTest = nil, nil
+        if not ok then error(err, 0) end
+    end
+    -- 15. the counter: booked before the work; a small one gives the thread up; one square: none
+    do
+        local sq = { { 0, 0 }, { 1, 0 }, { 2, 0 }, { 2, 1 }, { 2, 2 } }
+        local state, reason = Thread(sq, nil, nil, nil, 5)
+        assert(state == "failed" and reason == "count" and T.used <= 5, "a small counter: " .. tostring(reason) .. ", " .. T.used)
+        state, reason = Thread({ { 0, 0 } })
+        assert(state == "failed" and reason == "short", "one square: " .. tostring(reason))
+        -- the pieces of work: as many in pieces of 1 as in one go, and the same thread
+        Thread(sq)
+        local whole, used = Points(), T.used
+        Core.ThreadStart(T, Centre(sq), 1)
+        local steps = 0
+        while T.state == "work" do
+            assert(Core.ThreadStep(T, 1) == 1, "a piece of 1 did more")
+            steps = steps + 1
+        end
+        assert(Points() == whole and T.used == used and steps == used, ("in pieces of 1: %d steps, %d booked, %d in one go"):format(steps, T.used, used))
+    end
+end)
+step("Ways 0.2.4 S1.1 B3: the display on the thread - d mapped through the pairs (r, s), never falling, still at an L's corner; its own segment by the forward rule; the arrow 30 yd ahead on it; the navigation the same (0.2.4 a7, F3 §4, F4 §A/§F/§G, F4.1 §C)", function()
+    local Near = WAYS.Near
+    local function Tol(a, b, t) return a ~= nil and math.abs(a - b) <= (t or 0.0005) end
+    local function World(squares)
+        local e = {}
+        WAYS.Ride(e, squares)
+        return WAYS.World(e)
+    end
+    local function Nav() return (ns.WaysState()) end
+    local function Shown() return ns.WaysRead(ns.run) end
+    -- 1. Codex' 75/70 (R2, R3): the L of 100 yd, you on the middle (37.5 | 12.5): the navigation 25 / 75 / 0,
+    -- the display on the thread at 26.3523 yd (on the centre line: 25)
+    do
+        local W = World({ { 0, 0 }, { 1, 0 }, { 2, 0 }, { 2, 1 }, { 2, 2 } })
+        local ok, err = pcall(function()
+            W.At(0, 0)
+            W.Run({ W.Node(2, 2) }, 2)
+            assert(Shown().state == "net", "test setup: the L's way")
+            local state, reason = ns.WaysThreadNow()
+            assert(state == "done", "test setup: the L's thread: " .. tostring(reason))
+            W.At(1, 0)
+            advance(0.2)
+            local core, r, disp = Nav().core, Shown(), ns.WaysDisplay()
+            assert(Tol(core.pos, 25, 0.005) and Tol(core.rest, 75, 0.005) and Tol(math.sqrt(core.offD), 0, 0.005) and core.on,
+                ("the navigation with the thread shown: %.4f / %.4f / %.4f"):format(core.pos, core.rest, math.sqrt(core.offD)))
+            assert(disp.kind == "thread" and r.points == ns.WaysThread().t.view and Tol(r.pos, 26.3523),
+                ("the display on the thread: %s at %.4f, want 26.3523"):format(disp.kind, r.pos))
+            -- its own segment: the thread drawn is (12.5|12.5) (50|25) (62.5|62.5); 26.35 yd is on the first
+            assert(r.seg == 1 and disp.seg == 1, "the display's segment: " .. r.seg)
+            -- the arrow: 30 yd ahead on the thread, from 26.3523: 16.8238 yd into the second stretch
+            local ax, ay = ns.WaysArrow(ns.run, W.World(37.5, 12.5))
+            local u = (26.3523 + 30 - 39.5285) / math.sqrt(12.5 ^ 2 + 37.5 ^ 2)
+            assert(ax and Tol(ax - (W.Z - 1400) * 6000, 50 + 12.5 * u, 0.002) and Tol(ay, 25 + 37.5 * u, 0.002),
+                ("the arrow on the thread: %.4f, %.4f"):format((ax or 0) - (W.Z - 1400) * 6000, ay or 0))
+            -- the same place with the centre line shown: the place is d itself; and the thread again
+            ns.WaysPublishDisplay()
+            assert(ns.WaysDisplay().kind == "centre" and Tol(Shown().pos, 25, 0.005), ("on the centre line: %.4f, want 25"):format(Shown().pos))
+            assert(ns.WaysThreadNow() == "done" and Tol(Shown().pos, 26.3523), ("the thread again: %.4f"):format(Shown().pos))
+            -- the corner of the L: d from 37.5 to 62.5 (two passages at one point) - the place stands still
+            W.At(2, 0)
+            advance(0.2)
+            assert(Tol(Shown().pos, 39.5285), ("at the L's corner: %.4f, want 39.5285"):format(Shown().pos))
+        end)
+        W.Done()
+        if not ok then error(err, 0) end
+    end
+    -- 2. Codex' entry from the side (R2, R3): d = 25.0416 lies on the bit from you - the thread's place is d
+    do
+        local W = World({ { 1, 0 }, { 2, 0 }, { 3, 0 }, { 4, 0 }, { 5, 0 } })
+        local ok, err = pcall(function()
+            W.Yards(12.5, 14.5)
+            W.Run({ W.Node(5, 0) }, 2)
+            local state = ns.WaysThreadNow()
+            assert(state == "done", "test setup: the thread from the side")
+            W.Yards(37.5, 12.5)
+            advance(0.2)
+            local core, r = Nav().core, Shown()
+            assert(Tol(core.rest, 100.0383) and Tol(math.sqrt(core.offD), 1.5998), ("the navigation: %.4f / %.4f"):format(core.rest, math.sqrt(core.offD)))
+            assert(Tol(r.pos, 25.0416) and r.seg == 1, ("the display: %.4f on segment %d, want 25.0416 on 1"):format(r.pos, r.seg))
+        end)
+        W.Done()
+        if not ok then error(err, 0) end
+    end
+    -- 3. riding along a winding way with the thread shown: the place never falls, it ends at the thread's
+    -- end; the navigation's numbers are the ones of the same ride with the centre line shown
+    do
+        local squares = { { 0, 0 }, { 1, 0 }, { 2, 1 }, { 3, 1 }, { 4, 1 }, { 4, 2 }, { 5, 3 }, { 6, 3 }, { 7, 3 }, { 8, 4 }, { 9, 4 } }
+        local function Ride(withThread)
+            local W = World(squares)
+            local seen = {}
+            local ok, err = pcall(function()
+                W.At(0, 0)
+                W.Run({ W.Node(9, 4) }, 2)
+                assert(Shown().state == "net", "test setup: the winding way")
+                if withThread then assert(ns.WaysThreadNow() == "done", "test setup: its thread") end
+                local last = -1
+                for _, q in ipairs(squares) do
+                    for f = 0, 4 do
+                        W.At(q[1], q[2], f * 5 - 10, 0)
+                        advance(0.1)
+                        local nav, r = Nav(), Shown()
+                        if not nav or r.state ~= "net" then break end -- (at the node the run goes on: the way's end)
+                        local core = nav.core
+                        seen[#seen + 1] = ("%.6f %.6f %.6f %s %d"):format(core.pos, core.rest, core.offD, tostring(core.on), core.seg)
+                        if withThread then
+                            assert(r.pos >= last - 1e-9, ("the place fell: %.4f after %.4f"):format(r.pos, last))
+                            assert(r.pos <= r.points.len + 1e-9, "the place is past the thread's end")
+                            last = r.pos
+                        end
+                    end
+                end
+            end)
+            W.Done()
+            if not ok then error(err, 0) end
+            return table.concat(seen, "\n"), #seen
+        end
+        local a, n = Ride(false)
+        local b = Ride(true)
+        assert(n > 30 and a == b, "the navigation is not the same with the thread shown")
+    end
+    -- 4. the bits of no length (you and the node on the middles) and the forward rule: on the border of two
+    -- segments the place belongs to the next one; at the very end to the last one
+    do
+        local W = World({ { 0, 0 }, { 1, 0 }, { 2, 0 }, { 2, 1 }, { 2, 2 } })
+        local ok, err = pcall(function()
+            W.At(0, 0)
+            W.Run({ W.Node(2, 2) }, 2)
+            assert(ns.WaysThreadNow() == "done", "test setup: the L's thread")
+            local r = Shown()
+            local b = r.points
+            -- (the points drawn: you, the corner, the node; you on the first middle - no bit drawn for it)
+            assert(b.n == 3 and Near(b.cum[2], 39.5284707521) and r.seg == 1, ("the L drawn: %d points, segment %d"):format(b.n, r.seg))
+            -- the corner itself: d = 37.5 maps to 39.5285 = the border of segments 1 and 2 -> segment 2
+            W.At(1, 0, 12.5, 0) -- (50 | 12.5): on the way at d = 37.5
+            advance(0.2)
+            r = Shown()
+            assert(Tol(r.pos, b.cum[2], 1e-6) and r.seg == 2, ("on the border: %.6f, segment %d"):format(r.pos, r.seg))
+            W.At(2, 2)
+            advance(0.2)
+            r = Shown()
+            assert(Tol(r.pos, b.len, 1e-6) and r.seg == 2, ("at the end: %.6f of %.6f, segment %d"):format(r.pos, b.len, r.seg))
+            -- the arrow: the point 30 yd ahead is on the last bit (here of no length): the node
+            assert(ns.WaysArrow(ns.run, W.World(62.5, 62.5)) == nil, "the arrow at the end turns to a point, not the node")
+        end)
+        W.Done()
+        if not ok then error(err, 0) end
+    end
+    -- 5. the arrow with the node 30 yd off the last square: the node once the point 30 yd ahead is on that bit
+    do
+        local W = World({ { 0, 0 }, { 1, 0 }, { 2, 0 }, { 3, 0 }, { 4, 0 }, { 5, 1 }, { 6, 1 } })
+        local ok, err = pcall(function()
+            W.At(0, 0)
+            local node = W.Node(6, 1)
+            node.y = node.y + 30 / W.h -- (30 yd off the middle of the last square)
+            W.Run({ node }, 2)
+            assert(Shown().state == "net" and ns.WaysThreadNow() == "done", "test setup: the thread to a node off the squares")
+            local b = Shown().points
+            assert(Tol(b.tail, 30, 0.01), "test setup: the last bit is 30 yd: " .. b.tail)
+            for _, q in ipairs({ { 1, 0 }, { 2, 0 }, { 3, 0 } }) do
+                W.At(q[1], q[2])
+                advance(0.1)
+            end
+            -- (on (3,0) the point 30 yd ahead is not on the last bit yet: the arrow turns to a point of the thread)
+            local r = Shown()
+            assert(r.state == "net" and r.pos + 30 < b.len - b.tail and ns.WaysArrow(ns.run, W.World(87.5, 12.5)) ~= nil, "on (3,0): the arrow turns to the node already")
+            W.At(4, 0)
+            advance(0.1)
+            W.At(5, 1)
+            advance(0.2)
+            r = Shown()
+            assert(r.state == "net", "test setup: still on the way")
+            local turn = r.pos + 30 >= b.len - b.tail
+            assert(turn, ("test setup: the point 30 yd ahead (%.2f) on the last bit (from %.2f)"):format(r.pos + 30, b.len - b.tail))
+            local ax = ns.WaysArrow(ns.run, W.World(137.5, 37.5))
+            assert((ax == nil) == turn, ("the arrow: the point 30 yd ahead at %.2f, the last bit from %.2f"):format(r.pos + 30, b.len - b.tail))
+            -- (with the line hidden the arrow reads the same)
+            ns.db.routeLineHidden, ns.db.routeLineMiniHidden = true, true
+            local ax2 = ns.WaysArrow(ns.run, W.World(137.5, 37.5))
+            ns.db.routeLineHidden, ns.db.routeLineMiniHidden = nil, nil
+            assert(ax2 == ax, "the arrow with the line hidden")
+        end)
+        ns.db.routeLineHidden, ns.db.routeLineMiniHidden = nil, nil
+        W.Done()
+        if not ok then error(err, 0) end
+    end
+end)
+step("Ways 0.2.4 S1.1 B4: keeping the rest of the way in two moments - T1 at the first edge whose anchor duty changed: only the geometry (thread -> centre line), percent and source as before; T2 at the end of the check: percent, source and kinds as a5, a thread wanted again; not kept: taken back as a5 (0.2.4 a7, F4.1 §A, Codex R3-M1)", function()
+    local Core = ns.WaysCore
+    local Centre = WAYS.Centre
+    local Ride, Piece = WAYS.Ride, WAYS.Piece
+    -- 1. Codex' three courses (R3-M1) with the real function: three edges of 25 yd, a small budget, the
+    -- first edge newly GREV. After the first call: 25 guessed yards known, the check open, no percent yet.
+    -- Then 33 % (the last edge as it was), 67 % (another GREV), not kept (a sure fall against you).
+    do
+        local function Line4(variant)
+            local e = {}
+            Ride(e, { { 53, 50 }, { 52, 50 }, { 51, 50 }, { 50, 50 } }) -- (ridden back: the way there is REV)
+            if variant then
+                Piece(e, 51, 50, -1, 0, { falls = 1 }) -- (a fall seen once: its way back is guessed, GREV)
+                if variant == "67" then Piece(e, 53, 50, -1, 0, { falls = 1 }) end
+                if variant == "gone" then Piece(e, 53, 50, -1, 0, { falls = 2, count = 2 }) end
+            end
+            return e
+        end
+        for _, v in ipairs({ { "33", true, 33 }, { "67", true, 67 }, { "gone", false } }) do
+            local ctx = Core.New()
+            Core.Build(ctx, Line4())
+            local nav = Core.NewNav()
+            assert(Core.Query(ctx, nav, Centre(50), Centre(50), Centre(53), Centre(50)) == "net", "test setup: the way of 75 yd")
+            assert(nav.cf.kind[3] == Core.REV and nav.cf.kind[4] == Core.REV and nav.cf.kind[5] == Core.REV, "test setup: three REV edges")
+            Core.Build(ctx, Line4(v[1]))
+            local k = Core.KeepStart(ctx, nav)
+            Core.KeepStep(ctx, 3)
+            assert(k.duty and not k.done and k.guess == 25 and k.percent == nil, v[1] .. ": after the first call the change is known, the result not")
+            while not k.done do Core.KeepStep(ctx, 3) end
+            assert(k.ok == v[2] and (not v[2] or k.percent == v[3]), ("%s: kept %s, %s %%"):format(v[1], tostring(k.ok), tostring(k.percent)))
+            assert(nav.cf.kind[3] == Core.GREV, v[1] .. ": the centre line has the new kind")
+        end
+        -- no change of the anchor duty (REV -> OBS): no T1
+        local ctx = Core.New()
+        local e = {}
+        Ride(e, { { 53, 50 }, { 52, 50 }, { 51, 50 }, { 50, 50 } })
+        Core.Build(ctx, e)
+        local nav = Core.NewNav()
+        assert(Core.Query(ctx, nav, Centre(50), Centre(50), Centre(53), Centre(50)) == "net")
+        Ride(e, { { 50, 50 }, { 51, 50 } }) -- (ridden there too: OBS)
+        Core.Build(ctx, e)
+        local k = Core.KeepStart(ctx, nav)
+        while not k.done do Core.KeepStep(ctx, 3) end
+        assert(k.ok and not k.duty and nav.cf.kind[3] == Core.OBS, "REV -> OBS: smoothable both, no change of the duty")
+    end
+    -- 2. in the run, frame by frame: the short way (ridden back: REV) is shown as its thread; a new net makes
+    -- it cost 4 times as much and its first edge guessed - the search takes the long way, too long: the short
+    -- one is checked against the new net (keep). T1 in the first frame of the check, T2 in the next one.
+    local function Pieces(variant)
+        local e = {}
+        local short = { { 60, 50 }, { 60, 51 } }
+        for x = 59, 50, -1 do short[#short + 1] = { x, 51 } end
+        short[#short + 1] = { 50, 50 }
+        local long = { { 50, 50 } }
+        for y = 49, 35, -1 do long[#long + 1] = { 50, y } end
+        for x = 51, 60 do long[#long + 1] = { x, 35 } end
+        for y = 36, 50 do long[#long + 1] = { 60, y } end
+        Ride(e, short, variant and { cost = 400 } or nil)
+        Ride(e, long)
+        if variant then
+            Piece(e, 50, 51, 0, -1, { cost = 400, falls = 1 }) -- (the way there's first edge: GREV)
+            if variant == "two" then Piece(e, 59, 51, -1, 0, { cost = 400, falls = 1 }) end
+            if variant == "gone" then Piece(e, 59, 51, -1, 0, { cost = 400, falls = 2, count = 2 }) end -- (in the second frame of the check)
+        end
+        return e
+    end
+    for _, v in ipairs({ { "one", 8 }, { "two", 17 }, { "gone" } }) do
+        local e = Pieces()
+        local W = WAYS.World(e)
+        local ok, err = pcall(function()
+            W.At(50, 50)
+            local run = W.Run({ W.Node(60, 50) }, 2)
+            local r = W.Read()
+            assert(r.state == "net" and WAYS.Near(r.yards, 300) and r.percent == 0, "test setup: the short way of 300 yd: " .. r.state)
+            assert(ns.WaysThreadNow() == "done" and ns.WaysDisplay().kind == "thread", "test setup: its thread shown")
+            local nav, net, req, ctx = ns.WaysState()
+            local core = nav.core
+            local source = ns.WaysSource(run)
+            local gen, pub = core.gen, r.pub
+            -- (the build and the request at once; the check: 16 operations a step - 6 edges - and each step
+            -- takes 0.8 ms by the work's clock, so a frame has room for one: the 12 edges take two frames)
+            W.Clock("fast")
+            local keepStep = Core.KeepStep
+            Core.KeepStep = function(c, budget)
+                W.extra = W.extra + 0.8
+                return keepStep(c, 16)
+            end
+            W.keepStep = keepStep
+            for kk, vv in pairs(Pieces(v[1])) do if e[kk] ~= vv then e[kk] = vv end end
+            local rev = net.rev
+            for i = 1, 50 do
+                Piece(e, 200 + 2 * i, 200, 1, 0)
+                ns.PathsChanged(W.Z, "new")
+            end
+            -- the frames: until the check has begun (the thread stays meanwhile), then one by one
+            local t, early, last = 0, nil, nil
+            while not (req.active and req.stage == "keep") and t < 4000 do
+                advance(0.01)
+                t = t + 1
+                if not (req.active and req.stage == "keep") then
+                    assert(ns.WaysDisplay().kind == "thread", "the thread went before the check began")
+                end
+            end
+            assert(req.active and req.stage == "keep" and net.rev == rev + 1 and ctx.q.reason == "long", ("test setup: the rest is being checked against the new net (%s %s, %s %s)"):format(tostring(req.active), tostring(req.stage), tostring(ctx.q.result), tostring(ctx.q.reason)))
+            local before = { core.pos, core.rest, core.offD, core.on, core.seg, core.state, core.front, core.have, core.gen }
+            local frames = 0
+            while req.active and req.stage == "keep" and frames < 100 do
+                local k = ctx.keepJob
+                if k.early and not early then
+                    -- T1: the frame after the first change - the geometry only
+                    early = { kind = ns.WaysDisplay().kind, pub = W.Read().pub, percent = W.Read().percent, source = ns.WaysSource(run), done = k.done }
+                end
+                advance(0.01)
+                frames = frames + 1
+            end
+            local k = ctx.keepJob
+            assert(early and frames >= 1, "test setup: the check went over frames (" .. frames .. ")")
+            assert(early.kind == "centre" and early.pub == pub + 1 and not early.done, "T1: the centre line in the frame of the change, the check still open")
+            assert(early.percent == 0 and early.source == source, "T1: percent and source as before: " .. tostring(early.source))
+            local after = { core.pos, core.rest, core.offD, core.on, core.seg, core.state, core.front, core.have, core.gen }
+            local _, want = ns.WaysThread()
+            if v[2] then
+                for i = 1, #before do assert(before[i] == after[i], "T1/T2 changed the navigation (" .. i .. ")") end
+                r = W.Read()
+                assert(k.done and k.ok and r.state == "net" and r.percent == v[2] and ns.WaysSource(run):find(v[2] .. "%", 1, true),
+                    ("T2: percent and source of the new net: %s, %s"):format(tostring(r.percent), tostring(ns.WaysSource(run))))
+                assert(ns.WaysDisplay().kind == "centre" and want == gen and core.gen == gen, "T2: the centre line until the thread for the new kinds")
+                -- the thread for the new kinds: the guessed first edge stays the straight stretch between its middles
+                assert(ns.WaysThreadNow() == "done", "the thread for the new kinds")
+                local th = ns.WaysThread().t
+                assert(th.x[2] == Centre(50) and th.y[2] == Centre(50) and th.x[3] == Centre(50) and th.y[3] == Centre(51),
+                    ("the guessed edge is pulled: (%g, %g) after the first middle"):format(th.x[3], th.y[3]))
+            else
+                -- not kept: as a5, the way is taken back
+                assert(k.done and not k.ok and W.Read().state == "line" and want == nil, "not kept: taken back as a5, no thread wanted")
+            end
+        end)
+        if W.keepStep then Core.KeepStep = W.keepStep end
+        W.Done()
+        if not ok then error(err, 0) end
+    end
+end)
+step("Ways 0.2.4 S1.1 B5: the thread's own job - after the way is published (the centre line first), in steps after a request and the dots, one counter, the guard; shown only for the way and generation it was wanted for; given up, the centre line stays; counted in /gcr perf (0.2.4 a7, F4 §D/§E, F4.1 §A/§B/§D/§E)", function()
+    local Core = ns.WaysCore
+    local Near = WAYS.Near
+    local function World(squares)
+        local e = {}
+        WAYS.Ride(e, squares)
+        return WAYS.World(e), e
+    end
+    local function Shown() return ns.WaysRead(ns.run) end
+    -- the job's steps slow: 16 pieces each, 0.8 ms by the work's clock - a frame has room for one
+    local function SlowThread(W)
+        local keep = Core.ThreadStep
+        Core.ThreadStep = function(T, budget)
+            W.extra = W.extra + 0.8
+            return keep(T, 16)
+        end
+        return function() Core.ThreadStep = keep end
+    end
+    local function Stair(n, ox, oy)
+        local sq, x, y = { { ox, oy } }, ox, oy
+        for i = 1, n do
+            if i % 3 == 0 then x, y = x + 1, y + 1 else x = x + 1 end
+            sq[#sq + 1] = { x, y }
+        end
+        return sq
+    end
+    -- 1. in a run, frame by frame with a slow clock: the way is published with its centre line (the arrow's
+    -- point from it in that frame), then the job works over frames - never while a request works - and
+    -- shows the thread with a display revision of its own; the way's generation stays
+    do
+        local sq = Stair(60, 10, 10)
+        local W = World(sq)
+        local undo
+        local ok, err = pcall(function()
+            W.Clock("draw")
+            undo = SlowThread(W)
+            local d = ns.WaysDiag()
+            local threads = d.threads
+            W.At(10, 10)
+            ns.db.nodes[W.Z] = { W.Node(70, 30) }
+            ns.StartRun("ore", W.Z)
+            local nav, net, req = ns.WaysState()
+            local seen, published, shown, workedDuringRequest = {}, nil, nil, false
+            for f = 1, 3000 do
+                advance(0.01)
+                nav, net, req = ns.WaysState()
+                local disp, r = ns.WaysDisplay(), Shown()
+                local T, want = ns.WaysThread()
+                if req.active and T.state == "work" and want then workedDuringRequest = workedDuringRequest or T.used > (seen.used or 0) end
+                seen.used = T.used
+                if r.state == "net" and not published then
+                    published = { pub = r.pub, gen = nav.core.gen, kind = disp.kind, frames = f }
+                    assert(disp.kind == "centre" and r.points == nav.core.cf.view, "the first frame of the way: its centre line")
+                    assert(ns.WaysArrow(ns.run, W.World(262.5, 262.5)) ~= nil, "the first frame of the way: the arrow's point")
+                end
+                if disp.kind == "thread" then
+                    shown = { pub = r.pub, gen = nav.core.gen, frames = f, tgen = T.gen }
+                    break
+                end
+            end
+            assert(published and shown, "the way and then its thread were shown")
+            assert(shown.frames - published.frames >= 3, ("the job went over frames: %d"):format(shown.frames - published.frames))
+            assert(shown.pub == published.pub + 1 and shown.gen == published.gen and shown.tgen == shown.gen, "the thread: one display revision more, the same way generation")
+            assert(not workedDuringRequest and d.threads == threads + 1, "the job never worked while a request did")
+        end)
+        if undo then undo() end
+        W.Done()
+        if not ok then error(err, 0) end
+    end
+    -- 2. a second way to the same node while the job works (asked anew from where you are): the job waits for
+    -- the request, is begun anew for the new way; the old thread never shows; generation and d are the new way's
+    do
+        local W = World(Stair(60, 10, 10))
+        local undo
+        local ok, err = pcall(function()
+            W.Clock("draw")
+            undo = SlowThread(W)
+            W.At(10, 10)
+            ns.db.nodes[W.Z] = { W.Node(70, 30) }
+            ns.StartRun("ore", W.Z)
+            local nav, net, req = ns.WaysState()
+            local T = ns.WaysThread()
+            local f = 0
+            while not (nav and nav.core.state == "net" and T.state == "work" and T.used > 0) and f < 3000 do
+                advance(0.01)
+                f = f + 1
+                nav, net, req = ns.WaysState()
+            end
+            assert(T.state == "work" and T.used > 0, "test setup: the first way's job under way")
+            local gen, used = nav.core.gen, T.used
+            nav.asked = false -- (a new request for the same node, from where you are)
+            local during = false
+            for _ = 1, 3000 do
+                advance(0.01)
+                local disp = ns.WaysDisplay()
+                if req.active then
+                    during = true
+                    assert(disp.kind == "centre" and T.used == used, "the job worked or showed while the request did")
+                end
+                if disp.kind == "thread" then break end
+            end
+            local disp = ns.WaysDisplay()
+            -- (the request may be done within one frame: then there is no frame "during" it to look at)
+            assert(nav.core.gen == gen + 1 and disp.kind == "thread" and T.gen == gen + 1 and disp.gen == gen + 1,
+                ("the new way's thread: generation %d, the thread's %d"):format(nav.core.gen, T.gen))
+            -- the place on it: from the new way's d (you stand on its first middle: 0), its first segment
+            local r = ns.WaysRead(ns.run)
+            assert(r.points == T.t.view and Near(nav.core.front.yards - nav.core.rest, 0) and r.pos < 1e-6 and r.seg == 1, ("the new thread's place: %.4f, segment %d"):format(r.pos, r.seg))
+        end)
+        if undo then undo() end
+        W.Done()
+        if not ok then error(err, 0) end
+    end
+    -- 3. the guard: a bend moved off its square in a stretch (the passages can still be crossed) - given up,
+    -- the centre line stays, counted; the same way without it: the thread
+    do
+        local W = World({ { 10, 10 }, { 11, 10 }, { 12, 10 }, { 13, 10 } })
+        local ok, err = pcall(function()
+            local d = ns.WaysDiag()
+            local guard = d.fellGuard
+            Core.threadBendTest = function(T)
+                local t = T.t
+                if t.n ~= 3 then return end
+                t.x[4], t.y[4], T.vu[4], T.va[4] = t.x[3], t.y[3], T.vu[3], T.va[3]
+                t.x[3], t.y[3], T.vu[3], T.va[3] = 287.5, 248, 5, 0 -- (in square (11,9): 2 yd off (11,10))
+                for k = 3, 4 do
+                    local dx, dy = t.x[k] - t.x[k - 1], t.y[k] - t.y[k - 1]
+                    t.raw[k] = t.raw[k - 1] + math.sqrt(dx * dx + dy * dy)
+                end
+                t.n = 4
+                Core.threadBendTest = nil
+            end
+            W.At(10, 10)
+            W.Run({ W.Node(13, 10) }, 2)
+            assert(Shown().state == "net" and ns.WaysDisplay().kind == "centre" and d.fellGuard == guard + 1, "the bend off its square: the guard gives the thread up")
+            assert(ns.WaysPerf():find("1 guard", 1, true), "/gcr perf: " .. ns.WaysPerf())
+            Core.threadBendTest = nil
+            assert(ns.WaysThreadNow() == "done", "the same way without the bend: its thread")
+        end)
+        Core.threadBendTest = nil
+        W.Done()
+        if not ok then error(err, 0) end
+    end
+    -- 4. the counter spent: the centre line stays, readable for the maps and the arrow, counted
+    do
+        local W = World(Stair(30, 10, 10))
+        local ok, err = pcall(function()
+            local d = ns.WaysDiag()
+            local fell = d.fellCount
+            Core.threadFactor = 1
+            W.At(10, 10)
+            W.Run({ W.Node(40, 20) }, 2)
+            Core.threadFactor = nil
+            local r = Shown()
+            assert(r.state == "net" and ns.WaysDisplay().kind == "centre" and d.fellCount == fell + 1, "the counter spent: the centre line")
+            assert(r.points == select(1, ns.WaysState()).core.cf.view and ns.WaysArrow(ns.run, W.World(262.5, 262.5)) ~= nil, "the centre line stays readable")
+        end)
+        Core.threadFactor = nil
+        W.Done()
+        if not ok then error(err, 0) end
+    end
+    -- 5. another node, another zone before the thread is done: nothing of the old way, no thread for it
+    for _, change in ipairs({ "node", "zone" }) do
+        local W = World(Stair(60, 10, 10))
+        local undo
+        local ok, err = pcall(function()
+            W.At(10, 10)
+            W.Run({ W.Node(70, 30) }, 2)
+            local nav = ns.WaysState()
+            W.Clock("draw")
+            undo = SlowThread(W)
+            nav.asked = false -- (a new way from here: its job starts anew and works over frames)
+            local started = false
+            for _ = 1, 3000 do
+                advance(0.01)
+                local T, want = ns.WaysThread()
+                if want and T.state == "work" and T.used > 0 then started = true break end
+            end
+            assert(started, "test setup: a thread's job under way")
+            if change == "node" then
+                local B = W.Node(10, 30)
+                local wx, wy = W.World(262.5, 762.5)
+                ns.run.target, ns.run.targetPoint = B, { node = B, mapID = W.Z, wx = wx, wy = wy }
+                ns.run.path[1] = ns.run.targetPoint
+                assert(Shown().state == "line", "another node: the old way is taken back at once")
+            else
+                W.Yards(10, 10)
+                player.map = 1471
+                advance(0.2)
+                assert(Shown().state ~= "net", "another zone: the old way is gone")
+            end
+            local _, want = ns.WaysThread()
+            assert(want == nil and ns.WaysDisplay().kind ~= "thread", change .. ": no thread for the old way")
+        end)
+        if undo then undo() end
+        W.Done()
+        if not ok then error(err, 0) end
+    end
+    -- 6. the next request writes the back centre line: the one shown stays as it is, every point, while the
+    -- request works in small pieces (its lists reused); published, the two change places
+    do
+        local e = {}
+        WAYS.Ride(e, Stair(60, 10, 10))
+        local Centre = WAYS.Centre
+        local ctx = Core.New()
+        Core.Build(ctx, e)
+        local nav = Core.NewNav()
+        assert(Core.Query(ctx, nav, Centre(10), Centre(10), Centre(70), Centre(30)) == "net", "test setup: a way")
+        local cf = nav.cf
+        local function Snap(c)
+            local t = {}
+            for i = 1, c.n do t[#t + 1] = ("%.6f %.6f %.6f %d %d"):format(c.x[i], c.y[i], c.raw[i], c.key[i], c.kind[i]) end
+            return table.concat(t, "|")
+        end
+        local before = Snap(cf)
+        for round = 1, 2 do
+            local q = Core.QueryStart(ctx, nav, Centre(12), Centre(10), Centre(70), Centre(30), true)
+            local pieces = 0
+            while not q.done do
+                Core.QueryStep(ctx, 5)
+                pieces = pieces + 1
+                assert(Snap(cf) == before, "the centre line shown changed while a request wrote (piece " .. pieces .. ")")
+            end
+            assert(q.result == "net" and pieces > 20 and nav.cb.n > 0 and nav.cb ~= cf, "test setup: the request wrote the back lists in pieces")
+        end
+        Core.Publish(nav)
+        assert(nav.cf ~= cf and nav.cb == cf and nav.cf.x[1] == Centre(12), "published: the two change places, no copy")
+    end
+    -- 7. the budget (the mock's clock: an operation 0.0001 ms - the steps set by it, as in the game by the
+    -- real clock): the longest way of a net at the limit (8,000 squares) and a zigzag (the funnel starts
+    -- again at every corner): every step 0.25 ms at the most, every frame 1.0 ms with
+    -- the drawing, the thread done and shown; what was booked
+    for _, case in ipairs({ "longest", "zigzag" }) do
+        local e, from, to = {}, nil, nil
+        if case == "longest" then
+            -- 40 rows of 199 squares ridden as a snake, and a stair over all of them: 8,000 squares in the net
+            WAYS.Snake(e, 0, 0, 199, 40)
+            local sq, x, y = { { 0, 0 } }, 0, 0
+            while y < 39 do
+                if x % 5 == 4 then y = y + 1 end
+                x = x + 1
+                sq[#sq + 1] = { x, y }
+            end
+            WAYS.Ride(e, sq)
+            from, to = sq[1], sq[#sq]
+        else
+            -- a square wave: 3 east, 2 north, 3 east, 2 south, ... (an L at every turn, no U: the funnel turns
+            -- and starts again at every corner)
+            local wave = { 1, 1, 1, "n", "n", 1, 1, 1, "s", "s" }
+            local sq, x, y = { { 10, 20 } }, 10, 20
+            for i = 1, 300 do
+                local m = wave[(i - 1) % 10 + 1]
+                if m == "n" then y = y + 1 elseif m == "s" then y = y - 1 else x = x + 1 end
+                sq[#sq + 1] = { x, y }
+            end
+            WAYS.Ride(e, sq)
+            from, to = sq[1], sq[#sq]
+        end
+        local W = WAYS.World(e)
+        local ok, err = pcall(function()
+            W.Clock("draw")
+            local d = ns.WaysDiag()
+            ns.WaysPerf(true)
+            WorldMapFrame:Show()
+            W.At(from[1], from[2])
+            W.Run({ W.Node(to[1], to[2]) }, 1)
+            -- (the build of the net at the limit goes over many frames: up to its 5 s)
+            for _ = 1, 50 do
+                if W.Read().state == "net" and ns.WaysDisplay().kind == "thread" then break end
+                advance(0.1)
+            end
+            local nav, net, _, ctx = ns.WaysState()
+            local T = ns.WaysThread()
+            local squares = ctx and ctx.active ~= 0 and ctx.sets[ctx.active].n or -1
+            assert(net.ready and W.Read().state == "net", ("%s: test setup: a way of the net (%s; ready %s, over %s, building %s, late %d, %s %s, %s yd)"):format(case, W.Read().state, tostring(net.ready), tostring(net.over), tostring(net.building), d.late, tostring(ctx and ctx.q.result), tostring(ctx and ctx.q.reason), tostring(ctx and ctx.q.yards)))
+            assert(ns.WaysDisplay().kind == "thread" and d.threads == 1, ("%s: the thread done and shown (%s, %s)"):format(case, tostring(T.state), tostring(T.reason)))
+            assert(d.step <= 0.25 + 1e-9 and d.peak <= 1.0 + 1e-9, ("%s: the longest step %.3f ms, the largest frame %.3f ms"):format(case, d.step, d.peak))
+            note("MEASURE S1.1 thread " .. case, ("step %.3f ms, frame %.3f ms (mock); %d booked of %d; %d squares in the net, %d passages, %d points of the thread, %d drawn, %d repairs"):format(
+                d.step, d.peak, T.used, T.limit, squares, nav.core.cf.n - 3, T.t.n, T.t.dn, T.repairs))
+        end)
+        WorldMapFrame:Hide()
+        W.Done()
+        if not ok then error(err, 0) end
+    end
+    -- 8. the guard's tolerance (F4.1 §C/§E): a bend 0.009 yd off its square is inside it, 0.011 yd off is not;
+    -- and a run with the line hidden on both maps (only the arrow): the job makes the thread, the arrow turns along it
+    for _, case in ipairs({ { 0.009, true }, { 0.011, false } }) do
+        local W = World({ { 10, 10 }, { 11, 10 }, { 12, 10 }, { 13, 10 } })
+        local ok, err = pcall(function()
+            local d = ns.WaysDiag()
+            local guard = d.fellGuard
+            Core.threadBendTest = function(T)
+                local t = T.t
+                if t.n ~= 3 then return end
+                t.x[4], t.y[4], T.vu[4], T.va[4] = t.x[3], t.y[3], T.vu[3], T.va[3]
+                t.x[3], t.y[3], T.vu[3], T.va[3] = 287.5, 250 - case[1], 5, 0 -- (below the side y = 250 of (11,10))
+                for k = 3, 4 do
+                    local dx, dy = t.x[k] - t.x[k - 1], t.y[k] - t.y[k - 1]
+                    t.raw[k] = t.raw[k - 1] + math.sqrt(dx * dx + dy * dy)
+                end
+                t.n = 4
+                Core.threadBendTest = nil
+            end
+            W.At(10, 10)
+            W.Run({ W.Node(13, 10) }, 2)
+            local kind = ns.WaysDisplay().kind
+            assert(kind == (case[2] and "thread" or "centre") and d.fellGuard == guard + (case[2] and 0 or 1),
+                ("a bend %.3f yd off its square: %s, the guard %d"):format(case[1], kind, d.fellGuard - guard))
+        end)
+        Core.threadBendTest = nil
+        W.Done()
+        if not ok then error(err, 0) end
+    end
+    do
+        local W = World(Stair(30, 10, 10))
+        local ok, err = pcall(function()
+            ns.db.routeLineHidden, ns.db.routeLineMiniHidden = true, true
+            W.At(10, 10)
+            W.Run({ W.Node(40, 20) }, 2)
+            local r = Shown()
+            assert(r.state == "net" and ns.WaysDisplay().kind == "thread" and r.points == ns.WaysThread().t.view, "only the arrow: the thread is made and shown to it")
+            assert(ns.WaysArrow(ns.run, W.World(262.5, 262.5)) ~= nil, "only the arrow: it turns along the thread")
+        end)
+        ns.db.routeLineHidden, ns.db.routeLineMiniHidden = nil, nil
+        W.Done()
+        if not ok then error(err, 0) end
+    end
+end)
 
--- (0.2.4 a2) how many collects of farm runs were compared with a full collect (see step)
-note("MEASURE collect check:", ns.RouteCollectCheck.checks, "collects compared with a full collect,", ns.RouteCollectCheck.partial,
-    "of them by zones,", #ns.RouteCollectCheck.bad, "differed")
 step("Ways donation: canonical own pieces, no private fields, bounds and sliced multipart export", function()
     assert(loadfile(ROOT .. "/tools/ways_donation_test.lua"))()("codec", {ns=ns})
 end)
@@ -35060,6 +36797,9 @@ for _,part in ipairs({"format", "identity", "touch", "controls"}) do
     end)
 end
 
+-- (0.2.4 a2) how many collects of farm runs were compared with a full collect (see step)
+note("MEASURE collect check:", ns.RouteCollectCheck.checks, "collects compared with a full collect,", ns.RouteCollectCheck.partial,
+    "of them by zones,", #ns.RouteCollectCheck.bad, "differed")
 io.write("\n--- errors: " .. #errors .. "\n")
 for _, e in ipairs(errors) do io.write("  " .. e .. "\n") end
 io.write("\n--- notable log lines:\n")

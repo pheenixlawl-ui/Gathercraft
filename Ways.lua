@@ -864,25 +864,43 @@ QPhase(function(ctx, q, budget) -- back
     elseif q.stage == 3 then -- (the lists of points get their length slot by slot, see Radix)
         local keep = Q.keep
         local cap, n = Q.rawCap, q.rawN
-        while cap < n and used < budget do
-            cap = cap + 1
-            rx[cap], ry[cap], rk[cap], keep[cap] = 0, 0, 0, 0
+        -- (0.2.4 a7, S1.1 B1) the centre line's lists too, the back one of this navigation
+        local c = q.nav.cb
+        local cx, cy, craw, ckey, ckind, ccap = c.x, c.y, c.raw, c.key, c.kind, c.cap or 0
+        local cbx, cby, ccv, cdk, cdcum = c.bx, c.by, c.cv, c.dk, c.dcum
+        while (cap < n or ccap < n) and used < budget do
+            if cap < n then
+                cap = cap + 1
+                rx[cap], ry[cap], rk[cap], keep[cap] = 0, 0, 0, 0
+            end
+            if ccap < n then
+                ccap = ccap + 1
+                cx[ccap], cy[ccap], craw[ccap], ckey[ccap], ckind[ccap] = 0, 0, 0, 0, 0
+                cbx[ccap], cby[ccap], ccv[ccap], cdk[ccap], cdcum[ccap] = 0, 0, -1, 0, 0
+            end
             used = used + 1
         end
-        Q.rawCap = cap
-        if cap < n then return used end
+        Q.rawCap, c.cap = cap, ccap
+        if cap < n or ccap < n then return used end
         q.stage, q.i, q.at = 1, n - 1, q.exit
         q.guessYards = 0
         rx[1], ry[1], rk[1] = q.px, q.py, -1
         rx[n], ry[n], rk[n] = q.tx, q.ty, -1
+        cx[1], cy[1], ckey[1], ckind[1] = q.px, q.py, -1, -1
+        cx[n], cy[n], ckey[n], ckind[n] = q.tx, q.ty, -1, -1
+        c.stamp = c.stamp + 1 -- (a new way in this buffer: no world place put in before counts)
         return used + 1
     elseif q.stage == 1 then -- the points, from the end
         local u, at, guess = q.at, q.i, q.guessYards
+        local c = q.nav.cb
+        local cx, cy, ckey, ckind = c.x, c.y, c.key, c.kind
         while at >= 2 and used < budget do
             rx[at], ry[at], rk[at] = x[u], y[u], key[u]
+            cx[at], cy[at], ckey[at], ckind[at] = x[u], y[u], key[u], -1
             if at > 2 then
                 local p = par[u]
                 local kind = flag[pedge[u]] % 8
+                ckind[at] = kind -- (the edge from the square before into this one)
                 if kind == CON or kind == GREV then
                     -- guessed: a connector, or the guessed way back up a fall seen once
                     local dx, dy = x[u] - x[p], y[u] - y[p]
@@ -896,17 +914,43 @@ QPhase(function(ctx, q, budget) -- back
         q.at, q.i, q.guessYards = u, at, guess
         if at >= 2 then return used end
         q.stage, q.i, q.yards = 2, 1, 0
+        do
+            local c = q.nav.cb
+            c.raw[1], c.dn, c.dk[1], c.dcum[1] = 0, 1, 1, 0
+        end
         return used + 1
     end
     local i, n, yards = q.i, q.rawN, q.yards
+    local c = q.nav.cb
+    local craw, dk, dcum, dn = c.raw, c.dk, c.dcum, c.dn
     while i < n and used < budget do
         local dx, dy = rx[i + 1] - rx[i], ry[i + 1] - ry[i]
+        if i >= 2 then
+            -- (S1.1 B1) the point i is drawn unless it lies on the point drawn before it or on the next one
+            -- (you or the node on a middle: closer than a thousandth of a yard - they come from the map's
+            -- fractions), or exactly on the straight line between them (F4 §B; the middles are exact)
+            local k = dk[dn]
+            local ax, ay = rx[i] - rx[k], ry[i] - ry[k]
+            if not (ax * ax + ay * ay < 1e-6 or dx * dx + dy * dy < 1e-6 or (ax * dy - ay * dx == 0 and ax * dx + ay * dy > 0)) then
+                dn = dn + 1
+                dk[dn], dcum[dn] = i, craw[i]
+            end
+        end
         yards = yards + sqrt(dx * dx + dy * dy)
         i = i + 1
+        craw[i] = yards
         used = used + 1
     end
+    c.dn = dn
     q.i, q.yards = i, yards
     if i < n then return used end
+    do
+        dn = dn + 1
+        dk[dn], dcum[dn], c.dn = n, yards, dn
+        c.n, c.len, c.head, c.tail = n, yards, q.entryD, q.exitD
+        local v = c.view
+        v.n, v.len, v.tail = dn, yards, q.exitD
+    end
     -- The rule of length: three times the straight line at the most; or, for
     -- a new request to the same node, not longer than the rest of the way
     -- shown + your distance to it + 50 yd.
@@ -1057,14 +1101,76 @@ local function NewBuffer()
         yards = 0, cost = 0, guess = 0, netYards = 0, percent = 0, tail = 0, tx = 0, ty = 0 }
 end
 
+---------------------------------------------------------------------------
+-- (0.2.4 a7, S1.1 B1) The centre line of a way: the way of the net as it was
+-- found - you, the middle of every square, the node - with nothing left out.
+-- It is safe to show: a stretch between the middles of two squares side by
+-- side lies in those two squares and crosses the side or the corner between
+-- them, also on a guessed edge. The navigation never reads it (it reads the
+-- a5 buffer, front, as before); the line on the maps and the arrow do.
+--   Written by the way back (phase back) for free: the points, their keys,
+--   the kind of the edge into each point (-1: the first and last bit), and
+--   along the way the yards so far (raw). Two of them, as the a5 buffers:
+--   a request writes into cb, a published way swaps cb and cf.
+--   World yards only when a reader asks for a point (wx, wy fill themselves
+--   from x, y - HereBeDragons is affine within a zone): the arrow needs a few
+--   points at once, the maps the ones they draw.
+---------------------------------------------------------------------------
+M.convs = 0 -- (the tests, /gcr perf: points put into world yards so far)
+local function NewCentre()
+    -- x, y, raw, key, kind: every point of the way (n of them). The line drawn passes over the points
+    -- that lie exactly on the straight line between their neighbours and those on the point before them
+    -- (F4 §B: "kollineare Zwischenpunkte dürfen beim Zeichnen übersprungen werden"): dk[k] is the point
+    -- of the k-th of the dn points drawn, dcum[k] its yards along the way. The readers (the maps, the
+    -- arrow) get `view`: wx, wy, cum, n, len, tail of the line drawn, as the a5 buffer has them.
+    -- bx, by: the world places put in so far (cv[i] == stamp: put in for the way written now).
+    local c = { x = {}, y = {}, raw = {}, key = {}, kind = {}, dk = {}, dcum = {}, dn = 0, bx = {}, by = {}, cv = {}, stamp = 0,
+        n = 0, len = 0, tail = 0, head = 0, conv = nil, map = 0, w = 1, h = 1, pwx = 0, pwy = 0, twx = 0, twy = 0 }
+    local function Fill(i)
+        local x, y
+        if not c.conv then
+            x, y = c.x[i], c.y[i] -- (no conversion given: the tests' zone yards, as M.Query does it)
+        elseif i == 1 then
+            x, y = c.pwx, c.pwy -- (you and the node: their world places as the a5 buffer has them)
+        elseif i == c.n then
+            x, y = c.twx, c.twy
+        else
+            x, y = c.conv(c.x[i] / c.w, c.y[i] / c.h, c.map)
+            M.convs = M.convs + 1
+        end
+        c.bx[i], c.by[i], c.cv[i] = x, y, c.stamp
+    end
+    -- (the view's wx, wy stay empty: every read goes through them - nothing grows while you ride)
+    local v = { wx = {}, wy = {}, cum = c.dcum, n = 0, len = 0, tail = 0, centre = c }
+    setmetatable(v.wx, { __index = function(_, k)
+        if k >= 1 and k <= c.dn then
+            local i = c.dk[k]
+            if c.cv[i] ~= c.stamp then Fill(i) end
+            return c.bx[i]
+        end
+    end })
+    setmetatable(v.wy, { __index = function(_, k)
+        if k >= 1 and k <= c.dn then
+            local i = c.dk[k]
+            if c.cv[i] ~= c.stamp then Fill(i) end
+            return c.by[i]
+        end
+    end })
+    c.view = v
+    return c
+end
+M.NewCentre = NewCentre
+
 -- The state of one navigation: the buffer shown (front) and the one a
 -- request writes into (back), the progress along the way shown, and the rest
--- of the way last shown as two numbers (for the rule of length).
+-- of the way last shown as two numbers (for the rule of length). cf, cb: the
+-- centre lines of front and back (S1.1); gen: counts at every way published.
 function M.NewNav()
     return {
         state = "line", seg = 1, pos = 0, on = false,
         front = NewBuffer(), back = NewBuffer(),
         have = false, rest = 0, offD = 0,
+        cf = NewCentre(), cb = NewCentre(), gen = 0,
     }
 end
 
@@ -1097,6 +1203,9 @@ end
 function M.Publish(nav)
     local b = nav.back
     nav.back, nav.front = nav.front, b
+    -- (0.2.4 a7, S1.1 B1) the centre line of the same way, in the same step: a swap, no copy
+    nav.cb, nav.cf = nav.cf, nav.cb
+    nav.gen = nav.gen + 1
     nav.state, nav.seg, nav.pos, nav.on = "net", 1, 0, true
     nav.have, nav.rest, nav.offD = true, b.yards, 0
 end
@@ -1186,6 +1295,7 @@ function M.KeepStart(ctx, nav)
     if i < 2 then i = 2 end
     k.nav, k.i, k.done, k.ok = nav, i, false, false
     k.guess, k.yards = 0, 0
+    k.duty = false -- (0.2.4 a7, S1.1 B4) an edge of the rest went from smoothable (OBS, REV) to fixed (CON, GREV) or back
     return k
 end
 
@@ -1200,6 +1310,7 @@ function M.KeepStep(ctx, budget)
     local rk, last = b.rk, b.rawN - 2
     local key, first, to, flag, n = set.key, set.first, set.to, set.flag, set.n
     local i, used, guess, yards = k.i, 0, k.guess, k.yards
+    local ck = k.nav.cf.kind -- (S1.1 B4: the kinds of the centre line shown, point i + 1 has the edge i -> i + 1)
     while i <= last and used < budget do
         local ka, kb = rk[i], rk[i + 1]
         local a, bb = Find(key, n, ka), Find(key, n, kb)
@@ -1216,6 +1327,13 @@ function M.KeepStep(ctx, budget)
             k.done, k.ok = true, false
             return used + 1
         end
+        -- (0.2.4 a7, S1.1 B4, F3 §5, F4.1 §A) the edge's kind in the new net: does it have to stay the straight
+        -- stretch between its middles now, or no longer? The caller lets the thread go at the first change (T1).
+        -- The centre line takes the new kind at once - it is drawn the same whatever the kinds, and a thread
+        -- is only found for them again after the check (T2); a rest not kept is taken back.
+        local old = ck[i + 1]
+        if (old == CON or old == GREV) ~= (kind == CON or kind == GREV) then k.duty = true end
+        ck[i + 1] = kind
         local d = kb - ka
         local len = (d == 1 or d == -1 or d == GRID or d == -GRID) and TILE or DIAG
         yards = yards + len
@@ -1233,6 +1351,495 @@ function M.KeepStep(ctx, budget)
     k.percent, k.done, k.ok = percent, true, true
     return used + 1
 end
+
+---------------------------------------------------------------------------
+-- (0.2.4 a7, S1.1 B2) The thread: the line of a way pulled tight through its
+-- squares, as a thread through a tube (F3 §3, F4 §C, §F). Only the maps and
+-- the arrow show it; the navigation never reads it.
+--   Between two squares of the way lies their passage: the side they share
+--   (a straight step) or the corner they share (a diagonal step).
+--   Anchors are points the thread goes through: the middles of the first and
+--   the last square (the bits from you and to the node stay straight), both
+--   middles of a guessed edge (CON, GREV: it stays the straight stretch from
+--   middle to middle), the corner of every diagonal step, and protective
+--   anchors (below). From anchor to anchor the shortest line through the
+--   passages in their order is found with a funnel (an apex and the left and
+--   the right side of what can be seen from it through the passages so far;
+--   when a side crosses the other one, that side's point is a point of the
+--   thread and the funnel starts again from it). A side that runs through the
+--   apex is passed there.
+--   Events: where the thread crosses each passage, the first point on it
+--   after the event before, with the yards along the thread (s) and along
+--   the way of the net (r: the middle of the side, the corner). Two passages
+--   at one point are only allowed at a corner the thread turns around: two
+--   straight steps on two sides at right angles (an L). Three or more (a U
+--   cut short), a diagonal's corner with another passage, the same side
+--   crossed back: the middles of the squares between the first and the last
+--   of them become protective anchors and the thread is found anew from the
+--   anchor before them. The events are checked as each stretch is done, the
+--   group of the stretch before included (the check goes over the borders).
+--   Every piece of work is booked on one counter before it is done: a
+--   passage or point looked at by the funnel or for the events, a square made
+--   an anchor, a point of the thread given back or written. At 4 times the
+--   passages the thread is given up (the centre line stays).
+--   No table is made: the job's lists are written over and kept.
+---------------------------------------------------------------------------
+local THREAD_TOL = 0.01 -- yards: two events at one point (F4.1 §C)
+local ON_EPS = 1e-7     -- yards: a point on a passage (the thread's points are exact, its crossings nearly)
+local HALF = TILE / 2
+
+-- One job per navigation. t: the thread as a line (x, y, raw = yards along the thread; the points drawn
+-- and the view as the centre line has them). Per point: vu its slot (2j: the middle of square j, 2j + 1:
+-- the step from square j to j + 1; 2: you, 2n: the node), va 1 for an anchor. Per event: s, r, its point
+-- (ex, ey), its slot (eu) and kind (ek 0: a corner, 1: a side across x, 2: a side across y, 3: an anchor's
+-- middle - the anchors' pairs (r, s) are in the list too, B3 maps with them).
+function M.NewThread()
+    return {
+        t = NewCentre(), vu = {}, va = {},
+        es = {}, er = {}, ex = {}, ey = {}, eu = {}, ek = {}, en = 0, gs = 1,
+        prot = {}, stamp = 0,
+        c = nil, gen = -1, state = "none", reason = nil, used = 0, limit = 0, repairs = 0,
+        phase = 0, u = 0, ax = 0, ay = 0, au = 0, lx = 0, ly = 0, lu = 0, rx = 0, ry = 0, ru = 0,
+        sk = 0, wu = 0, wk = 0, wt = 0, fk = 0,
+    }
+end
+
+local function Fixed(kind) return kind == CON or kind == GREV end
+local function IsAnchor(T, j)
+    local c = T.c
+    local kind = c.kind
+    return j == 2 or j == c.n - 1 or T.prot[j] == T.stamp or Fixed(kind[j]) or Fixed(kind[j + 1])
+end
+M.ThreadAnchor = IsAnchor
+
+-- What lies at slot u: 0 nothing to pass (a middle that is no anchor); 1 a point to pass, x, y (an anchor's
+-- middle, a diagonal's corner); 2 a side, its left and its right end looking along the way; -1 the two
+-- squares are not side by side (the thread is not made, the centre line stays)
+local function Slot(T, u)
+    local c = T.c
+    local x, y = c.x, c.y
+    local j = floor(u / 2)
+    if u % 2 == 0 then
+        if IsAnchor(T, j) then return 1, x[j], y[j] end
+        return 0
+    end
+    local dx, dy = x[j + 1] - x[j], y[j + 1] - y[j]
+    if (dx ~= 0 and dx ~= TILE and dx ~= -TILE) or (dy ~= 0 and dy ~= TILE and dy ~= -TILE) or (dx == 0 and dy == 0) then return -1 end
+    local mx, my = x[j] + dx / 2, y[j] + dy / 2
+    if dx ~= 0 and dy ~= 0 then return 1, mx, my end
+    -- left of the way: (-dy, dx), half a side
+    local hx, hy = -dy / 2, dx / 2
+    return 2, mx + hx, my + hy, mx - hx, my - hy
+end
+
+-- The two ends of the passage of step j (a corner: twice the same point); nil past the way's net part
+local function Ends(c, j)
+    if j < 2 or j > c.n - 2 then return end
+    local x, y = c.x, c.y
+    local dx, dy = x[j + 1] - x[j], y[j + 1] - y[j]
+    local mx, my = x[j] + dx / 2, y[j] + dy / 2
+    if dx ~= 0 and dy ~= 0 then return mx, my, mx, my, dx, dy end
+    local hx, hy = -dy / 2, dx / 2
+    return mx + hx, my + hy, mx - hx, my - hy, dx, dy
+end
+
+-- (looked ahead from step j, in the funnel's piece of work for it) The thread could pass two passages
+-- of the way at one point they share - and then the square between them with no length. Allowed is
+-- only the L (two sides at right angles around a corner); a diagonal's corner on another passage, the
+-- same side or corner passed back, three sides around one point (a U) are not (F4 §C). Their squares
+-- become protective anchors before the funnel gets to them, so the events find nothing to repair
+-- (that would find the stretch anew, and the counter would rarely do for it). The events are checked
+-- all the same.
+local function Ahead(T, j)
+    local c = T.c
+    local ax, ay, bx, by, adx, ady = Ends(c, j)
+    local cx, cy, dx2, dy2, cdx, cdy = Ends(c, j + 1)
+    if not (ax and cx) then return end
+    local px, py -- the point the two share
+    if ax == cx and ay == cy or ax == dx2 and ay == dy2 then px, py = ax, ay
+    elseif bx == cx and by == cy or bx == dx2 and by == dy2 then px, py = bx, by
+    else return end
+    local straightA, straightC = adx == 0 or ady == 0, cdx == 0 or cdy == 0
+    if not (straightA and straightC and adx * cdx + ady * cdy == 0) then
+        -- not an L: the square between them
+        T.prot[j + 1] = T.stamp
+        return
+    end
+    -- an L around (px, py): and the next side around the same point too (a U)?
+    local ex, ey, fx, fy, edx, edy = Ends(c, j + 2)
+    if ex and (edx == 0 or edy == 0) and cdx * edx + cdy * edy == 0 and (ex == px and ey == py or fx == px and fy == py) then
+        T.prot[j + 1], T.prot[j + 2] = T.stamp, T.stamp
+    end
+end
+
+local function Fail(T, reason)
+    T.state, T.reason = "failed", reason
+end
+
+-- book n pieces of work; false: the counter is spent (the thread is given up)
+local function Book(T, n)
+    local used = T.used + n
+    if used > T.limit then
+        Fail(T, "count")
+        return false
+    end
+    T.used = used
+    return true
+end
+
+local function AddPoint(T, x, y, u, anchor)
+    local t = T.t
+    local k = t.n + 1
+    local dx, dy = x - t.x[k - 1], y - t.y[k - 1]
+    t.x[k], t.y[k], t.raw[k] = x, y, t.raw[k - 1] + sqrt(dx * dx + dy * dy)
+    T.vu[k], T.va[k] = u, anchor
+    t.n = k
+end
+
+local function Restart(T, x, y, u)
+    T.ax, T.ay, T.au = x, y, u
+    T.lx, T.ly, T.lu, T.rx, T.ry, T.ru = x, y, u, x, y, u
+    T.u = u + 1
+end
+
+-- the stretch up to the anchor just written is done: its events next
+local function StretchDone(T)
+    T.phase, T.wu, T.wk, T.wt = 2, T.vu[T.sk] + 1, T.sk, 0
+    if M.threadBendTest then M.threadBendTest(T) end -- (the tests: a bend moved off its square)
+end
+
+-- the funnel: one slot
+local function FunnelSlot(T)
+    local u = T.u
+    local what, a1, a2, a3, a4 = Slot(T, u)
+    if what == 0 then
+        -- (a middle that is no anchor: the step after it, in the same piece of work)
+        u = u + 1
+        T.u = u
+        what, a1, a2, a3, a4 = Slot(T, u)
+    end
+    if what == -1 then return Fail(T, "step") end
+    if u % 2 == 1 and M.threadAhead ~= false then Ahead(T, (u - 1) / 2) end
+    local ax, ay = T.ax, T.ay
+    local nlx, nly, nrx, nry
+    if what == 1 then
+        if a1 == ax and a2 == ay then
+            -- the anchor on the apex itself (a corner passed back): a stretch of no length
+            AddPoint(T, a1, a2, u, 1)
+            Restart(T, a1, a2, u)
+            return StretchDone(T)
+        end
+        nlx, nly, nrx, nry = a1, a2, a1, a2
+    else
+        nlx, nly, nrx, nry = a1, a2, a3, a4
+        if (nlx == ax and nly == ay) or (nrx == ax and nry == ay) then
+            -- a side through the apex: the thread passes it there
+            T.u = u + 1
+            return
+        end
+    end
+    local lx, ly, rx, ry = T.lx, T.ly, T.rx, T.ry
+    -- the right side: narrower (or the same), unless it crosses the left one
+    if (rx - ax) * (nry - ay) - (ry - ay) * (nrx - ax) >= 0 then
+        if (rx == ax and ry == ay) or (lx - ax) * (nry - ay) - (ly - ay) * (nrx - ax) < 0 then
+            T.rx, T.ry, T.ru = nrx, nry, u
+            rx, ry = nrx, nry
+        else
+            AddPoint(T, lx, ly, T.lu, 0)
+            return Restart(T, lx, ly, T.lu)
+        end
+    end
+    -- the left side
+    if (lx - ax) * (nly - ay) - (ly - ay) * (nlx - ax) <= 0 then
+        if (lx == ax and ly == ay) or (rx - ax) * (nly - ay) - (ry - ay) * (nlx - ax) > 0 then
+            T.lx, T.ly, T.lu = nlx, nly, u
+        else
+            local ru = T.ru
+            local anchor = what == 1 and ru == u -- (the anchor itself: the stretch ends on it)
+            AddPoint(T, rx, ry, ru, anchor and 1 or 0)
+            Restart(T, rx, ry, ru)
+            if anchor then return StretchDone(T) end
+            return
+        end
+    end
+    if what == 1 then
+        -- the anchor is seen from the apex: the stretch ends on it
+        AddPoint(T, a1, a2, u, 1)
+        Restart(T, a1, a2, u)
+        return StretchDone(T)
+    end
+    T.u = u + 1
+end
+
+-- The group of events at one point, from a to b: true when it breaks the rules
+local function Broken(T, a, b)
+    local g = b - a + 1
+    if g < 2 then return false end
+    local ek = T.ek
+    if g >= 3 then return true end
+    return ek[a] == 0 or ek[b] == 0 or ek[a] == ek[b]
+end
+
+local function Repair(T, a, b)
+    local ja, jb = floor(T.eu[a] / 2), floor(T.eu[b] / 2)
+    if not Book(T, jb - ja) then return end
+    local added = 0
+    local anchor = M.threadAnchorTest or IsAnchor -- (the tests: a square taken for an anchor already)
+    for j = ja + 1, jb do
+        if not anchor(T, j) then
+            T.prot[j] = T.stamp
+            added = added + 1
+        end
+    end
+    -- (none new: the same would be found again - the centre line stays)
+    if added == 0 then return Fail(T, "repair") end
+    T.repairs = T.repairs + 1
+    -- back to the last anchor of the thread before the first new one; its events and the ones before stay
+    local first = 2 * (ja + 1)
+    local t, vu, va = T.t, T.vu, T.va
+    local k = t.n
+    while k > 2 and not (va[k] == 1 and vu[k] < first) do
+        if not Book(T, 1) then return end
+        k = k - 1
+    end
+    t.n = k
+    local e, eu = T.en, T.eu
+    while e > 1 and eu[e] > vu[k] do e = e - 1 end
+    T.en = e
+    local es, ek, gs = T.es, T.ek, e
+    while gs > 1 and ek[gs] ~= 3 and ek[gs - 1] ~= 3 and es[e] - es[gs - 1] <= THREAD_TOL do gs = gs - 1 end
+    T.gs = gs
+    Restart(T, t.x[k], t.y[k], vu[k])
+    T.sk, T.phase = k, 1
+end
+
+-- an event; the group before it is checked when it is closed by one further on
+local function Event(T, x, y, u, kind, r, s)
+    local e = T.en + 1
+    local es = T.es
+    if e > 1 then
+        local before = es[e - 1]
+        if s < before - THREAD_TOL then return Fail(T, "order") end
+        -- (F4 §F: the same r with another s cannot be mapped; the pairs never fall - a crossing found a
+        -- rounding before the one before, at one point, is taken at it)
+        if r <= T.er[e - 1] and s - before > THREAD_TOL then return Fail(T, "pairs") end
+        if s < before then s = before end
+    end
+    es[e], T.er[e], T.ex[e], T.ey[e], T.eu[e], T.ek[e] = s, r, x, y, u, kind
+    T.en = e
+    local gs = T.gs
+    if kind == 3 or s - es[gs] > THREAD_TOL or T.ek[gs] == 3 then
+        if Broken(T, gs, e - 1) then
+            -- (the event that closed the group goes again: it is found anew with the thread)
+            T.en = e - 1
+            return Repair(T, gs, e - 1)
+        end
+        T.gs = e
+    end
+end
+
+-- (0.2.4 a7, S1.1 B5, F4 §E: the guard) The line from the event before to the point (kb, tb) lies in the
+-- square of middle j (closed, THREAD_TOL): the event before, the points of the thread between and the
+-- point itself - the square is convex, so the pieces between lie in it too. Every piece of the thread
+-- between two events, anchors, its start and end belongs to one square of the way this way.
+local function Within(T, j, kb, tb)
+    local c, t = T.c, T.t
+    local x0, x1 = c.x[j] - HALF - THREAD_TOL, c.x[j] + HALF + THREAD_TOL
+    local y0, y1 = c.y[j] - HALF - THREAD_TOL, c.y[j] + HALF + THREAD_TOL
+    local e = T.en
+    local px, py = T.ex[e], T.ey[e]
+    if px < x0 or px > x1 or py < y0 or py > y1 then return false end
+    local tx, ty = t.x, t.y
+    for k = T.wk + 1, kb do
+        px, py = tx[k], ty[k]
+        if px < x0 or px > x1 or py < y0 or py > y1 then return false end
+    end
+    if kb < t.n then
+        px, py = tx[kb] + tb * (tx[kb + 1] - tx[kb]), ty[kb] + tb * (ty[kb + 1] - ty[kb])
+        if px < x0 or px > x1 or py < y0 or py > y1 then return false end
+    end
+    return true
+end
+
+-- t from lo to hi of p + t d inside [b0, b1]
+local function Clip(p, d, b0, b1, lo, hi)
+    if d == 0 then
+        if p < b0 or p > b1 then return 1, 0 end
+        return lo, hi
+    end
+    local t1, t2 = (b0 - p) / d, (b1 - p) / d
+    if t1 > t2 then t1, t2 = t2, t1 end
+    if t1 > lo then lo = t1 end
+    if t2 < hi then hi = t2 end
+    return lo, hi
+end
+
+-- the stretch is checked (its last event written): the next one, or the end
+local function StretchChecked(T)
+    if T.state ~= "work" or T.phase ~= 2 then return end
+    local t = T.t
+    if T.wu <= T.vu[t.n] then return end
+    if T.vu[t.n] >= 2 * (T.c.n - 1) then
+        T.phase, T.fk = 3, 0
+    else
+        T.sk, T.phase = t.n, 1
+    end
+end
+
+-- the events of the stretch just done: one slot
+local function EventSlot(T)
+    local t, c = T.t, T.c
+    local ke = t.n
+    local u = T.wu
+    local what, a1, a2, a3, a4 = Slot(T, u)
+    if what == 0 then
+        -- (a middle that is no anchor: the step after it, in the same piece of work)
+        u = u + 1
+        T.wu = u
+        what, a1, a2, a3, a4 = Slot(T, u)
+    end
+    if what == -1 then return Fail(T, "step") end
+    local j = floor(u / 2)
+    if u % 2 == 0 then
+        -- the anchor's middle that ends the stretch: its pair
+        if not Within(T, j, ke, 0) then return Fail(T, "guard") end
+        T.wu, T.wk, T.wt = u + 1, ke, 0
+        Event(T, t.x[ke], t.y[ke], u, 3, c.raw[j], t.raw[ke])
+        return StretchChecked(T)
+    end
+    local x0, x1, y0, y1, kind
+    if what == 1 then
+        x0, x1, y0, y1, kind = a1, a1, a2, a2, 0
+    else
+        x0, x1, y0, y1 = a1, a3, a2, a4
+        if x0 > x1 then x0, x1 = x1, x0 end
+        if y0 > y1 then y0, y1 = y1, y0 end
+        kind = x0 == x1 and 1 or 2
+    end
+    -- the first point of the thread on the passage from the event before
+    local tx, ty, cum = t.x, t.y, t.raw
+    local k, lo0 = T.wk, T.wt
+    while true do
+        if k >= ke then return Fail(T, "event") end
+        local vx, vy = tx[k], ty[k]
+        local dx, dy = tx[k + 1] - vx, ty[k + 1] - vy
+        local lo, hi = Clip(vx, dx, x0 - ON_EPS, x1 + ON_EPS, lo0, 1)
+        if lo <= hi then lo, hi = Clip(vy, dy, y0 - ON_EPS, y1 + ON_EPS, lo, hi) end
+        if lo <= hi then
+            -- (the crossing itself, not where the line comes within ON_EPS of the passage)
+            if kind == 1 then
+                if dx ~= 0 then lo = (x0 - vx) / dx else lo = Clip(vy, dy, y0, y1, lo0, 1) end
+            elseif kind == 2 then
+                if dy ~= 0 then lo = (y0 - vy) / dy else lo = Clip(vx, dx, x0, x1, lo0, 1) end
+            elseif vx == x0 and vy == y0 then
+                lo = lo0
+            elseif tx[k + 1] == x0 and ty[k + 1] == y0 then
+                lo = 1
+            end
+            if lo < lo0 then lo = lo0 elseif lo > 1 then lo = 1 end
+            -- (the guard: from the event before to this crossing inside square j; a guessed edge crossed
+            -- at the middle of its side or at its corner - the straight stretch between its middles)
+            if not Within(T, j, k, lo) then return Fail(T, "guard") end
+            if Fixed(c.kind[j + 1]) then
+                local mx, my = (c.x[j] + c.x[j + 1]) / 2, (c.y[j] + c.y[j + 1]) / 2
+                local qx, qy = vx + lo * dx - mx, vy + lo * dy - my
+                if qx * qx + qy * qy > THREAD_TOL * THREAD_TOL then return Fail(T, "guard") end
+            end
+            T.wk, T.wt, T.wu = k, lo, u + 1
+            Event(T, vx + lo * dx, vy + lo * dy, u, kind, (c.raw[j] + c.raw[j + 1]) / 2, cum[k] + lo * (cum[k + 1] - cum[k]))
+            if T.state == "work" and T.phase == 2 and u + 1 == T.vu[ke] and (u + 1) % 2 == 0 then
+                -- (the anchor's middle that ends the stretch right after: its pair in the same piece of work)
+                if not Within(T, j + 1, ke, 0) then return Fail(T, "guard") end
+                T.wu, T.wk, T.wt = u + 2, ke, 0
+                Event(T, t.x[ke], t.y[ke], u + 1, 3, c.raw[j + 1], t.raw[ke])
+            end
+            return StretchChecked(T)
+        end
+        -- (going on along the thread to the passage belongs to its check: bounded by the thread's
+        -- points, each booked once when it is written)
+        k, lo0 = k + 1, 0
+    end
+end
+
+-- the end: the node, then the points drawn (one a piece)
+local function FinishPoint(T)
+    local t, c = T.t, T.c
+    if T.fk == 0 then
+        -- (the node, and the first point drawn, in the same piece of work as the second point)
+        AddPoint(T, c.x[c.n], c.y[c.n], 2 * c.n, 1)
+        t.dn, t.dk[1], t.dcum[1] = 1, 1, 0
+        t.bx[1], t.by[1], t.cv[1] = 0, 0, -1
+        T.fk = 2
+    end
+    local k, n = T.fk, t.n
+    -- (S1.1 B5: the world places' lists get their length here, a point at a time - not while you ride,
+    -- when a reader asks for a point further on; the centre line's get it in the way back, phase back)
+    t.bx[k], t.by[k], t.cv[k] = 0, 0, -1
+    local x, y, dk, dn = t.x, t.y, t.dk, t.dn
+    if k < n then
+        -- drawn unless on the point drawn before it or on the next one, or (no anchor) on the straight
+        -- line between them, between them (F3 §3.6, F4 §F: a turn back stays)
+        local p = dk[dn]
+        local ax, ay = x[k] - x[p], y[k] - y[p]
+        local dx, dy = x[k + 1] - x[k], y[k + 1] - y[k]
+        if not (ax * ax + ay * ay < 1e-6 or dx * dx + dy * dy < 1e-6 or (T.va[k] ~= 1 and ax * dy - ay * dx == 0 and ax * dx + ay * dy > 0)) then
+            dn = dn + 1
+            dk[dn], t.dcum[dn] = k, t.raw[k]
+            t.dn = dn
+        end
+        T.fk = k + 1
+        return
+    end
+    dn = dn + 1
+    dk[dn], t.dcum[dn], t.dn = n, t.raw[n], dn
+    t.len, t.tail, t.head = t.raw[n], c.tail, c.head
+    t.conv, t.map, t.w, t.h = c.conv, c.map, c.w, c.h
+    t.pwx, t.pwy, t.twx, t.twy = c.pwx, c.pwy, c.twx, c.twy
+    t.stamp = t.stamp + 1 -- (a new line: no world place put in before counts)
+    local v = t.view
+    v.n, v.len, v.tail = dn, t.len, t.tail
+    T.state = "done"
+end
+
+-- A thread for the centre line c (of the way generation gen). In pieces of work: ThreadStep(T, budget)
+-- until T.state is "done" (T.t is the thread) or "failed" (T.reason; the centre line stays).
+function M.ThreadStart(T, c, gen)
+    T.c, T.gen = c, gen
+    T.stamp = T.stamp + 1
+    T.used, T.repairs, T.reason, T.state = 0, 0, nil, "work"
+    local n = c.n
+    T.limit = (M.threadFactor or 4) * (n - 3) -- (M.threadFactor: the tests, another counter)
+    T.en, T.gs = 0, 1
+    if n < 4 then return Fail(T, "short") end -- (one square: nothing to pull tight)
+    local t = T.t
+    -- you and the first square's middle: the bit from you stays straight
+    t.n = 1
+    t.x[1], t.y[1], t.raw[1] = c.x[1], c.y[1], 0
+    T.vu[1], T.va[1] = 2, 1
+    AddPoint(T, c.x[2], c.y[2], 4, 1)
+    Event(T, c.x[2], c.y[2], 4, 3, c.raw[2], t.raw[2])
+    Restart(T, c.x[2], c.y[2], 4)
+    T.sk, T.phase = 2, 1
+end
+
+function M.ThreadStep(T, budget)
+    local used = 0
+    while used < budget and T.state == "work" do
+        if not Book(T, 1) then break end
+        used = used + 1
+        local phase = T.phase
+        if phase == 1 then FunnelSlot(T) elseif phase == 2 then EventSlot(T) else FinishPoint(T) end
+    end
+    return used
+end
+
+-- (the tests) in one go
+function M.Thread(T, c, gen)
+    M.ThreadStart(T, c, gen or 0)
+    while T.state == "work" do M.ThreadStep(T, huge) end
+    return T.state, T.reason
+end
+M.THREAD_TOL = THREAD_TOL
 
 ns.WaysCore = M
 
@@ -1284,7 +1891,8 @@ local function Clock() return (ns.WaysClock or debugprofilestop)() end
 
 -- The frame sum: what S1 took in the frame going on (a frame is one value of GetTime)
 local frameAt, frameSum = -1, 0
-local diag = { peak = 0, step = 0, requests = 0, cancelled = 0, late = 0, over = 0, builds = 0, invalid = 0, dropped = 0, ops = 0 }
+local diag = { peak = 0, step = 0, requests = 0, cancelled = 0, late = 0, over = 0, builds = 0, invalid = 0, dropped = 0, ops = 0,
+    threads = 0, repaired = 0, fellCount = 0, fellGuard = 0, fellOther = 0, booked = 0 }
 local function Frame()
     local now = GetTime()
     if now ~= frameAt then frameAt, frameSum = now, 0 end
@@ -1294,6 +1902,22 @@ local function Spend(ms)
     frameSum = frameSum + ms
     if frameSum > diag.peak then diag.peak = frameSum end
 end
+-- (0.2.4 r1, Codex S1-N1) Every way in from outside counts its own work into the frame's sum,
+-- once: a call made while another one is counting (the run window's line asked for while a
+-- tick tells it the state changed) adds nothing of its own. A count an error left open is
+-- closed at the next frame.
+local inside, insideAt = 0, -1
+local function Enter()
+    local now = GetTime()
+    if now ~= insideAt then insideAt, inside = now, 0 end
+    inside = inside + 1
+    if inside == 1 then return Clock() end
+end
+local function Leave(t0)
+    inside = inside - 1
+    if t0 then Spend(Clock() - t0) end
+end
+local function Outside() return inside <= 0 or insideAt ~= GetTime() end
 
 local ctx        -- the net's lists (nil: none are held)
 local nav        -- the run's navigation (nil: no S1 work)
@@ -1303,6 +1927,72 @@ local net = { mapID = nil, ready = false, building = false, over = nil, rev = 0,
 local req = { active = false }
 local keeping = false -- the rest of the way shown is being looked at against a new net
 local read = { state = "none", n = 0, yards = 0, cost = 0, guessed = 0, percent = 0, seg = 1, pos = 0, serial = 0, pub = 0 }
+-- (0.2.4 a7, S1.1) What the maps and the arrow show - the display: the centre line of the way
+-- published (B1), later its thread. It has its own place along it (seg, pos), worked out from the
+-- yards of the way you have come (d = the way's yards - its rest, both the navigation's), and its
+-- own mark: read.pub counts at every change of what is shown (the display revision); the way's
+-- generation (nav.core.gen) only at a way published. The navigation never reads any of it.
+local disp = { buf = nil, seg = 1, pos = 0, gen = -1, kind = "none", mi = 1 }
+-- (0.2.4 a7, S1.1 B2/B3) the thread's job: one for all runs, its lists written over and kept.
+-- threadWant: the way generation a thread is wanted for (nil: none) - B5 makes it in pieces.
+local thread = M.NewThread()
+local threadWant = nil
+local threadAsk = 0 -- (counts at every thread wanted: a job begun for an earlier one is begun anew)
+local function Conv(fx, fy, mapID) return HBD:GetWorldCoordinatesFromZone(fx, fy, mapID) end
+-- (the points the maps put into world yards in one step of the work: 16 at the most, F4.1 §B)
+local MAP_POINTS = 16
+local convStep = 0
+-- The segment of a line for a place along it, forwards from s: on the border of two segments the
+-- next one (the very end of the way: the last one); a segment of no length is passed over.
+local function Locate(b, s, at)
+    local cum, n = b.cum, b.n
+    if not s or s < 1 or s >= n or cum[s] > at then s = 1 end
+    while s < n - 1 and (cum[s + 1] <= at or cum[s + 1] == cum[s]) do s = s + 1 end
+    return s
+end
+-- (S1.1 B3, F3 §4, F4 §A/§F) Where the yards d along the way of the net lie on the thread: between the
+-- pairs (r, s) of its passages and anchors, in a straight line; never falling (two passages at one corner:
+-- the place stands still); the bits from you and to the node are the centre line's (s = r there, moved by
+-- what the thread is shorter). Forwards from the pair found the last time (disp.mi).
+local function ThreadAt(d)
+    local T = thread
+    local er, es, en = T.er, T.es, T.en
+    if d <= er[1] then return es[1] - (er[1] - d) end
+    if d >= er[en] then return es[en] + (d - er[en]) end
+    local i = disp.mi
+    if i < 1 or i >= en or er[i] > d then i = 1 end
+    while i < en - 1 and er[i + 1] <= d do i = i + 1 end
+    disp.mi = i
+    local r0, r1 = er[i], er[i + 1]
+    if r1 <= r0 then return es[i + 1] end
+    return es[i] + (d - r0) * (es[i + 1] - es[i]) / (r1 - r0)
+end
+-- The display's place for the navigation's progress (once a frame, with Follow): the yards of the way you
+-- have come (d), on the centre line the same yards, on the thread where they lie on it
+local function DisplayFollow()
+    local b = disp.buf
+    if not (b and nav) then return end
+    local core = nav.core
+    local at = core.front.yards - core.rest
+    if disp.kind == "thread" then at = ThreadAt(at) end
+    if at < 0 then at = 0 elseif at > b.len then at = b.len end
+    disp.pos = at
+    disp.seg = Locate(b, disp.seg, at)
+end
+-- Where the arrow turns to on the display: the point 30 yd ahead of its place; nil: the node
+-- itself (the point lies on the last bit to it, as in a5)
+local function DisplayArrow()
+    local b = disp.buf
+    local at = disp.pos + ARROW_YARDS
+    if at >= b.len - b.tail then return end
+    local s = Locate(b, disp.seg, at)
+    local cum, wx, wy = b.cum, b.wx, b.wy
+    local len = cum[s + 1] - cum[s]
+    local t = len > 0 and (at - cum[s]) / len or 0
+    if t > 1 then t = 1 end
+    local ax, ay, bx, by = wx[s], wy[s], wx[s + 1], wy[s + 1]
+    return ax + t * (bx - ax), ay + t * (by - ay)
+end
 -- Route.lua's part: the dots of the way's line. Hide() hides all of them now; Pending() says whether
 -- dots are to be placed or taken off the maps; Step(ops) does up to ops of that and returns how many.
 local drawer = ns.RouteWaysDrawer
@@ -1341,6 +2031,7 @@ end
 local function Withdraw()
     if not nav then return end
     keeping = false
+    threadWant = nil -- (S1.1: no thread for a way taken back)
     if nav.core.state == "net" then
         nav.core.state = "line"
         nav.core.on = false
@@ -1349,6 +2040,18 @@ local function Withdraw()
         if drawer then drawer.Hide() end
         Told()
     end
+end
+
+-- (0.2.4 a7, S1.1 B1; F4 §B, F4.2) Another geometry shown for the same way: the navigation and its
+-- progress stay as they are (this is never M.Publish); the drawing under way is given up and its
+-- dots hidden in this frame; the display revision counts, so the maps start on the new geometry and
+-- a step begun for the old one writes nothing.
+local function PublishDisplay(buf, kind)
+    if drawer then drawer.Hide() end
+    disp.buf, disp.kind, disp.seg, disp.mi = buf, kind, 1, 1
+    read.pub = read.pub + 1
+    DisplayFollow()
+    read.seg, read.pos = disp.seg, disp.pos
 end
 
 local function SetState(state)
@@ -1371,7 +2074,7 @@ local BuildAnew, Rebuild
 -- What changed in the pieces (Paths.lua tells it)
 local function OnPaths(mapID, kind)
     if not nav or (mapID and mapID ~= net.mapID) then return end
-    local t0 = Clock()
+    local t0 = Enter()
     if kind == "new" then
         -- a new piece: the copy of a build going on starts again; 50 of them: a new net
         net.fresh = net.fresh + 1
@@ -1389,7 +2092,7 @@ local function OnPaths(mapID, kind)
         nav.asked = false
         if net.mapID then BuildAnew() end
     end
-    Spend(Clock() - t0)
+    Leave(t0)
 end
 
 -- A net from nothing: at the start, in another zone, after pieces changed
@@ -1427,6 +2130,7 @@ local function Release()
     CancelRequest()
     nav.state = "none"
     nav, navRun = nil, nil
+    disp.buf, disp.kind, disp.gen, disp.seg, disp.pos, disp.mi = nil, "none", -1, 1, 0, 1
     read.state, read.points, read.n, read.source = "none", nil, 0, nil
     ctx = nil
     net.mapID, net.ready, net.building, net.over, net.fresh = nil, false, false, nil, 0
@@ -1453,7 +2157,21 @@ local function Wanted(run)
     return not (db.routeLineHidden and db.routeLineMiniHidden)
 end
 
--- Is the way shown the way to the run's target of now? (every reader asks this first)
+-- (0.2.4 r1, Codex S1-M1) Where you are now, read as the head's tick reads it: the zone
+-- (the game's map of you while it is the node's zone, else Paths' zone under a continent's
+-- map) and the instance. nil when your place cannot be read. Read anew at every call, not
+-- once a frame: a zone change and a reader in the same frame must not see the old way.
+local function Here(tmap)
+    local px, py, inst
+    if HBD then px, py, inst = HBD:GetPlayerWorldPosition() end
+    if px == nil or AnySecret("ways", px, py, inst) or type(px) ~= "number" or type(py) ~= "number" then return end
+    local mapID = ns.PlayerMap and ns.PlayerMap()
+    if mapID ~= tmap and ns.GetPlayerPos then mapID = ns.GetPlayerPos() end
+    if type(mapID) ~= "number" or AnySecret("ways", mapID) then return end
+    return mapID, inst
+end
+
+-- Is the way shown the way to the run's target of now, from where you are now? (every reader asks this first)
 local function Valid(run)
     if not nav or nav.core.state ~= "net" then return false end
     local tp
@@ -1461,7 +2179,9 @@ local function Valid(run)
     local node = tp and tp.node
     if node and node == nav.node and node == run.target and tp.mapID == nav.tmap and node.x == nav.nx and node.y == nav.ny
         and run.instance == nav.inst and not (ns.db and ns.db.routeWaysOff) then
-        return true
+        -- the context of now: still in the net's zone and the instance the way was found in
+        local mapID, inst = Here(nav.tmap)
+        if mapID == nav.tmap and mapID == net.mapID and inst == nav.inst then return true end
     end
     Withdraw()
     -- (the next tick takes whatever node the run has then for a new one - also the old one again:
@@ -1475,7 +2195,8 @@ local function Follow(px, py)
     if nav.stamp ~= now then
         nav.stamp = now
         M.Progress(nav.core, px, py)
-        read.seg, read.pos = nav.core.seg, nav.core.pos
+        DisplayFollow()
+        read.seg, read.pos = disp.seg, disp.pos
     end
     return nav.core.on
 end
@@ -1611,6 +2332,44 @@ local function Drop()
     if nav then nav.asked = false end
 end
 
+-- (0.2.4 a7, S1.1 B5, F4 §D, F4.1 §B/§D) The thread of the way shown: a job of its own, wanted at every way
+-- published (and after a check that changed the anchors, T2). It works in steps like the rest, after a
+-- request and after the maps' dots; on the one counter of its job. Done, and the way, its generation and
+-- the centre line shown still the ones it was wanted for: shown (a display revision of its own). Given up
+-- (the counter, the guard, an error): the centre line stays. A way of another generation, a check that
+-- changed the anchors, a way taken back: the job is let go, it never shows anything.
+local function ThreadWork(budget)
+    if not (nav and nav.core.state == "net" and threadWant == nav.core.gen) then
+        threadWant = nil
+        return 0
+    end
+    local T = thread
+    local used = 0
+    if T.ask ~= threadAsk then
+        T.ask = threadAsk
+        M.ThreadStart(T, nav.core.cf, threadWant)
+        used = 1
+    end
+    if T.state == "work" then used = used + M.ThreadStep(T, budget) end
+    if T.state == "done" then
+        threadWant = nil
+        diag.threads, diag.booked = diag.threads + 1, diag.booked + T.used
+        if T.repairs > 0 then diag.repaired = diag.repaired + 1 end
+        if disp.kind == "centre" and disp.gen == nav.core.gen then PublishDisplay(T.t.view, "thread") end
+    elseif T.state == "failed" then
+        threadWant = nil
+        diag.booked = diag.booked + T.used
+        if T.reason == "count" then
+            diag.fellCount = diag.fellCount + 1
+        elseif T.reason == "guard" then
+            diag.fellGuard = diag.fellGuard + 1
+        elseif T.reason ~= "short" then
+            diag.fellOther = diag.fellOther + 1
+        end
+    end
+    return used
+end
+
 -- One step of the work that is due. Returns the kind of work and the
 -- operations used, or nil when there is none.
 --   The order: a request goes first (it is short, and a way is waited for);
@@ -1621,7 +2380,15 @@ local function Step()
     if not req.active then
         -- (first a request - below; then the dots of a way that is shown; then a build; last the hidden dots)
         local pending = drawer and drawer.Pending()
-        if pending == 2 then return 202, drawer.Step(Ops(202, 6)) end
+        if pending == 2 then
+            convStep = M.convs -- (the maps' points of this step, see MAP_POINTS)
+            return 202, drawer.Step(Ops(202, 6))
+        end
+        -- (S1.1 B5) the thread of the way shown, after the request and the dots (F4.1 §B: fourth)
+        if threadWant then
+            local used = ThreadWork(Ops(204, 50))
+            if used > 0 then return 204, used end
+        end
         if not net.building then
             if pending then return 203, drawer.Step(Ops(203, 20)) end
             return
@@ -1656,7 +2423,7 @@ local function Step()
                 elseif nav.core.state == "net" and q.reason ~= "near" and MarkHolds(true) then
                     -- no new way for the node whose way is shown: the way shown stays, if the net of now allows all of its rest
                     req.stage, keeping = "keep", true
-                    M.KeepStart(ctx, nav.core)
+                    M.KeepStart(ctx, nav.core).early = false
                 else
                     req.active = false
                     if nav.core.state == "net" then Withdraw() end
@@ -1691,7 +2458,14 @@ local function Step()
                     -- published: the buffers change places; what was shown before is hidden first
                     if nav.core.state == "net" and drawer then drawer.Hide() end
                     M.Publish(nav.core)
+                    -- (0.2.4 a7, S1.1 B1) shown: the centre line of this way, from you outwards
+                    local c = nav.core.cf
+                    c.conv, c.map, c.w, c.h = Conv, req.map, net.w, net.h
+                    c.pwx, c.pwy, c.twx, c.twy = req.pwx, req.pwy, req.twx, req.twy
+                    disp.buf, disp.kind, disp.gen, disp.seg, disp.pos, disp.mi = c.view, "centre", nav.core.gen, 1, 0, 1
                     read.pub = read.pub + 1
+                    -- (S1.1 B5, F4 §D) its thread: a job of its own, after this publication
+                    threadWant, threadAsk = nav.core.gen, threadAsk + 1
                     nav.stamp = -1
                     nav.source = SourceText(nav.core.front.percent)
                     req.active = false
@@ -1706,11 +2480,22 @@ local function Step()
         else -- "keep"
             local k = ctx.keepJob
             local used = M.KeepStep(ctx, Ops(201, 100))
+            if k.duty and not k.early then
+                -- (0.2.4 a7, S1.1 B4, F4.1 §A T1) the first edge whose anchor duty changed: in this frame the
+                -- thread gives way to the centre line of the way shown - the geometry only; the navigation,
+                -- the percent and the source stay as they were until the check is done. No thread is made
+                -- for the old kinds any more.
+                k.early = true
+                threadWant = nil
+                if disp.kind == "thread" then PublishDisplay(nav.core.cf.view, "centre") end
+            end
             if k.done then
                 req.active, keeping = false, false
                 if k.ok and nav.core.state == "net" and nav.core.on and MarkHolds(true) then
                     nav.core.front.percent = k.percent
                     nav.source = SourceText(k.percent)
+                    -- (T2) percent, source and kinds as in a5; a thread for the new kinds
+                    if k.early then threadWant, threadAsk = nav.core.gen, threadAsk + 1 end
                     Told()
                 else
                     Withdraw()
@@ -1722,6 +2507,7 @@ local function Step()
 end
 
 local function Work()
+    Enter() -- (its own work is counted below, step by step; what it calls counts nothing of its own)
     local t0 = Clock()
     Frame()
     local now = GetTime()
@@ -1754,6 +2540,7 @@ local function Work()
     end
     if idle then work:Hide() end
     Spend(Clock() - t0)
+    Leave(nil)
 end
 work:SetScript("OnUpdate", Wrap("Ways", Work))
 
@@ -1762,18 +2549,18 @@ work:SetScript("OnUpdate", Wrap("Ways", Work))
 ---------------------------------------------------------------------------
 -- Route.lua, at every head tick of a run (the one place that asks)
 ns.WaysTick = Wrap("Ways", function(run, px, py, instance)
-    local t0 = Clock()
+    local t0 = Enter()
     local state = Tick(run, px, py, instance)
-    Spend(Clock() - t0)
+    Leave(t0)
     return state
 end)
 
 -- A run started or stopped: whatever was found belongs to the run before
 ns.WaysRunChanged = Wrap("Ways", function()
-    local t0 = Clock()
+    local t0 = Enter()
     gen = gen + 1
     Release()
-    Spend(Clock() - t0)
+    Leave(t0)
 end)
 
 -- What is shown now. Always an answer, the same table each time:
@@ -1783,19 +2570,21 @@ end)
 --   source  "net" or "line";  guessed: yards of guessed edges in it;  percent: their share of the way of the net
 --   seg, pos  where you are on it;  serial: counts whenever what is shown changes;  pub: at every new way
 ns.WaysRead = Wrap("Ways", function(run)
-    local t0 = Clock()
+    local t0 = Enter()
     if nav and run == navRun and Valid(run) then
         local b = nav.core.front
-        read.state, read.points, read.n, read.yards, read.cost = "net", b, b.n, b.yards, b.cost
+        -- (0.2.4 a7, S1.1) the points and the place are the display's; the numbers the navigation's
+        local d = disp.buf or b
+        read.state, read.points, read.n, read.yards, read.cost = "net", d, d.n, b.yards, b.cost
         read.source, read.guessed, read.percent = "net", b.guess, b.percent
-        read.seg, read.pos = nav.core.seg, nav.core.pos
+        read.seg, read.pos = disp.seg, disp.pos
     else
         local state = nav and run == navRun and nav.state or "none"
         if state == "net" then state = "line" end
         read.state, read.points, read.n, read.yards, read.cost = state, nil, 0, 0, 0
         read.source, read.guessed, read.percent = state == "line" and "line" or nil, 0, 0
     end
-    Spend(Clock() - t0)
+    Leave(t0)
     return read
 end)
 
@@ -1808,29 +2597,35 @@ end)
 -- the head tick asks anew.
 ns.WaysArrow = Wrap("Ways", function(run, px, py)
     if not (nav and run == navRun) then return end
-    local t0 = Clock()
+    local t0 = Enter()
     local x, y
     if Valid(run) and not AnySecret("ways", px, py) and type(px) == "number" and type(py) == "number" then
         if Follow(px, py) then
-            x, y = M.ArrowPoint(nav.core)
+            -- (0.2.4 a7, S1.1) on the display, from its own place
+            if disp.buf then x, y = DisplayArrow() else x, y = M.ArrowPoint(nav.core) end
         else
             Withdraw()
             nav.asked = false
         end
     end
-    Spend(Clock() - t0)
+    Leave(t0)
     return x, y
 end)
 
--- The line of the run window (UI.lua): a text kept until the way changes, or nil
+-- The line of the run window (UI.lua): a text kept until the way changes, or nil.
+-- (0.2.4 r1, Codex S1-N1) It may be the first to see that the way no longer holds and take
+-- it back: that work counts for the frame like every other reader's.
 ns.WaysSource = function(run)
     if not (nav and run == navRun and run == ns.run) or (ns.db and ns.db.routeWaysOff) then return nil end
+    local t0 = Enter()
+    local text
     if nav.core.state == "net" then
-        if Valid(run) then return nav.source end
-        return L["Path: straight line"]
+        if Valid(run) then text = nav.source else text = L["Path: straight line"] end
+    elseif nav.state == "line" then
+        text = L["Path: straight line"]
     end
-    if nav.state == "line" then return L["Path: straight line"] end
-    return nil
+    Leave(t0)
+    return text
 end
 
 -- The option's switch (Options.lua). Off: everything of S1 ends in this
@@ -1838,18 +2633,34 @@ end
 -- up, the net's lists are let go; the line is drawn again as it was before
 -- S1 and the run window loses its line. On: the next head tick starts anew.
 ns.WaysOptionChanged = Wrap("Ways", function()
-    local t0 = Clock()
+    local t0 = Enter()
     if ns.db and ns.db.routeWaysOff then Release() end
-    Spend(Clock() - t0)
+    Leave(t0)
     if ns.RedrawRouteLine then ns.RedrawRouteLine() end
     if ns.UpdateRunSource then ns.UpdateRunSource() end
 end)
 
 -- Route.lua has dots to place or to take off: the work goes on
 ns.WaysWork = function() work:Show() end
+-- (0.2.4 a7, S1.1 B1) Route.lua's drawing step asks before each dot: 16 points of the line put into
+-- world yards in one step at the most (a dot needs two at the most)
+ns.WaysMapFull = function() return M.convs - convStep > MAP_POINTS - 2 end
+-- (the tests) another geometry for the way shown, without a new way: the centre line again
+ns.WaysPublishDisplay = function(buf, kind) if nav and nav.core.state == "net" then PublishDisplay(buf or nav.core.cf.view, kind or "centre") end end
+ns.WaysDisplay = function() return disp end
+-- (the tests, S1.1 B3) the thread of the way shown, in one go, and shown when it is done
+ns.WaysThreadNow = function()
+    if not (nav and nav.core.state == "net") then return "none" end
+    if disp.kind == "thread" then PublishDisplay(nav.core.cf.view, "centre") end
+    local state, reason = M.Thread(thread, nav.core.cf, nav.core.gen)
+    if state == "done" then PublishDisplay(thread.t.view, "thread") end
+    return state, reason
+end
+ns.WaysThread = function() return thread, threadWant, threadAsk end
 -- Route.lua's own S1 work outside the steps (hiding a line, starting one) counts for the frame too
 ns.WaysNow = Clock
-ns.WaysSpend = Spend
+-- (0.2.4 r1, Codex S1-N1) not counted twice when it comes inside a call that counts already
+ns.WaysSpend = function(ms) if Outside() then Spend(ms) end end
 
 -- /gcr perf on (Perf.lua): what S1 counted since the minute began, as the last piece of its line.
 -- WaysPerf(true) starts the count anew.
@@ -1860,14 +2671,19 @@ ns.WaysSpend = Spend
 --   builds: nets built - late (not done in 5 s) counts with the requests' late, over the limits
 --   (more than 8,000 squares or 20,000 edges: no net); taken back at once: a piece changed its
 --   direction, pieces went, other saved data.
+--   (0.2.4 a7, S1.1 B5, F4.1 §D) threads: smooth lines done (of them repaired with protective anchors) and
+--   the ones given up - the centre line stays - by the counter, by the guard, by another error; the work
+--   they booked (a passage or point looked at, a point written).
 ns.WaysPerf = function(reset)
     if reset then
         diag.peak, diag.step, diag.requests, diag.cancelled, diag.late = 0, 0, 0, 0, 0
         diag.over, diag.builds, diag.invalid, diag.dropped = 0, 0, 0, 0
+        diag.threads, diag.repaired, diag.fellCount, diag.fellGuard, diag.fellOther, diag.booked = 0, 0, 0, 0, 0, 0
         return
     end
-    return ("ways: largest frame %.2f ms (limit %.1f), longest step %.2f ms, %d requests (%d given up, %d late, %d dropped), %d builds (%d over the limits), %d taken back at once")
-        :format(diag.peak, FRAME_MS, diag.step, diag.requests, diag.cancelled, diag.late, diag.dropped, diag.builds, diag.over, diag.invalid)
+    return ("ways: largest frame %.2f ms (limit %.1f), longest step %.2f ms, %d requests (%d given up, %d late, %d dropped), %d builds (%d over the limits), %d taken back at once; %d threads (%d repaired), %d on the centre line (%d counter, %d guard, %d other), %d booked")
+        :format(diag.peak, FRAME_MS, diag.step, diag.requests, diag.cancelled, diag.late, diag.dropped, diag.builds, diag.over, diag.invalid,
+            diag.threads, diag.repaired, diag.fellCount + diag.fellGuard + diag.fellOther, diag.fellCount, diag.fellGuard, diag.fellOther, diag.booked)
 end
 
 -- for /gcr perf and the tests: the counters, and what is going on
