@@ -780,6 +780,17 @@ ns.Locales.frFR = {
     ["Use ways reported by at least two other characters. Reports can be wrong. Your own ways take priority."] = "Utilise les trajets signalés par au moins deux autres personnages. Les signalements peuvent être erronés. Vos trajets sont prioritaires.",
     -- (0.2.5 S4a-2) the first notice before ways are sent (F3 §10)
     ["Gathercraft will start sharing your ridden ways from earlier days in 10 minutes. Your character is visible in the channel while it sends. Turn off: Options › Sharing › Share your ridden ways."] = "Gathercraft commencera dans 10 minutes à partager les trajets que tu as parcourus les jours précédents. Ton personnage est visible dans le canal pendant l'envoi. Désactiver : Options › Partage › Partager mes trajets.",
+    -- (0.2.5 S4a-2) /gcr ways ping (F4.4 §3)
+    ["Ways ping sent. Another character with this build in the public Sync channel sees it in /gcr ways (pings seen)."] = "Ping des trajets envoyé. Un autre personnage avec cette version dans le canal public de Sync le voit dans /gcr ways (pings vus).",
+    ["Ways ping not sent: the game refused it (%s)."] = "Ping des trajets non envoyé : le jeu l'a refusé (%s).",
+    ["Ways ping: your own echo arrived."] = "Ping des trajets : ton propre écho est arrivé.",
+    ["Ways ping not sent: Sync is off."] = "Ping des trajets non envoyé : Sync est désactivé.",
+    ["Ways ping not sent: the public channel is off."] = "Ping des trajets non envoyé : le canal public est désactivé.",
+    ["Ways ping not sent: you are not in the public Sync channel."] = "Ping des trajets non envoyé : tu n'es pas dans le canal public de Sync.",
+    ["Ways ping not sent: Share ridden ways and Use shared ways are both off."] = "Ping des trajets non envoyé : « Partager mes trajets » et « Utiliser les trajets partagés » sont désactivés.",
+    ["Ways ping: busy, try again later."] = "Ping des trajets : occupé, réessaie plus tard.",
+    ["Ways ping: once a minute - try again in %d s."] = "Ping des trajets : une fois par minute - réessaie dans %d s.",
+    ["  /gcr ways ping    - one test message to the public channel (once a minute)"] = "  /gcr ways ping    - un message de test dans le canal public (une fois par minute)",
     ["Own ways: %d. Outside the map grid: %d. Shared ways: 0."] = "Trajets personnels : %d. Hors de la grille : %d. Trajets partagés : 0.",
     ["Ways with unknown map size: %d."] = "Trajets de dimensions de carte inconnues : %d.",
     ["Way collector on."] = "Collecteur de trajets activé.",

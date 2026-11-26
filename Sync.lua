@@ -88,6 +88,7 @@ local WAY_PREFIX, WAY_QUIET = "GathercraftW", 5
 local lastNodeAt = -math.huge
 -- the ways' own texts sent in the last minute: their echo is ours (as sentAt for the nodes, kept apart)
 local waySentAt = {}
+local lastWayAt, pingAt = -math.huge, -math.huge -- the last ways message and the last ping that went (GetTime)
 local channelID
 local rate = {}               -- sender -> { start, count }
 local lastQuery = {}          -- mapID -> time (kept in the saved data: a /reload doesn't ask again)
@@ -410,6 +411,13 @@ local function WaySent(text)
 end
 ns.SyncWaySent = WaySent -- (the tests)
 
+-- success: the result's success value (the game's Enum) or true; anything else - an error, a result that
+-- cannot be read - is a failure (F4 §B)
+local function WayOK(result)
+    if ns.AnySecret("ways send", result) then return false end
+    return result == true or (RESULT.Success ~= nil and result == RESULT.Success)
+end
+
 -- (0.2.5 S4a-2) No node message waits: a ways message may go. Success is the result's success value (the
 -- game's Enum) or true; anything else, an error or a result that cannot be read is a failure (F4 §B).
 local function SendWay()
@@ -420,12 +428,24 @@ local function SendWay()
     local text = W.Take(now)
     if not text then return end
     local result = Send(WAY_PREFIX, text, "CHANNEL", channelID)
+    lastWayAt = now
     WaySent(text)
-    local ok = result == true or (RESULT.Success ~= nil and result == RESULT.Success)
-    if ns.AnySecret("ways send", result) then ok = false end
-    W.Result(ok, now, result)
+    W.Result(WayOK(result), now, result)
 end
 ns.SyncWayQuiet = function(now) return #queue == 0 and now - lastNodeAt >= WAY_QUIET end
+-- (0.2.5 S4a-2, F4.4 §3) /gcr ways ping goes through this coordinator, and only while it is free right now:
+-- no node message waits, none went in the last 5 s, no ways message in this tick. It is never queued: not
+-- free -> nil, "busy" (no attempt); no channel -> nil, "channel". Otherwise one attempt: its success (as
+-- F4 §B) and the result. The tick after it waits.
+ns.SyncWayNow = function(text)
+    if not (DB().enabled and DB().public and channelID and channelID > 0) then return nil, "channel" end
+    local now = GetTime()
+    if #queue > 0 or now - lastNodeAt < WAY_QUIET or now - lastWayAt < SEND_INTERVAL then return nil, "busy" end
+    pingAt, lastWayAt = now, now
+    local result = Send(WAY_PREFIX, text, "CHANNEL", channelID)
+    WaySent(text)
+    return WayOK(result), result
+end
 -- (WaysSend: what it counts) the sender is oneself (also a two-part name, learned from the echo of an own
 -- ways text), the sender is blocked
 ns.SyncSenderFlags = function(sender, text)
@@ -433,6 +453,8 @@ ns.SyncSenderFlags = function(sender, text)
 end
 
 local function SendNext()
+    -- (a ping took the place of this tick's message: never two in one tick)
+    if GetTime() - pingAt < SEND_INTERVAL then return end
     local item
     repeat
         -- (the packets of a stopped answer cost no turn: what waits behind them goes out now)

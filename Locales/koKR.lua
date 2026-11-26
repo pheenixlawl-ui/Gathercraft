@@ -780,6 +780,17 @@ ns.Locales.koKR = {
     ["Use ways reported by at least two other characters. Reports can be wrong. Your own ways take priority."] = "다른 캐릭터 둘 이상이 보고한 경로를 사용합니다. 보고에 오류가 있을 수 있으며 내 경로가 우선입니다.",
     -- (0.2.5 S4a-2) the first notice before ways are sent (F3 §10)
     ["Gathercraft will start sharing your ridden ways from earlier days in 10 minutes. Your character is visible in the channel while it sends. Turn off: Options › Sharing › Share your ridden ways."] = "Gathercraft가 10분 후부터 이전 날에 이동한 경로를 공유합니다. 전송하는 동안 캐릭터가 채널에 표시됩니다. 끄기: 옵션 › 공유 › 이동 경로 공유.",
+    -- (0.2.5 S4a-2) /gcr ways ping (F4.4 §3)
+    ["Ways ping sent. Another character with this build in the public Sync channel sees it in /gcr ways (pings seen)."] = "경로 핑을 보냈습니다. 공개 Sync 채널에 있는 이 버전의 다른 캐릭터는 /gcr ways(받은 핑)에서 볼 수 있습니다.",
+    ["Ways ping not sent: the game refused it (%s)."] = "경로 핑을 보내지 않았습니다: 게임이 거부했습니다(%s).",
+    ["Ways ping: your own echo arrived."] = "경로 핑: 자신의 에코가 도착했습니다.",
+    ["Ways ping not sent: Sync is off."] = "경로 핑을 보내지 않았습니다: Sync가 꺼져 있습니다.",
+    ["Ways ping not sent: the public channel is off."] = "경로 핑을 보내지 않았습니다: 공개 채널이 꺼져 있습니다.",
+    ["Ways ping not sent: you are not in the public Sync channel."] = "경로 핑을 보내지 않았습니다: 공개 Sync 채널에 있지 않습니다.",
+    ["Ways ping not sent: Share ridden ways and Use shared ways are both off."] = "경로 핑을 보내지 않았습니다: '이동 경로 공유'와 '공유 경로 사용'이 모두 꺼져 있습니다.",
+    ["Ways ping: busy, try again later."] = "경로 핑: 사용 중입니다. 나중에 다시 시도하세요.",
+    ["Ways ping: once a minute - try again in %d s."] = "경로 핑: 1분에 한 번 - %d초 후에 다시 시도하세요.",
+    ["  /gcr ways ping    - one test message to the public channel (once a minute)"] = "  /gcr ways ping    - 공개 채널에 테스트 메시지 하나(1분에 한 번)",
     ["Own ways: %d. Outside the map grid: %d. Shared ways: 0."] = "내 경로: %d. 지도 격자 밖: %d. 공유 경로: 0.",
     ["Ways with unknown map size: %d."] = "지도 크기를 모르는 경로: %d.",
     ["Way collector on."] = "경로 수집 켜짐.",

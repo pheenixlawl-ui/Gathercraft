@@ -557,6 +557,71 @@ local function Register()
 end
 S.Registered = function() return registered end
 
+---------------------------------------------------------------------------
+-- (part 10, F4.4 §3) /gcr ways ping: one P under GathercraftW into the public channel, only on the command.
+-- Only with Sync on, the public channel on and joined, and Share or Use on - otherwise the reason. Through
+-- Sync.lua's coordinator, the nodes first: when it is not free right now, "busy" - never queued, never sent
+-- later. At most one attempt in a sliding 60 s, a refused one too. No way steps, no day account, nothing
+-- saved. The own echo is reported once, within the minute; another character counts it (pings seen).
+---------------------------------------------------------------------------
+local PING_LOCK = 60
+S.PING_LOCK = PING_LOCK
+local pingTried, pingOpen = -math.huge, nil
+local function ResultName(result)
+    if result == nil or result == false then return "error" end
+    if ns.AnySecret("ways ping result", result) then return "?" end
+    local e = Enum and Enum.SendAddonMessageResult
+    if type(e) == "table" then
+        for name, v in pairs(e) do
+            if v == result then return tostring(name) end
+        end
+    end
+    return tostring(result)
+end
+-- what happened: "sent"; "refused" and the reason; "busy"; "wait" and the seconds; "sync", "public",
+-- "channel", "switches" (Share and Use off)
+function S.Ping()
+    local st = W.State()
+    if not st.enabled then return "sync" end
+    if not st.public then return "public" end
+    if not st.joined then return "channel" end
+    if not (st.share or st.use) then return "switches" end
+    local now = GetTime()
+    if now - pingTried < PING_LOCK then return "wait", math.ceil(PING_LOCK - (now - pingTried)) end
+    if not ns.SyncWayNow then return "busy" end
+    Register()
+    local ok, result = ns.SyncWayNow("P")
+    if ok == nil then return result == "channel" and "channel" or "busy" end
+    pingTried = now
+    if ok then
+        pingOpen = now
+        return "sent"
+    end
+    return "refused", ResultName(result)
+end
+function S.OnEcho()
+    if pingOpen and GetTime() - pingOpen <= PING_LOCK then
+        pingOpen = nil
+        ns.Print(ns.L["Ways ping: your own echo arrived."])
+    end
+end
+local PING_SAY = {
+    sent = "Ways ping sent. Another character with this build in the public Sync channel sees it in /gcr ways (pings seen).",
+    refused = "Ways ping not sent: the game refused it (%s).",
+    sync = "Ways ping not sent: Sync is off.",
+    public = "Ways ping not sent: the public channel is off.",
+    channel = "Ways ping not sent: you are not in the public Sync channel.",
+    switches = "Ways ping not sent: Share ridden ways and Use shared ways are both off.",
+    busy = "Ways ping: busy, try again later.",
+    wait = "Ways ping: once a minute - try again in %d s.",
+}
+function S.PingCommand()
+    local what, x = S.Ping()
+    local text = ns.L[PING_SAY[what] or PING_SAY.busy]
+    if what == "refused" then text = text:format(x) elseif what == "wait" then text = text:format(x) end
+    ns.Print(text)
+end
+
 -- The passes' work: messages made ahead (one waits at the most), in pieces of `budget` operations
 local function Work(budget)
     Register()
@@ -633,3 +698,14 @@ frame:SetScript("OnUpdate", Wrap("WaysSync", function()
         if Work(budget) == 0 then break end
     end
 end))
+
+-- /gcr ways ping (Core.lua hands /gcr ways to WaysSharing.lua's command: the ping is this file's)
+local command = W.Command
+function W.Command(rest)
+    local cmd = (rest or ""):lower():match("^%s*(.-)%s*$")
+    if cmd == "ping" then return S.PingCommand() end
+    command(rest)
+    if cmd ~= "" and cmd ~= "clear" and cmd ~= "collector on" and cmd ~= "collector off" then
+        ns.Print(ns.L["  /gcr ways ping    - one test message to the public channel (once a minute)"])
+    end
+end

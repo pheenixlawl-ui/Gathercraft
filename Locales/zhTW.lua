@@ -780,6 +780,17 @@ ns.Locales.zhTW = {
     ["Use ways reported by at least two other characters. Reports can be wrong. Your own ways take priority."] = "使用至少兩個其他角色回報的路徑。回報可能有誤，你自己的路徑優先。",
     -- (0.2.5 S4a-2) the first notice before ways are sent (F3 §10)
     ["Gathercraft will start sharing your ridden ways from earlier days in 10 minutes. Your character is visible in the channel while it sends. Turn off: Options › Sharing › Share your ridden ways."] = "Gathercraft 將在 10 分鐘後開始分享你之前幾天走過的路徑。傳送時，你的角色在頻道中可見。關閉：選項 › 共享 › 分享走過的路徑。",
+    -- (0.2.5 S4a-2) /gcr ways ping (F4.4 §3)
+    ["Ways ping sent. Another character with this build in the public Sync channel sees it in /gcr ways (pings seen)."] = "路徑 ping 已傳送。公共 Sync 頻道中使用此版本的其他角色可在 /gcr ways（收到的 ping）中看到。",
+    ["Ways ping not sent: the game refused it (%s)."] = "路徑 ping 未傳送：遊戲拒絕了它（%s）。",
+    ["Ways ping: your own echo arrived."] = "路徑 ping：你自己的回聲已到達。",
+    ["Ways ping not sent: Sync is off."] = "路徑 ping 未傳送：Sync 已關閉。",
+    ["Ways ping not sent: the public channel is off."] = "路徑 ping 未傳送：公共頻道已關閉。",
+    ["Ways ping not sent: you are not in the public Sync channel."] = "路徑 ping 未傳送：你不在公共 Sync 頻道中。",
+    ["Ways ping not sent: Share ridden ways and Use shared ways are both off."] = "路徑 ping 未傳送：「分享走過的路徑」和「使用共享路徑」都已關閉。",
+    ["Ways ping: busy, try again later."] = "路徑 ping：忙碌中，請稍後再試。",
+    ["Ways ping: once a minute - try again in %d s."] = "路徑 ping：每分鐘一次 - 請在 %d 秒後再試。",
+    ["  /gcr ways ping    - one test message to the public channel (once a minute)"] = "  /gcr ways ping    - 向公共頻道傳送一則測試訊息（每分鐘一次）",
     ["Own ways: %d. Outside the map grid: %d. Shared ways: 0."] = "自己的路徑：%d。地圖格線外：%d。共享路徑：0。",
     ["Ways with unknown map size: %d."] = "地圖大小未知的路徑：%d。",
     ["Way collector on."] = "路徑收集已開啟。",

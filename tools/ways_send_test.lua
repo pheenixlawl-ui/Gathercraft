@@ -688,7 +688,10 @@ return function(part, env)
             db.waysShareOff, db.waysUseOff, db.waysCollector = true, true, nil
             local fdb = { waysShareOff = true, waysUseOff = true, sync = { enabled = true, public = true, blocked = {} } }
             fresh = setmetatable({ db = fdb }, { __index = ns })
+            -- (the second file wraps the shared /gcr ways command for its ping: this session keeps its own)
+            local command = W.Command
             assert(loadfile(env.root .. "/WaysSend.lua"))("Gathercraft", fresh)
+            W.Command = command
             local F = rawget(fresh, "WaysSend")
             assert(F and F ~= S and ns.WaysSend == S, "test setup: a second sender of its own")
             fire("PLAYER_LOGIN")
@@ -807,6 +810,147 @@ return function(part, env)
         end
         if sync.counts then
             for k in pairs(sync.counts) do sync.counts[k] = counts[k] end
+        end
+        restore()
+        assert(ok, err)
+    elseif part == "ping" then
+        -- (part 10, F4.4 §3) /gcr ways ping: only with Sync, the public channel and Share or Use on; through the
+        -- coordinator with the nodes first - busy is said, never queued or sent later; one attempt in a sliding
+        -- 60 s, a refused one too; no way steps, nothing saved; the own echo reported once
+        local fire, advance, slash = env.fire, env.advance, env.slash
+        local db = ns.db
+        local sync = db.sync
+        local L = ns.L
+        local out, printed = {}, {}
+        local answer = 0
+        local keep = { send = C_ChatInfo.SendAddonMessage, print = ns.Print, full = UnitFullName, chan = GetChannelName,
+            random = math.random, enabled = sync.enabled, public = sync.public, shareOff = db.waysShareOff,
+            useOff = db.waysUseOff, collector = db.waysCollector, nodes = ns.db.nodes[1412] and #ns.db.nodes[1412] }
+        local ok, err = pcall(function()
+            C_ChatInfo.SendAddonMessage = function(prefix, msg)
+                out[#out + 1] = { prefix = prefix, msg = msg, t = GetTime() }
+                if answer == "error" then error("refused by the mock") end
+                return answer
+            end
+            ns.Print = function(t) printed[#printed + 1] = t end
+            UnitFullName = function(u) if u == "player" then return "Test Player", "Forever" end end
+            -- Share off, Use on: the automatic sending sends nothing, only the ping goes (the live test's setup)
+            db.waysShareOff, db.waysUseOff, db.waysCollector = true, nil, nil
+            sync.enabled, sync.public = true, true
+            local function pings()
+                local n = 0
+                for _, o in ipairs(out) do if o.prefix == S.PREFIX then n = n + 1 end end
+                return n
+            end
+            local function said() return printed[#printed] end
+            local function ping(want, why)
+                local n = #printed
+                slash("ways ping")
+                assert(#printed == n + 1 and said() == want, ("%s: said %s"):format(why, tostring(printed[n + 1])))
+            end
+            local function snapshot()
+                local w = {}
+                for _, k in ipairs({ "waysPass", "waysShared", "waysDay", "waysShareNotices" }) do
+                    local t = db[k]
+                    local inner = {}
+                    if type(t) == "table" then
+                        for a, b in pairs(t) do inner[#inner + 1] = tostring(a) .. ":" .. tostring(type(b) == "table" and "t" or b) end
+                    end
+                    table.sort(inner)
+                    w[#w + 1] = k .. "=" .. type(t) .. "{" .. table.concat(inner, ",") .. "}"
+                end
+                return table.concat(w, ";")
+            end
+            advance(10)
+            local before = snapshot()
+            -- 1. not switched on enough: the reason, nothing sent, no attempt used up
+            sync.enabled = false
+            ping(L["Ways ping not sent: Sync is off."], "Sync off")
+            sync.enabled, sync.public = true, false
+            ping(L["Ways ping not sent: the public channel is off."], "the public channel off")
+            sync.public = true
+            GetChannelName = function() return 0 end
+            ping(L["Ways ping not sent: you are not in the public Sync channel."], "not in the channel")
+            GetChannelName = keep.chan
+            db.waysUseOff = true
+            ping(L["Ways ping not sent: Share ridden ways and Use shared ways are both off."], "Share and Use off")
+            db.waysUseOff = nil
+            assert(pings() == 0, "sent where it may not")
+            -- 2. node messages wait: busy - not sent, and not later either; just after a node message: busy too
+            local node = { id = "o1645", name = "Silverleaf", type = "herb", x = 0.37, y = 0.58, count = 1, last = time() }
+            table.insert(ns.db.nodes[1412], node)
+            math.random = function() return 0 end -- (the channel's load may not skip this harvest)
+            ns.SyncShare(1412, node)
+            math.random = keep.random
+            ping(L["Ways ping: busy, try again later."], "node messages waiting")
+            advance(2)
+            local nodeOut = 0
+            for _, o in ipairs(out) do if o.prefix == "Gathercraft" then nodeOut = nodeOut + 1 end end
+            assert(nodeOut >= 1, "test setup: the node message went")
+            ping(L["Ways ping: busy, try again later."], "a node message 2 s ago")
+            advance(30)
+            assert(pings() == 0, "a busy ping went later")
+            -- 3. free: sent, once; the tick after it waits; its echo reported once; no way steps, nothing saved
+            ping(L["Ways ping sent. Another character with this build in the public Sync channel sees it in /gcr ways (pings seen)."], "free")
+            assert(pings() == 1 and out[#out].msg == "P", "the ping did not go, or not as P")
+            local sentAt = out[#out].t
+            local node2 = { id = "o1646", name = "Silverleaf", type = "herb", x = 0.39, y = 0.56, count = 1, last = time() }
+            table.insert(ns.db.nodes[1412], node2)
+            math.random = function() return 0 end
+            ns.SyncShare(1412, node2)
+            math.random = keep.random
+            advance(3)
+            local after
+            for _, o in ipairs(out) do if o.prefix == "Gathercraft" and o.t >= sentAt and not after then after = o.t end end
+            assert(after and after - sentAt >= 1.2 - 1e-6, ("the next message %s s after the ping"):format(tostring(after and after - sentAt)))
+            local echoes = S.heard.echo
+            local n = #printed
+            fire("CHAT_MSG_ADDON", S.PREFIX, "P", "CHANNEL", "Test Player-Forever", nil, nil, nil, "GathercraftSync")
+            assert(S.heard.echo == echoes + 1 and #printed == n + 1 and said() == L["Ways ping: your own echo arrived."],
+                ("the echo not reported: echo %+d, %d lines, said %s"):format(S.heard.echo - echoes, #printed - n, tostring(printed[n + 1])))
+            fire("CHAT_MSG_ADDON", S.PREFIX, "P", "CHANNEL", "Test Player-Forever", nil, nil, nil, "GathercraftSync")
+            assert(#printed == n + 1, "the echo reported twice")
+            -- 4. twice in 60 s: one attempt
+            advance(20)
+            local waitText = L["Ways ping: once a minute - try again in %d s."]
+            slash("ways ping")
+            local wait = tonumber(said():match("(%d+)"))
+            assert(pings() == 1 and wait and wait >= 30 and wait <= 40 and said() == waitText:format(wait),
+                ("a second ping within 60 s: %d sent, said %s"):format(pings(), tostring(said())))
+            -- 5. refused by the game: said with the reason, the minute used up - no second call
+            advance(45)
+            answer = Enum.SendAddonMessageResult.ChannelThrottle
+            ping(L["Ways ping not sent: the game refused it (%s)."]:format("ChannelThrottle"), "refused")
+            assert(pings() == 2, "the refused ping was not tried")
+            advance(5)
+            slash("ways ping")
+            assert(pings() == 2 and said():find(waitText:match("^(.-)%%"), 1, true), "after a refused ping: tried again within the minute")
+            -- an error thrown: refused, the minute used up as well
+            advance(60)
+            answer = "error"
+            ping(L["Ways ping not sent: the game refused it (%s)."]:format("error"), "an error")
+            advance(5)
+            slash("ways ping")
+            assert(pings() == 3, "after an error: tried again within the minute")
+            answer = 0
+            -- the ping books no way steps and saves nothing
+            assert(snapshot() == before, "the ping changed the saved data: " .. snapshot())
+            -- 6. the help names the ping
+            n = #printed
+            slash("ways help")
+            local named = false
+            for i = n + 1, #printed do
+                if printed[i] == L["  /gcr ways ping    - one test message to the public channel (once a minute)"] then named = true end
+            end
+            assert(named, "the help does not name the ping")
+        end)
+        C_ChatInfo.SendAddonMessage, ns.Print, UnitFullName, GetChannelName = keep.send, keep.print, keep.full, keep.chan
+        math.random = keep.random
+        sync.enabled, sync.public = keep.enabled, keep.public
+        db.waysShareOff, db.waysUseOff, db.waysCollector = keep.shareOff, keep.useOff, keep.collector
+        local list = ns.db.nodes[1412]
+        if list and keep.nodes then
+            for i = #list, keep.nodes + 1, -1 do table.remove(list, i) end
         end
         restore()
         assert(ok, err)

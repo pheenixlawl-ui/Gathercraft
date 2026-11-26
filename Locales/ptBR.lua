@@ -780,6 +780,17 @@ ns.Locales.ptBR = {
     ["Use ways reported by at least two other characters. Reports can be wrong. Your own ways take priority."] = "Usa caminhos registrados por pelo menos dois outros personagens. Os registros podem conter erros. Seus caminhos têm prioridade.",
     -- (0.2.5 S4a-2) the first notice before ways are sent (F3 §10)
     ["Gathercraft will start sharing your ridden ways from earlier days in 10 minutes. Your character is visible in the channel while it sends. Turn off: Options › Sharing › Share your ridden ways."] = "O Gathercraft começará em 10 minutos a compartilhar os caminhos que você percorreu em dias anteriores. Seu personagem fica visível no canal enquanto envia. Desligar: Opções › Compartilhar › Compartilhar caminhos.",
+    -- (0.2.5 S4a-2) /gcr ways ping (F4.4 §3)
+    ["Ways ping sent. Another character with this build in the public Sync channel sees it in /gcr ways (pings seen)."] = "Ping de caminhos enviado. Outro personagem com esta versão no canal público do Sync o vê em /gcr ways (pings vistos).",
+    ["Ways ping not sent: the game refused it (%s)."] = "Ping de caminhos não enviado: o jogo recusou (%s).",
+    ["Ways ping: your own echo arrived."] = "Ping de caminhos: seu próprio eco chegou.",
+    ["Ways ping not sent: Sync is off."] = "Ping de caminhos não enviado: o Sync está desligado.",
+    ["Ways ping not sent: the public channel is off."] = "Ping de caminhos não enviado: o canal público está desligado.",
+    ["Ways ping not sent: you are not in the public Sync channel."] = "Ping de caminhos não enviado: você não está no canal público do Sync.",
+    ["Ways ping not sent: Share ridden ways and Use shared ways are both off."] = "Ping de caminhos não enviado: \"Compartilhar caminhos\" e \"Usar caminhos recebidos\" estão desligados.",
+    ["Ways ping: busy, try again later."] = "Ping de caminhos: ocupado, tente mais tarde.",
+    ["Ways ping: once a minute - try again in %d s."] = "Ping de caminhos: uma vez por minuto - tente de novo em %d s.",
+    ["  /gcr ways ping    - one test message to the public channel (once a minute)"] = "  /gcr ways ping    - uma mensagem de teste no canal público (uma vez por minuto)",
     ["Own ways: %d. Outside the map grid: %d. Shared ways: 0."] = "Caminhos próprios: %d. Fora da grade: %d. Compartilhados: 0.",
     ["Ways with unknown map size: %d."] = "Caminhos com tamanho de mapa desconhecido: %d.",
     ["Way collector on."] = "Coleta de caminhos ativada.",

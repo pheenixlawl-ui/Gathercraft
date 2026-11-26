@@ -780,6 +780,17 @@ ns.Locales.ruRU = {
     ["Use ways reported by at least two other characters. Reports can be wrong. Your own ways take priority."] = "Использует пути, отмеченные как минимум двумя другими персонажами. В данных возможны ошибки. У ваших путей приоритет.",
     -- (0.2.5 S4a-2) the first notice before ways are sent (F3 §10)
     ["Gathercraft will start sharing your ridden ways from earlier days in 10 minutes. Your character is visible in the channel while it sends. Turn off: Options › Sharing › Share your ridden ways."] = "Через 10 минут Gathercraft начнёт делиться путями, которые вы проехали в прошлые дни. Пока идёт отправка, ваш персонаж виден в канале. Отключить: Настройки › Обмен › Делиться путями.",
+    -- (0.2.5 S4a-2) /gcr ways ping (F4.4 §3)
+    ["Ways ping sent. Another character with this build in the public Sync channel sees it in /gcr ways (pings seen)."] = "Пинг путей отправлен. Другой персонаж с этой версией в публичном канале Sync увидит его в /gcr ways (полученные пинги).",
+    ["Ways ping not sent: the game refused it (%s)."] = "Пинг путей не отправлен: игра отклонила его (%s).",
+    ["Ways ping: your own echo arrived."] = "Пинг путей: пришло ваше собственное эхо.",
+    ["Ways ping not sent: Sync is off."] = "Пинг путей не отправлен: Sync выключен.",
+    ["Ways ping not sent: the public channel is off."] = "Пинг путей не отправлен: публичный канал выключен.",
+    ["Ways ping not sent: you are not in the public Sync channel."] = "Пинг путей не отправлен: вы не в публичном канале Sync.",
+    ["Ways ping not sent: Share ridden ways and Use shared ways are both off."] = "Пинг путей не отправлен: «Делиться путями» и «Использовать общие пути» выключены.",
+    ["Ways ping: busy, try again later."] = "Пинг путей: занято, попробуйте позже.",
+    ["Ways ping: once a minute - try again in %d s."] = "Пинг путей: раз в минуту - попробуйте снова через %d с.",
+    ["  /gcr ways ping    - one test message to the public channel (once a minute)"] = "  /gcr ways ping    - одно тестовое сообщение в публичный канал (раз в минуту)",
     ["Own ways: %d. Outside the map grid: %d. Shared ways: 0."] = "Своих путей: %d. Вне сетки карты: %d. Полученных путей: 0.",
     ["Ways with unknown map size: %d."] = "Путей с неизвестным размером карты: %d.",
     ["Way collector on."] = "Сбор путей включён.",
