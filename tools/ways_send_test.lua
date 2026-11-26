@@ -1087,11 +1087,20 @@ return function(part, env)
             GetChannelName = chan
             if not inner then error(innerErr, 0) end
             -- 5. the old S4a-1 hint is gone everywhere; the notice has its nine translations, each with both "›"
+            -- (0.2.5 a4, Sven 26.11.) and its way there names the section and the switch as they are labelled - in
+            -- English and in every translation: "› Sharing › Share ridden ways." (the tab's name, Options, as the
+            -- translations write it in such paths)
+            local SEP = " \226\128\186 "
+            assert(S.NOTICE:sub(-(#SEP + #"Sharing" + #SEP + #"Share ridden ways." )) == SEP .. "Sharing" .. SEP .. "Share ridden ways.",
+                "the notice does not name the switch as it is labelled: " .. S.NOTICE)
             for lang, dict in pairs(ns.Locales) do
                 for k in pairs(dict) do assert(not tostring(k):find("This build sends no ways", 1, true), lang .. ": the old hint is still there") end
                 local t = dict[S.NOTICE]
                 assert(type(t) == "string" and t ~= "" and t ~= S.NOTICE and select(2, t:gsub("\226\128\186", "")) == 2 and t:find("10", 1, true),
                     lang .. ": the notice is not translated")
+                local section, switch = dict["Sharing"], dict["Share ridden ways"]
+                assert(type(section) == "string" and type(switch) == "string" and t:find(SEP .. section .. SEP .. switch, 1, true),
+                    ("%s: the notice does not name the section and the switch as they are labelled (%s, %s): %s"):format(lang, tostring(section), tostring(switch), t))
             end
         end)
         ns.Print, C_ChatInfo.SendAddonMessage = keep.print, keep.send

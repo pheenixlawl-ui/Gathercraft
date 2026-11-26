@@ -779,7 +779,7 @@ ns.Locales.zhCN = {
     ["Shares the ways you rode on earlier days with other Gathercraft players. A pseudonymous sender code is stored with them, and players in the channel can see which character sends. Turn off to stop sharing."] = "与其他 Gathercraft 玩家分享你在过去几天骑行过的路线。路线会连同一个代表发送者的化名代码一起保存。频道中的玩家可以看到是哪个角色发送的。关闭此选项即可停止分享。",
     ["Use ways reported by at least two other characters. Reports can be wrong. Your own ways take priority."] = "使用至少两个其他角色报告的路径。报告可能有误，你自己的路径优先。",
     -- (0.2.5 S4a-2) the first notice before ways are sent (F3 §10)
-    ["Gathercraft will start sharing your ridden ways from earlier days in 10 minutes. Your character is visible in the channel while it sends. Turn off: Options › Sharing › Share your ridden ways."] = "Gathercraft 将在 10 分钟后开始分享你之前几天走过的路径。发送时，你的角色在频道中可见。关闭：选项 › 共享 › 分享走过的路径。",
+    ["Gathercraft will start sharing your ridden ways from earlier days in 10 minutes. Your character is visible in the channel while it sends. Turn off: Options › Sharing › Share ridden ways."] = "Gathercraft 将在 10 分钟后开始分享你之前几天走过的路径。发送时，你的角色在频道中可见。关闭：选项 › 共享 › 分享走过的路径。",
     -- (0.2.5 S4a-2) /gcr ways: the sending and what was heard
     ["Ways sent today: %d of %d steps."] = "今天已发送的路径：%d / %d 步。",
     ["Open passes: none."] = "未完成的轮次：无。",

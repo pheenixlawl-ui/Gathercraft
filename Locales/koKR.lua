@@ -779,7 +779,7 @@ ns.Locales.koKR = {
     ["Shares the ways you rode on earlier days with other Gathercraft players. A pseudonymous sender code is stored with them, and players in the channel can see which character sends. Turn off to stop sharing."] = "지난날에 탈것을 타고 다닌 길을 다른 Gathercraft 플레이어와 공유합니다. 경로와 함께 가명으로 된 발신자 코드가 저장되며, 채널에 있는 플레이어는 어느 캐릭터가 보냈는지 볼 수 있습니다. 공유를 중단하려면 이 옵션을 끄세요.",
     ["Use ways reported by at least two other characters. Reports can be wrong. Your own ways take priority."] = "다른 캐릭터 둘 이상이 보고한 경로를 사용합니다. 보고에 오류가 있을 수 있으며 내 경로가 우선입니다.",
     -- (0.2.5 S4a-2) the first notice before ways are sent (F3 §10)
-    ["Gathercraft will start sharing your ridden ways from earlier days in 10 minutes. Your character is visible in the channel while it sends. Turn off: Options › Sharing › Share your ridden ways."] = "Gathercraft가 10분 후부터 이전 날에 이동한 경로를 공유합니다. 전송하는 동안 캐릭터가 채널에 표시됩니다. 끄기: 옵션 › 공유 › 이동 경로 공유.",
+    ["Gathercraft will start sharing your ridden ways from earlier days in 10 minutes. Your character is visible in the channel while it sends. Turn off: Options › Sharing › Share ridden ways."] = "Gathercraft가 10분 후부터 이전 날에 이동한 경로를 공유합니다. 전송하는 동안 캐릭터가 채널에 표시됩니다. 끄기: 옵션 › 공유 › 이동 경로 공유.",
     -- (0.2.5 S4a-2) /gcr ways: the sending and what was heard
     ["Ways sent today: %d of %d steps."] = "오늘 보낸 경로: %d / %d 걸음.",
     ["Open passes: none."] = "열린 패스: 없음.",

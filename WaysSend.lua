@@ -733,7 +733,7 @@ end
 -- (part 6, F3 §10) The first notice: once per character, with Sync and public sharing on, the public channel
 -- joined and Share on - word for word as the concept has it. Its time is saved; W.State() lets the first
 -- ways message go 10 minutes after it at the earliest, and 5 minutes after the login. Nothing with Share off.
-S.NOTICE = "Gathercraft will start sharing your ridden ways from earlier days in 10 minutes. Your character is visible in the channel while it sends. Turn off: Options \226\128\186 Sharing \226\128\186 Share your ridden ways."
+S.NOTICE = "Gathercraft will start sharing your ridden ways from earlier days in 10 minutes. Your character is visible in the channel while it sends. Turn off: Options \226\128\186 Sharing \226\128\186 Share ridden ways."
 local function Notice(st)
     if not (st.enabled and st.public and st.joined and st.share) then return end
     local who = ns.PlayerKey()
