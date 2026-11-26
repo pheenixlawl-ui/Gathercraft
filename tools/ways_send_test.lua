@@ -1187,6 +1187,50 @@ return function(part, env)
         S.Reset()
         restore()
         if not okT then error(errT, 0) end
+    elseif part == "secret" then
+        -- (0.2.5 a5, R2-N1) Where the game has its protection API (issecretvalue), the encoder asks it for every key and
+        -- value itself: one marked as protected - even a number that can still be compared - makes no W, as the check
+        -- piece by piece of before. Without the API (as in Classic) the fast pass is as it was.
+        local keepGrid, keepSecret = ns.PathsGrid, rawget(_G, "issecretvalue")
+        ns.PathsGrid = function(id) if id == 1434 then return 512, 64 end end
+        local okS, errS = pcall(function()
+            local today = 20000 % 16384
+            local edges = {}
+            for x = 0, 9 do edges[key(x, 3, 5)] = pack(100, 0, today - 5) end
+            local k5 = key(5, 3, 5)
+            edges[k5] = pack(150, 0, today - 5) -- (a value of its own: marked alone)
+            _G.issecretvalue = nil
+            local plain = W.Encode(1434, edges)
+            assert(plain and #plain == 1, "test setup: without the API the ten pieces make one W")
+            local mark
+            _G.issecretvalue = function(v) return mark ~= nil and v == mark end
+            local list = W.Encode(1434, edges)
+            assert(list and #list == 1 and list[1] == plain[1], "with the API and nothing protected: not the same W")
+            mark = k5
+            assert(W.Encode(1434, edges) == nil, "a key marked as protected: a W was made")
+            mark = edges[k5]
+            assert(W.Encode(1434, edges) == nil, "a value marked as protected: a W was made")
+            -- the sender's message never holds the protected piece (as before: it is made of the keys before it)
+            local keys, values = {}, {}
+            for k, v in pairs(edges) do keys[#keys + 1], values[k] = k, v end
+            table.sort(keys)
+            for _, m in ipairs({ k5, edges[k5] }) do
+                mark = m
+                local msg = S.Make(1434, keys, values, 0, false, nil)
+                local inMsg = false
+                if msg then
+                    local _, rows = W.Decode(msg.text)
+                    inMsg = (rows and rows[k5] ~= nil) or msg.values[k5] ~= nil
+                end
+                assert(not inMsg, (m == k5 and "a protected key" or "a protected value") .. " in the sender's message")
+            end
+            mark = nil
+            local msg = S.Make(1434, keys, values, 0, false, nil)
+            assert(msg and msg.steps == 10, "nothing protected: not one message of the ten pieces")
+        end)
+        _G.issecretvalue = keepSecret
+        ns.PathsGrid = keepGrid
+        if not okS then error(errS, 0) end
     elseif part == "notice" then
         -- The first notice (F3 §10): once per character, its time saved; the first ways message not before
         -- 10 min after it and 5 min after the login, also over /reload; with Share off: nothing at all

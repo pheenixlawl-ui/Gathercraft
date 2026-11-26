@@ -44,8 +44,12 @@ end
 -- piece of a way. A number that cannot be compared (a secret value) breaks the pass; then the checks of before
 -- run, piece by piece - with their own note - and give the same answer. (Before: a protected call for every
 -- number, two a piece - without issecretvalue, as in Classic, the most of an encoding's time.)
-local function Collect(edges, w, h, keys, steps)
+-- (0.2.5 a5, R2-N1) Where the game has its protection API (secret = issecretvalue), the pass asks it for every key
+-- and value itself: one marked as protected - even a number that can still be compared - fails the pass, as the
+-- checks of before do (with their note). Without the API the pass is as it was.
+local function Collect(edges, w, h, keys, steps, secret)
     for key,v in pairs(edges) do
+        if secret and (secret(key) or secret(v)) then ns.AnySecret("ways piece", key, v) return false end
         if not uint(v,2^48-1) then return false end
         if W.InGrid(key,w,h) then
             local fields = floor(v / 16384)
@@ -78,7 +82,7 @@ function W.Encode(zone, edges)
     local w,h = grid(zone)
     if not w or type(edges) ~= "table" then return end
     local keys, steps = {}, {}
-    local fine, good = pcall(Collect, edges, w, h, keys, steps)
+    local fine, good = pcall(Collect, edges, w, h, keys, steps, issecretvalue)
     if not fine then
         keys, steps = {}, {}
         good = CollectChecked(edges, w, h, keys, steps)
