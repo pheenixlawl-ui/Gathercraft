@@ -68,6 +68,13 @@ return function(part, env)
         return seen
     end
     local function count(t) local n = 0 for _ in pairs(t) do n = n + 1 end return n end
+    -- the number n with fmt:format(n) == line, or nil (any of its numbers: a translation may have others first)
+    local function numberIn(line, fmt)
+        for d in tostring(line):gmatch("%d+") do
+            local n = tonumber(d)
+            if fmt:format(n) == line then return n end
+        end
+    end
     local function mark(z) return ns.db.waysShared and ns.db.waysShared[z] end
     local function passOf(z) return ns.db.waysPass and ns.db.waysPass[z] end
 
@@ -922,8 +929,8 @@ return function(part, env)
             advance(20)
             local waitText = L["Ways ping: once a minute - try again in %d s."]
             slash("ways ping")
-            local wait = tonumber(said():match("(%d+)"))
-            assert(pings() == 1 and wait and wait >= 30 and wait <= 40 and said() == waitText:format(wait),
+            local wait = numberIn(said(), waitText)
+            assert(pings() == 1 and wait and wait >= 30 and wait <= 40,
                 ("a second ping within 60 s: %d sent, said %s"):format(pings(), tostring(said())))
             -- 5. refused by the game: said with the reason, the minute used up - no second call
             advance(45)
@@ -932,7 +939,7 @@ return function(part, env)
             assert(pings() == 2, "the refused ping was not tried")
             advance(5)
             slash("ways ping")
-            assert(pings() == 2 and said():find(waitText:match("^(.-)%%"), 1, true), "after a refused ping: tried again within the minute")
+            assert(pings() == 2 and numberIn(said(), waitText), "after a refused ping: tried again within the minute")
             -- an error thrown: refused, the minute used up as well
             advance(60)
             answer = "error"
@@ -1047,8 +1054,8 @@ return function(part, env)
             local lines = show()
             local found
             for _, l in ipairs(lines) do
-                local n = tonumber(l:match("(%d+)"))
-                if n and l == L["Sending ways: trying again in %d s after a failed send."]:format(n) and n >= 25 and n <= 30 then found = true end
+                local n = numberIn(l, L["Sending ways: trying again in %d s after a failed send."])
+                if n and n >= 25 and n <= 30 then found = true end
             end
             assert(found, "one failed send: " .. table.concat(lines, " / "))
             for _ = 1, 120 do
@@ -1058,8 +1065,8 @@ return function(part, env)
             assert(S.stats.failed == before + 3, "test setup: not three failed sends")
             lines, found = show(), nil
             for _, l in ipairs(lines) do
-                local n = tonumber(l:match("(%d+)"))
-                if n and l == L["Sending ways: paused for %d s after three failed sends."]:format(n) and n >= 590 and n <= 600 then found = true end
+                local n = numberIn(l, L["Sending ways: paused for %d s after three failed sends."])
+                if n and n >= 590 and n <= 600 then found = true end
             end
             assert(found, "three failed sends: " .. table.concat(lines, " / "))
             answer = 0
