@@ -2375,7 +2375,12 @@ return function(part, env)
                 c.sort = total / bites
                 db.waysPass[1435].cursor = -1
                 -- (0.2.5 a5, R2-M2) the dearest bite of a message of 240 keys made in bites (the work frame's job): each
-                -- bite by a fine clock, the median of 15 makings for each bite, the dearest of them
+                -- bite by a fine clock, the median of 15 makings for each bite, the dearest of them - after 5 makings
+                -- not timed (with the JIT on, its compiling of the first ones is not the code's cost)
+                for _ = 1, 5 do
+                    local j = S.NewJob(1435, keys240, values240, 0, false, keys240[#keys240])
+                    while not j.done do S.JobStep(j, 64, day + 1) end
+                end
                 local perBite = {}
                 for rep = 1, 15 do
                     local j = S.NewJob(1435, keys240, values240, 0, false, keys240[#keys240])
