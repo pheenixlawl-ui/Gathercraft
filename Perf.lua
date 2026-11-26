@@ -31,11 +31,14 @@ local L = ns.L or setmetatable({}, { __index = function(_, k) return k end })
 --   ms - this includes the drawing of its line, wherever that was booked),
 --   its longest step, and how often it asked for a way, gave one up, built
 --   a net, found a zone above its limits or took a way back at once.
+--   (0.2.5 S4a-2) "WaysSync": sending the ways - the work frame that makes
+--   the messages, what the sync coordinator asks of it, the counting of
+--   what comes under the ways' own prefix.
 --   The result is one line in chat and in a box to copy (Ctrl+C): chat
 --   lines cannot be copied in the game.
 ---------------------------------------------------------------------------
 local MODULES = { "Route", "Pins", "Minimap", "Sync", "Tooltip", "Prices", "Rares", "SearchRange", "RunHistory", "VisitLog",
-    "UI", "Paths", "Questie", "Ways" }
+    "UI", "Paths", "Questie", "Ways", "WaysSync" }
 local SECONDS = 60
 
 local on = false

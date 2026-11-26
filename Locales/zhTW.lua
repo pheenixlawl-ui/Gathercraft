@@ -780,6 +780,22 @@ ns.Locales.zhTW = {
     ["Use ways reported by at least two other characters. Reports can be wrong. Your own ways take priority."] = "使用至少兩個其他角色回報的路徑。回報可能有誤，你自己的路徑優先。",
     -- (0.2.5 S4a-2) the first notice before ways are sent (F3 §10)
     ["Gathercraft will start sharing your ridden ways from earlier days in 10 minutes. Your character is visible in the channel while it sends. Turn off: Options › Sharing › Share your ridden ways."] = "Gathercraft 將在 10 分鐘後開始分享你之前幾天走過的路徑。傳送時，你的角色在頻道中可見。關閉：選項 › 共享 › 分享走過的路徑。",
+    -- (0.2.5 S4a-2) /gcr ways: the sending and what was heard
+    ["Ways sent today: %d of %d steps."] = "今天已傳送的路徑：%d / %d 步。",
+    ["Open passes: none."] = "未完成的輪次：無。",
+    ["Open passes: %d (%s)."] = "未完成的輪次：%d（%s）。",
+    ["Sending ways: on."] = "傳送路徑：開啟。",
+    ["Sending ways: waits - %s."] = "傳送路徑：等待中 - %s。",
+    ["Sending ways: paused for %d s after three failed sends."] = "傳送路徑：連續三次傳送失敗後暫停 %d 秒。",
+    ["Sending ways: trying again in %d s after a failed send."] = "傳送路徑：傳送失敗後 %d 秒再試。",
+    ["Sending ways: the day's limit is reached."] = "傳送路徑：已達到今日上限。",
+    ["Heard, not taken in yet: %d ways, %d pings seen, %d own echoes, %d misaddressed W."] = "已收到，尚未採用：%d 條路徑，%d 個收到的 ping，%d 個自己的回聲，%d 個發錯前綴的 W。",
+    ["Sync is off"] = "Sync 已關閉",
+    ["the public channel is off"] = "公共頻道已關閉",
+    ["not in the public Sync channel"] = "不在公共 Sync 頻道中",
+    ["Share ridden ways is off"] = "「分享走過的路徑」已關閉",
+    ["less than 10 minutes since the first notice"] = "距首次提示不到 10 分鐘",
+    ["less than 5 minutes since the login"] = "距登入不到 5 分鐘",
     -- (0.2.5 S4a-2) /gcr ways ping (F4.4 §3)
     ["Ways ping sent. Another character with this build in the public Sync channel sees it in /gcr ways (pings seen)."] = "路徑 ping 已傳送。公共 Sync 頻道中使用此版本的其他角色可在 /gcr ways（收到的 ping）中看到。",
     ["Ways ping not sent: the game refused it (%s)."] = "路徑 ping 未傳送：遊戲拒絕了它（%s）。",

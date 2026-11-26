@@ -699,13 +699,74 @@ frame:SetScript("OnUpdate", Wrap("WaysSync", function()
     end
 end))
 
+-- (part 7) /gcr ways: today's steps of the day's limit, the open passes, the sending on / waiting and why /
+-- paused, and what was heard (only counted in S4a-2)
+local WAITS = {
+    sync = "Sync is off",
+    public = "the public channel is off",
+    channel = "not in the public Sync channel",
+    share = "Share ridden ways is off",
+    notice = "less than 10 minutes since the first notice",
+    login = "less than 5 minutes since the login",
+}
+S.WAITS = WAITS
+-- why it does not send now: nil (it sends), or a key of WAITS, "pause"/"retry" and the seconds, or "day"
+function S.Why(now)
+    local st = W.State()
+    if not st.enabled then return "sync" end
+    if not st.public then return "public" end
+    if not st.joined then return "channel" end
+    if not st.share then return "share" end
+    local what, left = S.Pause(now)
+    if what then return what, math.ceil(left) end
+    if not st.send then
+        local who = ns.PlayerKey()
+        local seen = who and type(ns.db.waysShareNotices) == "table" and ns.db.waysShareNotices[who]
+        return (type(seen) ~= "number" or time() - seen < 600) and "notice" or "login"
+    end
+    if DaySteps(Today()) >= DAY_STEPS then return "day" end
+end
+function S.Status()
+    local L = ns.L
+    ns.Print((L["Ways sent today: %d of %d steps."]):format(DaySteps(Today()), DAY_STEPS))
+    local passes = Passes(false)
+    local zones = {}
+    for zone in pairs(passes or {}) do zones[#zones + 1] = zone end
+    table.sort(zones)
+    if #zones == 0 then
+        ns.Print(L["Open passes: none."])
+    else
+        for i, zone in ipairs(zones) do zones[i] = (ns.GetZoneName and ns.GetZoneName(zone)) or tostring(zone) end
+        ns.Print((L["Open passes: %d (%s)."]):format(#zones, table.concat(zones, ", ")))
+    end
+    local why, left = S.Why(GetTime())
+    if not why then
+        ns.Print(L["Sending ways: on."])
+    elseif why == "pause" then
+        ns.Print((L["Sending ways: paused for %d s after three failed sends."]):format(left))
+    elseif why == "retry" then
+        ns.Print((L["Sending ways: trying again in %d s after a failed send."]):format(left))
+    elseif why == "day" then
+        ns.Print(L["Sending ways: the day's limit is reached."])
+    else
+        ns.Print((L["Sending ways: waits - %s."]):format(L[WAITS[why]]))
+    end
+    ns.Print((L["Heard, not taken in yet: %d ways, %d pings seen, %d own echoes, %d misaddressed W."]):format(
+        heard.ways, heard.pings, heard.echo, heard.misaddressed))
+end
+
 -- /gcr ways ping (Core.lua hands /gcr ways to WaysSharing.lua's command: the ping is this file's)
 local command = W.Command
 function W.Command(rest)
     local cmd = (rest or ""):lower():match("^%s*(.-)%s*$")
     if cmd == "ping" then return S.PingCommand() end
     command(rest)
+    if cmd == "" then S.Status() end
     if cmd ~= "" and cmd ~= "clear" and cmd ~= "collector on" and cmd ~= "collector off" then
         ns.Print(ns.L["  /gcr ways ping    - one test message to the public channel (once a minute)"])
     end
 end
+
+-- (/gcr perf: the coordinator's take and result and the counting of what comes - booked to "WaysSync" as
+-- the work frame is; Sync.lua looks them up at each call)
+S.Take, S.Result, S.Heard = Wrap("WaysSync", S.Take), Wrap("WaysSync", S.Result), Wrap("WaysSync", S.Heard)

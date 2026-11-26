@@ -780,6 +780,22 @@ ns.Locales.zhCN = {
     ["Use ways reported by at least two other characters. Reports can be wrong. Your own ways take priority."] = "使用至少两个其他角色报告的路径。报告可能有误，你自己的路径优先。",
     -- (0.2.5 S4a-2) the first notice before ways are sent (F3 §10)
     ["Gathercraft will start sharing your ridden ways from earlier days in 10 minutes. Your character is visible in the channel while it sends. Turn off: Options › Sharing › Share your ridden ways."] = "Gathercraft 将在 10 分钟后开始分享你之前几天走过的路径。发送时，你的角色在频道中可见。关闭：选项 › 共享 › 分享走过的路径。",
+    -- (0.2.5 S4a-2) /gcr ways: the sending and what was heard
+    ["Ways sent today: %d of %d steps."] = "今天已发送的路径：%d / %d 步。",
+    ["Open passes: none."] = "未完成的轮次：无。",
+    ["Open passes: %d (%s)."] = "未完成的轮次：%d（%s）。",
+    ["Sending ways: on."] = "发送路径：开启。",
+    ["Sending ways: waits - %s."] = "发送路径：等待中 - %s。",
+    ["Sending ways: paused for %d s after three failed sends."] = "发送路径：连续三次发送失败后暂停 %d 秒。",
+    ["Sending ways: trying again in %d s after a failed send."] = "发送路径：发送失败后 %d 秒再试。",
+    ["Sending ways: the day's limit is reached."] = "发送路径：已达到今日上限。",
+    ["Heard, not taken in yet: %d ways, %d pings seen, %d own echoes, %d misaddressed W."] = "已收到，尚未采用：%d 条路径，%d 个收到的 ping，%d 个自己的回声，%d 个发错前缀的 W。",
+    ["Sync is off"] = "Sync 已关闭",
+    ["the public channel is off"] = "公共频道已关闭",
+    ["not in the public Sync channel"] = "不在公共 Sync 频道中",
+    ["Share ridden ways is off"] = "“分享走过的路径”已关闭",
+    ["less than 10 minutes since the first notice"] = "距首次提示不到 10 分钟",
+    ["less than 5 minutes since the login"] = "距登录不到 5 分钟",
     -- (0.2.5 S4a-2) /gcr ways ping (F4.4 §3)
     ["Ways ping sent. Another character with this build in the public Sync channel sees it in /gcr ways (pings seen)."] = "路径 ping 已发送。公共 Sync 频道中使用此版本的其他角色可在 /gcr ways（收到的 ping）中看到。",
     ["Ways ping not sent: the game refused it (%s)."] = "路径 ping 未发送：游戏拒绝了它（%s）。",

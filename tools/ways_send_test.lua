@@ -958,5 +958,126 @@ return function(part, env)
         end
         restore()
         assert(ok, err)
+    elseif part == "status" then
+        -- (part 7) /gcr ways: today's steps of the day's limit, the open passes, the sending on / waiting and
+        -- why / paused / at the day's limit, what was heard; /gcr perf has its own part "WaysSync"
+        local fire, advance, slash = env.fire, env.advance, env.slash
+        local db = ns.db
+        local sync = db.sync
+        local L = ns.L
+        local printed = {}
+        local answer = 0
+        local keep = { send = C_ChatInfo.SendAddonMessage, print = ns.Print, chan = GetChannelName, enabled = sync.enabled,
+            public = sync.public, shareOff = db.waysShareOff, useOff = db.waysUseOff, collector = db.waysCollector,
+            notices = db.waysShareNotices, paths = db.paths, pass = db.waysPass, shared = db.waysShared, day = db.waysDay }
+        local ok, err = pcall(function()
+            C_ChatInfo.SendAddonMessage = function() return answer end
+            ns.Print = function(t) printed[#printed + 1] = t end
+            local function show()
+                for i = #printed, 1, -1 do printed[i] = nil end
+                slash("ways")
+                return printed
+            end
+            local function has(text, why)
+                local lines = show()
+                for _, l in ipairs(lines) do if l == text then return end end
+                error(("%s: no line %q in %s"):format(why, text, table.concat(lines, " / ")), 2)
+            end
+            local function waits(reason, why) has(L["Sending ways: waits - %s."]:format(L[reason]), why) end
+            local who = ns.PlayerKey()
+            local today = ns.PathsToday()
+            ns.PathsGrid = function(id) if id == 1434 or id == 1435 then return 512, 32 end end
+            W.WasTouched = function(_, k) return touched[k] == true end
+            local e = {}
+            for x = 0, 99 do e[key(x, 2, 5)] = pack(100, 0, today - 5) end
+            db.paths = { zones = { [1434] = { n = 100, e = e } } }
+            db.waysPass, db.waysShared, db.waysDay = nil, nil, nil
+            db.waysShareOff, db.waysUseOff, db.waysCollector = nil, nil, nil
+            sync.enabled, sync.public = true, true
+            -- 1. why it waits, in the order the conditions are looked at
+            sync.enabled = false
+            waits("Sync is off", "Sync off")
+            sync.enabled, sync.public = true, false
+            waits("the public channel is off", "the public channel off")
+            sync.public = true
+            GetChannelName = function() return 0 end
+            waits("not in the public Sync channel", "not in the channel")
+            GetChannelName = keep.chan
+            db.waysShareOff = true
+            waits("Share ridden ways is off", "Share off")
+            db.waysShareOff = nil
+            db.waysShareNotices = { [who] = time() - 100 }
+            waits("less than 10 minutes since the first notice", "the notice 100 s ago")
+            db.waysShareNotices = { [who] = time() - 700 }
+            fire("PLAYER_LOGIN")
+            waits("less than 5 minutes since the login", "a login just now")
+            -- 2. on: the passes open, today's steps
+            -- (5 min after the login it may send; the message is made and goes a few ticks later)
+            advance(301)
+            has(L["Sending ways: on."], "on")
+            advance(15)
+            assert(S.DaySteps(today) > 0, ("test setup: nothing sent (%d sent in all, %d waiting, why %s)"):format(
+                S.stats.sent, #S.queue, tostring((S.Why(GetTime())))))
+            has(L["Ways sent today: %d of %d steps."]:format(S.DaySteps(today), S.LIMITS.daySteps), "today's steps")
+            has(L["Open passes: none."], "the pass done")
+            db.waysPass = { [1434] = { cut = today, cursor = -1, rest = {} }, [1435] = { cut = today, cursor = -1, rest = {} } }
+            local names = { (ns.GetZoneName and ns.GetZoneName(1434)) or "1434", (ns.GetZoneName and ns.GetZoneName(1435)) or "1435" }
+            has(L["Open passes: %d (%s)."]:format(2, table.concat(names, ", ")), "two passes open")
+            db.waysPass = nil
+            -- 3. at the day's limit
+            db.waysDay = { day = today, steps = S.LIMITS.daySteps }
+            has(L["Sending ways: the day's limit is reached."], "the day's limit")
+            has(L["Ways sent today: %d of %d steps."]:format(S.LIMITS.daySteps, S.LIMITS.daySteps), "today's steps at the limit")
+            db.waysDay = nil
+            -- 4. a failed send: trying again; three: paused
+            for x = 0, 99 do e[key(x, 3, 5)] = pack(100, 0, today) end
+            db.paths.zones[1434].n = 200
+            ns.PathsToday = function() return today + 1 end
+            answer = Enum.SendAddonMessageResult.AddonMessageThrottle
+            local before = S.stats.failed
+            for _ = 1, 20 do
+                if S.stats.failed > before then break end
+                advance(1)
+            end
+            assert(S.stats.failed == before + 1, "test setup: no failed send")
+            local lines = show()
+            local found
+            for _, l in ipairs(lines) do
+                local n = tonumber(l:match("(%d+)"))
+                if n and l == L["Sending ways: trying again in %d s after a failed send."]:format(n) and n >= 25 and n <= 30 then found = true end
+            end
+            assert(found, "one failed send: " .. table.concat(lines, " / "))
+            for _ = 1, 120 do
+                if S.stats.failed >= before + 3 then break end
+                advance(1)
+            end
+            assert(S.stats.failed == before + 3, "test setup: not three failed sends")
+            lines, found = show(), nil
+            for _, l in ipairs(lines) do
+                local n = tonumber(l:match("(%d+)"))
+                if n and l == L["Sending ways: paused for %d s after three failed sends."]:format(n) and n >= 590 and n <= 600 then found = true end
+            end
+            assert(found, "three failed sends: " .. table.concat(lines, " / "))
+            answer = 0
+            -- 5. what was heard
+            local h = S.heard
+            has(L["Heard, not taken in yet: %d ways, %d pings seen, %d own echoes, %d misaddressed W."]:format(h.ways, h.pings, h.echo, h.misaddressed), "heard")
+            -- 6. /gcr perf on: its own part "WaysSync", with calls
+            for i = #printed, 1, -1 do printed[i] = nil end
+            slash("perf on")
+            advance(5)
+            slash("perf off")
+            local line
+            for _, l in ipairs(printed) do if l:find("WaysSync ", 1, true) then line = l end end
+            local calls = line and tonumber(line:match("WaysSync [%d%.]+ ms %([%d%.]+ ms/s, longest [%d%.]+ ms, (%d+) calls%)"))
+            assert(calls and calls > 0, "/gcr perf: no part WaysSync, or no call booked to it")
+        end)
+        C_ChatInfo.SendAddonMessage, ns.Print, GetChannelName = keep.send, keep.print, keep.chan
+        sync.enabled, sync.public = keep.enabled, keep.public
+        db.waysShareOff, db.waysUseOff, db.waysCollector, db.waysShareNotices = keep.shareOff, keep.useOff, keep.collector, keep.notices
+        db.paths, db.waysPass, db.waysShared, db.waysDay = keep.paths, keep.pass, keep.shared, keep.day
+        S.Reset()
+        restore()
+        assert(ok, err)
     end
 end

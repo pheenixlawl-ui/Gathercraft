@@ -780,6 +780,22 @@ ns.Locales.itIT = {
     ["Use ways reported by at least two other characters. Reports can be wrong. Your own ways take priority."] = "Usa percorsi segnalati da almeno due altri personaggi. Le segnalazioni possono essere errate. I tuoi percorsi hanno la priorità.",
     -- (0.2.5 S4a-2) the first notice before ways are sent (F3 §10)
     ["Gathercraft will start sharing your ridden ways from earlier days in 10 minutes. Your character is visible in the channel while it sends. Turn off: Options › Sharing › Share your ridden ways."] = "Gathercraft inizierà tra 10 minuti a condividere i percorsi che hai fatto nei giorni precedenti. Il tuo personaggio è visibile nel canale mentre invia. Disattiva: Opzioni › Condivisione › Condividi percorsi.",
+    -- (0.2.5 S4a-2) /gcr ways: the sending and what was heard
+    ["Ways sent today: %d of %d steps."] = "Percorsi inviati oggi: %d di %d passi.",
+    ["Open passes: none."] = "Passaggi aperti: nessuno.",
+    ["Open passes: %d (%s)."] = "Passaggi aperti: %d (%s).",
+    ["Sending ways: on."] = "Invio percorsi: attivo.",
+    ["Sending ways: waits - %s."] = "Invio percorsi: in attesa - %s.",
+    ["Sending ways: paused for %d s after three failed sends."] = "Invio percorsi: in pausa per %d s dopo tre invii falliti.",
+    ["Sending ways: trying again in %d s after a failed send."] = "Invio percorsi: nuovo tentativo tra %d s dopo un invio fallito.",
+    ["Sending ways: the day's limit is reached."] = "Invio percorsi: raggiunto il limite del giorno.",
+    ["Heard, not taken in yet: %d ways, %d pings seen, %d own echoes, %d misaddressed W."] = "Ricevuto, non ancora acquisito: %d percorsi, %d ping visti, %d eco proprie, %d W indirizzati male.",
+    ["Sync is off"] = "Sync è disattivato",
+    ["the public channel is off"] = "il canale pubblico è disattivato",
+    ["not in the public Sync channel"] = "non sei nel canale pubblico di Sync",
+    ["Share ridden ways is off"] = "«Condividi percorsi» è disattivato",
+    ["less than 10 minutes since the first notice"] = "meno di 10 minuti dal primo avviso",
+    ["less than 5 minutes since the login"] = "meno di 5 minuti dall'accesso",
     -- (0.2.5 S4a-2) /gcr ways ping (F4.4 §3)
     ["Ways ping sent. Another character with this build in the public Sync channel sees it in /gcr ways (pings seen)."] = "Ping dei percorsi inviato. Un altro personaggio con questa versione nel canale pubblico di Sync lo vede in /gcr ways (ping visti).",
     ["Ways ping not sent: the game refused it (%s)."] = "Ping dei percorsi non inviato: il gioco l'ha rifiutato (%s).",

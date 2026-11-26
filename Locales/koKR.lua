@@ -780,6 +780,22 @@ ns.Locales.koKR = {
     ["Use ways reported by at least two other characters. Reports can be wrong. Your own ways take priority."] = "다른 캐릭터 둘 이상이 보고한 경로를 사용합니다. 보고에 오류가 있을 수 있으며 내 경로가 우선입니다.",
     -- (0.2.5 S4a-2) the first notice before ways are sent (F3 §10)
     ["Gathercraft will start sharing your ridden ways from earlier days in 10 minutes. Your character is visible in the channel while it sends. Turn off: Options › Sharing › Share your ridden ways."] = "Gathercraft가 10분 후부터 이전 날에 이동한 경로를 공유합니다. 전송하는 동안 캐릭터가 채널에 표시됩니다. 끄기: 옵션 › 공유 › 이동 경로 공유.",
+    -- (0.2.5 S4a-2) /gcr ways: the sending and what was heard
+    ["Ways sent today: %d of %d steps."] = "오늘 보낸 경로: %d / %d 걸음.",
+    ["Open passes: none."] = "열린 패스: 없음.",
+    ["Open passes: %d (%s)."] = "열린 패스: %d (%s).",
+    ["Sending ways: on."] = "경로 보내기: 켜짐.",
+    ["Sending ways: waits - %s."] = "경로 보내기: 대기 중 - %s.",
+    ["Sending ways: paused for %d s after three failed sends."] = "경로 보내기: 전송 실패 3회 후 %d초 동안 일시 중지.",
+    ["Sending ways: trying again in %d s after a failed send."] = "경로 보내기: 전송 실패 후 %d초 뒤 다시 시도.",
+    ["Sending ways: the day's limit is reached."] = "경로 보내기: 오늘의 한도에 도달했습니다.",
+    ["Heard, not taken in yet: %d ways, %d pings seen, %d own echoes, %d misaddressed W."] = "받았지만 아직 반영 안 함: 경로 %d, 받은 핑 %d, 자신의 에코 %d, 잘못 보낸 W %d.",
+    ["Sync is off"] = "Sync가 꺼져 있음",
+    ["the public channel is off"] = "공개 채널이 꺼져 있음",
+    ["not in the public Sync channel"] = "공개 Sync 채널에 있지 않음",
+    ["Share ridden ways is off"] = "'이동 경로 공유'가 꺼져 있음",
+    ["less than 10 minutes since the first notice"] = "첫 안내 후 10분이 지나지 않음",
+    ["less than 5 minutes since the login"] = "접속 후 5분이 지나지 않음",
     -- (0.2.5 S4a-2) /gcr ways ping (F4.4 §3)
     ["Ways ping sent. Another character with this build in the public Sync channel sees it in /gcr ways (pings seen)."] = "경로 핑을 보냈습니다. 공개 Sync 채널에 있는 이 버전의 다른 캐릭터는 /gcr ways(받은 핑)에서 볼 수 있습니다.",
     ["Ways ping not sent: the game refused it (%s)."] = "경로 핑을 보내지 않았습니다: 게임이 거부했습니다(%s).",

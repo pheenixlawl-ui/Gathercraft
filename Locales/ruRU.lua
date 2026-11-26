@@ -780,6 +780,22 @@ ns.Locales.ruRU = {
     ["Use ways reported by at least two other characters. Reports can be wrong. Your own ways take priority."] = "Использует пути, отмеченные как минимум двумя другими персонажами. В данных возможны ошибки. У ваших путей приоритет.",
     -- (0.2.5 S4a-2) the first notice before ways are sent (F3 §10)
     ["Gathercraft will start sharing your ridden ways from earlier days in 10 minutes. Your character is visible in the channel while it sends. Turn off: Options › Sharing › Share your ridden ways."] = "Через 10 минут Gathercraft начнёт делиться путями, которые вы проехали в прошлые дни. Пока идёт отправка, ваш персонаж виден в канале. Отключить: Настройки › Обмен › Делиться путями.",
+    -- (0.2.5 S4a-2) /gcr ways: the sending and what was heard
+    ["Ways sent today: %d of %d steps."] = "Сегодня отправлено путей: %d из %d шагов.",
+    ["Open passes: none."] = "Открытые проходы: нет.",
+    ["Open passes: %d (%s)."] = "Открытые проходы: %d (%s).",
+    ["Sending ways: on."] = "Отправка путей: включена.",
+    ["Sending ways: waits - %s."] = "Отправка путей: ожидание - %s.",
+    ["Sending ways: paused for %d s after three failed sends."] = "Отправка путей: пауза %d с после трёх неудачных отправок.",
+    ["Sending ways: trying again in %d s after a failed send."] = "Отправка путей: новая попытка через %d с после неудачной отправки.",
+    ["Sending ways: the day's limit is reached."] = "Отправка путей: дневной лимит исчерпан.",
+    ["Heard, not taken in yet: %d ways, %d pings seen, %d own echoes, %d misaddressed W."] = "Получено, ещё не принято: %d путей, %d полученных пингов, %d собственных эхо, %d неверно адресованных W.",
+    ["Sync is off"] = "Sync выключен",
+    ["the public channel is off"] = "публичный канал выключен",
+    ["not in the public Sync channel"] = "вы не в публичном канале Sync",
+    ["Share ridden ways is off"] = "«Делиться путями» выключено",
+    ["less than 10 minutes since the first notice"] = "менее 10 минут после первого уведомления",
+    ["less than 5 minutes since the login"] = "менее 5 минут после входа",
     -- (0.2.5 S4a-2) /gcr ways ping (F4.4 §3)
     ["Ways ping sent. Another character with this build in the public Sync channel sees it in /gcr ways (pings seen)."] = "Пинг путей отправлен. Другой персонаж с этой версией в публичном канале Sync увидит его в /gcr ways (полученные пинги).",
     ["Ways ping not sent: the game refused it (%s)."] = "Пинг путей не отправлен: игра отклонила его (%s).",
