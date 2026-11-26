@@ -2396,6 +2396,21 @@ return function(part, env)
                     local m = list[math.ceil(#list / 2)]
                     if m > c.bite then c.bite = m end
                 end
+                -- (and by count, not by the clock: no bite of it looks at more than its 64 pieces - each piece the
+                -- encoder takes is asked whether it lies in the map grid)
+                local inGrid, looks, most = W.InGrid, 0, 0
+                local j = S.NewJob(1435, keys240, values240, 0, false, keys240[#keys240])
+                W.InGrid = function(...) looks = looks + 1 return inGrid(...) end
+                local okC, errC = pcall(function()
+                    while not j.done do
+                        looks = 0
+                        S.JobStep(j, 64, day + 1)
+                        if looks > most then most = looks end
+                    end
+                end)
+                W.InGrid = inGrid
+                if not okC then error(errC, 0) end
+                c.looks = most
                 return c
             end
             local on = jit and jit.status and jit.status()
@@ -2410,6 +2425,8 @@ return function(part, env)
             S.work[1435] = nil
             db.waysPass = nil
             note("MEASURE S4a-2 budget: the dearest bite of a message made in bites (ms)", ("JIT off %.4f, on %.4f, %d bites"):format(ci.bite, cj.bite, ci.bites))
+            note("MEASURE S4a-2 budget: the most pieces one bite of a message made in bites looked at", ci.looks)
+            assert(ci.looks > 0 and ci.looks <= 64 and cj.looks <= 64, ("a bite of a message made in bites looked at %d pieces"):format(math.max(ci.looks, cj.looks)))
             -- (0.2.5 a5, R2-M2) a frame at the most: a bite begins while the frame's time so far, the dearest bite of the
             -- frame (BITE_MS at the least) and what the coordinator spent in it fit into FRAME_MS - so FRAME_MS less
             -- BITE_MS and one bite; a message is made in bites (no bite makes a whole one); the coordinator's check before
