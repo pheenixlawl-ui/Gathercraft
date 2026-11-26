@@ -1154,6 +1154,28 @@ return function(part, env)
                 S.Reset()
                 db.paths, db.waysPass = { zones = {} }, nil
             end
+            -- the same through the frame itself: with a clock that stands still a frame works until Work says 0 - the
+            -- frame that sorts the zone ends without the message, the next one makes it
+            do
+                local e0 = {}
+                for x = 0, 9 do e0[key(x, 2, 5)] = pack(100, 0, today - 5) end
+                db.paths = { zones = { [1434] = { n = 10, e = e0 } } }
+                db.waysShared, db.waysPass, db.waysDay = nil, nil, nil
+                S.Reset()
+                local keepClock = S.clock
+                S.clock = function() return 0 end
+                local okF, errF = pcall(function()
+                    S.Frame()
+                    assert(S.work[1434] and S.work[1434].phase == "ready" and #S.queue == 0,
+                        ("the frame that sorted the zone: %s, %d messages"):format(tostring(S.work[1434] and S.work[1434].phase), #S.queue))
+                    S.Frame()
+                    assert(#S.queue == 1, "the next frame made no message")
+                end)
+                S.clock = keepClock
+                S.Reset()
+                db.paths, db.waysPass = { zones = {} }, nil
+                if not okF then error(errF, 0) end
+            end
             -- a full message of 240 keys in two chains (two W): the first W is the message - one encoding
             do
                 local keys, values = {}, {}
