@@ -36859,7 +36859,7 @@ for _,part in ipairs({"format", "identity", "touch", "controls"}) do
     end)
 end
 -- (0.2.5 a3) S4a-2: sending the ways
-for _, part in ipairs({ "passes", "send", "transitions", "notice", "receive", "ping", "status", "budget", "channel", "origin", "restfirst", "chain" }) do
+for _, part in ipairs({ "passes", "send", "transitions", "notice", "receive", "ping", "status", "budget", "channel", "origin", "restfirst", "chain", "reload" }) do
     step("S4a-2: " .. part, function()
         assert(loadfile(ROOT .. "/tools/ways_send_test.lua"))()(part, { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note })
     end)

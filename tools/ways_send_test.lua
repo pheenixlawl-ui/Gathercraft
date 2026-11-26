@@ -605,6 +605,52 @@ return function(part, env)
         S.Reset()
         restore()
         assert(ok, err)
+    elseif part == "reload" then
+        -- (0.2.5 a4, R1 M5) The 60 s between two pings hold over a /reload too, without saved data: a client freshly
+        -- loaded waits 60 s from its load before its first ping. Ping, /reload, a ping 25 s later: not sent, with
+        -- the reason (once a minute - try again in 35 s); 61 s after the load: sent.
+        local advance = env.advance
+        local db = ns.db
+        local sync = db.sync
+        local out = {}
+        local keep = { send = C_ChatInfo.SendAddonMessage, full = UnitFullName, print = ns.Print, enabled = sync.enabled,
+            public = sync.public, shareOff = db.waysShareOff, useOff = db.waysUseOff, collector = db.waysCollector }
+        local ok, err = pcall(function()
+            C_ChatInfo.SendAddonMessage = function(prefix, msg) out[#out + 1] = { prefix = prefix, msg = msg } return 0 end
+            UnitFullName = function(u) if u == "player" then return "Test Player", "Forever" end end
+            ns.Print = function() end
+            -- (Share off, Use on: only the ping goes)
+            db.waysShareOff, db.waysUseOff, db.waysCollector = true, nil, nil
+            sync.enabled, sync.public = true, true
+            local function pings()
+                local n = 0
+                for _, o in ipairs(out) do if o.prefix == S.PREFIX and o.msg == "P" then n = n + 1 end end
+                return n
+            end
+            advance(70)
+            local what = S.Ping()
+            assert(what == "sent" and pings() == 1, "test setup: the first ping " .. tostring(what))
+            -- the /reload: the sender loaded anew now - its own memory, the same saved data (its own work frame idle:
+            -- no db of its own; the shared /gcr ways command stays this session's)
+            local command = W.Command
+            local fresh = setmetatable({ db = false }, { __index = ns })
+            assert(loadfile(env.root .. "/WaysSend.lua"))("Gathercraft", fresh)
+            W.Command = command
+            local F = rawget(fresh, "WaysSend")
+            assert(F and F ~= S, "test setup: a sender of its own")
+            advance(25)
+            local w, secs = F.Ping()
+            assert(w == "wait" and secs and secs >= 34 and secs <= 36 and pings() == 1,
+                ("a ping 25 s after the /reload: %s %s, %d pings sent"):format(tostring(w), tostring(secs), pings()))
+            advance(36)
+            w = F.Ping()
+            assert(w == "sent" and pings() == 2, ("61 s after the load: %s, %d pings sent"):format(tostring(w), pings()))
+        end)
+        C_ChatInfo.SendAddonMessage, UnitFullName, ns.Print = keep.send, keep.full, keep.print
+        sync.enabled, sync.public = keep.enabled, keep.public
+        db.waysShareOff, db.waysUseOff, db.waysCollector = keep.shareOff, keep.useOff, keep.collector
+        restore()
+        assert(ok, err)
     elseif part == "chain" then
         -- (0.2.5 a4, R1 M4) The keys gathered for a message whose making is put off (defer: made at the start of the
         -- next frame) are looked at again right before they are encoded: one touched or with another value in

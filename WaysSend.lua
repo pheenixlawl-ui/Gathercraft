@@ -711,12 +711,14 @@ S.Registered = function() return registered end
 -- (part 10, F4.4 §3) /gcr ways ping: one P under GathercraftW into the public channel, only on the command.
 -- Only with Sync on, the public channel on and joined, and Share or Use on - otherwise the reason. Through
 -- Sync.lua's coordinator, the nodes first: when it is not free right now, "busy" - never queued, never sent
--- later. At most one attempt in a sliding 60 s, a refused one too. No way steps, no day account, nothing
--- saved. The own echo is reported once, within the minute; another character counts it (pings seen).
+-- later. At most one attempt in a sliding 60 s, a refused one too, and none in the first 60 s after the load
+-- (so over a /reload as well). No way steps, no day account, nothing saved. The own echo is reported once, within the minute; another character counts it (pings seen).
 ---------------------------------------------------------------------------
 local PING_LOCK = 60
 S.PING_LOCK = PING_LOCK
-local pingTried, pingOpen = -math.huge, nil
+-- (0.2.5 a4, R1 M5) the sliding minute holds over a /reload too, without saved data: a client freshly loaded
+-- counts its load as the last attempt - its first ping not before 60 s after it
+local pingTried, pingOpen = GetTime and GetTime() or -math.huge, nil
 local function ResultName(result)
     if result == nil or result == false then return "error" end
     if ns.AnySecret("ways ping result", result) then return "?" end
