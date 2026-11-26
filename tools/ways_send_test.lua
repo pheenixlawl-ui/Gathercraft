@@ -527,6 +527,84 @@ return function(part, env)
         S.Reset()
         restore()
         assert(ok, err)
+    elseif part == "channel" then
+        -- (0.2.5 a4, R1 H1) The number of GathercraftSync is read at the transport itself, for P and for W: renumbered
+        -- in the running game from 5 to 7 (no new join, Sync still keeps 5), both go to 7; the number gone (no
+        -- channel), nothing goes out - neither a W nor the ping
+        local fire, advance, slash = env.fire, env.advance, env.slash
+        local db = ns.db
+        local sync = db.sync
+        local L = ns.L
+        local out, printed = {}, {}
+        local keep = { send = C_ChatInfo.SendAddonMessage, chan = GetChannelName, print = ns.Print, full = UnitFullName,
+            enabled = sync.enabled, public = sync.public, shareOff = db.waysShareOff, useOff = db.waysUseOff,
+            collector = db.waysCollector, notices = db.waysShareNotices, paths = db.paths, pass = db.waysPass,
+            shared = db.waysShared, day = db.waysDay }
+        local ok, err = pcall(function()
+            C_ChatInfo.SendAddonMessage = function(prefix, msg, chan, target)
+                out[#out + 1] = { prefix = prefix, msg = msg, chan = chan, target = target, t = GetTime() }
+                return 0
+            end
+            ns.Print = function(t) printed[#printed + 1] = t end
+            UnitFullName = function(u) if u == "player" then return "Test Player", "Forever" end end
+            local channel = 5
+            GetChannelName = function(name) if name == "GathercraftSync" then return channel, name end return 0 end
+            local today = ns.PathsToday()
+            ns.PathsGrid = function(id) if id == 1434 then return 512, 32 end end
+            W.WasTouched = function() return false end
+            -- 720 pieces: three W of 240, a minute apart at the most (240 steps in 60 s)
+            local e = {}
+            for y = 2, 4 do for x = 0, 239 do e[key(x, y, 5)] = pack(100, 0, today - 5) end end
+            db.paths = { zones = { [1434] = { n = 720, e = e } } }
+            db.waysPass, db.waysShared, db.waysDay = nil, nil, nil
+            sync.enabled, sync.public = true, true
+            db.waysShareOff, db.waysUseOff, db.waysCollector = nil, nil, nil
+            db.waysShareNotices = { [ns.PlayerKey()] = time() - 700 }
+            fire("PLAYER_LOGIN") -- (Sync joins and keeps 5)
+            advance(301)
+            local function count(kind, target)
+                local n = 0
+                for _, o in ipairs(out) do
+                    if o.prefix == S.PREFIX and o.msg:byte(1) == kind and (target == nil or o.target == target) then n = n + 1 end
+                end
+                return n
+            end
+            local Wb, Pb = 87, 80
+            advance(10)
+            assert(count(Wb) == 1 and count(Wb, 5) == 1, ("test setup: the first W to 5 (%d W, %d to 5)"):format(count(Wb), count(Wb, 5)))
+            -- renumbered: GathercraftSync is 7 now - the next W goes to 7, none to 5
+            channel = 7
+            advance(130)
+            assert(count(Wb) >= 2 and count(Wb, 5) == 1 and count(Wb, 7) == count(Wb) - 1,
+                ("renumbered to 7: %d W in all, %d to 5, %d to 7"):format(count(Wb), count(Wb, 5), count(Wb, 7)))
+            -- the ping goes to 7 as well (Share off, Use on: only the ping goes)
+            db.waysShareOff = true
+            ns.WaysSync.Refresh()
+            advance(70)
+            local n = #printed
+            slash("ways ping")
+            assert(printed[n + 1] == L["Ways ping sent. Another character with this build in the public Sync channel sees it in /gcr ways (pings seen)."]
+                and count(Pb) == 1 and count(Pb, 7) == 1, ("renumbered to 7: the ping said %s, %d P, %d to 7"):format(tostring(printed[n + 1]), count(Pb), count(Pb, 7)))
+            -- the number gone: nothing goes out, neither a W nor the ping
+            channel = 0
+            db.waysShareOff = nil
+            ns.WaysSync.Refresh()
+            local all = #out
+            advance(130)
+            n = #printed
+            slash("ways ping")
+            local ways = 0
+            for i = all + 1, #out do if out[i].prefix == S.PREFIX then ways = ways + 1 end end
+            assert(ways == 0 and printed[n + 1] == L["Ways ping not sent: you are not in the public Sync channel."],
+                ("no channel: %d ways messages, the ping said %s"):format(ways, tostring(printed[n + 1])))
+        end)
+        C_ChatInfo.SendAddonMessage, GetChannelName, ns.Print, UnitFullName = keep.send, keep.chan, keep.print, keep.full
+        sync.enabled, sync.public = keep.enabled, keep.public
+        db.waysShareOff, db.waysUseOff, db.waysCollector, db.waysShareNotices = keep.shareOff, keep.useOff, keep.collector, keep.notices
+        db.paths, db.waysPass, db.waysShared, db.waysDay = keep.paths, keep.pass, keep.shared, keep.day
+        S.Reset()
+        restore()
+        assert(ok, err)
     elseif part == "notice" then
         -- The first notice (F3 §10): once per character, its time saved; the first ways message not before
         -- 10 min after it and 5 min after the login, also over /reload; with Share off: nothing at all

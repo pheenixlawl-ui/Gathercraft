@@ -419,16 +419,30 @@ local function WayOK(result)
     return result == true or (RESULT.Success ~= nil and result == RESULT.Success)
 end
 
+-- (0.2.5 a4, R1 H1) The number GathercraftSync has right now, read at the transport for P and W: the game can
+-- give the channel another number while it runs, without a new join - the number kept at the join may be
+-- another channel's by then. nil when it is not known (no number, or one that cannot be read): then nothing
+-- goes out. (The node messages still use the number kept at the join - see the R1 report.)
+local function WayChannel()
+    if not GetChannelName then return end
+    local id = GetChannelName(CHANNEL)
+    if ns.AnySecret("ways channel number", id) or type(id) ~= "number" or id <= 0 then return end
+    return id
+end
+ns.SyncWayChannel = WayChannel -- (the tests)
+
 -- (0.2.5 S4a-2) No node message waits: a ways message may go. Success is the result's success value (the
 -- game's Enum) or true; anything else, an error or a result that cannot be read is a failure (F4 §B).
 local function SendWay()
     local W = ns.WaysSend
-    if not (W and W.Take and DB().enabled and DB().public and channelID and channelID > 0) then return end
+    if not (W and W.Take and DB().enabled and DB().public) then return end
+    local target = WayChannel()
+    if not target then return end
     local now = GetTime()
     if now - lastNodeAt < WAY_QUIET then return end
     local text = W.Take(now)
     if not text then return end
-    local result = Send(WAY_PREFIX, text, "CHANNEL", channelID)
+    local result = Send(WAY_PREFIX, text, "CHANNEL", target)
     lastWayAt = now
     WaySent(text)
     W.Result(WayOK(result), now, result)
@@ -439,11 +453,12 @@ ns.SyncWayQuiet = function(now) return #queue == 0 and now - lastNodeAt >= WAY_Q
 -- free -> nil, "busy" (no attempt); no channel -> nil, "channel". Otherwise one attempt: its success (as
 -- F4 §B) and the result. The tick after it waits.
 ns.SyncWayNow = function(text)
-    if not (DB().enabled and DB().public and channelID and channelID > 0) then return nil, "channel" end
+    local target = DB().enabled and DB().public and WayChannel()
+    if not target then return nil, "channel" end
     local now = GetTime()
     if #queue > 0 or now - lastNodeAt < WAY_QUIET or now - lastWayAt < SEND_INTERVAL then return nil, "busy" end
     pingAt, lastWayAt = now, now
-    local result = Send(WAY_PREFIX, text, "CHANNEL", channelID)
+    local result = Send(WAY_PREFIX, text, "CHANNEL", target)
     WaySent(text)
     return WayOK(result), result
 end
