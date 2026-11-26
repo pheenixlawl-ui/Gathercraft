@@ -924,36 +924,101 @@ local registered = false
 local function AllOff(db)
     return db.waysShareOff and db.waysUseOff and db.waysCollector ~= true
 end
-function S.Heard(text, distribution, sender, localID, name)
+-- (0.2.5 a5) /gcr ways heard, for the live ping test: the last five P/W messages heard, in memory only (nothing saved:
+-- empty after a /reload) - their kind, distribution, the channel fields as the event gave them (its number, the 7th;
+-- its name, the 8th), the number GathercraftSync has now, and what they counted as: "self" (the own echo, or an own W
+-- back), "foreign" (another character, from GathercraftSync), "other" (another channel, or not from a channel),
+-- "unknown" (no channel fields, the number of GathercraftSync not known, or the own identity not). For a first look at
+-- what the game gives: the types of the event's fields 5 to 9 (only the types). No names, no recipients, no content;
+-- a value that cannot be read is kept as "not readable" (false), a field the event did not give as nil. Only on the
+-- command: no timer, nothing sent. A blocked player's messages are not kept.
+local HEARD_KEEP = 5
+local heardLog = {}
+S.heardLog = heardLog -- (the tests)
+local function Field(v, where)
+    if v == nil then return nil end
+    if ns.AnySecret(where, v) then return false end
+    return v
+end
+local function TypeOf(v)
+    if v == nil then return "nil" end
+    if ns.AnySecret("ways heard field", v) then return false end
+    return type(v)
+end
+local function Keep(b, distribution, localID, name, channel, class, f5, f6, f9)
+    local id, label = Field(localID, "ways heard number"), Field(name, "ways heard name")
+    if id ~= nil and id ~= false and type(id) ~= "number" then id = false end
+    if label ~= nil and label ~= false then label = type(label) == "string" and label:sub(1, 32) or false end
+    local chan = Field(channel, "ways heard channel")
+    if chan ~= false and (type(chan) ~= "number" or chan <= 0) then chan = nil end -- (not readable: false; none: nil)
+    heardLog[#heardLog + 1] = { kind = b == 80 and "P" or "W", distribution = type(distribution) == "string" and distribution or false,
+        id = id, name = label, channel = chan, class = class,
+        types = { TypeOf(f5), TypeOf(f6), TypeOf(localID), TypeOf(name), TypeOf(f9) } }
+    if #heardLog > HEARD_KEEP then table.remove(heardLog, 1) end
+end
+function S.Heard(text, distribution, sender, localID, name, f5, f6, f9)
     local db = ns.db
     if not db or AllOff(db) then return end
     local sync = db.sync
-    if distribution ~= "CHANNEL" or not (sync and sync.enabled == true and sync.public == true) then return end
+    if not (sync and sync.enabled == true and sync.public == true) then return end
     if ns.AnySecret("ways heard", text, sender) or type(text) ~= "string" or type(sender) ~= "string" then return end
-    local channel = GetChannelName and GetChannelName("GathercraftSync")
-    if ns.AnySecret("ways heard channel", channel) or type(channel) ~= "number" or channel <= 0 then return end
     -- (0.2.5 a5, R2-M1) the kind and where it came from before anything that learns: a P or W from another channel
     -- (or a blocked player) right after the own one with the same text never makes its sender oneself
     local b = text:byte(1)
     if b ~= 80 and b ~= 87 then return end
     if ns.SyncSenderBlocked(sender) then return end
+    local channel = GetChannelName and GetChannelName("GathercraftSync")
+    if distribution ~= "CHANNEL" then
+        Keep(b, distribution, localID, name, channel, "other", f5, f6, f9)
+        return
+    end
+    if ns.AnySecret("ways heard channel", channel) or type(channel) ~= "number" or channel <= 0 then
+        Keep(b, distribution, localID, name, channel, "unknown", f5, f6, f9)
+        return
+    end
     local own = W.SelfID()
-    if not own then return end
+    if not own then
+        Keep(b, distribution, localID, name, channel, "unknown", f5, f6, f9)
+        return
+    end
     local from = Origin(channel, localID, name)
     if from ~= "sync" then
         heard[from] = heard[from] + 1
+        Keep(b, distribution, localID, name, channel, from, f5, f6, f9)
         return
     end
     local mine = ns.SyncSenderFlags(sender, text)
+    local isSelf = mine or W.SenderID(sender) == own
+    Keep(b, distribution, localID, name, channel, isSelf and "self" or "foreign", f5, f6, f9)
     if b == 80 then
-        if mine or W.SenderID(sender) == own then
+        if isSelf then
             heard.echo = heard.echo + 1
             if S.OnEcho then S.OnEcho() end
         else
             heard.pings = heard.pings + 1
         end
-    elseif b == 87 and not mine and W.SenderID(sender) ~= own then
+    elseif not isSelf then
         heard.ways = heard.ways + 1
+    end
+end
+function S.HeardCommand()
+    local L = ns.L
+    if #heardLog == 0 then
+        ns.Print(L["Ways heard: nothing since the load (kept in memory only)."])
+        return
+    end
+    ns.Print((L["Ways heard: the last %d P/W messages, the newest first (kept in memory only):"]):format(#heardLog))
+    local function show(v, absent)
+        if v == false then return L["not readable"] end
+        if v == nil then return absent end
+        return tostring(v)
+    end
+    for i = #heardLog, 1, -1 do
+        local e = heardLog[i]
+        local types = {}
+        for k = 1, 5 do types[k] = show(e.types[k], "nil") end
+        ns.Print((L["  %d. %s, %s, channel %s / %s, GathercraftSync now %s: %s; fields 5-9: %s"]):format(#heardLog - i + 1, e.kind,
+            show(e.distribution, "-"), show(e.id, "-"), show(e.name, "-"), show(e.channel, L["not joined"]), e.class, table.concat(types, ", ")))
     end
 end
 function S.Misaddressed() heard.misaddressed = heard.misaddressed + 1 end
@@ -1233,10 +1298,12 @@ local command = W.Command
 function W.Command(rest)
     local cmd = (rest or ""):lower():match("^%s*(.-)%s*$")
     if cmd == "ping" then return S.PingCommand() end
+    if cmd == "heard" then return S.HeardCommand() end
     command(rest)
     if cmd == "" then S.Status() end
     if cmd ~= "" and cmd ~= "clear" and cmd ~= "collector on" and cmd ~= "collector off" then
         ns.Print(ns.L["  /gcr ways ping    - one test message to the public channel (once a minute)"])
+        ns.Print(ns.L["  /gcr ways heard   - the last five P/W messages heard (kept in memory only)"])
     end
 end
 

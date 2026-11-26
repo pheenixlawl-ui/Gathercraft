@@ -1221,6 +1221,107 @@ return function(part, env)
         db.waysShareOff, db.waysUseOff, db.waysCollector = keep.shareOff, keep.useOff, keep.collector
         restore()
         assert(ok, err)
+    elseif part == "heardlog" then
+        -- (0.2.5 a5) /gcr ways heard: the last five P/W messages heard, through the real handler and the real command -
+        -- kind, distribution, the channel fields, GathercraftSync's number now, what each counted as, the types of the
+        -- event's fields 5-9; the oldest of six is gone; no name, no recipient, no content in what it says; a value that
+        -- cannot be read "not readable"; a blocked player's not kept; after a /reload: nothing. Its texts translated.
+        local fire, slash = env.fire, env.slash
+        local db = ns.db
+        local sync = db.sync
+        local L = ns.L
+        local printed = {}
+        local keep = { chan = GetChannelName, full = UnitFullName, print = ns.Print, enabled = sync.enabled, public = sync.public,
+            shareOff = db.waysShareOff, useOff = db.waysUseOff, collector = db.waysCollector, secret = rawget(_G, "issecretvalue") }
+        local OTHER, ME, BLOCKED, TARGET = "Other Player-Forever", "Test Player-Forever", "Blocked Heard-Forever", "Some Target-Forever"
+        local W1 = "WAAWaAoFAg"
+        local ok, err = pcall(function()
+            GetChannelName = function(name) if name == "GathercraftSync" then return 7, name end return 0 end
+            UnitFullName = function(u) if u == "player" then return "Test Player", "Forever" end end
+            ns.Print = function(t) printed[#printed + 1] = t end
+            sync.enabled, sync.public = true, true
+            db.waysShareOff, db.waysUseOff, db.waysCollector = nil, nil, nil
+            local function event(text, who, dist, localID, name, f5, f6, f9)
+                fire("CHAT_MSG_ADDON", S.PREFIX, text, dist or "CHANNEL", who, f5, f6, localID, name, f9)
+            end
+            event("P", OTHER, "CHANNEL", 5, "Trade")                    -- (the oldest: gone at the end)
+            event(W1, OTHER, "CHANNEL", 7, "GathercraftSync")
+            event("P", ME, "CHANNEL", 7, "GathercraftSync")
+            event("P", OTHER, "CHANNEL")
+            event("P", OTHER, "GUILD")
+            local n0 = #S.heardLog
+            sync.blocked[BLOCKED] = true
+            event("P", BLOCKED, "CHANNEL", 7, "GathercraftSync")
+            sync.blocked[BLOCKED] = nil
+            assert(#S.heardLog == n0 and S.heardLog[#S.heardLog].distribution == "GUILD", "a blocked player's message was kept")
+            -- (a channel number that cannot be read; a recipient-like 5th field, numbers in the 6th and 9th)
+            _G.issecretvalue = function(v) return v == 99 end
+            event("P", OTHER, "CHANNEL", 99, nil, TARGET, 0, 0)
+            _G.issecretvalue = keep.secret
+            printed = {}
+            slash("ways heard")
+            local nr, none = L["not readable"], L["not joined"]
+            local line = L["  %d. %s, %s, channel %s / %s, GathercraftSync now %s: %s; fields 5-9: %s"]
+            local want = {
+                (L["Ways heard: the last %d P/W messages, the newest first (kept in memory only):"]):format(5),
+                line:format(1, "P", "CHANNEL", nr, "-", "7", "unknown", "string, number, " .. nr .. ", nil, number"),
+                line:format(2, "P", "GUILD", "-", "-", "7", "other", "nil, nil, nil, nil, nil"),
+                line:format(3, "P", "CHANNEL", "-", "-", "7", "unknown", "nil, nil, nil, nil, nil"),
+                line:format(4, "P", "CHANNEL", "7", "GathercraftSync", "7", "self", "nil, nil, number, string, nil"),
+                line:format(5, "W", "CHANNEL", "7", "GathercraftSync", "7", "foreign", "nil, nil, number, string, nil"),
+            }
+            assert(#printed == #want, ("/gcr ways heard said %d lines, not %d: %s"):format(#printed, #want, table.concat(printed, " | ")))
+            for i = 1, #want do assert(printed[i] == want[i], ("line %d: %s (wanted %s)"):format(i, tostring(printed[i]), want[i])) end
+            for _, l in ipairs(printed) do
+                for _, w in ipairs({ OTHER, ME, BLOCKED, TARGET, "Other Player", "Test Player", "Some Target", W1 }) do
+                    assert(not l:find(w, 1, true), "a name or the content in what it says: " .. l)
+                end
+            end
+            -- GathercraftSync not joined: its number "not joined"
+            GetChannelName = function() return 0 end
+            event("P", OTHER, "CHANNEL", 7, "GathercraftSync")
+            printed = {}
+            S.HeardCommand()
+            assert(printed[2] == line:format(1, "P", "CHANNEL", "7", "GathercraftSync", none, "unknown", "nil, nil, number, string, nil"),
+                "GathercraftSync not joined: " .. tostring(printed[2]))
+            -- the help names it
+            printed = {}
+            slash("ways help")
+            local helpText = L["  /gcr ways heard   - the last five P/W messages heard (kept in memory only)"]
+            local found = false
+            for _, l in ipairs(printed) do if l == helpText then found = true end end
+            assert(found, "the help does not name /gcr ways heard")
+            -- after a /reload: nothing (memory only)
+            local command = W.Command
+            local fresh = setmetatable({ db = false }, { __index = ns })
+            assert(loadfile(env.root .. "/WaysSend.lua"))("Gathercraft", fresh)
+            W.Command = command
+            local F = rawget(fresh, "WaysSend")
+            assert(F and F ~= S, "test setup: a sender of its own")
+            printed = {}
+            F.HeardCommand()
+            assert(#printed == 1 and printed[1] == L["Ways heard: nothing since the load (kept in memory only)."], "after a /reload: " .. table.concat(printed, " | "))
+            -- the texts in every translation, with the same placeholders
+            local keys = { "Ways heard: nothing since the load (kept in memory only).",
+                "Ways heard: the last %d P/W messages, the newest first (kept in memory only):",
+                "  %d. %s, %s, channel %s / %s, GathercraftSync now %s: %s; fields 5-9: %s", "not readable",
+                "  /gcr ways heard   - the last five P/W messages heard (kept in memory only)" }
+            for lang, dict in pairs(ns.Locales) do
+                for _, k in ipairs(keys) do
+                    local tr = dict[k]
+                    assert(type(tr) == "string" and tr ~= "" and tr ~= k, ("%s: %q not translated"):format(lang, k))
+                    local function marks(s) local m = {} for x in s:gmatch("%%[ds]") do m[#m + 1] = x end return table.concat(m) end
+                    assert(marks(tr) == marks(k), ("%s: %q has other placeholders"):format(lang, k))
+                end
+            end
+        end)
+        _G.issecretvalue = keep.secret
+        GetChannelName, UnitFullName, ns.Print = keep.chan, keep.full, keep.print
+        sync.blocked[BLOCKED] = nil
+        sync.enabled, sync.public = keep.enabled, keep.public
+        db.waysShareOff, db.waysUseOff, db.waysCollector = keep.shareOff, keep.useOff, keep.collector
+        restore()
+        assert(ok, err)
     elseif part == "rebuild" then
         -- (0.2.5 a5, R2-M3) A message made anew after the check before sending (its making put off to the next bite)
         -- looks at its keys again right before they are encoded, as every message does: touched, of today, gone or
