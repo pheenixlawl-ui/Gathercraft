@@ -390,5 +390,131 @@ return function(part, env)
         ns.db.sync.enabled, ns.db.sync.public = keepEnabled, keepPublic
         restore()
         assert(ok, err)
+    elseif part == "transitions" then
+        -- Every line of F4 §F's column "Senden" (with F4.1 Nr. 3), with the real W.State(): the switches, the
+        -- channel, a login; also while a zone is being sorted. Whatever happens, no key goes twice and at the
+        -- end every one has gone.
+        local fire, advance = env.fire, env.advance
+        local out = {}
+        local db = ns.db
+        local sync = db.sync
+        local keep = { send = C_ChatInfo.SendAddonMessage, chan = GetChannelName, enabled = sync.enabled, public = sync.public,
+            shareOff = db.waysShareOff, useOff = db.waysUseOff, collector = db.waysCollector, notices = db.waysShareNotices,
+            paths = db.paths, pass = db.waysPass, shared = db.waysShared, day = db.waysDay, clock = S.clock }
+        local ok, err = pcall(function()
+            advance(80)
+            C_ChatInfo.SendAddonMessage = function(prefix, msg, chan, target)
+                out[#out + 1] = { prefix = prefix, msg = msg, t = GetTime() }
+                return 0
+            end
+            local channel = 5
+            GetChannelName = function(name) if name == "GathercraftSync" then return channel, name end return 0 end
+            local today = ns.PathsToday()
+            ns.PathsGrid = function(id) if id == 1434 then return 512, 32 end end
+            W.WasTouched = function(_, k) return touched[k] == true end
+            -- 600 pieces: three messages (240, 240, 120); with 240 steps in 60 s they take two minutes and more
+            local e = {}
+            for y = 2, 4 do for x = 0, 199 do e[key(x, y, 5)] = pack(100, 0, today - 5) end end
+            db.paths = { zones = { [1434] = { n = 600, e = e } } }
+            db.waysPass, db.waysShared, db.waysDay = nil, nil, nil
+            sync.enabled, sync.public = true, true
+            db.waysShareOff, db.waysUseOff, db.waysCollector = nil, nil, nil
+            db.waysShareNotices = { [ns.PlayerKey()] = time() - 700 }
+            -- a login 5 minutes ago (W.State: the first send not before)
+            fire("PLAYER_LOGIN")
+            advance(301)
+            local sent = {}
+            local function take()
+                for _, o in ipairs(out) do
+                    if o.prefix == S.PREFIX and not o.counted then
+                        o.counted = true
+                        local _, rows = W.Decode(o.msg)
+                        for k in pairs(rows) do
+                            assert(not sent[k], "a key went twice")
+                            sent[k] = true
+                        end
+                    end
+                end
+                return count(sent)
+            end
+            local function quiet(seconds, why)
+                local before = take()
+                advance(seconds)
+                assert(take() == before, why .. ": a ways message went")
+            end
+            -- the first message goes
+            advance(10)
+            local first = take()
+            assert(first >= 200 and first <= 240, ("the first message: %d keys"):format(first))
+            -- Share off (on purpose): nothing waits, nothing goes; the pass stays saved
+            db.waysShareOff = true
+            ns.WaysSync.Refresh()
+            quiet(130, "Share off")
+            assert(#S.queue == 0 and db.waysPass[1434] and db.waysPass[1434].cursor >= 0, "Share off: the queue is kept, or the pass is gone")
+            -- Share on: on at the saved pass (the notice is older than 10 min, the login older than 5 min)
+            db.waysShareOff = nil
+            ns.WaysSync.Refresh()
+            advance(10)
+            assert(take() > first and take() < 600, ("Share on: on at the cursor, %d keys"):format(take()))
+            -- the channel gone (not on purpose): it waits; back, it goes on - nothing lost, nothing twice
+            channel = 0
+            quiet(130, "the channel gone")
+            assert(db.waysPass[1434], "the channel gone: the pass is gone")
+            channel = 5
+            advance(10)
+            assert(take() == 600 and db.waysShared[1434] == today - 1, ("the channel back: %d keys, the zone %s"):format(take(), tostring(db.waysShared[1434])))
+            -- public sharing off, Sync off: nothing goes; Sync on again with Share off: still nothing (F4.1 Nr. 3)
+            for x = 0, 99 do e[key(x, 6, 5)] = pack(100, 0, today) end -- (written after the mark: of a later day)
+            db.paths.zones[1434].n = 700
+            ns.PathsToday = function() return today + 1 end
+            sync.public = false
+            quiet(70, "public sharing off")
+            sync.public, sync.enabled = true, false
+            quiet(70, "Sync off")
+            db.waysShareOff = true
+            sync.enabled = true
+            quiet(70, "Sync on again with Share off")
+            db.waysShareOff = nil
+            advance(10)
+            assert(take() == 700, ("Sync on again with Share on: %d keys"):format(take()))
+            -- while a zone is being sorted (the work frame given one operation a frame): Share off, then on
+            local big = {}
+            for y = 8, 17 do for x = 0, 199 do big[key(x, y, 5)] = pack(100, 0, today) end end
+            db.paths.zones[1435] = { n = 2000, e = big }
+            ns.PathsGrid = function(id) if id == 1434 or id == 1435 then return 512, 32 end end
+            ns.PathsToday = function() return today + 2 end
+            -- (the work driven by hand, a piece of 64 at a time, until a zone is half collected or sorted)
+            local busy = false
+            for _ = 1, 400 do
+                S.Work(64)
+                for _, wk in pairs(S.work) do if wk.phase ~= "ready" then busy = true end end
+                if busy then break end
+            end
+            assert(busy and not (db.waysShared and db.waysShared[1435]), "test setup: a zone is being sorted")
+            db.waysShareOff = true
+            quiet(30, "Share off while sorting")
+            db.waysShareOff = nil
+            for _ = 1, 40 do advance(30) end
+            assert(take() == 2700 and db.waysShared[1435] == today + 1, ("after the sorting: %d keys"):format(take()))
+            -- a login (/reload): the pass goes on at its cursor, but not before 5 min after the login
+            for x = 0, 99 do e[key(x, 7, 5)] = pack(100, 0, today + 2) end
+            db.paths.zones[1434].n = 800
+            ns.PathsToday = function() return today + 3 end
+            advance(10)
+            assert(take() == 2700 + 100, "test setup: the new pieces went")
+            for x = 100, 199 do e[key(x, 7, 5)] = pack(100, 0, today + 3) end
+            ns.PathsToday = function() return today + 4 end
+            fire("PLAYER_LOGIN")
+            quiet(290, "within 5 min of a login")
+            advance(30)
+            assert(take() == 2700 + 200, ("after 5 min: %d keys"):format(take()))
+        end)
+        C_ChatInfo.SendAddonMessage, GetChannelName, S.clock = keep.send, keep.chan, keep.clock
+        sync.enabled, sync.public = keep.enabled, keep.public
+        db.waysShareOff, db.waysUseOff, db.waysCollector, db.waysShareNotices = keep.shareOff, keep.useOff, keep.collector, keep.notices
+        db.paths, db.waysPass, db.waysShared, db.waysDay = keep.paths, keep.pass, keep.shared, keep.day
+        S.Reset()
+        restore()
+        assert(ok, err)
     end
 end

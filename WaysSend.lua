@@ -175,12 +175,25 @@ local function Encode(zone, edges, n)
     return list and #list == 1 and list[1] or nil, list and #list or 0
 end
 local function Make(zone, keys, values, gen, fromRest, last)
-    -- (fewer keys until their chains are one W: chains of a part are never longer than the chains of all)
+    -- All keys in one W, or the longest first part of them (ascending) that the first W of all of them holds
+    -- whole - made anew on its own; if even that is more than one W (its chains break up), a quarter fewer.
     local n = #keys
+    local edges = {}
+    for i = 1, n do edges[keys[i]] = values[keys[i]] end
+    local text, parts = Encode(zone, edges, n)
+    if not text and parts > 1 then
+        local list = W.Encode(zone, edges)
+        local _, rows = W.Decode(list[1])
+        local p = 0
+        while p < n and rows and rows[keys[p + 1]] do p = p + 1 end
+        n = p
+    end
     while n > 0 do
-        local edges = {}
-        for i = 1, n do edges[keys[i]] = values[keys[i]] end
-        local text = Encode(zone, edges, n)
+        if not text then
+            edges = {}
+            for i = 1, n do edges[keys[i]] = values[keys[i]] end
+            text = Encode(zone, edges, n)
+        end
         if text then
             local mk, mv = {}, {}
             for i = 1, n do mk[i], mv[keys[i]] = keys[i], values[keys[i]] end
