@@ -1375,11 +1375,79 @@ return function(part, env)
             end
             assert(sent[A] == 1 and sent[B] == 1 and not sent[C] and mark(1434) == today - 1,
                 ("the next session: A %s, B %s, C %s, the mark %s"):format(tostring(sent[A]), tostring(sent[B]), tostring(sent[C]), tostring(mark(1434))))
+            -- (R2-M2) a key touched while the message is being made in bites (its keys looked at already, the encoding
+            -- under way): the bite that would put the message into the queue looks again - not in the message, in rest
+            S.Reset()
+            for k in pairs(touched) do touched[k] = nil end
+            local e2 = {}
+            for x = 0, 239 do e2[key(x, 3, 5)] = old end
+            setup({ [1434] = e2 }, today)
+            S.Reset()
+            local T = key(100, 3, 5)
+            local j
+            for _ = 1, 200 do
+                S.Work(64)
+                j = S.Job()
+                if j and j.phase == "make" then break end
+            end
+            assert(j and j.phase == "make" and not j.rebuild, "test setup: a message of 240 keys being made")
+            touched[T] = true
+            local m = work()
+            assert(m, "the message was not made")
+            local r = rows(m.text)
+            local inMsg = r[T] ~= nil or m.values[T] ~= nil
+            assert(not inMsg and S.InRest(passOf(1434), T) and m.steps >= 200,
+                ("touched while it was made: in the message %s, in rest %s, %d steps"):format(tostring(inMsg), tostring(S.InRest(passOf(1434), T)), m.steps))
         end)
         W.State = keepState
         S.Reset()
         restore()
         if not okT then error(errT, 0) end
+    elseif part == "keepfree" then
+        -- (0.2.5 a5, R2-M2) The work frame keeps free what the coordinator spent in its frame, and foresees a bite as dear
+        -- as BITE_MS at the least - by a clock the test moves: each reading a fixed step on (each bite as long as it).
+        -- Bites of 0.15 ms: two in a frame (0.3, then 0.45 would be over FRAME_MS); with 0.15 ms of the coordinator's
+        -- in the same frame one; with its 0.15 ms in the frame before, two. Bites of 0.01 ms: not up to FRAME_MS, but to
+        -- FRAME_MS less BITE_MS (30, not 40).
+        local keepState, keepClock = W.State, S.clock
+        local state = { send = true, generation = 1 }
+        local okK, errK = pcall(function()
+            local today = 20000 % 16384
+            local e = {}
+            for y = 0, 39 do for x = 0, 199 do e[key(x, y, 5)] = pack(100, 0, today - 5) end end
+            setup({ [1435] = e }, today)
+            ns.PathsGrid = function(id) if id == 1435 then return 512, 64 end end
+            ns.db.waysDay = { day = today, steps = 2400 } -- (the day full: the sorting is the frames' work)
+            W.State = function() return state end
+            local t, step, reads = 0, 0.15, 0
+            S.clock = function() local v = t t = t + step reads = reads + 1 return v end
+            local function bites()
+                reads = 0
+                S.Frame()
+                return reads - 1
+            end
+            local function fresh()
+                S.Reset()
+                for _ = 1, 3 do S.Work(64) end -- (the sorting under way)
+            end
+            fresh()
+            local now = GetTime()
+            step = 0.15
+            local b0 = bites()
+            S.Take(now)
+            local b1 = bites()
+            S.Take(now - 1)
+            local b2 = bites()
+            assert(b0 == 2 and b1 == 1 and b2 == 2, ("bites of 0.15 ms: %d alone, %d after 0.15 ms of the coordinator in the frame, %d after it in the frame before"):format(b0, b1, b2))
+            step = 0.01
+            local b3 = bites()
+            local want = math.floor((S.FRAME_MS - S.BITE_MS) / 0.01 + 0.5)
+            assert(b3 >= want - 1 and b3 <= want + 1, ("bites of 0.01 ms: %d in a frame (wanted %d, one more or less by rounding)"):format(b3, want))
+        end)
+        W.State, S.clock = keepState, keepClock
+        S.Reset()
+        restore()
+        if not okK then error(errK, 0) end
     elseif part == "secret" then
         -- (0.2.5 a5, R2-N1) Where the game has its protection API (issecretvalue), the encoder asks it for every key and
         -- value itself: one marked as protected - even a number that can still be compared - makes no W, as the check
