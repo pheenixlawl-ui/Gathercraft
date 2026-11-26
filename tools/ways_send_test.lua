@@ -114,6 +114,7 @@ return function(part, env)
             assert(pass and #pass.rest == 1 and pass.rest[1] == key(4, 2, 5) and said[1434] == "empty" and not mark(1434),
                 "the touched piece is not in rest, or the zone closed")
             touched[key(4, 2, 5)] = nil
+            S.Reset() -- (a new session begins with S.Reset at the login: what the last one knew of rest is gone, 0.2.5 a4)
             msgs = run(100)
             seen = decoded(msgs)
             assert(#msgs == 1 and count(seen) == 1 and seen[key(4, 2, 5)] and msgs[1].fromRest and mark(1434) == 99,
@@ -605,6 +606,146 @@ return function(part, env)
         S.Reset()
         restore()
         assert(ok, err)
+    elseif part == "frame" then
+        -- (0.2.5 a4, R1 M3) WaysSync at most 0.5 ms in a frame, frame by frame by a fine clock - not from averaged
+        -- costs: the work frame (S.Frame) and the coordinator's take with its check before sending (S.Take, the
+        -- result) in the same frame. Codex' case: 244 keys in rest after the cursor (touched: they wait there) and
+        -- 256 smaller touched keys the cursor puts into rest, so rest is full at 500; the zone sorted, 600 due keys
+        -- between. And 8,000 keys collected and sorted frame by frame. 15 runs each, the JIT off (the game's Lua has
+        -- none), the memory collected before each run and not during its frames. The frame's CPU time (the thread's
+        -- own, Windows' QueryThreadCycleTime) is held to 0.5 ms; the wall clock is noted beside it. A call of
+        -- Prepare(..., 64) books 65 at the most (64 keys and a change of phase) - Codex saw up to 8,000.
+        local fire, advance, note = env.fire, env.advance, env.note or function() end
+        local db = ns.db
+        local sync = db.sync
+        local ffi = require("ffi")
+        pcall(ffi.cdef, "int QueryPerformanceCounter(int64_t *); int QueryPerformanceFrequency(int64_t *);")
+        pcall(ffi.cdef, "void *GetCurrentThread(void); int QueryThreadCycleTime(void *, uint64_t *);")
+        local qc, cyc, me = ffi.new("int64_t[1]"), ffi.new("uint64_t[1]"), ffi.C.GetCurrentThread()
+        ffi.C.QueryPerformanceFrequency(qc)
+        local freq = tonumber(qc[0])
+        local function Wall() ffi.C.QueryPerformanceCounter(qc) return tonumber(qc[0]) * 1000 / freq end
+        local function Cycles() ffi.C.QueryThreadCycleTime(me, cyc) return tonumber(cyc[0]) end
+        local perMs = 0
+        for _ = 1, 10 do
+            local w0, c0 = Wall(), Cycles()
+            while Wall() - w0 < 20 do end
+            local r = (Cycles() - c0) / (Wall() - w0)
+            if r > perMs then perMs = r end
+        end
+        local out = {}
+        local keep = { send = C_ChatInfo.SendAddonMessage, enabled = sync.enabled, public = sync.public, shareOff = db.waysShareOff,
+            useOff = db.waysUseOff, collector = db.waysCollector, notices = db.waysShareNotices, paths = db.paths,
+            pass = db.waysPass, shared = db.waysShared, day = db.waysDay, clock = S.clock }
+        local jitOn = jit and jit.status and jit.status()
+        local ok, err = pcall(function()
+            C_ChatInfo.SendAddonMessage = function(prefix, msg) out[#out + 1] = prefix return 0 end
+            local today = ns.PathsToday()
+            ns.PathsGrid = function(id) if id == 1434 or id == 1435 then return 512, 64 end end
+            W.WasTouched = function(_, k) return touched[k] == true end
+            sync.enabled, sync.public = true, true
+            db.waysShareOff, db.waysUseOff, db.waysCollector = nil, nil, nil
+            db.waysShareNotices = { [ns.PlayerKey()] = time() - 700 }
+            db.paths, db.waysShared, db.waysPass, db.waysDay = { zones = {} }, nil, nil, nil
+            fire("PLAYER_LOGIN")
+            advance(301)
+            S.clock = Wall -- (as the game's debugprofilestop: a fine wall clock)
+            if jit and jit.off then jit.off() end
+            local old = pack(100, 0, today - 5)
+            -- one frame as the game has it: the work frame, then the coordinator's take (and its result) - its cost
+            local function frame()
+                local w0, c0 = Wall(), Cycles()
+                S.Frame()
+                local text = S.Take(GetTime())
+                if text then S.Result(true, GetTime()) end
+                return Wall() - w0, (Cycles() - c0) / perMs
+            end
+            local function runs(name, build, frames, done)
+                local wallMax, cpuMax, worst = {}, {}, 0
+                for rep = 1, 15 do
+                    build()
+                    collectgarbage("collect")
+                    collectgarbage("stop")
+                    local wm, cm = 0, 0
+                    for _ = 1, frames do
+                        local wt, ct = frame()
+                        if wt > wm then wm = wt end
+                        if ct > cm then cm = ct end
+                        if done() then break end
+                    end
+                    collectgarbage("restart")
+                    assert(done(), name .. ": test setup: not done in " .. frames .. " frames")
+                    wallMax[rep], cpuMax[rep] = wm, cm
+                    if cm > worst then worst = cm end
+                end
+                table.sort(wallMax)
+                table.sort(cpuMax)
+                note("MEASURE S4a-2 R1 frame: " .. name .. " (ms, the most in one frame, 15 runs: least / median / most)",
+                    ("CPU %.3f / %.3f / %.3f, wall %.3f / %.3f / %.3f"):format(cpuMax[1], cpuMax[8], cpuMax[15], wallMax[1], wallMax[8], wallMax[15]))
+                return worst, wallMax[8]
+            end
+            -- Codex' case
+            local high, eA = {}, {}
+            local function buildA()
+                for k in pairs(touched) do touched[k] = nil end
+                eA = {}
+                local n = 0
+                for x = 0, 255 do local k = key(x, 1, 5) eA[k] = old touched[k] = true n = n + 1 end
+                for y = 10, 12 do for x = 0, 199 do eA[key(x, y, 5)] = old n = n + 1 end end
+                high = {}
+                for x = 0, 243 do local k = key(x, 40, 5) eA[k] = old touched[k] = true high[#high + 1] = k n = n + 1 end
+                table.sort(high)
+                db.paths = { zones = { [1434] = { n = n, e = eA } } }
+                db.waysShared, db.waysDay = nil, nil
+                db.waysPass = { [1434] = { cut = today, cursor = -1, rest = high } }
+                S.Reset()
+                local guard = 0
+                while S.Prepare(1434, db.paths.zones[1434], 4096) > 0 do guard = guard + 1 assert(guard < 1000, "prepare never ends") end
+            end
+            local function doneA()
+                -- (rest full at 500, and the due keys after the touched ones made into a message: the window of 60 s
+                -- holds the next one back - the clock of the game does not move in these frames)
+                local p = db.waysPass and db.waysPass[1434]
+                return p and #p.rest == 500 and #S.queue > 0
+            end
+            local cpuA, wallA = runs("the full rest (244 + 256)", buildA, 400, doneA)
+            -- 8,000 keys collected and sorted
+            local function buildB()
+                for k in pairs(touched) do touched[k] = nil end
+                local e = {}
+                for y = 0, 39 do for x = 0, 199 do e[key(x, y, 5)] = old end end
+                db.paths = { zones = { [1435] = { n = 8000, e = e } } }
+                db.waysShared, db.waysDay = nil, { day = today, steps = 2400 } -- (the day full: only the sorting works)
+                db.waysPass = nil
+                S.Reset()
+            end
+            local function doneB() return S.work[1435] and S.work[1435].phase == "ready" end
+            local cpuB, wallB = runs("8,000 keys sorted", buildB, 2000, doneB)
+            -- a call of Prepare(..., 64) books 65 at the most
+            buildB()
+            local most, calls = 0, 0
+            local z = db.paths.zones[1435]
+            while true do
+                local used = S.Prepare(1435, z, 64)
+                if used == 0 then break end
+                calls = calls + 1
+                if used > most then most = used end
+                assert(calls < 100000, "prepare never ends")
+            end
+            note("MEASURE S4a-2 R1 frame: Prepare(..., 64) on 8,000 keys", ("%d calls, the most booked in one %d"):format(calls, most))
+            assert(most <= 65, ("a call of Prepare(..., 64) booked %d"):format(most))
+            assert(cpuA <= 0.5 and cpuB <= 0.5, ("a frame of WaysSync took %.3f ms (the full rest) / %.3f ms (sorting) of CPU time"):format(cpuA, cpuB))
+            assert(wallA <= 0.5 and wallB <= 0.5, ("the median of the runs' longest frames by the wall clock: %.3f / %.3f ms"):format(wallA, wallB))
+        end)
+        collectgarbage("restart")
+        if jitOn and jit.on then jit.on() end
+        C_ChatInfo.SendAddonMessage, S.clock = keep.send, keep.clock
+        sync.enabled, sync.public = keep.enabled, keep.public
+        db.waysShareOff, db.waysUseOff, db.waysCollector, db.waysShareNotices = keep.shareOff, keep.useOff, keep.collector, keep.notices
+        db.paths, db.waysPass, db.waysShared, db.waysDay = keep.paths, keep.pass, keep.shared, keep.day
+        S.Reset()
+        restore()
+        assert(ok, err)
     elseif part == "reload" then
         -- (0.2.5 a4, R1 M5) The 60 s between two pings hold over a /reload too, without saved data: a client freshly
         -- loaded waits 60 s from its load before its first ping. Ping, /reload, a ping 25 s later: not sent, with
@@ -656,137 +797,154 @@ return function(part, env)
         -- next frame) are looked at again right before they are encoded: one touched or with another value in
         -- between is not in the message but in rest; one gone is in neither. (Codex: two due keys, one touched in
         -- between - the W held both, rest was empty.)
-        local today = 20000 % 16384
-        local old = pack(100, 0, today - 5)
-        local function case(what, change)
-            local e = {}
-            local k1, k2, k3 = key(10, 3, 5), key(11, 3, 5), key(12, 3, 5)
-            e[k1], e[k2], e[k3] = old, old, old
-            setup({ [1434] = e }, today)
-            local z = ns.db.paths.zones[1434]
-            S.Begin(today)
-            local guard = 0
-            while S.Prepare(1434, z, 64) > 0 do guard = guard + 1 assert(guard < 1000, "prepare never ends") end
-            local msg, why = S.Next(1434, 0, today, true)
-            assert(not msg and why == "make", what .. ": test setup: the making put off, " .. tostring(why))
-            change(e, k2)
-            msg, why = S.Next(1434, 0, today)
-            assert(msg, what .. ": no message: " .. tostring(why))
-            local _, rows, count = W.Decode(msg.text)
-            local inMsg = rows and rows[k2] ~= nil
-            local inRest = S.InRest(passOf(1434), k2)
-            restore()
-            return count, inMsg, inRest, #msg.keys
-        end
-        local count, inMsg, inRest, n = case("touched", function(_, k) touched[k] = true end)
-        assert(count == 2 and n == 2 and not inMsg and inRest, ("touched in between: %d keys in the W, the key in it %s, in rest %s"):format(count, tostring(inMsg), tostring(inRest)))
-        count, inMsg, inRest, n = case("changed", function(e, k) e[k] = pack(120, 0, today - 5) end)
-        assert(count == 2 and n == 2 and not inMsg and inRest, ("changed in between: %d keys in the W, the key in it %s, in rest %s"):format(count, tostring(inMsg), tostring(inRest)))
-        count, inMsg, inRest, n = case("gone", function(e, k) e[k] = nil end)
-        assert(count == 2 and n == 2 and not inMsg and not inRest, ("gone in between: %d keys in the W, the key in it %s, in rest %s"):format(count, tostring(inMsg), tostring(inRest)))
-        count, inMsg, inRest, n = case("unchanged", function() end)
-        assert(count == 3 and n == 3 and inMsg and not inRest, ("nothing in between: %d keys in the W"):format(count))
-        -- rest full (500 touched pieces after them, waiting): the key touched in between can go into no rest - the
-        -- message ends before it, and the cursor stops there
-        do
-            local e = {}
-            local k1, k2, k3 = key(10, 3, 5), key(11, 3, 5), key(12, 3, 5)
-            e[k1], e[k2], e[k3] = old, old, old
-            local rest = {}
-            for y = 8, 9 do for x = 0, 249 do local k = key(x, y, 5) e[k] = old touched[k] = true rest[#rest + 1] = k end end
-            table.sort(rest)
-            setup({ [1434] = e }, today)
-            ns.db.waysPass = { [1434] = { cut = today, cursor = -1, rest = rest } }
-            local z = ns.db.paths.zones[1434]
-            local guard = 0
-            while S.Prepare(1434, z, 64) > 0 do guard = guard + 1 assert(guard < 1000, "prepare never ends") end
-            local msg, why
-            for _ = 1, 10 do
-                msg, why = S.Next(1434, 0, today, true)
-                if why ~= "more" then break end -- (256 keys looked at a bite: the 500 in rest are passed over two)
+        -- (a step that fails leaves the profile as it was: the steps after it run on the real one)
+        local okT, errT = pcall(function()
+            local today = 20000 % 16384
+            local old = pack(100, 0, today - 5)
+            local function case(what, change)
+                local e = {}
+                local k1, k2, k3 = key(10, 3, 5), key(11, 3, 5), key(12, 3, 5)
+                e[k1], e[k2], e[k3] = old, old, old
+                setup({ [1434] = e }, today)
+                local z = ns.db.paths.zones[1434]
+                S.Begin(today)
+                local guard = 0
+                while S.Prepare(1434, z, 64) > 0 do guard = guard + 1 assert(guard < 1000, "prepare never ends") end
+                local msg, why = S.Next(1434, 0, today, true)
+                assert(not msg and why == "make", what .. ": test setup: the making put off, " .. tostring(why))
+                change(e, k2)
+                msg, why = S.Next(1434, 0, today)
+                assert(msg, what .. ": no message: " .. tostring(why))
+                local _, rows, count = W.Decode(msg.text)
+                local inMsg = rows and rows[k2] ~= nil
+                local inRest = S.InRest(passOf(1434), k2)
+                restore()
+                return count, inMsg, inRest, #msg.keys
             end
-            assert(not msg and why == "make", "rest full: test setup: the making put off, " .. tostring(why))
-            touched[k2] = true
-            msg, why = S.Next(1434, 0, today)
-            local pass = passOf(1434)
-            assert(msg and #msg.keys == 1 and msg.keys[1] == k1 and msg.last == k2 - 1 and not S.InRest(pass, k2),
-                ("rest full: the message %s, its last %s (wanted %d)"):format(msg and table.concat(msg.keys, ",") or tostring(why), tostring(msg and msg.last), k2 - 1))
-            S.Sent(msg)
-            msg, why = S.Next(1434, 0, today)
-            assert(not msg and why == "wait" and pass.cursor == k2 - 1, ("rest full: after it %s, the cursor %d"):format(tostring(msg and "a message" or why), pass.cursor))
-            restore()
-        end
+            local count, inMsg, inRest, n = case("touched", function(_, k) touched[k] = true end)
+            assert(count == 2 and n == 2 and not inMsg and inRest, ("touched in between: %d keys in the W, the key in it %s, in rest %s"):format(count, tostring(inMsg), tostring(inRest)))
+            count, inMsg, inRest, n = case("changed", function(e, k) e[k] = pack(120, 0, today - 5) end)
+            assert(count == 2 and n == 2 and not inMsg and inRest, ("changed in between: %d keys in the W, the key in it %s, in rest %s"):format(count, tostring(inMsg), tostring(inRest)))
+            count, inMsg, inRest, n = case("gone", function(e, k) e[k] = nil end)
+            assert(count == 2 and n == 2 and not inMsg and not inRest, ("gone in between: %d keys in the W, the key in it %s, in rest %s"):format(count, tostring(inMsg), tostring(inRest)))
+            count, inMsg, inRest, n = case("unchanged", function() end)
+            assert(count == 3 and n == 3 and inMsg and not inRest, ("nothing in between: %d keys in the W"):format(count))
+            -- rest full (500 touched pieces after them, waiting): the key touched in between can go into no rest - the
+            -- message ends before it, and the cursor stops there
+            do
+                local e = {}
+                local k1, k2, k3 = key(10, 3, 5), key(11, 3, 5), key(12, 3, 5)
+                e[k1], e[k2], e[k3] = old, old, old
+                local rest = {}
+                for y = 8, 9 do for x = 0, 249 do local k = key(x, y, 5) e[k] = old touched[k] = true rest[#rest + 1] = k end end
+                table.sort(rest)
+                setup({ [1434] = e }, today)
+                ns.db.waysPass = { [1434] = { cut = today, cursor = -1, rest = rest } }
+                local z = ns.db.paths.zones[1434]
+                local guard = 0
+                while S.Prepare(1434, z, 64) > 0 do guard = guard + 1 assert(guard < 1000, "prepare never ends") end
+                local msg, why
+                for _ = 1, 100 do
+                    msg, why = S.Next(1434, 0, today, true)
+                    if why ~= "more" then break end -- (SCAN_MAX keys looked at a bite, in rest and after the cursor)
+                end
+                assert(not msg and why == "make", "rest full: test setup: the making put off, " .. tostring(why))
+                touched[k2] = true
+                msg, why = S.Next(1434, 0, today)
+                local pass = passOf(1434)
+                assert(msg and #msg.keys == 1 and msg.keys[1] == k1 and msg.last == k2 - 1 and not S.InRest(pass, k2),
+                    ("rest full: the message %s, its last %s (wanted %d)"):format(msg and table.concat(msg.keys, ",") or tostring(why), tostring(msg and msg.last), k2 - 1))
+                S.Sent(msg)
+                for _ = 1, 100 do
+                    msg, why = S.Next(1434, 0, today)
+                    if why ~= "more" then break end -- (rest looked at again after a send, in bites)
+                end
+                assert(not msg and why == "wait" and pass.cursor == k2 - 1, ("rest full: after it %s, the cursor %d"):format(tostring(msg and "a message" or why), pass.cursor))
+                restore()
+            end
+        end)
+        restore()
+        if not okT then error(errT, 0) end
     elseif part == "restfirst" then
         -- (0.2.5 a4, R1 M2) Codex' case: the saved cursor at -1, a full rest of 500 old pieces that may go, all of
         -- them after the cursor, and a smaller key touched in this session right after the cursor (it can go into no
         -- full rest: the cursor stops before it). The rest goes first - not "wait"; then every key goes exactly
         -- once, also with a /reload between a message made and sent (once from the rest, once from the cursor).
-        local today = 20000 % 16384
-        local e, restKeys = {}, {}
-        local old = pack(100, 0, today - 5)
-        local k0 = key(0, 1, 5)
-        e[k0] = old
-        for x = 1, 99 do e[key(x, 1, 5)] = old end
-        for y = 5, 6 do for x = 0, 249 do local k = key(x, y, 5) e[k] = old restKeys[#restKeys + 1] = k end end
-        table.sort(restKeys)
-        setup({ [1434] = e }, today)
-        ns.db.waysPass = { [1434] = { cut = today, cursor = -1, rest = restKeys } }
-        touched[k0] = true
-        local z = ns.db.paths.zones[1434]
-        local sent = {}
-        local function prepare()
-            local guard = 0
-            while S.Prepare(1434, z, 64) > 0 do guard = guard + 1 assert(guard < 100000, "prepare never ends") end
-        end
-        local function reload(free)
-            -- (a new session: what was in memory is gone - the work, the touched pieces; the saved data stays.
-            -- The small key is touched again in it, unless free: then it may go)
-            for k in pairs(S.work) do S.work[k] = nil end
-            for k in pairs(touched) do touched[k] = nil end
-            if not free then touched[k0] = true end
-            prepare()
-        end
-        S.Begin(today)
-        prepare()
-        -- 1. Codex' case: a message from the rest, not "wait"
-        local msg, why = S.Next(1434, 0, today)
-        assert(msg and msg.fromRest, ("a full rest of 500 that may go, the cursor blocked: %s"):format(tostring(msg and "a message" or why)))
-        -- 2. the /reload between made and sent: the message from the rest is lost, nothing moved
-        reload()
-        local function drive(limit, dropOne)
-            local dropped = false
-            for _ = 1, limit do
-                local m, w = S.Next(1434, 0, today)
-                if m then
-                    if dropOne and not dropped and dropOne(m) then
-                        dropped = true
-                        reload()
-                    else
-                        for _, k in ipairs(m.keys) do sent[k] = (sent[k] or 0) + 1 end
-                        S.Sent(m)
-                    end
-                elseif w ~= "more" then
-                    return w, dropped
-                end
+        -- (a step that fails leaves the profile as it was: the steps after it run on the real one)
+        local okT, errT = pcall(function()
+            local today = 20000 % 16384
+            local e, restKeys = {}, {}
+            local old = pack(100, 0, today - 5)
+            local k0 = key(0, 1, 5)
+            e[k0] = old
+            for x = 1, 99 do e[key(x, 1, 5)] = old end
+            for y = 5, 6 do for x = 0, 249 do local k = key(x, y, 5) e[k] = old restKeys[#restKeys + 1] = k end end
+            table.sort(restKeys)
+            setup({ [1434] = e }, today)
+            ns.db.waysPass = { [1434] = { cut = today, cursor = -1, rest = restKeys } }
+            touched[k0] = true
+            local z = ns.db.paths.zones[1434]
+            local sent = {}
+            local function prepare()
+                local guard = 0
+                while S.Prepare(1434, z, 64) > 0 do guard = guard + 1 assert(guard < 100000, "prepare never ends") end
             end
-            return "limit", dropped
-        end
-        -- the rest first, then the cursor; a message from the cursor lost by a /reload too (touched again after it)
-        local w, dropped = drive(10000, function(m) return not m.fromRest end)
-        assert(dropped, "test setup: no message from the cursor was made")
-        w = drive(10000)
-        -- the touched key waits in the rest; in a new session it goes and the pass closes
-        assert(not sent[k0] and (w == "empty" or w == "wait"), ("the touched key: sent %s, the pass said %s"):format(tostring(sent[k0]), tostring(w)))
-        reload(true)
-        w = drive(10000)
-        assert(w == "done", "the pass did not close: " .. tostring(w))
-        S.Close(1434)
-        local n, twice = 0, 0
-        for k in pairs(e) do
-            if sent[k] == 1 then n = n + 1 elseif sent[k] then twice = twice + 1 end
-        end
-        assert(n == 600 and twice == 0 and mark(1434) == today - 1, ("every key once: %d of 600 once, %d more often, the mark %s"):format(n, twice, tostring(mark(1434))))
+            local function reload(free)
+                -- (a new session: what was in memory is gone - the work, the touched pieces; the saved data stays.
+                -- The small key is touched again in it, unless free: then it may go)
+                S.Reset()
+                for k in pairs(touched) do touched[k] = nil end
+                if not free then touched[k0] = true end
+                prepare()
+            end
+            S.Begin(today)
+            prepare()
+            -- 1. Codex' case: a message from the rest, not "wait"
+            local msg, why
+            for _ = 1, 20 do
+                msg, why = S.Next(1434, 0, today)
+                if why ~= "more" then break end -- (rest is looked at in bites, R1 M3)
+            end
+            assert(msg and msg.fromRest, ("a full rest of 500 that may go, the cursor blocked: %s"):format(tostring(msg and "a message" or why)))
+            -- 2. the /reload between made and sent: the message from the rest is lost, nothing moved
+            reload()
+            local function drive(limit, dropOne)
+                local dropped = false
+                for _ = 1, limit do
+                    local m, w = S.Next(1434, 0, today)
+                    if m then
+                        if dropOne and not dropped and dropOne(m) then
+                            dropped = true
+                            reload()
+                        else
+                            for _, k in ipairs(m.keys) do sent[k] = (sent[k] or 0) + 1 end
+                            S.Sent(m)
+                        end
+                    elseif w ~= "more" then
+                        return w, dropped
+                    end
+                end
+                return "limit", dropped
+            end
+            -- the rest first, then the cursor; a message from the cursor lost by a /reload too (touched again after it)
+            local w, dropped = drive(10000, function(m) return not m.fromRest end)
+            assert(dropped, "test setup: no message from the cursor was made")
+            w = drive(10000)
+            -- the touched key waits in the rest; in a new session it goes and the pass closes
+            assert(not sent[k0] and (w == "empty" or w == "wait"), ("the touched key: sent %s, the pass said %s"):format(tostring(sent[k0]), tostring(w)))
+            reload(true)
+            w = drive(10000)
+            assert(w == "done", "the pass did not close: " .. tostring(w))
+            S.Close(1434)
+            local n, twice = 0, 0
+            for k in pairs(e) do
+                if sent[k] == 1 then n = n + 1 elseif sent[k] then twice = twice + 1 end
+            end
+            assert(n == 600 and twice == 0 and mark(1434) == today - 1, ("every key once: %d of 600 once, %d more often, the mark %s"):format(n, twice, tostring(mark(1434))))
+            restore()
+        end)
         restore()
+        if not okT then error(errT, 0) end
     elseif part == "origin" then
         -- (0.2.5 a4, R1 M1) A P or W counts ("pings seen", "ways") only when the event's own channel fields say it
         -- came from GathercraftSync as it is now: its number (localID, the 7th field) is the one GathercraftSync has,

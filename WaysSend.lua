@@ -34,8 +34,9 @@ ns.WaysSend = S
 local REST_MAX, OPEN_MAX, MSG_STEPS = 500, 3, 240
 local QUEUE_MAX = 10
 -- (part 8) the most keys the cursor looks at in one bite: a zone of thousands of pieces with few of them due
--- is gone through over several bites, never in one
-local SCAN_MAX = 256
+-- is gone through over several bites, never in one. (0.2.5 a4, R1 M3: 64, not 256 - a frame works in bites up
+-- to 0.4 ms and then does one bite more, which must stay within the 0.5 ms; rest is looked at in bites as well)
+local SCAN_MAX = 64
 S.REST_MAX, S.OPEN_MAX, S.MSG_STEPS, S.QUEUE_MAX, S.SCAN_MAX = REST_MAX, OPEN_MAX, MSG_STEPS, QUEUE_MAX, SCAN_MAX
 
 local function Today() return ns.PathsToday() end
@@ -60,6 +61,11 @@ end
 -- In memory, per session: the keys of a zone's pass in ascending order (a snapshot taken when the pass is
 -- worked on first; keys written later are touched, or of today - due in the next pass), sorted in pieces
 local work = {}  -- zone -> { keys = {...}, n, phase = "collect"/"sort"/"ready", ... }
+-- (0.2.5 a4, R1 M3) the look through rest, in bites: zone -> { at, n, keys, values, big, ready, quiet, ver }
+local restWalk = {}
+-- (a change of a rest list - keys merged in, sent ones taken out - counted per list: a walk begun before it
+-- begins anew; weak keys: a list that is gone takes its count with it)
+local restVer = setmetatable({}, { __mode = "k" })
 local queue = {} -- the messages made, in the order they are sent: { text, zone, keys, values, steps, fromRest, last, gen }
 S.queue, S.work = queue, work
 
@@ -93,6 +99,30 @@ local function DropRest(pass, key)
 end
 S.AddRest, S.DropRest, S.InRest = AddRest, DropRest, InRest
 
+-- (0.2.5 a4, R1 M3) Keys put into rest (or ahead) in one bite are gathered in ADD and merged in at its end, in one
+-- pass from the back: every key of the list moves once a bite - not once for every smaller key put in before it
+-- (500 keys in rest, 256 put in: 244 x 256 moves before). add[1..m]: ascending, none of them in the list yet; the
+-- list gets its new slots one by one first (filled out of order it would live in the table's hash part).
+local ADD = {}
+local function MergeInto(list, add, m)
+    if m > 0 then restVer[list] = (restVer[list] or 0) + 1 end
+    local n = #list
+    for k = n + 1, n + m do list[k] = 0 end
+    local i, j, o = n, m, n + m
+    while j >= 1 do
+        local a = add[j]
+        if i >= 1 and list[i] > a then
+            list[o] = list[i]
+            i = i - 1
+        else
+            list[o] = a
+            j = j - 1
+        end
+        o = o - 1
+    end
+end
+S.MergeInto = MergeInto
+
 -- (0.2.5 a4, R1 M2) The keys after the cursor that went from rest already (saved: pass.ahead, ascending, 500 at
 -- the most): the cursor's look passes them without sending them again; they leave the list as the cursor passes.
 local function InAhead(pass, key)
@@ -107,25 +137,19 @@ local function InAhead(pass, key)
     end
     return false
 end
-local function AddAhead(pass, key)
-    if type(pass.ahead) ~= "table" then pass.ahead = {} end
-    local a = pass.ahead
-    if InAhead(pass, key) then return end
-    local i = #a
-    while i >= 1 and a[i] > key do a[i + 1] = a[i]; i = i - 1 end
-    a[i + 1] = key
-end
 -- (the cursor moved: the keys it passed leave the list; an empty list is no list)
+-- (it says whether one left: there is room again for rest's keys after the cursor)
 local function PruneAhead(pass)
     local a = pass.ahead
-    if type(a) ~= "table" then return end
-    local cursor, o = pass.cursor, 0
-    for i = 1, #a do
+    if type(a) ~= "table" then return false end
+    local cursor, o, m = pass.cursor, 0, #a
+    for i = 1, m do
         local k = a[i]
         a[i] = nil
         if k > cursor then o = o + 1 a[o] = k end
     end
     if o == 0 then pass.ahead = nil end
+    return o < m
 end
 local function AheadRoom(pass)
     return REST_MAX - (type(pass.ahead) == "table" and #pass.ahead or 0)
@@ -190,14 +214,23 @@ local function Prepare(zone, z, budget)
             local mid, hi = lo + width, lo + 2 * width
             if mid > n + 1 then mid = n + 1 end
             if hi > n + 1 then hi = n + 1 end
-            local i, j, o = lo, mid, lo
-            while i < mid and j < hi do
+            -- (0.2.5 a4, R1 M3) a merge goes on where the last call stopped it: budget keys moved a call at the
+            -- most, not a whole run of up to 8,000
+            local i, j, o = wk.mi or lo, wk.mj or mid, wk.mo or lo
+            local start, stop = o, o + (budget - used)
+            if stop > hi then stop = hi end
+            while o < stop and i < mid and j < hi do
                 if a[i] <= a[j] then b[o] = a[i]; i = i + 1 else b[o] = a[j]; j = j + 1 end
                 o = o + 1
             end
-            while i < mid do b[o] = a[i]; i = i + 1; o = o + 1 end
-            while j < hi do b[o] = a[j]; j = j + 1; o = o + 1 end
-            used = used + (hi - lo)
+            while o < stop and i < mid do b[o] = a[i]; i = i + 1; o = o + 1 end
+            while o < stop and j < hi do b[o] = a[j]; j = j + 1; o = o + 1 end
+            used = used + (o - start)
+            if o < hi then
+                wk.mi, wk.mj, wk.mo = i, j, o
+                return used
+            end
+            wk.mi, wk.mj, wk.mo = nil, nil, nil
             if hi > n then
                 wk.keys, wk.tmp, a, b = b, a, b, a
                 wk.width, wk.i = width * 2, 1
@@ -273,29 +306,76 @@ function S.Next(zone, gen, today, defer)
     -- 1. rest first: its keys that are gone leave it; the ones sendable now go out - also keys after the cursor
     -- (R1 M2: a full rest goes before a blocked cursor). One after the cursor that went is noted in pass.ahead
     -- when it is sent: the cursor's look passes it, so it goes once (500 of them at the most: then it waits)
-    if #pass.rest > 0 then
-        local keys, values = {}, {}
-        local room = AheadRoom(pass)
-        local i = 1
-        while i <= #pass.rest and #keys < MSG_STEPS do
-            local key = pass.rest[i]
-            local v = z and z.e[key]
-            local ok, why = Check(zone, pass, mark, key, v, w, h, true, today)
-            if why == "gone" or why == "grid" then
-                table.remove(pass.rest, i)
-            else
-                if ok and key <= pass.cursor then
-                    keys[#keys + 1], values[key] = key, v
-                elseif ok and room > 0 then
-                    keys[#keys + 1], values[key] = key, v
-                    room = room - 1
+    -- (0.2.5 a4, R1 M3) In bites: SCAN_MAX of its keys at the most, on where the last bite stopped (restWalk); the
+    -- keys that may go are gathered over the bites and looked at again right before the message is made (as R1
+    -- M4). A round through all of rest that finds none to go leaves rest alone for the day: a key put into rest is
+    -- touched or of today (or another value), it can go only in a new session or on a new day; a send from rest,
+    -- or the cursor passing keys sent from rest ahead of it, begins a round again. A change of rest begins the walk
+    -- anew (its places move).
+    local rest = pass.rest
+    if #rest > 0 then
+        local rw = restWalk[zone]
+        local ver = restVer[rest] or 0
+        if not rw or rw.rest ~= rest then
+            rw = { at = 1, n = 0, keys = {}, values = {}, big = 0, rest = rest, ver = ver }
+            restWalk[zone] = rw
+        end
+        if rw.ver ~= ver then
+            for j = rw.n, 1, -1 do rw.values[rw.keys[j]] = nil rw.keys[j] = nil end
+            rw.at, rw.n, rw.big, rw.ready, rw.ver = 1, 0, 0, nil, ver
+        end
+        -- (left alone only for this day and while the zone's pieces are the same: one gone must leave rest)
+        if (rw.quiet ~= today or rw.qn ~= (z and z.n) or rw.qe ~= (z and z.e)) and not rw.ready then
+            local keys, values = rw.keys, rw.values
+            local i, looked, gone = rw.at, 0, 0
+            while i <= #rest and rw.n < MSG_STEPS and looked < SCAN_MAX do
+                looked = looked + 1
+                local key = rest[i]
+                local v = z and z.e[key]
+                local ok, why = Check(zone, pass, mark, key, v, w, h, true, today)
+                if why == "gone" or why == "grid" then
+                    rest[i] = false -- (taken out below, in one pass)
+                    gone = gone + 1
+                elseif ok and (key <= pass.cursor or rw.big < AheadRoom(pass)) then
+                    rw.n = rw.n + 1
+                    keys[rw.n], values[key] = key, v
+                    if key > pass.cursor then rw.big = rw.big + 1 end
                 end
                 i = i + 1
             end
+            if gone > 0 then
+                local o, m = 0, #rest
+                for j = 1, m do
+                    local k = rest[j]
+                    rest[j] = nil
+                    if k then o = o + 1 rest[o] = k end
+                end
+                i = i - gone -- (every key taken out was before i)
+            end
+            rw.at = i
+            if rw.n > 0 and (rw.n >= MSG_STEPS or i > #rest) then
+                rw.ready = true
+            elseif i <= #rest then
+                return nil, "more" -- (the look through rest goes on in the next bite)
+            else
+                rw.at, rw.quiet, rw.qn, rw.qe = 1, today, z and z.n, z and z.e -- (none of rest may go now: left alone)
+            end
         end
-        if #keys > 0 then
+        if rw.ready then
             if defer then return nil, "make" end -- (made at the start of the next frame)
-            return Make(zone, keys, values, gen, true, nil)
+            local keys, values = rw.keys, rw.values
+            local mk, mv = {}, {}
+            for j = 1, rw.n do
+                local k = keys[j]
+                local v = z and z.e[k]
+                if v ~= nil and v == values[k] and not W.WasTouched(zone, k) and v % 16384 <= today - 1 and InRest(pass, k) then
+                    mk[#mk + 1], mv[k] = k, v
+                end
+                values[k], keys[j] = nil, nil
+            end
+            rw.at, rw.n, rw.big, rw.ready = 1, 0, 0, nil
+            if #mk > 0 then return Make(zone, mk, mv, gen, true, nil) end
+            return nil, "more"
         end
     end
     -- 2. then the keys after the cursor, while rest has room
@@ -312,6 +392,7 @@ function S.Next(zone, gen, today, defer)
     local sc = wk.scan
     wk.scan = nil
     local i, keys, values, passedTo
+    local nAdd = 0 -- (R1 M3: the keys this bite puts into rest, in ADD, merged in before it returns)
     if sc and sc.cursor == pass.cursor then
         i, keys, values, passedTo = sc.i, sc.keys, sc.values, sc.passedTo
         -- (0.2.5 a4, R1 M4) the keys gathered in an earlier bite are looked at again before they are encoded, as
@@ -323,21 +404,30 @@ function S.Next(zone, gen, today, defer)
             local v = z.e[k]
             if v ~= nil and v == values[k] and not W.WasTouched(zone, k) and v % 16384 <= today - 1 then
                 kept[#kept + 1], kv[k] = k, v
-            elseif v ~= nil and not InRest(pass, k) and not AddRest(pass, k) then
-                if #kept > 0 then return Make(zone, kept, kv, gen, false, k - 1) end
-                return nil, "wait"
+            elseif v ~= nil and not InRest(pass, k) then
+                if not W.WasTouched(zone, k) and v % 16384 <= today - 1 and restWalk[zone] then restWalk[zone].quiet = nil end
+                if #pass.rest + nAdd >= REST_MAX then
+                    MergeInto(pass.rest, ADD, nAdd)
+                    if #kept > 0 then return Make(zone, kept, kv, gen, false, k - 1) end
+                    return nil, "wait"
+                end
+                nAdd = nAdd + 1
+                ADD[nAdd] = k
             end
         end
         keys, values = kept, kv
+        MergeInto(pass.rest, ADD, nAdd)
+        nAdd = 0
     else
         i, keys, values, passedTo = After(sorted, n, pass.cursor), {}, {}, pass.cursor
     end
     local looked = 0
     while i <= n and #keys < MSG_STEPS do
         if looked >= SCAN_MAX then
+            MergeInto(pass.rest, ADD, nAdd)
             if #keys == 0 then
                 pass.cursor = passedTo
-                PruneAhead(pass)
+                if PruneAhead(pass) then restWalk[zone] = nil end
             else
                 wk.scan = { cursor = pass.cursor, i = i, keys = keys, values = values, passedTo = passedTo }
             end
@@ -352,11 +442,16 @@ function S.Next(zone, gen, today, defer)
             if not InRest(pass, key) and not InAhead(pass, key) then keys[#keys + 1], values[key] = key, v end
         elseif why == "left" then
             -- (rest is full: the cursor stops before it; one that went from rest already is passed)
-            if not InRest(pass, key) and not InAhead(pass, key) and not AddRest(pass, key) then break end
+            if not InRest(pass, key) and not InAhead(pass, key) then
+                if #pass.rest + nAdd >= REST_MAX then break end
+                nAdd = nAdd + 1
+                ADD[nAdd] = key
+            end
         end
         passedTo = key
         i = i + 1
     end
+    MergeInto(pass.rest, ADD, nAdd)
     if #keys > 0 then
         if defer then
             -- (gathered whole: made at the start of the next frame)
@@ -367,7 +462,7 @@ function S.Next(zone, gen, today, defer)
     end
     -- nothing due after the cursor up to where the look stopped
     pass.cursor = passedTo
-    PruneAhead(pass)
+    if PruneAhead(pass) then restWalk[zone] = nil end
     if i > n then
         if #pass.rest == 0 then return nil, "done" end
         return nil, "empty"
@@ -382,7 +477,7 @@ function S.Close(zone)
     if not pass then return end
     Marks(true)[zone] = pass.cut - 1
     passes[zone] = nil
-    work[zone] = nil
+    work[zone], restWalk[zone] = nil, nil
 end
 
 -- A message is done: sent with success (ok), or not (back into the queue, nothing moves)
@@ -390,6 +485,7 @@ function S.Sent(msg)
     local passes = Passes(false)
     local pass = passes and passes[msg.zone]
     if not pass then return end
+    restWalk[msg.zone] = nil -- (R1 M3: rest or the cursor moved - the look through rest begins a round anew)
     if msg.fromRest then
         -- (the keys sent leave rest, in one go over it)
         local sent, rest, o = {}, pass.rest, 0
@@ -399,9 +495,17 @@ function S.Sent(msg)
             rest[i] = nil
             if not sent[key] then o = o + 1 rest[o] = key end
         end
-        -- (R1 M2) the ones after the cursor: the cursor's look passes them
+        -- (R1 M2) the ones after the cursor: the cursor's look passes them (merged in at once, R1 M3)
+        local m = 0
         for _, key in ipairs(msg.keys) do
-            if key > pass.cursor then AddAhead(pass, key) end
+            if key > pass.cursor and not InAhead(pass, key) then
+                m = m + 1
+                ADD[m] = key
+            end
+        end
+        if m > 0 then
+            if type(pass.ahead) ~= "table" then pass.ahead = {} end
+            MergeInto(pass.ahead, ADD, m)
         end
     elseif msg.last and msg.last > pass.cursor then
         pass.cursor = msg.last
@@ -504,6 +608,8 @@ end
 local function Drop(why)
     for i = #queue, 1, -1 do queue[i] = nil end
     for _, wk in pairs(work) do wk.scan = nil end -- (a message being gathered is gathered anew)
+    -- (R1 M3: the profile, the own paths, the switches changed - what was touched may be no longer: rest anew)
+    for k in pairs(restWalk) do restWalk[k] = nil end
     pending = nil
     run.list, run.zi = nil, 1
     if why then stats.dropped = stats.dropped + 1 end
@@ -519,20 +625,31 @@ local function Recheck(msg, today)
     local pass = passes and passes[msg.zone]
     if not pass then return end
     local keys, values, bad = {}, {}, false
+    local nAdd = 0 -- (R1 M3: the keys left out, merged into rest at once)
     for _, key in ipairs(msg.keys) do
         local v = z and z.e[key]
         local day = v and v % 16384
         if v == nil or v ~= msg.values[key] or W.WasTouched(msg.zone, key) or day > today - 1 then
             bad = true
-            -- (gone: not left out; changed, touched or of today: left out, into rest)
-            if v ~= nil and not InRest(pass, key) and not AddRest(pass, key) then
-                -- (rest full: the message is not sent; the pass makes it anew later)
-                return nil, "full"
+            -- (gone: not left out; changed, touched or of today: left out, into rest - one only changed may go
+            -- from rest at once: the look through rest is not left alone for the day, R1 M3)
+            if v ~= nil and not W.WasTouched(msg.zone, key) and day <= today - 1 and restWalk[msg.zone] then
+                restWalk[msg.zone].quiet = nil
+            end
+            if v ~= nil and not InRest(pass, key) then
+                if #pass.rest + nAdd >= REST_MAX then
+                    -- (rest full: the message is not sent; the pass makes it anew later)
+                    MergeInto(pass.rest, ADD, nAdd)
+                    return nil, "full"
+                end
+                nAdd = nAdd + 1
+                ADD[nAdd] = key
             end
         else
             keys[#keys + 1], values[key] = key, v
         end
     end
+    MergeInto(pass.rest, ADD, nAdd)
     if not bad then return msg end
     stats.rebuilt = stats.rebuilt + 1
     if #keys == 0 then return nil, "empty" end
@@ -848,6 +965,7 @@ function S.Reset()
     for i = #windowT, 1, -1 do windowT[i], windowN[i] = nil, nil end
     fails, retryAt, pauseUntil = 0, -math.huge, -math.huge
     for k in pairs(work) do work[k] = nil end
+    for k in pairs(restWalk) do restWalk[k] = nil end
 end
 
 -- the work frame: at most 0.4 ms a frame of the passes' work (WaysSync all in all 0.5 ms, F3 §5.4)
@@ -862,8 +980,13 @@ function S.Frame()
     if not ns.db then return end
     local t0 = clock()
     local defer = false
-    while clock() - t0 < FRAME_MS do
+    -- (0.2.5 a4, R1 M3) a bite begins only while it fits into FRAME_MS: by the largest bite of this frame so far
+    local now, biggest = t0, 0
+    while now - t0 + biggest < FRAME_MS do
         if Work(64, defer) == 0 then break end
+        local t = clock()
+        if t - now > biggest then biggest = t - now end
+        now = t
         defer = true -- (part 8: a message - the dearest bite - only by the first bite of a frame)
     end
 end
