@@ -796,8 +796,8 @@ local function JobStep(j, budget, today)
 end
 S.JobStep = JobStep -- (the tests)
 
--- For the coordinator: the text of the next ways message to send now, or nil
-function S.Take(now)
+-- For the coordinator: the text of the next ways message to send now, or nil (S.Take: timed, below)
+local function Take(now)
     if pending or now < pauseUntil or now < retryAt then return end
     local st = W.State()
     if not st.send then return end
@@ -836,8 +836,8 @@ function S.Take(now)
     end
 end
 
--- What the coordinator's send said: success (true) or not
-function S.Result(ok, now)
+-- What the coordinator's send said: success (true) or not (S.Result: timed, below)
+local function Result(ok, now)
     local msg = pending
     pending = nil
     if not msg then return end
@@ -1204,18 +1204,17 @@ local function Spent(now, ms)
     if coordAt ~= now then coordAt, coordMs = now, 0 end
     coordMs = coordMs + ms
 end
-local take, result = S.Take, S.Result
-function S.Take(now)
+S.Take = function(now)
     local t0 = clock()
-    local text = take(now)
+    local text = Take(now)
     local t1 = clock()
     Spent(now, t1 - t0)
     takenAt = text and t1 or nil -- (the transport runs between the take and its result)
     return text
 end
-function S.Result(ok, now)
+S.Result = function(ok, now)
     local t0 = clock()
-    result(ok, now)
+    Result(ok, now)
     Spent(now, clock() - (takenAt or t0))
     takenAt = nil
 end
