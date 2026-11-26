@@ -28,7 +28,10 @@ local S = {}
 ns.WaysSend = S
 local REST_MAX, OPEN_MAX, MSG_STEPS = 500, 3, 240
 local QUEUE_MAX = 10
-S.REST_MAX, S.OPEN_MAX, S.MSG_STEPS, S.QUEUE_MAX = REST_MAX, OPEN_MAX, MSG_STEPS, QUEUE_MAX
+-- (part 8) the most keys the cursor looks at in one bite: a zone of thousands of pieces with few of them due
+-- is gone through over several bites, never in one
+local SCAN_MAX = 256
+S.REST_MAX, S.OPEN_MAX, S.MSG_STEPS, S.QUEUE_MAX, S.SCAN_MAX = REST_MAX, OPEN_MAX, MSG_STEPS, QUEUE_MAX, SCAN_MAX
 
 local function Today() return ns.PathsToday() end
 local function Zones()
@@ -56,8 +59,15 @@ local queue = {} -- the messages made, in the order they are sent: { text, zone,
 S.queue, S.work = queue, work
 
 local function InRest(pass, key)
+    -- (rest is kept ascending: by halves)
     local rest = pass.rest
-    for i = 1, #rest do if rest[i] == key then return true end end
+    local lo, hi = 1, #rest
+    while lo <= hi do
+        local mid = floor((lo + hi) / 2)
+        local k = rest[mid]
+        if k == key then return true end
+        if k < key then lo = mid + 1 else hi = mid - 1 end
+    end
     return false
 end
 local function AddRest(pass, key)
@@ -176,17 +186,19 @@ local function Encode(zone, edges, n)
 end
 local function Make(zone, keys, values, gen, fromRest, last)
     -- All keys in one W, or the longest first part of them (ascending) that the first W of all of them holds
-    -- whole - made anew on its own; if even that is more than one W (its chains break up), a quarter fewer.
+    -- whole: that W itself when it holds exactly that part (one encoding, part 8), else made anew on its own; if
+    -- even that is more than one W (its chains break up), a quarter fewer.
     local n = #keys
     local edges = {}
     for i = 1, n do edges[keys[i]] = values[keys[i]] end
-    local text, parts = Encode(zone, edges, n)
-    if not text and parts > 1 then
-        local list = W.Encode(zone, edges)
-        local _, rows = W.Decode(list[1])
+    local list = W.Encode(zone, edges)
+    local text = list and #list == 1 and list[1] or nil
+    if not text and list and #list > 1 then
+        local _, rows, count = W.Decode(list[1])
         local p = 0
         while p < n and rows and rows[keys[p + 1]] do p = p + 1 end
         n = p
+        if p > 0 and count == p then text = list[1] end
     end
     while n > 0 do
         if not text then
@@ -205,7 +217,7 @@ local function Make(zone, keys, values, gen, fromRest, last)
 end
 S.Make = Make
 
-function S.Next(zone, gen, today)
+function S.Next(zone, gen, today, defer)
     local zones = Zones()
     local z = zones and zones[zone]
     local passes = Passes(false)
@@ -214,7 +226,8 @@ function S.Next(zone, gen, today)
     local marks = Marks(false)
     local mark = marks and marks[zone]
     local w, h = ns.PathsGrid(zone)
-    -- 1. rest first: its keys that are gone leave it; the ones sendable now go out
+    -- 1. rest first: its keys that are gone leave it; the ones sendable now go out - only keys the cursor has
+    -- passed (one ahead of it waits: the cursor's look skips it, so it goes once)
     if #pass.rest > 0 then
         local keys, values = {}, {}
         local i = 1
@@ -225,11 +238,14 @@ function S.Next(zone, gen, today)
             if why == "gone" or why == "grid" then
                 table.remove(pass.rest, i)
             else
-                if ok then keys[#keys + 1], values[key] = key, v end
+                if ok and key <= pass.cursor then keys[#keys + 1], values[key] = key, v end
                 i = i + 1
             end
         end
-        if #keys > 0 then return Make(zone, keys, values, gen, true, nil) end
+        if #keys > 0 then
+            if defer then return nil, "make" end -- (made at the start of the next frame)
+            return Make(zone, keys, values, gen, true, nil)
+        end
     end
     -- 2. then the keys after the cursor, while rest has room
     if not z then
@@ -240,22 +256,47 @@ function S.Next(zone, gen, today)
     local wk = work[zone]
     if not wk or wk.phase ~= "ready" or wk.source ~= z.e then return nil, "work" end
     local sorted, n = wk.keys, wk.n
-    local i = After(sorted, n, pass.cursor)
-    local keys, values = {}, {}
-    local passedTo = pass.cursor
+    -- (part 8) at most SCAN_MAX keys in one bite, then "more": nothing due so far - the cursor may pass what was
+    -- looked at; a message being gathered waits in wk.scan for the next bite (the cursor where it was)
+    local sc = wk.scan
+    wk.scan = nil
+    local i, keys, values, passedTo
+    if sc and sc.cursor == pass.cursor then
+        i, keys, values, passedTo = sc.i, sc.keys, sc.values, sc.passedTo
+    else
+        i, keys, values, passedTo = After(sorted, n, pass.cursor), {}, {}, pass.cursor
+    end
+    local looked = 0
     while i <= n and #keys < MSG_STEPS do
+        if looked >= SCAN_MAX then
+            if #keys == 0 then
+                pass.cursor = passedTo
+            else
+                wk.scan = { cursor = pass.cursor, i = i, keys = keys, values = values, passedTo = passedTo }
+            end
+            return nil, "more"
+        end
+        looked = looked + 1
         local key = sorted[i]
         local v = z.e[key]
         local ok, why = Check(zone, pass, mark, key, v, w, h, false, today)
         if ok then
-            keys[#keys + 1], values[key] = key, v
+            -- (a key in rest goes from there, never also from the cursor)
+            if not InRest(pass, key) then keys[#keys + 1], values[key] = key, v end
         elseif why == "left" then
             if not InRest(pass, key) and not AddRest(pass, key) then break end -- (rest is full: the cursor stops before it)
         end
         passedTo = key
         i = i + 1
     end
-    if #keys > 0 then return Make(zone, keys, values, gen, false, passedTo) end
+    if #keys > 0 then
+        if defer then
+            -- (gathered whole: made at the start of the next frame)
+            wk.scan = { cursor = pass.cursor, i = i, keys = keys, values = values, passedTo = passedTo }
+            return nil, "make"
+        end
+        return Make(zone, keys, values, gen, false, passedTo)
+    end
     -- nothing due after the cursor up to where the look stopped
     pass.cursor = passedTo
     if i > n then
@@ -388,6 +429,7 @@ end
 
 local function Drop(why)
     for i = #queue, 1, -1 do queue[i] = nil end
+    for _, wk in pairs(work) do wk.scan = nil end -- (a message being gathered is gathered anew)
     pending = nil
     run.list, run.zi = nil, 1
     if why then stats.dropped = stats.dropped + 1 end
@@ -420,8 +462,9 @@ local function Recheck(msg, today)
     if not bad then return msg end
     stats.rebuilt = stats.rebuilt + 1
     if #keys == 0 then return nil, "empty" end
-    -- (made anew; when fewer keys fit, it ends at its own last key and the others come again)
-    return S.Make(msg.zone, keys, values, msg.gen, msg.fromRest, msg.last)
+    -- (part 8) made anew by the work frame at the start of a frame, not here in the coordinator's tick; when
+    -- fewer keys fit, it ends at its own last key and the others come again
+    return nil, "rebuild", keys, values
 end
 S.Recheck = Recheck
 
@@ -439,8 +482,9 @@ function S.Take(now)
     while queue[1] do
         local msg = queue[1]
         if msg.gen ~= st.generation then Drop(true) return end
+        if msg.rebuild then return end -- (the work frame makes it anew)
         if not Fits(msg, now, today) then return end
-        local fresh, why = Recheck(msg, today)
+        local fresh, why, keys, values = Recheck(msg, today)
         if fresh then
             queue[1] = fresh
             pending = fresh
@@ -448,6 +492,10 @@ function S.Take(now)
         end
         -- nothing of it left: its keys are in rest (or gone) - the cursor may go past them; of a message from
         -- rest they stay in rest. Rest full: not sent, the zone waits for the next batch.
+        if why == "rebuild" then
+            queue[1] = { rebuild = true, zone = msg.zone, keys = keys, values = values, gen = msg.gen, fromRest = msg.fromRest, last = msg.last }
+            return
+        end
         table.remove(queue, 1)
         if why == "full" then
             run.seen[msg.zone], run.list = true, nil
@@ -623,7 +671,7 @@ function S.PingCommand()
 end
 
 -- The passes' work: messages made ahead (one waits at the most), in pieces of `budget` operations
-local function Work(budget)
+local function Work(budget, defer)
     Register()
     local st = W.State()
     if st.generation ~= run.gen then
@@ -632,7 +680,20 @@ local function Work(budget)
     end
     Notice(st)
     if not st.send then return 0 end
-    if queue[1] then return 0 end
+    local q = queue[1]
+    if q then
+        -- (a message that lost keys right before it went: made anew, by the first bite of a frame)
+        if q.rebuild and not defer then
+            local fresh = Make(q.zone, q.keys, q.values, q.gen, q.fromRest, q.last)
+            if fresh then
+                queue[1] = fresh
+            else
+                table.remove(queue, 1)
+                if not q.fromRest then S.Sent(q) end
+            end
+        end
+        return 0
+    end
     local today = Today()
     if run.day ~= today then
         -- another day: a new batch (the passes go on at their cursors)
@@ -654,11 +715,13 @@ local function Work(budget)
         local used = Prepare(zone, z, budget)
         if used > 0 then return used end
     end
-    local msg, why = S.Next(zone, st.generation, today)
+    local msg, why = S.Next(zone, st.generation, today, defer)
+    if why == "make" then return 0 end -- (the frame ends: the message is made at the start of the next)
     if msg then
         queue[#queue + 1] = msg
         return msg.steps
     end
+    if why == "more" then return 1 end -- (the look goes on in the next bite)
     if why == "done" then
         S.Close(zone)
         -- (a place is free: another zone may begin in this batch)
@@ -685,19 +748,23 @@ end
 
 -- the work frame: at most 0.4 ms a frame of the passes' work (WaysSync all in all 0.5 ms, F3 §5.4)
 local FRAME_MS = 0.4
+S.FRAME_MS = FRAME_MS
 local clock = function() return (S.clock or debugprofilestop)() end
 local frame = CreateFrame("Frame")
 -- (a login or /reload begins a new session: nothing made waits, the batch begins anew; the passes go on)
 frame:RegisterEvent("PLAYER_LOGIN")
 frame:SetScript("OnEvent", function() S.Reset() end)
-frame:SetScript("OnUpdate", Wrap("WaysSync", function()
+function S.Frame()
     if not ns.db then return end
     local t0 = clock()
-    local budget = 64
+    local defer = false
     while clock() - t0 < FRAME_MS do
-        if Work(budget) == 0 then break end
+        if Work(64, defer) == 0 then break end
+        defer = true -- (part 8: a message - the dearest bite - only by the first bite of a frame)
     end
-end))
+end
+-- (S.Frame looked up each frame: the tests time it)
+frame:SetScript("OnUpdate", Wrap("WaysSync", function() S.Frame() end))
 
 -- (part 7) /gcr ways: today's steps of the day's limit, the open passes, the sending on / waiting and why /
 -- paused, and what was heard (only counted in S4a-2)

@@ -35,12 +35,16 @@ return function(part, env)
                 local guard = 0
                 while S.Prepare(zone, z, 7) > 0 do guard = guard + 1 assert(guard < 100000, "prepare never ends") end
             end
-            for _ = 1, maxMsgs or 1000 do
+            local made, guard = 0, 0
+            while made < (maxMsgs or 1000) do
+                guard = guard + 1
+                assert(guard < 100000, "the pass never ends")
                 local msg, why = S.Next(zone, 0, today)
                 if msg then
+                    made = made + 1
                     msgs[#msgs + 1] = msg
                     if sendIt ~= false then S.Sent(msg) end
-                else
+                elseif why ~= "more" then -- ("more": the look goes on in the next bite)
                     said[zone] = why
                     if why == "done" then S.Close(zone) end
                     break
@@ -1073,6 +1077,310 @@ return function(part, env)
             assert(calls and calls > 0, "/gcr perf: no part WaysSync, or no call booked to it")
         end)
         C_ChatInfo.SendAddonMessage, ns.Print, GetChannelName = keep.send, keep.print, keep.chan
+        sync.enabled, sync.public = keep.enabled, keep.public
+        db.waysShareOff, db.waysUseOff, db.waysCollector, db.waysShareNotices = keep.shareOff, keep.useOff, keep.collector, keep.notices
+        db.paths, db.waysPass, db.waysShared, db.waysDay = keep.paths, keep.pass, keep.shared, keep.day
+        S.Reset()
+        restore()
+        assert(ok, err)
+    elseif part == "budget" then
+        -- (part 8, F3 §5.4) WaysSync at most 0.5 ms a frame all in all, in bites, no garbage at rest; (F4 §H) 8,000
+        -- pieces over four day budgets with a change behind the cursor; (F3 §13) the sliding 60 s over many
+        -- minute boundaries, never 241 steps in one message, never more than the day's 2,400
+        local fire, advance, note = env.fire, env.advance, env.note or function() end
+        local db = ns.db
+        local sync = db.sync
+        local out = {}
+        local keep = { send = C_ChatInfo.SendAddonMessage, enabled = sync.enabled, public = sync.public, shareOff = db.waysShareOff,
+            useOff = db.waysUseOff, collector = db.waysCollector, notices = db.waysShareNotices, paths = db.paths,
+            pass = db.waysPass, shared = db.waysShared, day = db.waysDay, clock = S.clock, frame = S.Frame, take = S.Take,
+            inGrid = W.InGrid }
+        local ok, err = pcall(function()
+            C_ChatInfo.SendAddonMessage = function(prefix, msg) out[#out + 1] = { prefix = prefix, msg = msg, t = GetTime() } return 0 end
+            local today = ns.PathsToday()
+            ns.PathsGrid = function(id) if id == 1434 or id == 1435 then return 512, 64 end end
+            W.WasTouched = function(_, k) return touched[k] == true end
+            sync.enabled, sync.public = true, true
+            db.waysShareOff, db.waysUseOff, db.waysCollector = nil, nil, nil
+            db.waysShareNotices = { [ns.PlayerKey()] = time() - 700 }
+            db.paths, db.waysShared, db.waysPass, db.waysDay = { zones = {} }, nil, nil, nil
+            fire("PLAYER_LOGIN")
+            advance(301)
+
+            -- 0. every key once: a key in rest ahead of the cursor waits there - the cursor's look skips it, rest sends
+            -- it once the cursor has passed it
+            do
+                local e0 = {}
+                for x = 0, 9 do e0[key(x, 2, 5)] = pack(100, 0, today - 5) end
+                local keepDb = ns.db
+                ns.db = { paths = { zones = { [1434] = { n = 10, e = e0 } } }, waysPass = { [1434] = { cut = today, cursor = -1, rest = { key(5, 2, 5) } } } }
+                for k in pairs(S.work) do S.work[k] = nil end
+                local okRun, errRun = pcall(function()
+                    local msgs = run(today)
+                    local seen = decoded(msgs)
+                    assert(count(seen) == 10, ("a key in rest ahead of the cursor: %d keys sent"):format(count(seen)))
+                end)
+                ns.db = keepDb
+                for k in pairs(S.work) do S.work[k] = nil end
+                if not okRun then error(errRun, 0) end
+            end
+            -- a message only by the first bite of a frame; a later bite ends the frame, the message comes with the next
+            do
+                local e0 = {}
+                for x = 0, 9 do e0[key(x, 2, 5)] = pack(100, 0, today - 5) end
+                db.paths = { zones = { [1434] = { n = 10, e = e0 } } }
+                db.waysShared, db.waysPass, db.waysDay = nil, nil, nil
+                S.Reset()
+                local ready = false
+                for _ = 1, 200 do
+                    if S.work[1434] and S.work[1434].phase == "ready" then ready = true break end
+                    S.Work(64, true)
+                end
+                assert(ready and #S.queue == 0, "test setup: the zone sorted, no message yet")
+                assert(S.Work(64, true) == 0 and #S.queue == 0, "a message made by a later bite of a frame")
+                S.Work(64)
+                assert(#S.queue == 1 and #S.queue[1].keys == 10, "the first bite of the next frame made no message")
+                -- the check right before sending makes no message: a piece of it changed - it becomes a rebuild order,
+                -- made anew by the first bite of a frame
+                local makes, realMake = 0, S.Make
+                S.Make = function(...) makes = makes + 1 return realMake(...) end
+                e0[key(3, 2, 5)] = pack(150, 0, today - 5)
+                local text = S.Take(GetTime())
+                S.Make = realMake
+                assert(text == nil and makes == 0 and S.queue[1] and S.queue[1].rebuild, ("the check before sending: text %s, %d made"):format(tostring(text), makes))
+                assert(S.Work(64, true) == 0 and S.queue[1].rebuild, "a rebuild by a later bite of a frame")
+                S.Work(64)
+                assert(S.queue[1] and not S.queue[1].rebuild and #S.queue[1].keys == 9, "the rebuild order not made anew")
+                S.Reset()
+                db.paths, db.waysPass = { zones = {} }, nil
+            end
+            -- a full message of 240 keys in two chains (two W): the first W is the message - one encoding
+            do
+                local keys, values = {}, {}
+                for x = 0, 199 do keys[#keys + 1] = key(x, 0, 5) end
+                for x = 0, 39 do keys[#keys + 1] = key(x, 1, 5) end
+                table.sort(keys)
+                for _, k in ipairs(keys) do values[k] = pack(100, 0, today - 5) end
+                local encodes, realEncode = 0, W.Encode
+                W.Encode = function(...) encodes = encodes + 1 return realEncode(...) end
+                local m = S.Make(1434, keys, values, 0, false, keys[#keys])
+                W.Encode = realEncode
+                local _, rows, n = W.Decode(m.text)
+                assert(encodes == 1 and n == m.steps and n >= 230 and rows[keys[n]] and not rows[keys[n + 1]],
+                    ("a message of 240 keys: %d encodings, %d steps"):format(encodes, n or -1))
+            end
+
+            -- 1. a zone of 6,000 pieces with 3 of them due: looked through in bites of at most SCAN_MAX keys, the
+            -- three in one message (the frames do nothing here: the bites by hand, the checks of each counted)
+            local t = 0
+            S.clock = function() t = t + 1 return t end
+            local e = {}
+            local n = 0
+            for y = 0, 29 do for x = 0, 199 do e[key(x, y, 5)] = pack(100, 0, today - 10) n = n + 1 end end
+            for _, k in ipairs({ key(10, 3, 5), key(100, 15, 5), key(190, 28, 5) }) do e[k] = pack(100, 0, today - 2) end
+            db.paths = { zones = { [1434] = { n = n, e = e } } }
+            db.waysShared = { [1434] = today - 5 }
+            S.Reset() -- (as a /reload: a new batch sees the zone)
+            local calls, most = 0, 0
+            W.InGrid = function(...) calls = calls + 1 return keep.inGrid(...) end
+            for _ = 1, 6000 do
+                calls = 0
+                S.Work(64)
+                if calls > most then most = calls end
+                if #S.queue > 0 then break end
+            end
+            W.InGrid = keep.inGrid
+            assert(#S.queue == 1 and #S.queue[1].keys == 3, ("6,000 pieces, 3 due: %d messages, %s keys"):format(#S.queue, tostring(S.queue[1] and #S.queue[1].keys)))
+            assert(most <= S.SCAN_MAX + 10, ("one bite looked at %d keys"):format(most))
+            note("MEASURE S4a-2 budget: the most keys looked at in one bite (6,000 pieces, 3 due)", most)
+
+            -- 2. 8,000 pieces, all due: over four day budgets, a piece changed behind the cursor on the second day
+            -- goes once more - in the next pass, not in this one. The frames timed with the real clock.
+            S.Reset()
+            S.clock = function() return os.clock() * 1000 end
+            local e2 = {}
+            n = 0
+            for y = 0, 39 do for x = 0, 199 do e2[key(x, y, 5)] = pack(100, 0, today - 5) n = n + 1 end end
+            db.paths = { zones = { [1435] = { n = n, e = e2 } } }
+            db.waysShared, db.waysPass, db.waysDay = nil, nil, nil
+            out = {}
+            local realFrame, realTake = S.Frame, S.Take
+            local day, days = today, 1
+            local changed = key(5, 0, 5)
+            local sent, again, perDay, movedOn = {}, 0, {}, false
+            local seenOut = 0
+            local list = {}
+            local function take()
+                for i = seenOut + 1, #out do
+                    local o = out[i]
+                    if o.prefix == S.PREFIX then
+                        assert(#o.msg <= 250, "a W of more than 250 bytes")
+                        local zone, rows, count = W.Decode(o.msg)
+                        assert(zone == 1435 and count and count <= 240, ("a W of %s steps"):format(tostring(count)))
+                        list[#list + 1] = { t = o.t, steps = count }
+                        perDay[day] = (perDay[day] or 0) + count
+                        for k in pairs(rows) do
+                            if sent[k] then
+                                assert(k == changed and db.waysShared and db.waysShared[1435], "a key went twice in one pass")
+                                again = again + 1
+                            else
+                                sent[k] = true
+                            end
+                        end
+                    end
+                end
+                seenOut = #out
+            end
+            for _ = 1, 80 do
+                advance(60)
+                take()
+                if count(sent) == 8000 and again == 1 then break end
+                -- the next day: no message of up to 240 steps fits into the day's account any more; or the pass is
+                -- done (the changed piece goes in the next pass - a zone begins once a day)
+                local full = S.DaySteps(day) > S.LIMITS.daySteps - S.MSG_STEPS
+                local closed = count(sent) == 8000 and db.waysShared and db.waysShared[1435] ~= nil and not movedOn
+                if full or closed then
+                    if closed then movedOn = true end
+                    day, days = day + 1, days + 1
+                    ns.PathsToday = function() return day end
+                    if days == 2 then e2[changed] = pack(150, 0, day) end
+                end
+            end
+            S.Frame, S.Take = realFrame, realTake
+            assert(count(sent) == 8000 and again == 1 and days >= 4,
+                ("8,000 pieces: %d sent, the changed one %d times again, %d days (pass %s, rest %s, mark %s, today %d, why %s)"):format(count(sent), again, days,
+                tostring(db.waysPass and db.waysPass[1435] and db.waysPass[1435].cursor), tostring(db.waysPass and db.waysPass[1435] and #db.waysPass[1435].rest),
+                tostring(db.waysShared and db.waysShared[1435]), day - today, tostring((S.Why(GetTime())))))
+            for d, steps in pairs(perDay) do assert(steps <= 2400, ("day %d: %d steps"):format(d, steps)) end
+            -- the sliding 60 s, over every minute boundary of the run: 3 messages and 240 steps at the most
+            for i, m in ipairs(list) do
+                local msgs, steps = 0, 0
+                for j = i, 1, -1 do
+                    if m.t - list[j].t >= 60 then break end
+                    msgs, steps = msgs + 1, steps + list[j].steps
+                end
+                assert(msgs <= 3 and steps <= 240, ("at %.1f s: %d messages, %d steps in 60 s"):format(m.t, msgs, steps))
+            end
+            -- 3. at rest (everything sent, nothing due) and waiting (a message made, the day full): no garbage
+            -- (with the JIT off, as the game's Lua 5.1 has none: LuaJIT takes memory from the same heap for the traces
+            -- it records, a few bytes a call on average - not garbage of this code)
+            local function garbage(why)
+                local jitOn = jit and jit.status and jit.status()
+                if jit and jit.off then jit.off() end
+                for _ = 1, 100 do -- (warm: what a first frame makes once is not the steady state)
+                    S.Frame()
+                    S.Take(GetTime())
+                end
+                collectgarbage("collect")
+                collectgarbage("stop")
+                local kb = collectgarbage("count")
+                for _ = 1, 1000 do
+                    S.Frame()
+                    S.Take(GetTime())
+                end
+                local made = collectgarbage("count") - kb
+                collectgarbage("restart")
+                if jitOn and jit.on then jit.on() end
+                note("MEASURE S4a-2 budget: garbage in 1,000 frames and takes, " .. why .. " (KB)", ("%.2f"):format(made))
+                assert(made < 1, ("%s: %.2f KB garbage in 1,000 frames"):format(why, made))
+            end
+            -- (at rest: the second pass looked through to its end and closed, the zone done for this batch; the
+            -- next pass, begun at once, waits for the next day's batch)
+            for _ = 1, 120 do
+                if S.run.seen[1435] and #S.queue == 0 and db.waysShared[1435] then break end
+                advance(1)
+            end
+            assert(S.run.seen[1435] and #S.queue == 0, "test setup: not at rest")
+            garbage("at rest")
+            -- (waiting: pieces the open pass covers - after its zone's mark, before its cut)
+            local p3, m3 = db.waysPass and db.waysPass[1435], db.waysShared[1435]
+            local pday = p3 and p3.cut - 1 or day
+            assert(pday > m3, "test setup: no day between the mark and the cut")
+            for x = 0, 99 do e2[key(x, 50, 5)] = pack(100, 0, pday) end
+            db.paths.zones[1435].n = 8100
+            day = day + 1
+            ns.PathsToday = function() return day end
+            db.waysDay = { day = day, steps = 2400 }
+            for _ = 1, 30 do
+                if #S.queue > 0 then break end
+                advance(1)
+            end
+            assert(#S.queue == 1, ("test setup: no message waiting (%d; mark %s, pass %s, why %s)"):format(#S.queue,
+                tostring(db.waysShared and db.waysShared[1435]), tostring(db.waysPass and db.waysPass[1435] and db.waysPass[1435].cut),
+                tostring((S.Why(GetTime())))))
+            garbage("waiting at the day's limit")
+            assert(#S.queue == 1, "the waiting message went past the day's limit")
+
+            -- 4. the cost of each kind of bite, each timed over many repetitions (the clock here knows whole ms), the JIT
+            -- off (closer to the game's Lua 5.1) and on: making a full message, a look of SCAN_MAX keys, a bite of the
+            -- sorting, the check right before sending (the coordinator's take)
+            local keys240, values240 = {}, {}
+            for x = 0, 199 do keys240[#keys240 + 1] = key(x, 0, 5) end
+            for x = 0, 39 do keys240[#keys240 + 1] = key(x, 1, 5) end
+            table.sort(keys240)
+            for _, k in ipairs(keys240) do values240[k] = e2[k] end
+            -- (the least of three runs: what the machine's other work adds is not the code's cost)
+            local function cost(fn, reps)
+                local best
+                for _ = 1, 3 do
+                    local a = os.clock()
+                    for _ = 1, reps do fn() end
+                    local c = (os.clock() - a) * 1000 / reps
+                    if not best or c < best then best = c end
+                end
+                return best
+            end
+            local function costs()
+                local c = {}
+                c.make = cost(function() S.Make(1435, keys240, values240, 0, false, keys240[#keys240]) end, 300)
+                c.encode = cost(function() W.Encode(1435, values240) end, 300)
+                local text1 = W.Encode(1435, values240)[1]
+                c.decode = cost(function() W.Decode(text1) end, 300)
+                c.parts = #W.Encode(1435, values240)
+                local msg = S.Make(1435, keys240, values240, 0, false, keys240[#keys240])
+                db.waysPass = db.waysPass or {}
+                db.waysPass[1435] = db.waysPass[1435] or { cut = day + 1, cursor = -1, rest = {} }
+                c.recheck = cost(function() S.Recheck(msg, day + 1) end, 3000)
+                -- (a look through pieces none of which is due: SCAN_MAX keys a bite)
+                db.waysShared = db.waysShared or {}
+                local keepMark, keepCut = db.waysShared[1435], db.waysPass[1435].cut
+                db.waysShared[1435], db.waysPass[1435].cut = day + 5, day + 6
+                local guard = 0
+                while S.Prepare(1435, db.paths.zones[1435], 4096) > 0 do guard = guard + 1 assert(guard < 1000, "prepare never ends") end
+                c.scan = cost(function() db.waysPass[1435].cursor = -1 S.Next(1435, 0, day + 7) end, 1000)
+                db.waysShared[1435], db.waysPass[1435].cut = keepMark, keepCut
+                -- (sorting 8,000 keys in bites of 64)
+                local bites, total = 0, 0
+                for _ = 1, 3 do
+                    S.work[1435] = nil
+                    local a = os.clock()
+                    while S.Prepare(1435, db.paths.zones[1435], 64) > 0 do bites = bites + 1 end
+                    total = total + (os.clock() - a) * 1000
+                end
+                c.sort = total / bites
+                db.waysPass[1435].cursor = -1
+                return c
+            end
+            local on = jit and jit.status and jit.status()
+            local cj = costs()
+            if jit and jit.off then jit.off() end
+            local ci = costs()
+            if jit and jit.on and on then jit.on() end
+            note("MEASURE S4a-2 budget: ms per bite, JIT on - make", ("%.4f"):format(cj.make), "scan", ("%.4f"):format(cj.scan), "sort", ("%.4f"):format(cj.sort),
+                "check before sending", ("%.4f"):format(cj.recheck), "encode", ("%.4f"):format(cj.encode), "decode", ("%.4f"):format(cj.decode), "W", cj.parts)
+            note("MEASURE S4a-2 budget: ms per bite, JIT off - make", ("%.4f"):format(ci.make), "scan", ("%.4f"):format(ci.scan), "sort", ("%.4f"):format(ci.sort),
+                "check before sending", ("%.4f"):format(ci.recheck))
+            S.work[1435] = nil
+            db.waysPass = nil
+            -- a frame at the most: small bites up to FRAME_MS and one more, or a message by the first bite (then the
+            -- frame ends) - and the coordinator's check before sending in the same frame
+            local function worst(c) return math.max(S.FRAME_MS + math.max(c.scan, c.sort), c.make) + c.recheck end
+            note("MEASURE S4a-2 budget: a frame at the most (ms), JIT off", ("%.3f"):format(worst(ci)), "JIT on", ("%.3f"):format(worst(cj)))
+            assert(worst(ci) <= 0.5 and worst(cj) <= 0.5, ("a frame of WaysSync up to %.3f ms (JIT off), %.3f ms (JIT on)"):format(worst(ci), worst(cj)))
+
+        end)
+        C_ChatInfo.SendAddonMessage = keep.send
+        S.clock, S.Frame, S.Take, W.InGrid = keep.clock, keep.frame, keep.take, keep.inGrid
         sync.enabled, sync.public = keep.enabled, keep.public
         db.waysShareOff, db.waysUseOff, db.waysCollector, db.waysShareNotices = keep.shareOff, keep.useOff, keep.collector, keep.notices
         db.paths, db.waysPass, db.waysShared, db.waysDay = keep.paths, keep.pass, keep.shared, keep.day
