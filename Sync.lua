@@ -410,6 +410,7 @@ local function WaySent(text)
     end
 end
 ns.SyncWaySent = WaySent -- (the tests)
+ns.SyncQueued = function() return #queue end -- (the tests: node messages waiting)
 
 -- success: the result's success value (the game's Enum) or true; anything else - an error, a result that
 -- cannot be read - is a failure (F4 §B)

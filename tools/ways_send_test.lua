@@ -883,11 +883,15 @@ return function(part, env)
             ns.SyncShare(1412, node)
             math.random = keep.random
             ping(L["Ways ping: busy, try again later."], "node messages waiting")
-            advance(2)
-            local nodeOut = 0
-            for _, o in ipairs(out) do if o.prefix == "Gathercraft" then nodeOut = nodeOut + 1 end end
-            assert(nodeOut >= 1, "test setup: the node message went")
-            ping(L["Ways ping: busy, try again later."], "a node message 2 s ago")
+            -- (every node message gone, the last one less than 5 s ago: only the quiet after it holds the ping)
+            for _ = 1, 40 do
+                if ns.SyncQueued() == 0 then break end
+                advance(0.1)
+            end
+            local lastNode
+            for _, o in ipairs(out) do if o.prefix == "Gathercraft" then lastNode = o.t end end
+            assert(ns.SyncQueued() == 0 and lastNode and GetTime() - lastNode < 4, "test setup: node messages still waiting, or none went")
+            ping(L["Ways ping: busy, try again later."], ("a node message %.1f s ago"):format(GetTime() - lastNode))
             advance(30)
             assert(pings() == 0, "a busy ping went later")
             -- 3. free: sent, once; the tick after it waits; its echo reported once; no way steps, nothing saved
