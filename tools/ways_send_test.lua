@@ -1128,6 +1128,65 @@ return function(part, env)
         db.waysShareOff, db.waysUseOff, db.waysCollector = keep.shareOff, keep.useOff, keep.collector
         restore()
         assert(ok, err)
+    elseif part == "rebuild" then
+        -- (0.2.5 a5, R2-M3) A message made anew after the check before sending (its making put off to the next bite)
+        -- looks at its keys again right before they are encoded, as every message does: touched, of today, gone or
+        -- with another value since - not in the message; touched, of today or changed: in rest. Codex' case: a
+        -- message of A, B and C; A touched; the take drops it (A into rest, B and C kept for the new one); then B
+        -- touched; then the work. The new message holds only C, B is in rest; only C goes; A and B in the next session.
+        local keepState = W.State
+        local state = { send = true, generation = 1 }
+        local okT, errT = pcall(function()
+            local today = 20000 % 16384
+            local old = pack(100, 0, today - 5)
+            local A, B, C = key(10, 3, 5), key(11, 3, 5), key(12, 3, 5)
+            local e = { [A] = old, [B] = old, [C] = old }
+            setup({ [1434] = e }, today)
+            W.State = function() return state end
+            S.Reset()
+            local function work()
+                for _ = 1, 200 do
+                    S.Work(64)
+                    if S.queue[1] then return S.queue[1] end
+                end
+            end
+            local function rows(text) local _, r, n = W.Decode(text) return r or {}, n or 0 end
+            local made = work()
+            assert(made and made.steps == 3, "test setup: a message of A, B and C")
+            touched[A] = true
+            local now = GetTime()
+            assert(S.Take(now) == nil and S.queue[1] and S.queue[1].rebuild, "test setup: the take drops the message for a new one")
+            touched[B] = true
+            S.Work(64)
+            local q = S.queue[1]
+            assert(q and not q.rebuild and q.text, "the new message was not made")
+            local r, n = rows(q.text)
+            local pass = passOf(1434)
+            assert(n == 1 and r[C] and not r[B] and #q.keys == 1, ("the new message holds %d keys (B in it: %s)"):format(n, tostring(r[B] ~= nil)))
+            assert(S.InRest(pass, A) and S.InRest(pass, B), ("rest after it: A %s, B %s"):format(tostring(S.InRest(pass, A)), tostring(S.InRest(pass, B))))
+            local text = S.Take(now)
+            assert(text == q.text, "the new message did not go")
+            S.Result(true, now)
+            -- the next session: A and B go from rest, the pass closes
+            S.Reset()
+            for k in pairs(touched) do touched[k] = nil end
+            local sent = {}
+            for _ = 1, 20 do
+                local m = work()
+                if not m then break end
+                now = now + 61
+                local t = S.Take(now)
+                assert(t, "a message of the next session did not go")
+                for k in pairs(rows(t)) do sent[k] = (sent[k] or 0) + 1 end
+                S.Result(true, now)
+            end
+            assert(sent[A] == 1 and sent[B] == 1 and not sent[C] and mark(1434) == today - 1,
+                ("the next session: A %s, B %s, C %s, the mark %s"):format(tostring(sent[A]), tostring(sent[B]), tostring(sent[C]), tostring(mark(1434))))
+        end)
+        W.State = keepState
+        S.Reset()
+        restore()
+        if not okT then error(errT, 0) end
     elseif part == "notice" then
         -- The first notice (F3 §10): once per character, its time saved; the first ways message not before
         -- 10 min after it and 5 min after the login, also over /reload; with Share off: nothing at all

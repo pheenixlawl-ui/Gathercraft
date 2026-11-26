@@ -915,12 +915,21 @@ local function Work(budget, defer)
     if q then
         -- (a message that lost keys right before it went: made anew, by the first bite of a frame)
         if q.rebuild and not defer then
-            local fresh = Make(q.zone, q.keys, q.values, q.gen, q.fromRest, q.last)
+            -- (0.2.5 a5, R2-M3) its keys looked at again right before they are encoded, as right before a message
+            -- goes (Recheck): one touched, of today or changed since into rest, one gone left out; rest full - it is
+            -- not made, the zone waits for the next batch (as the take does)
+            local same, why, keys, values = Recheck(q, Today())
+            if same then keys, values = q.keys, q.values end
+            local fresh = keys and Make(q.zone, keys, values, q.gen, q.fromRest, q.last)
             if fresh then
                 queue[1] = fresh
             else
                 table.remove(queue, 1)
-                if not q.fromRest then S.Sent(q) end
+                if why == "full" then
+                    run.seen[q.zone], run.list = true, nil
+                elseif not q.fromRest then
+                    S.Sent(q)
+                end
             end
         end
         return 0
