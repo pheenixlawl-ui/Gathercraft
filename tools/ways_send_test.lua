@@ -194,5 +194,201 @@ return function(part, env)
         end)
         restore()
         assert(ok, err)
+    elseif part == "send" then
+        -- Through Sync.lua's own send tick (one message every 1.2 s), with the switches as W.State() says
+        local fire, advance = env.fire, env.advance
+        local out, result = {}, 0
+        local keepSend, keepState, keepEnabled, keepPublic = C_ChatInfo.SendAddonMessage, W.State, ns.db.sync.enabled, ns.db.sync.public
+        local state = { send = true, generation = 1 }
+        local ok, err = pcall(function()
+            -- (what waits from before goes out first, then 5 s of quiet)
+            advance(80)
+            C_ChatInfo.SendAddonMessage = function(prefix, msg, chan, target)
+                out[#out + 1] = { prefix = prefix, msg = msg, chan = chan, target = target, t = GetTime() }
+                if type(result) == "function" then return result(prefix, msg) end
+                return result
+            end
+            local db = ns.db
+            local sync = db.sync
+            local keepPaths, keepPass, keepShared, keepDay = db.paths, db.waysPass, db.waysShared, db.waysDay
+            local today = ns.PathsToday()
+            local function ways()
+                local list = {}
+                for _, o in ipairs(out) do if o.prefix == S.PREFIX then list[#list + 1] = o end end
+                return list
+            end
+            local function pieces(zones)
+                local all = {}
+                for zone, e in pairs(zones) do
+                    local n = 0
+                    for _ in pairs(e) do n = n + 1 end
+                    all[zone] = { n = n, e = e }
+                end
+                db.paths = { zones = all }
+                db.waysPass, db.waysShared, db.waysDay = nil, nil, nil
+                S.Reset()
+            end
+            ns.PathsGrid = function(id) if id >= 1434 and id <= 1437 then return 512, 32 end end
+            W.State = function() return state end
+            W.WasTouched = function(_, k) return touched[k] == true end
+            sync.enabled, sync.public = true, true
+            local inner, innerErr = pcall(function()
+                -- 1. one zone of 300 pieces (two messages, 240 + 60 steps): the second waits for the 240 steps of
+                -- the sliding 60 s - only under GathercraftW, only into the channel
+                local e = {}
+                for x = 0, 299 do e[key(x, 2, 5)] = pack(100, 0, today - 5) end
+                pieces({ [1434] = e })
+                advance(30)
+                local w = ways()
+                assert(#w == 1 and w[1].chan == "CHANNEL" and w[1].target == 5, ("after 30 s: %d ways messages"):format(#w))
+                for _, o in ipairs(out) do assert(o.prefix ~= "Gathercraft" or o.msg:sub(1, 1) ~= "W", "a W under Gathercraft") end
+                local first = w[1].t
+                advance(28)
+                assert(#ways() == 1, "the second message went inside the 60 s")
+                advance(5)
+                w = ways()
+                assert(#w == 2 and w[2].t - first >= 60, ("the second message %.1f s after the first"):format((w[2] and w[2].t or 0) - first))
+                assert(db.waysShared[1434] == today - 1 and db.waysDay.day == today and db.waysDay.steps == 300, "the zone closed, 300 steps booked")
+
+                -- 2. three messages in the sliding 60 s at the most: four zones of a few pieces each
+                out = {}
+                local z4 = {}
+                for zone = 1434, 1437 do
+                    z4[zone] = {}
+                    for x = 0, 4 do z4[zone][key(x, 2, 5)] = pack(100, 0, today - 5) end
+                end
+                pieces(z4)
+                advance(30)
+                w = ways()
+                assert(#w == 3, ("three messages, not %d"):format(#w))
+                local t1 = w[1].t
+                advance(25)
+                assert(#ways() == 3, "a fourth message inside the 60 s")
+                advance(10)
+                w = ways()
+                assert(#w == 4 and w[4].t - t1 >= 60, "the fourth message did not go after the first left the window")
+
+                -- 3. the day's account: 2,400 steps; kept over /reload (S.Reset); another day: anew
+                out = {}
+                e = {}
+                for x = 0, 19 do e[key(x, 2, 5)] = pack(100, 0, today - 5) end
+                pieces({ [1434] = e })
+                db.waysDay = { day = today, steps = 2390 }
+                advance(70)
+                assert(#ways() == 0, "a message over the day's 2,400 steps went")
+                S.Reset()
+                advance(70)
+                assert(#ways() == 0 and db.waysDay.steps == 2390, "the day's account is lost over /reload")
+                local keepToday = ns.PathsToday
+                ns.PathsToday = function() return today + 1 end
+                advance(10)
+                ns.PathsToday = keepToday
+                assert(#ways() == 1 and db.waysDay.day == today + 1 and db.waysDay.steps == 20, "the next day it did not go")
+
+                -- 4. success is the success value only: a number code, false, an error - not sent; 30 s to the
+                -- next try, after 3 failures 10 min; nothing booked, the cursor not moved
+                out = {}
+                e = {}
+                for x = 0, 9 do e[key(x, 2, 5)] = pack(100, 0, today - 5) end
+                pieces({ [1434] = e })
+                local codes = { 3, false, function() error("refused") end, 8 }
+                local tries = 0
+                result = function()
+                    tries = tries + 1
+                    local c = codes[tries]
+                    if type(c) == "function" then return c() end
+                    return c
+                end
+                advance(3)
+                assert(tries == 1 and not db.waysDay and db.waysPass[1434].cursor == -1, "a failure was booked or moved the cursor")
+                advance(25)
+                assert(tries == 1, "a new try before 30 s")
+                advance(7)
+                assert(tries == 2, "no new try after 30 s")
+                advance(33)
+                assert(tries == 3, "the third try")
+                advance(120)
+                assert(tries == 3, "a try within the 10 min pause after three failures")
+                advance(500)
+                assert(tries == 4, "no try after the pause")
+                result = 0
+                advance(40)
+                assert(db.waysDay and db.waysDay.steps == 10 and db.waysShared[1434] == today - 1, "the success after the failures")
+
+                -- 5. right before it goes: a piece changed since the message was made, one touched, one gone, one
+                -- of today - the message goes without them; changed, touched and of today into rest, gone not
+                out = {}
+                e = {}
+                for x = 0, 9 do e[key(x, 2, 5)] = pack(100, 0, today - 5) end
+                pieces({ [1434] = e })
+                state.generation = state.generation + 1
+                local made
+                for _ = 1, 50 do
+                    S.Work(64)
+                    if S.queue[1] then made = S.queue[1] break end
+                end
+                assert(made and made.steps == 10, "test setup: a message made")
+                e[key(1, 2, 5)] = pack(150, 0, today - 5)
+                touched[key(2, 2, 5)] = true
+                e[key(3, 2, 5)] = nil
+                db.paths.zones[1434].n = 9
+                e[key(4, 2, 5)] = pack(100, 0, today)
+                -- (looked at right after the first message: the changed piece is in rest and sendable from there -
+                -- it goes in the next message)
+                for _ = 1, 100 do
+                    if #ways() > 0 then break end
+                    advance(0.1)
+                end
+                w = ways()
+                assert(#w == 1, ("the message did not go: queue %d, rebuilt %d, out %d"):format(#S.queue, S.stats.rebuilt, #out))
+                local _, rows, n = W.Decode(w[1].msg)
+                assert(n == 6 and not rows[key(1, 2, 5)] and not rows[key(2, 2, 5)] and not rows[key(3, 2, 5)] and not rows[key(4, 2, 5)],
+                    ("the checked message: %d steps"):format(n))
+                local rest = db.waysPass[1434].rest
+                assert(#rest == 3 and S.InRest(db.waysPass[1434], key(1, 2, 5)) and S.InRest(db.waysPass[1434], key(2, 2, 5))
+                    and S.InRest(db.waysPass[1434], key(4, 2, 5)), ("rest after the check: %d"):format(#rest))
+                touched[key(2, 2, 5)] = nil
+
+                -- 6. the generation: a message made before /gcr paths clear (or any change of the switches) never goes
+                out = {}
+                e = {}
+                for x = 0, 9 do e[key(x, 2, 5)] = pack(100, 0, today - 5) end
+                pieces({ [1434] = e })
+                made = nil
+                for _ = 1, 50 do
+                    S.Work(64)
+                    if S.queue[1] then made = S.queue[1] break end
+                end
+                assert(made, "test setup: a message made")
+                state.generation = state.generation + 1
+                db.paths = { zones = {} }
+                advance(10)
+                assert(#ways() == 0, "a message of the generation before went")
+
+                -- 7. nodes first: with a node message waiting, and for 5 s after one, no ways message
+                out = {}
+                e = {}
+                for x = 0, 9 do e[key(x, 2, 5)] = pack(100, 0, today - 5) end
+                pieces({ [1434] = e })
+                state.generation = state.generation + 1
+                ns.SyncShare(1412, { id = "o1731", type = "ore", x = 0.5, y = 0.5, item = 2770 })
+                advance(1.3)
+                local nodeAt
+                for _, o in ipairs(out) do if o.prefix == "Gathercraft" then nodeAt = nodeAt or o.t end end
+                assert(nodeAt and #ways() == 0, "test setup: the node message went first")
+                advance(3)
+                assert(#ways() == 0, "a ways message within 5 s of a node message")
+                advance(5)
+                w = ways()
+                assert(#w == 1 and w[1].t - nodeAt >= 5, "the ways message did not follow 5 s after the node message")
+            end)
+            db.paths, db.waysPass, db.waysShared, db.waysDay = keepPaths, keepPass, keepShared, keepDay
+            S.Reset()
+            if not inner then error(innerErr, 0) end
+        end)
+        C_ChatInfo.SendAddonMessage, W.State = keepSend, keepState
+        ns.db.sync.enabled, ns.db.sync.public = keepEnabled, keepPublic
+        restore()
+        assert(ok, err)
     end
 end

@@ -82,6 +82,10 @@ local CODE_TYPE = { h = "herb", o = "ore", c = "chest" }
 
 local queue = {}              -- outgoing messages { text, target, answer }
 local sendTicker                -- the ticker that sends the queue, one message every SEND_INTERVAL
+-- (0.2.5 S4a-2) the ways' messages go through the same tick, under their own prefix, only into the public
+-- channel, only with no node message waiting and WAY_QUIET seconds after the last one (WaysSend.lua)
+local WAY_PREFIX, WAY_QUIET = "GathercraftW", 5
+local lastNodeAt = -math.huge
 local channelID
 local rate = {}               -- sender -> { start, count }
 local lastQuery = {}          -- mapID -> time (kept in the saved data: a /reload doesn't ask again)
@@ -395,13 +399,30 @@ local function Send(...)
     return false, result
 end
 
+-- (0.2.5 S4a-2) No node message waits: a ways message may go. Success is the result's success value (the
+-- game's Enum) or true; anything else, an error or a result that cannot be read is a failure (F4 §B).
+local function SendWay()
+    local W = ns.WaysSend
+    if not (W and W.Take and DB().enabled and DB().public and channelID and channelID > 0) then return end
+    local now = GetTime()
+    if now - lastNodeAt < WAY_QUIET then return end
+    local text = W.Take(now)
+    if not text then return end
+    local result = Send(WAY_PREFIX, text, "CHANNEL", channelID)
+    local ok = result == true or (RESULT.Success ~= nil and result == RESULT.Success)
+    if ns.AnySecret("ways send", result) then ok = false end
+    W.Result(ok, now, result)
+end
+ns.SyncWayQuiet = function(now) return #queue == 0 and now - lastNodeAt >= WAY_QUIET end
+
 local function SendNext()
     local item
     repeat
         -- (the packets of a stopped answer cost no turn: what waits behind them goes out now)
         item = table.remove(queue, 1)
-        if not item then return end
+        if not item then return SendWay() end
     until not (item.answer and AnswerStops(item.answer, item))
+    lastNodeAt = GetTime()
     local ok, err
     if item.target == "GUILD" then
         if IsInGuild() then

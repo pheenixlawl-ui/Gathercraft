@@ -311,3 +311,244 @@ end
 
 S.Wrap = Wrap
 
+---------------------------------------------------------------------------
+-- (0.2.5 S4a-2, parts 2-4) The sending itself (F3 §5.1, F4 §B, F4 §F).
+--   One coordinator for nodes and ways: Sync.lua's send tick (one message
+--   every 1.2 s) sends a node message first; only with none waiting and 5 s
+--   after the last one it asks S.Take for a way message and sends it under
+--   the prefix GathercraftW into the public Sync channel - never the guild,
+--   never under Gathercraft.
+--   Limits per client: in the last 60 s (sliding, GetTime) 3 messages and
+--   240 steps at the most; 2,400 steps a day (waysDay = {day, steps}, saved
+--   - over /reload). A message goes only when it fits into both; it never
+--   has more than 240 steps. At most 10 messages made and waiting.
+--   Success is only the success value of the result (Enum, where there is
+--   one) or true; anything else is a failure: nothing moves, nothing is
+--   booked, the message stays first in the queue; the next try after 30 s,
+--   after 3 failures in a row a pause of 10 minutes.
+--   Right before a message goes, every piece in it is looked at again: as
+--   it was when the message was made, not touched, not of today - and the
+--   generation of W.State() is still the one it was made in (a change of
+--   the switches, the channel, the profile or the own paths cleared): else
+--   the queue is thrown away and made anew from the passes (nothing has
+--   moved for it). A piece that fails goes into rest, the message is made
+--   anew without it.
+---------------------------------------------------------------------------
+local WINDOW, WINDOW_MSGS, WINDOW_STEPS, DAY_STEPS = 60, 3, 240, 2400
+local RETRY_WAIT, FAIL_PAUSE, FAIL_MAX = 30, 600, 3
+local PREFIX = "GathercraftW"
+S.PREFIX = PREFIX
+S.LIMITS = { window = WINDOW, windowMsgs = WINDOW_MSGS, windowSteps = WINDOW_STEPS, daySteps = DAY_STEPS,
+    retry = RETRY_WAIT, pause = FAIL_PAUSE, fails = FAIL_MAX }
+local windowT, windowN = {}, {} -- the ways messages sent in the last 60 s: their times and steps (kept short)
+local fails, retryAt, pauseUntil = 0, -math.huge, -math.huge
+local pending            -- the message handed to the coordinator, waiting for its result
+local run = { gen = nil, list = nil, zi = 1, day = nil, seen = {} }
+local stats = { sent = 0, steps = 0, failed = 0, lastResult = nil, rebuilt = 0, dropped = 0 }
+S.stats, S.run = stats, run
+
+-- the day's account: steps sent today (another day: none)
+local function DaySteps(today)
+    local d = ns.db and ns.db.waysDay
+    if type(d) == "table" and d.day == today and type(d.steps) == "number" then return d.steps end
+    return 0
+end
+S.DaySteps = DaySteps
+local function Window(now)
+    local o, msgs, steps = 0, 0, 0
+    for i = 1, #windowT do
+        local t, n = windowT[i], windowN[i]
+        windowT[i], windowN[i] = nil, nil
+        if now - t < WINDOW then
+            o = o + 1
+            windowT[o], windowN[o] = t, n
+            msgs, steps = msgs + 1, steps + n
+        end
+    end
+    return msgs, steps
+end
+S.Window = Window
+local function Fits(msg, now, today)
+    local msgs, steps = Window(now)
+    return msgs < WINDOW_MSGS and steps + msg.steps <= WINDOW_STEPS and DaySteps(today) + msg.steps <= DAY_STEPS
+end
+
+local function Drop(why)
+    for i = #queue, 1, -1 do queue[i] = nil end
+    pending = nil
+    run.list, run.zi = nil, 1
+    if why then stats.dropped = stats.dropped + 1 end
+end
+S.Drop = Drop
+
+-- The check right before a message goes: the pieces that fail go into rest, the message is made anew from
+-- the others (fewer keys, its own last key). Returns the message, or nil when none of it is left.
+local function Recheck(msg, today)
+    local zones = Zones()
+    local z = zones and zones[msg.zone]
+    local passes = Passes(false)
+    local pass = passes and passes[msg.zone]
+    if not pass then return end
+    local keys, values, bad = {}, {}, false
+    for _, key in ipairs(msg.keys) do
+        local v = z and z.e[key]
+        local day = v and v % 16384
+        if v == nil or v ~= msg.values[key] or W.WasTouched(msg.zone, key) or day > today - 1 then
+            bad = true
+            -- (gone: not left out; changed, touched or of today: left out, into rest)
+            if v ~= nil and not InRest(pass, key) and not AddRest(pass, key) then
+                -- (rest full: the message is not sent; the pass makes it anew later)
+                return nil, "full"
+            end
+        else
+            keys[#keys + 1], values[key] = key, v
+        end
+    end
+    if not bad then return msg end
+    stats.rebuilt = stats.rebuilt + 1
+    if #keys == 0 then return nil, "empty" end
+    -- (made anew; when fewer keys fit, it ends at its own last key and the others come again)
+    return S.Make(msg.zone, keys, values, msg.gen, msg.fromRest, msg.last)
+end
+S.Recheck = Recheck
+
+-- For the coordinator: the text of the next ways message to send now, or nil
+function S.Take(now)
+    if pending or now < pauseUntil or now < retryAt then return end
+    local st = W.State()
+    if not st.send then return end
+    if st.generation ~= run.gen then
+        Drop(run.gen ~= nil)
+        run.gen = st.generation
+        return
+    end
+    local today = Today()
+    while queue[1] do
+        local msg = queue[1]
+        if msg.gen ~= st.generation then Drop(true) return end
+        if not Fits(msg, now, today) then return end
+        local fresh, why = Recheck(msg, today)
+        if fresh then
+            queue[1] = fresh
+            pending = fresh
+            return fresh.text
+        end
+        -- nothing of it left: its keys are in rest (or gone) - the cursor may go past them; of a message from
+        -- rest they stay in rest. Rest full: not sent, the zone waits for the next batch.
+        table.remove(queue, 1)
+        if why == "full" then
+            run.seen[msg.zone], run.list = true, nil
+        elseif not msg.fromRest then
+            S.Sent(msg)
+        end
+    end
+end
+
+-- What the coordinator's send said: success (true) or not
+function S.Result(ok, now)
+    local msg = pending
+    pending = nil
+    if not msg then return end
+    if ok then
+        table.remove(queue, 1)
+        local today = Today()
+        local d = ns.db.waysDay
+        if type(d) ~= "table" or d.day ~= today then
+            d = { day = today, steps = 0 }
+            ns.db.waysDay = d
+        end
+        d.steps = d.steps + msg.steps
+        Window(now)
+        windowT[#windowT + 1], windowN[#windowN + 1] = now, msg.steps
+        S.Sent(msg)
+        fails = 0
+        stats.sent, stats.steps = stats.sent + 1, stats.steps + msg.steps
+    else
+        fails = fails + 1
+        stats.failed = stats.failed + 1
+        retryAt = now + RETRY_WAIT
+        if fails >= FAIL_MAX then
+            fails = 0
+            pauseUntil = now + FAIL_PAUSE
+        end
+    end
+end
+function S.Pause(now)
+    if now < pauseUntil then return "pause", pauseUntil - now end
+    if now < retryAt then return "retry", retryAt - now end
+end
+
+-- The passes' work: messages made ahead (one waits at the most), in pieces of `budget` operations
+local function Work(budget)
+    local st = W.State()
+    if st.generation ~= run.gen then
+        Drop(run.gen ~= nil)
+        run.gen = st.generation
+    end
+    if not st.send then return 0 end
+    if queue[1] then return 0 end
+    local today = Today()
+    if run.day ~= today then
+        -- another day: a new batch (the passes go on at their cursors)
+        run.day, run.list, run.zi = today, nil, 1
+        for k in pairs(run.seen) do run.seen[k] = nil end
+    end
+    if not run.list then
+        local list = S.Begin(today) or {}
+        run.list, run.zi = {}, 1
+        for _, zone in ipairs(list) do
+            if not run.seen[zone] then run.list[#run.list + 1] = zone end
+        end
+    end
+    local zone = run.list[run.zi]
+    if not zone then return 0 end
+    local zones = Zones()
+    local z = zones and zones[zone]
+    if z then
+        local used = Prepare(zone, z, budget)
+        if used > 0 then return used end
+    end
+    local msg, why = S.Next(zone, st.generation, today)
+    if msg then
+        queue[#queue + 1] = msg
+        return msg.steps
+    end
+    if why == "done" then
+        S.Close(zone)
+        -- (a place is free: another zone may begin in this batch)
+        run.seen[zone] = true
+        run.list = nil
+        return 1
+    end
+    -- nothing more of this zone now ("empty", "wait", "none"): the next one; this zone again next batch
+    run.seen[zone] = true
+    run.zi = run.zi + 1
+    return 1
+end
+S.Work = Work
+
+-- (the tests, and Sync.lua's coordinator) the session begins anew: nothing waits, the batch begins again
+function S.Reset()
+    Drop(false)
+    run.gen, run.day = nil, nil
+    for k in pairs(run.seen) do run.seen[k] = nil end
+    for i = #windowT, 1, -1 do windowT[i], windowN[i] = nil, nil end
+    fails, retryAt, pauseUntil = 0, -math.huge, -math.huge
+    for k in pairs(work) do work[k] = nil end
+end
+
+-- the work frame: at most 0.4 ms a frame of the passes' work (WaysSync all in all 0.5 ms, F3 §5.4)
+local FRAME_MS = 0.4
+local clock = function() return (S.clock or debugprofilestop)() end
+local frame = CreateFrame("Frame")
+-- (a login or /reload begins a new session: nothing made waits, the batch begins anew; the passes go on)
+frame:RegisterEvent("PLAYER_LOGIN")
+frame:SetScript("OnEvent", function() S.Reset() end)
+frame:SetScript("OnUpdate", Wrap("WaysSync", function()
+    if not ns.db then return end
+    local t0 = clock()
+    local budget = 64
+    while clock() - t0 < FRAME_MS do
+        if Work(budget) == 0 then break end
+    end
+end))

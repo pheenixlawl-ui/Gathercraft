@@ -42,7 +42,10 @@ Ambiguate = function(n) return n end
 GetNormalizedRealmName = function() return "Forever" end
 UnitFactionGroup = function() return "Horde", "Horde" end
 CreateColor = function(r, g, b, a) return { r = r, g = g, b = b, a = a } end
-Enum = {}
+-- (0.2.5 S4a-2) the result codes of SendAddonMessage as the game has them (Success = 0)
+Enum = { SendAddonMessageResult = { Success = 0, InvalidPrefix = 1, InvalidMessage = 2, AddonMessageThrottle = 3, InvalidChatType = 4,
+    NotInGroup = 5, TargetRequired = 6, InvalidChannel = 7, ChannelThrottle = 8, GeneralError = 9, NotInGuild = 10,
+    AddOnMessageLockdown = 11, TargetOffline = 12 } }
 UiMapPoint = { CreateFromCoordinates = function(m, x, y) return { m = m, x = x, y = y } end }
 NUM_CHAT_WINDOWS = 10
 -- chat windows: CHAT_WIN[i] = { name, shown, docked }; closed tabs keep their name
@@ -36797,7 +36800,7 @@ for _,part in ipairs({"format", "identity", "touch", "controls"}) do
     end)
 end
 -- (0.2.5 a3) S4a-2: sending the ways
-for _, part in ipairs({ "passes" }) do
+for _, part in ipairs({ "passes", "send" }) do
     step("S4a-2: " .. part, function()
         assert(loadfile(ROOT .. "/tools/ways_send_test.lua"))()(part, { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance })
     end)
