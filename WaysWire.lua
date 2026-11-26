@@ -40,27 +40,57 @@ function W.InGrid(key, w, h)
     return dir ~= 4 and inside(x,y,w,h) and inside(x+dir%3-1,y+floor(dir/3)-1,w,h)
 end
 
+-- (0.2.5 a4, R1 M3) The pieces' checks in one pass, protected as a whole (W.Encode): false when one of them is no
+-- piece of a way. A number that cannot be compared (a secret value) breaks the pass; then the checks of before
+-- run, piece by piece - with their own note - and give the same answer. (Before: a protected call for every
+-- number, two a piece - without issecretvalue, as in Classic, the most of an encoding's time.)
+local function Collect(edges, w, h, keys, steps)
+    for key,v in pairs(edges) do
+        if not uint(v,2^48-1) then return false end
+        if W.InGrid(key,w,h) then
+            local fields = floor(v / 16384)
+            local n,c,f,swim = fields%256, floor(fields/256)%1024, floor(fields/262144)%256, floor(fields/67108864)
+            if n==0 or c<100 or f>n or swim>n then return false end
+            keys[#keys+1],steps[key] = key,stepValue(key%9,c,f,n)
+        end
+    end
+    return true
+end
+local function CollectChecked(edges, w, h, keys, steps)
+    for key,v in pairs(edges) do
+        if ns.AnySecret("ways piece", key,v) or not uint(v,2^48-1) then return false end
+        if W.InGrid(key,w,h) then
+            local fields = floor(v / 16384)
+            local n,c,f,swim = fields%256, floor(fields/256)%1024, floor(fields/262144)%256, floor(fields/67108864)
+            if n==0 or c<100 or f>n or swim>n then return false end
+            keys[#keys+1],steps[key] = key,stepValue(key%9,c,f,n)
+        end
+    end
+    return true
+end
+
 -- Input is one zone's own packed records (or the sender's selection of them).
 -- This pure construction is called on demand; it registers no events or timers.
+-- (0.2.5 a4) Besides the packets: the keys in the order they were written, and how many of them the first packet
+-- holds - the sender learns what its first W holds without decoding it.
 function W.Encode(zone, edges)
     if ns.AnySecret("ways encode", zone) or (issecretvalue and issecretvalue(edges)) then return end
     local w,h = grid(zone)
     if not w or type(edges) ~= "table" then return end
     local keys, steps = {}, {}
-    for key,v in pairs(edges) do
-        if ns.AnySecret("ways piece", key,v) or not uint(v,2^48-1) then return end
-        if W.InGrid(key,w,h) then
-            local fields = floor(v / 16384)
-            local n,c,f,swim = fields%256, floor(fields/256)%1024, floor(fields/262144)%256, floor(fields/67108864)
-            if n==0 or c<100 or f>n or swim>n then return end
-            keys[#keys+1],steps[key] = key,stepValue(key%9,c,f,n)
-        end
+    local fine, good = pcall(Collect, edges, w, h, keys, steps)
+    if not fine then
+        keys, steps = {}, {}
+        good = CollectChecked(edges, w, h, keys, steps)
     end
+    if not good then return end
     table.sort(keys)
     local head = "WA"..symbols[floor(zone/4096)]..symbols[floor(zone/64)%64]..symbols[zone%64]
     local packets,payload,size,count = {},{},5,0
+    local order, written, firstN = {}, 0, nil
     local function flush()
         packets[#packets+1]=head..table.concat(payload)
+        if not firstN then firstN = count end
         payload,size,count={},5,0
     end
     for _,root in ipairs(keys) do
@@ -73,12 +103,16 @@ function W.Encode(zone, edges)
                 flush()
                 prefix=chainStart(x,y)
             end
-            payload[#payload+1]=prefix..symbols[steps[key]]
+            -- (0.2.5 a4: a step inside a chain is its symbol alone - no joining with the empty prefix)
+            if prefix == "" then payload[#payload+1]=symbols[steps[key]] else payload[#payload+1]=prefix..symbols[steps[key]] end
             size,count=size+#prefix+1,count+1
+            written=written+1
+            order[written]=key
             steps[key]=nil
             local target=((y+floor(dir/3)-1)*1024+x+dir%3-1)*9
             local following
-            for _,d in ipairs(dirs) do
+            for i=1,8 do
+                local d=dirs[i]
                 if steps[target+d] then following=target+d; break end
             end
             if not following then break end
@@ -86,7 +120,7 @@ function W.Encode(zone, edges)
         end
     end
     if count>0 then flush() end
-    return packets
+    return packets, order, firstN or 0
 end
 
 -- Build only local results. The count is the wire count, including duplicates.

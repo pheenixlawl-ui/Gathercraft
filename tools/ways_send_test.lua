@@ -740,7 +740,7 @@ return function(part, env)
             -- (not counted: the encoder's own questions while a message is made)
             local looks, mostLooks, keepGrid, keepEncode, encoding = 0, 0, W.InGrid, W.Encode, false
             W.InGrid = function(...) if not encoding then looks = looks + 1 end return keepGrid(...) end
-            W.Encode = function(...) encoding = true local r = keepEncode(...) encoding = false return r end
+            W.Encode = function(...) encoding = true local r, o, f = keepEncode(...) encoding = false return r, o, f end
             local okL, errL = pcall(function()
                 for _ = 1, 400 do
                     looks = 0
@@ -765,6 +765,52 @@ return function(part, env)
         S.Reset()
         restore()
         assert(ok, err)
+    elseif part == "encoder" then
+        -- (0.2.5 a4, R1 M3) The encoder besides its packets says which keys it wrote, in their order, and how many of
+        -- them the first packet holds - the sender takes that instead of decoding its first W. On 500 random sets
+        -- (chains, scattered pieces): every packet decodes, all of them hold every piece in the grid once, and the
+        -- first packet holds exactly the keys and the count the encoder says.
+        local seed = 2611
+        local function rand(n)
+            seed = (seed * 16807) % 2147483647
+            return seed % n
+        end
+        local DIRS = { 0, 1, 2, 3, 5, 6, 7, 8 }
+        local keepGrid = ns.PathsGrid
+        ns.PathsGrid = function(id) if id == 1434 then return 512, 64 end end
+        local okE, errE = pcall(function()
+            local multi = 0
+            for case = 1, 500 do
+                local edges, x, y = {}, rand(512), rand(64)
+                for _ = 1, 1 + rand(400) do
+                    local d = DIRS[rand(8) + 1]
+                    local count = 1 + rand(5)
+                    edges[(y * 1024 + x) * 9 + d] = pack(({ 100, 150, 200, 300 })[rand(4) + 1], rand(4) == 0 and rand(count + 1) or 0, 1000 + rand(50), count)
+                    if case % 3 == 0 then x, y = rand(512), rand(64) else x, y = x + d % 3 - 1, y + math.floor(d / 3) - 1 end
+                    if x < 0 or x > 511 or y < 0 or y > 63 then x, y = rand(512), rand(64) end
+                end
+                local list, order, firstN = W.Encode(1434, edges)
+                assert(list and #list >= 1 and type(order) == "table" and type(firstN) == "number", "case " .. case .. ": no packets or no list of keys")
+                local all = {}
+                for i, text in ipairs(list) do
+                    local zone, rows = W.Decode(text)
+                    assert(zone == 1434 and rows, ("case %d: packet %d does not decode"):format(case, i))
+                    for k in pairs(rows) do assert(not all[k], "case " .. case .. ": a key in two packets") all[k] = true end
+                end
+                for k in pairs(edges) do
+                    assert((all[k] == true) == W.InGrid(k, 512, 64), "case " .. case .. ": a piece in the grid not sent, or one outside sent")
+                end
+                local _, rows, count = W.Decode(list[1])
+                local inFirst = {}
+                for i = 1, firstN do inFirst[order[i]] = true end
+                assert(count == firstN, ("case %d: the first packet holds %d, the encoder says %d"):format(case, count, firstN))
+                for k in pairs(rows) do assert(inFirst[k], "case " .. case .. ": a key of the first packet the encoder does not name") end
+                if #list > 1 then multi = multi + 1 end
+            end
+            assert(multi > 100, "test setup: few sets in more than one packet (" .. multi .. ")")
+        end)
+        ns.PathsGrid = keepGrid
+        if not okE then error(errE, 0) end
     elseif part == "reload" then
         -- (0.2.5 a4, R1 M5) The 60 s between two pings hold over a /reload too, without saved data: a client freshly
         -- loaded waits 60 s from its load before its first ping. Ping, /reload, a ping 25 s later: not sent, with

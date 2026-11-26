@@ -268,12 +268,20 @@ local function Make(zone, keys, values, gen, fromRest, last)
     local n = #keys
     local edges = {}
     for i = 1, n do edges[keys[i]] = values[keys[i]] end
-    local list = W.Encode(zone, edges)
+    local list, order, firstN = W.Encode(zone, edges)
     local text = list and #list == 1 and list[1] or nil
     if not text and list and #list > 1 then
-        local _, rows, count = W.Decode(list[1])
+        -- (0.2.5 a4, R1 M3) the encoder says which keys its first W holds: no decoding of it (without that, as before)
+        local rows, count = {}, firstN
+        if type(order) == "table" and type(count) == "number" then
+            for i = 1, count do rows[order[i]] = true end
+        else
+            local _
+            _, rows, count = W.Decode(list[1])
+            rows, count = rows or {}, count or 0
+        end
         local p = 0
-        while p < n and rows and rows[keys[p + 1]] do p = p + 1 end
+        while p < n and rows[keys[p + 1]] do p = p + 1 end
         n = p
         if p > 0 and count == p then text = list[1] end
     end
