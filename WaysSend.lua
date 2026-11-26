@@ -559,19 +559,41 @@ end
 -- (part 9) No receiving in S4a-2: what comes under GathercraftW is only counted (S4a-3 takes it in). With
 -- Share, Use and the collector all off it is dropped as the very first thing - nothing counted, kept or
 -- sent (F4.4 §2). Counted only from the public channel (joined, Sync and public sharing on, the
--- distribution CHANNEL), never from a blocked player, and only once the own identity is certain (an echo
+-- distribution CHANNEL, and - R1 M1 - the event's own channel fields saying GathercraftSync: Origin below),
+-- never from a blocked player, and only once the own identity is certain (an echo
 -- before it cannot be told apart: dropped). A P from oneself is the own echo, from another character a
 -- ping seen. Nothing is ever answered, nothing is saved.
 -- The prefix is registered only once Share, Use or the collector is on; the game has no unregistering:
 -- after all three are switched off the handler drops everything.
 ---------------------------------------------------------------------------
-local heard = { ways = 0, pings = 0, echo = 0, misaddressed = 0 }
+local heard = { ways = 0, pings = 0, echo = 0, misaddressed = 0, other = 0, unknown = 0 }
+-- (0.2.5 a4, R1 M1) Where a P or W came from, by the event's own channel fields (the 7th, its number; the 8th,
+-- its name): "sync" when they say GathercraftSync as it is now - its number, or its name (also as
+-- "7. GathercraftSync", then with its number) - and none names another channel; "other" when one does;
+-- "unknown" when neither can be read. Only "sync" counts; the others are counted apart, never as a hit.
+local function Origin(channel, localID, name)
+    if ns.AnySecret("ways heard origin", localID, name) then return "unknown" end
+    local byNumber, byName
+    if type(localID) == "number" and localID > 0 then byNumber = localID == channel end
+    if type(name) == "string" and name ~= "" then
+        local n, base = name:match("^(%d+)%.%s*(.+)$")
+        if base then
+            byName = base:lower() == "gathercraftsync" and tonumber(n) == channel
+        else
+            byName = name:lower() == "gathercraftsync"
+        end
+    end
+    if byNumber == false or byName == false then return "other" end
+    if byNumber or byName then return "sync" end
+    return "unknown"
+end
+S.Origin = Origin
 S.heard = heard
 local registered = false
 local function AllOff(db)
     return db.waysShareOff and db.waysUseOff and db.waysCollector ~= true
 end
-function S.Heard(text, distribution, sender)
+function S.Heard(text, distribution, sender, localID, name)
     local db = ns.db
     if not db or AllOff(db) then return end
     local sync = db.sync
@@ -584,6 +606,12 @@ function S.Heard(text, distribution, sender)
     local own = W.SelfID()
     if not own then return end
     local b = text:byte(1)
+    if b ~= 80 and b ~= 87 then return end
+    local from = Origin(channel, localID, name)
+    if from ~= "sync" then
+        heard[from] = heard[from] + 1
+        return
+    end
     if b == 80 then
         if mine or W.SenderID(sender) == own then
             heard.echo = heard.echo + 1

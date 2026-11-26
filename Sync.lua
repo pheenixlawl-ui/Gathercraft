@@ -1160,11 +1160,12 @@ local function WithinBudget()
     return true
 end
 
-local function Receive(prefix, text, distribution, sender, dry)
+local function Receive(prefix, text, distribution, sender, dry, localID, chanName)
     if prefix == WAY_PREFIX then
         -- (0.2.5 S4a-2) the ways' own prefix: WaysSend only counts what comes (receiving is S4a-3). None of
-        -- it is a node message: it touches neither the node budget, nor the peer list, nor the node counters
-        if not dry and ns.WaysSend and ns.WaysSend.Heard then ns.WaysSend.Heard(text, distribution, sender) end
+        -- it is a node message: it touches neither the node budget, nor the peer list, nor the node counters.
+        -- (0.2.5 a4, R1 M1) with the event's own channel fields: where it came from decides what it counts as
+        if not dry and ns.WaysSend and ns.WaysSend.Heard then ns.WaysSend.Heard(text, distribution, sender, localID, chanName) end
         return
     end
     if prefix ~= PREFIX then
@@ -1528,10 +1529,11 @@ frame:SetScript("OnEvent", function(self, event, ...)
             C_Timer.After(2, CurrentZoneQuery)
         end)
     elseif event == "CHAT_MSG_ADDON" then
-        local prefix, text, distribution, sender = ...
+        -- (the 7th and 8th fields: the channel's number and name, for a CHANNEL message - read by WaysSend only)
+        local prefix, text, distribution, sender, _, _, localID, chanName = ...
         if ns.AnySecret("CHAT_MSG_ADDON", prefix, text, distribution, sender) then return end
         local t0 = debugprofilestop()
-        Receive(prefix, text, distribution, sender, false)
+        Receive(prefix, text, distribution, sender, false, localID, chanName)
         PerfTime(t0)
     elseif event == "ZONE_CHANGED_NEW_AREA" then
         if ns.db and ns.db.sync then

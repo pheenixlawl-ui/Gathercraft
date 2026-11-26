@@ -605,6 +605,64 @@ return function(part, env)
         S.Reset()
         restore()
         assert(ok, err)
+    elseif part == "origin" then
+        -- (0.2.5 a4, R1 M1) A P or W counts ("pings seen", "ways") only when the event's own channel fields say it
+        -- came from GathercraftSync as it is now: its number (localID, the 7th field) is the one GathercraftSync has,
+        -- or its name (the 8th) is GathercraftSync, and no field names another channel. Another channel: counted
+        -- apart as "other"; neither field readable: apart as "unknown" - never a hit. Through the real handler.
+        local fire = env.fire
+        local db = ns.db
+        local sync = db.sync
+        local keep = { chan = GetChannelName, full = UnitFullName, print = ns.Print, enabled = sync.enabled, public = sync.public,
+            shareOff = db.waysShareOff, useOff = db.waysUseOff, collector = db.waysCollector }
+        local ok, err = pcall(function()
+            GetChannelName = function(name) if name == "GathercraftSync" then return 7, name end return 0 end
+            UnitFullName = function(u) if u == "player" then return "Test Player", "Forever" end end
+            ns.Print = function() end
+            sync.enabled, sync.public = true, true
+            db.waysShareOff, db.waysUseOff, db.waysCollector = nil, nil, nil
+            local h = S.heard
+            local function at() return { ways = h.ways, pings = h.pings, echo = h.echo, other = h.other or 0, unknown = h.unknown or 0 } end
+            local function event(text, who, localID, name)
+                local a = at()
+                fire("CHAT_MSG_ADDON", S.PREFIX, text, "CHANNEL", who, nil, nil, localID, name)
+                local b = at()
+                return ("ways %+d pings %+d echo %+d other %+d unknown %+d"):format(b.ways - a.ways, b.pings - a.pings, b.echo - a.echo,
+                    b.other - a.other, b.unknown - a.unknown)
+            end
+            local OTHER, ME = "Other Player-Forever", "Test Player-Forever"
+            local W1 = "WAAWaAoFAg"
+            local cases = {
+                -- the right channel: by number and name, by the name alone, by the number alone
+                { "P", OTHER, 7, "GathercraftSync", "ways +0 pings +1 echo +0 other +0 unknown +0", "P, number and name of GathercraftSync" },
+                { W1, OTHER, 7, "GathercraftSync", "ways +1 pings +0 echo +0 other +0 unknown +0", "W, number and name of GathercraftSync" },
+                { "P", OTHER, nil, "GathercraftSync", "ways +0 pings +1 echo +0 other +0 unknown +0", "P, the name alone" },
+                { "P", OTHER, 7, nil, "ways +0 pings +1 echo +0 other +0 unknown +0", "P, the number alone" },
+                { "P", OTHER, nil, "7. GathercraftSync", "ways +0 pings +1 echo +0 other +0 unknown +0", "P, the name with its number" },
+                { "P", ME, 7, "GathercraftSync", "ways +0 pings +0 echo +1 other +0 unknown +0", "the own echo" },
+                -- another channel: by number, by name, the two fields disagreeing
+                { "P", OTHER, 5, "Trade", "ways +0 pings +0 echo +0 other +1 unknown +0", "P from another channel" },
+                { W1, OTHER, 5, "Trade", "ways +0 pings +0 echo +0 other +1 unknown +0", "W from another channel" },
+                { "P", OTHER, 5, nil, "ways +0 pings +0 echo +0 other +1 unknown +0", "P, another number" },
+                { "P", OTHER, nil, "Trade", "ways +0 pings +0 echo +0 other +1 unknown +0", "P, another name" },
+                { "P", OTHER, 7, "Trade", "ways +0 pings +0 echo +0 other +1 unknown +0", "P, the number of GathercraftSync and another name" },
+                { "P", OTHER, 5, "GathercraftSync", "ways +0 pings +0 echo +0 other +1 unknown +0", "P, another number and the name of GathercraftSync" },
+                { "P", OTHER, nil, "5. GathercraftSync", "ways +0 pings +0 echo +0 other +1 unknown +0", "P, the name with another number" },
+                -- neither field readable: unknown, never a hit (the own echo neither)
+                { "P", OTHER, nil, nil, "ways +0 pings +0 echo +0 other +0 unknown +1", "P, no channel fields" },
+                { W1, OTHER, nil, "", "ways +0 pings +0 echo +0 other +0 unknown +1", "W, an empty name" },
+                { "P", ME, nil, nil, "ways +0 pings +0 echo +0 other +0 unknown +1", "the own echo, no channel fields" },
+            }
+            for _, c in ipairs(cases) do
+                local got = event(c[1], c[2], c[3], c[4])
+                assert(got == c[5], ("%s: %s (wanted %s)"):format(c[6], got, c[5]))
+            end
+        end)
+        GetChannelName, UnitFullName, ns.Print = keep.chan, keep.full, keep.print
+        sync.enabled, sync.public = keep.enabled, keep.public
+        db.waysShareOff, db.waysUseOff, db.waysCollector = keep.shareOff, keep.useOff, keep.collector
+        restore()
+        assert(ok, err)
     elseif part == "notice" then
         -- The first notice (F3 §10): once per character, its time saved; the first ways message not before
         -- 10 min after it and 5 min after the login, also over /reload; with Share off: nothing at all
