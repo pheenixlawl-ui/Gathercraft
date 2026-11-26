@@ -36796,6 +36796,12 @@ for _,part in ipairs({"format", "identity", "touch", "controls"}) do
         assert(loadfile(ROOT .. "/tools/ways_sync_test.lua"))()(part, ns)
     end)
 end
+-- (0.2.5 a3) S4a-2: sending the ways
+for _, part in ipairs({ "passes" }) do
+    step("S4a-2: " .. part, function()
+        assert(loadfile(ROOT .. "/tools/ways_send_test.lua"))()(part, { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance })
+    end)
+end
 
 -- (0.2.4 a2) how many collects of farm runs were compared with a full collect (see step)
 note("MEASURE collect check:", ns.RouteCollectCheck.checks, "collects compared with a full collect,", ns.RouteCollectCheck.partial,
