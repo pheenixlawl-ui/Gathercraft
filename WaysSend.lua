@@ -19,6 +19,11 @@ local Wrap = ns.PerfWrap or function(_, fn) return fn end
 --   the zone's map grid (never sent, not left out); it stops before a key
 --   that should go into a full rest. It moves only when a message is done:
 --   sent with success, or all of its keys gone into rest.
+--   (0.2.5 a4, R1 M2) Keys in rest go first, also ones after the cursor (a
+--   full rest never waits behind a blocked cursor); one after the cursor
+--   that went from rest is kept in waysPass[zone].ahead (500 at the most,
+--   saved, so over /reload too) and the cursor passes it without sending it
+--   again; it leaves ahead when the cursor is past it.
 --   Done: the cursor at the end and rest empty -> waysShared[zone] = cut - 1.
 --   At most 3 passes open at once.
 --   Nothing is written into the saved data before a pass begins - with
@@ -87,6 +92,45 @@ local function DropRest(pass, key)
     end
 end
 S.AddRest, S.DropRest, S.InRest = AddRest, DropRest, InRest
+
+-- (0.2.5 a4, R1 M2) The keys after the cursor that went from rest already (saved: pass.ahead, ascending, 500 at
+-- the most): the cursor's look passes them without sending them again; they leave the list as the cursor passes.
+local function InAhead(pass, key)
+    local a = pass.ahead
+    if type(a) ~= "table" then return false end
+    local lo, hi = 1, #a
+    while lo <= hi do
+        local mid = floor((lo + hi) / 2)
+        local k = a[mid]
+        if k == key then return true end
+        if k < key then lo = mid + 1 else hi = mid - 1 end
+    end
+    return false
+end
+local function AddAhead(pass, key)
+    if type(pass.ahead) ~= "table" then pass.ahead = {} end
+    local a = pass.ahead
+    if InAhead(pass, key) then return end
+    local i = #a
+    while i >= 1 and a[i] > key do a[i + 1] = a[i]; i = i - 1 end
+    a[i + 1] = key
+end
+-- (the cursor moved: the keys it passed leave the list; an empty list is no list)
+local function PruneAhead(pass)
+    local a = pass.ahead
+    if type(a) ~= "table" then return end
+    local cursor, o = pass.cursor, 0
+    for i = 1, #a do
+        local k = a[i]
+        a[i] = nil
+        if k > cursor then o = o + 1 a[o] = k end
+    end
+    if o == 0 then pass.ahead = nil end
+end
+local function AheadRoom(pass)
+    return REST_MAX - (type(pass.ahead) == "table" and #pass.ahead or 0)
+end
+S.InAhead = InAhead
 
 -- Is the piece key (value v) of the zone (grid w x h) sendable now? true; or false and why:
 -- "gone", "grid" (never sent, not left out), "later" (not due in this pass), "left" (left out: rest)
@@ -226,10 +270,12 @@ function S.Next(zone, gen, today, defer)
     local marks = Marks(false)
     local mark = marks and marks[zone]
     local w, h = ns.PathsGrid(zone)
-    -- 1. rest first: its keys that are gone leave it; the ones sendable now go out - only keys the cursor has
-    -- passed (one ahead of it waits: the cursor's look skips it, so it goes once)
+    -- 1. rest first: its keys that are gone leave it; the ones sendable now go out - also keys after the cursor
+    -- (R1 M2: a full rest goes before a blocked cursor). One after the cursor that went is noted in pass.ahead
+    -- when it is sent: the cursor's look passes it, so it goes once (500 of them at the most: then it waits)
     if #pass.rest > 0 then
         local keys, values = {}, {}
+        local room = AheadRoom(pass)
         local i = 1
         while i <= #pass.rest and #keys < MSG_STEPS do
             local key = pass.rest[i]
@@ -238,7 +284,12 @@ function S.Next(zone, gen, today, defer)
             if why == "gone" or why == "grid" then
                 table.remove(pass.rest, i)
             else
-                if ok and key <= pass.cursor then keys[#keys + 1], values[key] = key, v end
+                if ok and key <= pass.cursor then
+                    keys[#keys + 1], values[key] = key, v
+                elseif ok and room > 0 then
+                    keys[#keys + 1], values[key] = key, v
+                    room = room - 1
+                end
                 i = i + 1
             end
         end
@@ -271,6 +322,7 @@ function S.Next(zone, gen, today, defer)
         if looked >= SCAN_MAX then
             if #keys == 0 then
                 pass.cursor = passedTo
+                PruneAhead(pass)
             else
                 wk.scan = { cursor = pass.cursor, i = i, keys = keys, values = values, passedTo = passedTo }
             end
@@ -281,10 +333,11 @@ function S.Next(zone, gen, today, defer)
         local v = z.e[key]
         local ok, why = Check(zone, pass, mark, key, v, w, h, false, today)
         if ok then
-            -- (a key in rest goes from there, never also from the cursor)
-            if not InRest(pass, key) then keys[#keys + 1], values[key] = key, v end
+            -- (a key in rest goes from there, never also from the cursor; one that went from rest already: passed)
+            if not InRest(pass, key) and not InAhead(pass, key) then keys[#keys + 1], values[key] = key, v end
         elseif why == "left" then
-            if not InRest(pass, key) and not AddRest(pass, key) then break end -- (rest is full: the cursor stops before it)
+            -- (rest is full: the cursor stops before it; one that went from rest already is passed)
+            if not InRest(pass, key) and not InAhead(pass, key) and not AddRest(pass, key) then break end
         end
         passedTo = key
         i = i + 1
@@ -299,6 +352,7 @@ function S.Next(zone, gen, today, defer)
     end
     -- nothing due after the cursor up to where the look stopped
     pass.cursor = passedTo
+    PruneAhead(pass)
     if i > n then
         if #pass.rest == 0 then return nil, "done" end
         return nil, "empty"
@@ -330,8 +384,13 @@ function S.Sent(msg)
             rest[i] = nil
             if not sent[key] then o = o + 1 rest[o] = key end
         end
+        -- (R1 M2) the ones after the cursor: the cursor's look passes them
+        for _, key in ipairs(msg.keys) do
+            if key > pass.cursor then AddAhead(pass, key) end
+        end
     elseif msg.last and msg.last > pass.cursor then
         pass.cursor = msg.last
+        PruneAhead(pass)
     end
 end
 

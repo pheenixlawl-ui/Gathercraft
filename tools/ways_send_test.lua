@@ -605,6 +605,77 @@ return function(part, env)
         S.Reset()
         restore()
         assert(ok, err)
+    elseif part == "restfirst" then
+        -- (0.2.5 a4, R1 M2) Codex' case: the saved cursor at -1, a full rest of 500 old pieces that may go, all of
+        -- them after the cursor, and a smaller key touched in this session right after the cursor (it can go into no
+        -- full rest: the cursor stops before it). The rest goes first - not "wait"; then every key goes exactly
+        -- once, also with a /reload between a message made and sent (once from the rest, once from the cursor).
+        local today = 20000 % 16384
+        local e, restKeys = {}, {}
+        local old = pack(100, 0, today - 5)
+        local k0 = key(0, 1, 5)
+        e[k0] = old
+        for x = 1, 99 do e[key(x, 1, 5)] = old end
+        for y = 5, 6 do for x = 0, 249 do local k = key(x, y, 5) e[k] = old restKeys[#restKeys + 1] = k end end
+        table.sort(restKeys)
+        setup({ [1434] = e }, today)
+        ns.db.waysPass = { [1434] = { cut = today, cursor = -1, rest = restKeys } }
+        touched[k0] = true
+        local z = ns.db.paths.zones[1434]
+        local sent = {}
+        local function prepare()
+            local guard = 0
+            while S.Prepare(1434, z, 64) > 0 do guard = guard + 1 assert(guard < 100000, "prepare never ends") end
+        end
+        local function reload(free)
+            -- (a new session: what was in memory is gone - the work, the touched pieces; the saved data stays.
+            -- The small key is touched again in it, unless free: then it may go)
+            for k in pairs(S.work) do S.work[k] = nil end
+            for k in pairs(touched) do touched[k] = nil end
+            if not free then touched[k0] = true end
+            prepare()
+        end
+        S.Begin(today)
+        prepare()
+        -- 1. Codex' case: a message from the rest, not "wait"
+        local msg, why = S.Next(1434, 0, today)
+        assert(msg and msg.fromRest, ("a full rest of 500 that may go, the cursor blocked: %s"):format(tostring(msg and "a message" or why)))
+        -- 2. the /reload between made and sent: the message from the rest is lost, nothing moved
+        reload()
+        local function drive(limit, dropOne)
+            local dropped = false
+            for _ = 1, limit do
+                local m, w = S.Next(1434, 0, today)
+                if m then
+                    if dropOne and not dropped and dropOne(m) then
+                        dropped = true
+                        reload()
+                    else
+                        for _, k in ipairs(m.keys) do sent[k] = (sent[k] or 0) + 1 end
+                        S.Sent(m)
+                    end
+                elseif w ~= "more" then
+                    return w, dropped
+                end
+            end
+            return "limit", dropped
+        end
+        -- the rest first, then the cursor; a message from the cursor lost by a /reload too (touched again after it)
+        local w, dropped = drive(10000, function(m) return not m.fromRest end)
+        assert(dropped, "test setup: no message from the cursor was made")
+        w = drive(10000)
+        -- the touched key waits in the rest; in a new session it goes and the pass closes
+        assert(not sent[k0] and (w == "empty" or w == "wait"), ("the touched key: sent %s, the pass said %s"):format(tostring(sent[k0]), tostring(w)))
+        reload(true)
+        w = drive(10000)
+        assert(w == "done", "the pass did not close: " .. tostring(w))
+        S.Close(1434)
+        local n, twice = 0, 0
+        for k in pairs(e) do
+            if sent[k] == 1 then n = n + 1 elseif sent[k] then twice = twice + 1 end
+        end
+        assert(n == 600 and twice == 0 and mark(1434) == today - 1, ("every key once: %d of 600 once, %d more often, the mark %s"):format(n, twice, tostring(mark(1434))))
+        restore()
     elseif part == "origin" then
         -- (0.2.5 a4, R1 M1) A P or W counts ("pings seen", "ways") only when the event's own channel fields say it
         -- came from GathercraftSync as it is now: its number (localID, the 7th field) is the one GathercraftSync has,
