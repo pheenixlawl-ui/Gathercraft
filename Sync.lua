@@ -467,6 +467,11 @@ end
 ns.SyncSenderFlags = function(sender, text)
     return IsSelf(sender) or LearnSelf(sender, text, waySentAt), DB().blocked[ShortName(sender)] == true
 end
+-- (0.2.5 a5, R2-M1) only whether the sender is blocked - nothing learned: asked before WaysSend knows where a
+-- message came from (SyncSenderFlags, which may learn an own two-part name, comes only after that)
+ns.SyncSenderBlocked = function(sender)
+    return DB().blocked[ShortName(sender)] == true
+end
 
 local function SendNext()
     -- (a ping took the place of this tick's message: never two in one tick)

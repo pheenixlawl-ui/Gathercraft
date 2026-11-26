@@ -1068,6 +1068,66 @@ return function(part, env)
         db.waysShareOff, db.waysUseOff, db.waysCollector = keep.shareOff, keep.useOff, keep.collector
         restore()
         assert(ok, err)
+    elseif part == "foreign" then
+        -- (0.2.5 a5, R2-M1) Where a P or W came from (and whether its sender is blocked) is asked before anything that
+        -- learns who oneself is: a message from another channel, or from a blocked player, moments after the own one
+        -- with the same text never makes its sender "oneself". Codex' case through the real handler: the own short
+        -- name "Test", Share off and Use on; the own P on GathercraftSync (7), at once a P of "Test Fern-Forever" on
+        -- Trade (5) - other +1; 12 s later a P of the same player on 7 - a ping seen, not the own echo. The control
+        -- "Test Elm-Forever" on 7: a ping seen. The same for a W; and a blocked player within the 10 s: nothing
+        -- counted while blocked, a ping seen once he is no longer blocked.
+        local advance = env.advance
+        local db = ns.db
+        local sync = db.sync
+        local keep = { chan = GetChannelName, full = UnitFullName, name = UnitName, print = ns.Print, enabled = sync.enabled,
+            public = sync.public, shareOff = db.waysShareOff, useOff = db.waysUseOff, collector = db.waysCollector }
+        local ASH = "Test Ash-Forever"
+        local ok, err = pcall(function()
+            GetChannelName = function(name) if name == "GathercraftSync" then return 7, name end return 0 end
+            UnitFullName = function(u) if u == "player" then return "Test", "Forever" end end
+            UnitName = function(u) if u == "player" then return "Test" end return keep.name(u) end
+            ns.Print = function() end
+            sync.enabled, sync.public = true, true
+            db.waysShareOff, db.waysUseOff, db.waysCollector = true, nil, nil
+            local h = S.heard
+            local function at() return { ways = h.ways, pings = h.pings, echo = h.echo, other = h.other, unknown = h.unknown } end
+            local function event(text, who, localID, name)
+                local a = at()
+                env.fire("CHAT_MSG_ADDON", S.PREFIX, text, "CHANNEL", who, nil, nil, localID, name)
+                local b = at()
+                return ("ways %+d pings %+d echo %+d other %+d unknown %+d"):format(b.ways - a.ways, b.pings - a.pings, b.echo - a.echo,
+                    b.other - a.other, b.unknown - a.unknown)
+            end
+            local function expect(got, want, what) assert(got == want, ("%s: %s (wanted %s)"):format(what, got, want)) end
+            -- (the own message as the coordinator notes it when it goes)
+            local function own(text) ns.SyncWaySent(text) end
+            -- 1. the P (Codex' case)
+            advance(11)
+            own("P")
+            expect(event("P", "Test Fern-Forever", 5, "Trade"), "ways +0 pings +0 echo +0 other +1 unknown +0", "a P of Test Fern on Trade right after the own P")
+            advance(12)
+            expect(event("P", "Test Fern-Forever", 7, "GathercraftSync"), "ways +0 pings +1 echo +0 other +0 unknown +0", "a P of Test Fern on GathercraftSync 12 s later")
+            expect(event("P", "Test Elm-Forever", 7, "GathercraftSync"), "ways +0 pings +1 echo +0 other +0 unknown +0", "the control: a P of Test Elm on GathercraftSync")
+            -- 2. the same for a W
+            local W1 = "WAAWaAoFAg"
+            own(W1)
+            expect(event(W1, "Test Oak-Forever", 5, "Trade"), "ways +0 pings +0 echo +0 other +1 unknown +0", "the own W's text from Test Oak on Trade right after it")
+            advance(12)
+            expect(event(W1, "Test Oak-Forever", 7, "GathercraftSync"), "ways +1 pings +0 echo +0 other +0 unknown +0", "a W of Test Oak on GathercraftSync 12 s later")
+            -- 3. a blocked player within the 10 s (on the right channel): nothing counted, nothing learned
+            own("P")
+            sync.blocked[ASH] = true
+            expect(event("P", ASH, 7, "GathercraftSync"), "ways +0 pings +0 echo +0 other +0 unknown +0", "a P of the blocked Test Ash right after the own P")
+            sync.blocked[ASH] = nil
+            advance(12)
+            expect(event("P", ASH, 7, "GathercraftSync"), "ways +0 pings +1 echo +0 other +0 unknown +0", "a P of Test Ash, no longer blocked, 12 s later")
+        end)
+        GetChannelName, UnitFullName, UnitName, ns.Print = keep.chan, keep.full, keep.name, keep.print
+        sync.blocked[ASH] = nil
+        sync.enabled, sync.public = keep.enabled, keep.public
+        db.waysShareOff, db.waysUseOff, db.waysCollector = keep.shareOff, keep.useOff, keep.collector
+        restore()
+        assert(ok, err)
     elseif part == "notice" then
         -- The first notice (F3 §10): once per character, its time saved; the first ways message not before
         -- 10 min after it and 5 min after the login, also over /reload; with Share off: nothing at all

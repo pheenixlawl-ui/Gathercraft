@@ -800,17 +800,19 @@ function S.Heard(text, distribution, sender, localID, name)
     if ns.AnySecret("ways heard", text, sender) or type(text) ~= "string" or type(sender) ~= "string" then return end
     local channel = GetChannelName and GetChannelName("GathercraftSync")
     if ns.AnySecret("ways heard channel", channel) or type(channel) ~= "number" or channel <= 0 then return end
-    local mine, blocked = ns.SyncSenderFlags(sender, text)
-    if blocked then return end
-    local own = W.SelfID()
-    if not own then return end
+    -- (0.2.5 a5, R2-M1) the kind and where it came from before anything that learns: a P or W from another channel
+    -- (or a blocked player) right after the own one with the same text never makes its sender oneself
     local b = text:byte(1)
     if b ~= 80 and b ~= 87 then return end
+    if ns.SyncSenderBlocked(sender) then return end
+    local own = W.SelfID()
+    if not own then return end
     local from = Origin(channel, localID, name)
     if from ~= "sync" then
         heard[from] = heard[from] + 1
         return
     end
+    local mine = ns.SyncSenderFlags(sender, text)
     if b == 80 then
         if mine or W.SenderID(sender) == own then
             heard.echo = heard.echo + 1
