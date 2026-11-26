@@ -734,6 +734,25 @@ return function(part, env)
             end
             note("MEASURE S4a-2 R1 frame: Prepare(..., 64) on 8,000 keys", ("%d calls, the most booked in one %d"):format(calls, most))
             assert(most <= 65, ("a call of Prepare(..., 64) booked %d"):format(most))
+            -- a call of S.Next looks at SCAN_MAX keys of rest and SCAN_MAX after the cursor at the most (each key it
+            -- looks at is asked whether it lies in the map grid): Codex' case, rest 244 and then 500 keys
+            buildA()
+            -- (not counted: the encoder's own questions while a message is made)
+            local looks, mostLooks, keepGrid, keepEncode, encoding = 0, 0, W.InGrid, W.Encode, false
+            W.InGrid = function(...) if not encoding then looks = looks + 1 end return keepGrid(...) end
+            W.Encode = function(...) encoding = true local r = keepEncode(...) encoding = false return r end
+            local okL, errL = pcall(function()
+                for _ = 1, 400 do
+                    looks = 0
+                    local m, why = S.Next(1434, 0, today)
+                    if looks > mostLooks then mostLooks = looks end
+                    if m then S.Sent(m) elseif why ~= "more" then break end
+                end
+            end)
+            W.InGrid, W.Encode = keepGrid, keepEncode
+            if not okL then error(errL, 0) end
+            note("MEASURE S4a-2 R1 frame: the most keys one call of S.Next looked at (rest 244, then 500)", mostLooks)
+            assert(mostLooks > 0 and mostLooks <= 2 * S.SCAN_MAX, ("a call of S.Next looked at %d keys"):format(mostLooks))
             assert(cpuA <= 0.5 and cpuB <= 0.5, ("a frame of WaysSync took %.3f ms (the full rest) / %.3f ms (sorting) of CPU time"):format(cpuA, cpuB))
             assert(wallA <= 0.5 and wallB <= 0.5, ("the median of the runs' longest frames by the wall clock: %.3f / %.3f ms"):format(wallA, wallB))
         end)
