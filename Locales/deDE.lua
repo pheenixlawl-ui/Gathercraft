@@ -807,7 +807,8 @@ ns.Locales.deDE = {
     ["Use shared ways"] = "Geteilte Wege nutzen",
     ["Shares the ways you rode on earlier days with other Gathercraft players. A pseudonymous sender code is stored with them, and players in the channel can see which character sends. Turn off to stop sharing."] = "Teilt die Wege, die du an früheren Tagen geritten bist, mit anderen Gathercraft-Spielern. Zusammen mit den Wegen wird eine pseudonyme Absenderkennung gespeichert. Spieler im Kanal können sehen, welcher Charakter sendet. Schalte diese Option aus, um das Teilen zu beenden.",
     ["Use ways reported by at least two other characters. Reports can be wrong. Your own ways take priority."] = "Nutzt Wege, die mindestens zwei andere Charaktere gemeldet haben. Meldungen können falsch sein. Deine eigenen Wege haben Vorrang.",
-    ["Way sharing is on. This build sends no ways. Shared ways from earlier days carry a sender code; your character is visible in the channel. Turn off in Options > Sharing."] = "Das Teilen von Wegen ist an. Dieser Build sendet keine Wege. Geteilte Wege früherer Tage tragen eine Absenderkennung. Dein Charakter ist im Kanal sichtbar. Abschalten unter Optionen > Sharing.",
+    -- (0.2.5 S4a-2) the first notice before ways are sent (F3 §10)
+    ["Gathercraft will start sharing your ridden ways from earlier days in 10 minutes. Your character is visible in the channel while it sends. Turn off: Options › Sharing › Share your ridden ways."] = "Gathercraft beginnt in 10 Minuten, deine gerittenen Wege früherer Tage zu teilen. Dein Charakter ist im Kanal sichtbar, solange er sendet. Abschalten: Optionen › Teilen › Gerittene Wege teilen.",
     ["Own ways: %d. Outside the map grid: %d. Shared ways: 0."] = "Eigene Wege: %d. Außerhalb des Kartenrasters: %d. Geteilte Wege: 0.",
     ["Ways with unknown map size: %d."] = "Wege mit unbekannter Kartengröße: %d.",
     ["Way collector on."] = "Wegesammler an.",

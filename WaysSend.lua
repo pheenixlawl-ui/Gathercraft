@@ -491,6 +491,22 @@ function S.Pause(now)
     if now < retryAt then return "retry", retryAt - now end
 end
 
+-- (part 6, F3 §10) The first notice: once per character, with Sync and public sharing on, the public channel
+-- joined and Share on - word for word as the concept has it. Its time is saved; W.State() lets the first
+-- ways message go 10 minutes after it at the earliest, and 5 minutes after the login. Nothing with Share off.
+S.NOTICE = "Gathercraft will start sharing your ridden ways from earlier days in 10 minutes. Your character is visible in the channel while it sends. Turn off: Options \226\128\186 Sharing \226\128\186 Share your ridden ways."
+local function Notice(st)
+    if not (st.enabled and st.public and st.joined and st.share) then return end
+    local who = ns.PlayerKey()
+    local db = ns.db
+    if not who then return end
+    local seen = type(db.waysShareNotices) == "table" and db.waysShareNotices[who]
+    if type(seen) == "number" then return end
+    if type(db.waysShareNotices) ~= "table" then db.waysShareNotices = {} end
+    db.waysShareNotices[who] = time()
+    ns.Print(ns.L[S.NOTICE])
+end
+
 -- The passes' work: messages made ahead (one waits at the most), in pieces of `budget` operations
 local function Work(budget)
     local st = W.State()
@@ -498,6 +514,7 @@ local function Work(budget)
         Drop(run.gen ~= nil)
         run.gen = st.generation
     end
+    Notice(st)
     if not st.send then return 0 end
     if queue[1] then return 0 end
     local today = Today()

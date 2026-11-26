@@ -778,7 +778,8 @@ ns.Locales.koKR = {
     ["Use shared ways"] = "공유 경로 사용",
     ["Shares the ways you rode on earlier days with other Gathercraft players. A pseudonymous sender code is stored with them, and players in the channel can see which character sends. Turn off to stop sharing."] = "지난날에 탈것을 타고 다닌 길을 다른 Gathercraft 플레이어와 공유합니다. 경로와 함께 가명으로 된 발신자 코드가 저장되며, 채널에 있는 플레이어는 어느 캐릭터가 보냈는지 볼 수 있습니다. 공유를 중단하려면 이 옵션을 끄세요.",
     ["Use ways reported by at least two other characters. Reports can be wrong. Your own ways take priority."] = "다른 캐릭터 둘 이상이 보고한 경로를 사용합니다. 보고에 오류가 있을 수 있으며 내 경로가 우선입니다.",
-    ["Way sharing is on. This build sends no ways. Shared ways from earlier days carry a sender code; your character is visible in the channel. Turn off in Options > Sharing."] = "경로 공유가 켜져 있습니다. 이 빌드는 경로를 전송하지 않습니다. 지난날의 공유 경로에는 발신자 코드가 붙고 채널에 내 캐릭터가 표시됩니다. 옵션 > Sharing에서 끌 수 있습니다.",
+    -- (0.2.5 S4a-2) the first notice before ways are sent (F3 §10)
+    ["Gathercraft will start sharing your ridden ways from earlier days in 10 minutes. Your character is visible in the channel while it sends. Turn off: Options › Sharing › Share your ridden ways."] = "Gathercraft가 10분 후부터 이전 날에 이동한 경로를 공유합니다. 전송하는 동안 캐릭터가 채널에 표시됩니다. 끄기: 옵션 › 공유 › 이동 경로 공유.",
     ["Own ways: %d. Outside the map grid: %d. Shared ways: 0."] = "내 경로: %d. 지도 격자 밖: %d. 공유 경로: 0.",
     ["Ways with unknown map size: %d."] = "지도 크기를 모르는 경로: %d.",
     ["Way collector on."] = "경로 수집 켜짐.",

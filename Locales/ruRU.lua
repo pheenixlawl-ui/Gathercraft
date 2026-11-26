@@ -778,7 +778,8 @@ ns.Locales.ruRU = {
     ["Use shared ways"] = "Использовать общие пути",
     ["Shares the ways you rode on earlier days with other Gathercraft players. A pseudonymous sender code is stored with them, and players in the channel can see which character sends. Turn off to stop sharing."] = "Делится с другими игроками Gathercraft путями, по которым вы ездили в предыдущие дни. Вместе с путями сохраняется код отправителя, служащий псевдонимом. Игроки в канале видят, какой персонаж отправляет данные. Отключите эту настройку, чтобы прекратить передачу.",
     ["Use ways reported by at least two other characters. Reports can be wrong. Your own ways take priority."] = "Использует пути, отмеченные как минимум двумя другими персонажами. В данных возможны ошибки. У ваших путей приоритет.",
-    ["Way sharing is on. This build sends no ways. Shared ways from earlier days carry a sender code; your character is visible in the channel. Turn off in Options > Sharing."] = "Обмен путями включён. Эта сборка не отправляет пути. При обмене путями за прошлые дни сохраняется код отправителя, а персонаж виден в канале. Отключить можно в настройках > Sharing.",
+    -- (0.2.5 S4a-2) the first notice before ways are sent (F3 §10)
+    ["Gathercraft will start sharing your ridden ways from earlier days in 10 minutes. Your character is visible in the channel while it sends. Turn off: Options › Sharing › Share your ridden ways."] = "Через 10 минут Gathercraft начнёт делиться путями, которые вы проехали в прошлые дни. Пока идёт отправка, ваш персонаж виден в канале. Отключить: Настройки › Обмен › Делиться путями.",
     ["Own ways: %d. Outside the map grid: %d. Shared ways: 0."] = "Своих путей: %d. Вне сетки карты: %d. Полученных путей: 0.",
     ["Ways with unknown map size: %d."] = "Путей с неизвестным размером карты: %d.",
     ["Way collector on."] = "Сбор путей включён.",

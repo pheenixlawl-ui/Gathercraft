@@ -516,5 +516,103 @@ return function(part, env)
         S.Reset()
         restore()
         assert(ok, err)
+    elseif part == "notice" then
+        -- The first notice (F3 §10): once per character, its time saved; the first ways message not before
+        -- 10 min after it and 5 min after the login, also over /reload; with Share off: nothing at all
+        local fire, advance = env.fire, env.advance
+        local db = ns.db
+        local sync = db.sync
+        local printed, out = {}, {}
+        local keep = { print = ns.Print, send = C_ChatInfo.SendAddonMessage, enabled = sync.enabled, public = sync.public,
+            shareOff = db.waysShareOff, notices = db.waysShareNotices, paths = db.paths, pass = db.waysPass, shared = db.waysShared, day = db.waysDay }
+        local ok, err = pcall(function()
+            advance(80)
+            ns.Print = function(t) printed[#printed + 1] = t end
+            C_ChatInfo.SendAddonMessage = function(prefix, msg)
+                out[#out + 1] = { prefix = prefix, msg = msg, t = GetTime() }
+                return 0
+            end
+            local function notices()
+                local n = 0
+                for _, t in ipairs(printed) do if t == ns.L[S.NOTICE] then n = n + 1 end end
+                return n
+            end
+            local function ways()
+                local n = 0
+                for _, o in ipairs(out) do if o.prefix == S.PREFIX then n = n + 1 end end
+                return n
+            end
+            local today = ns.PathsToday()
+            ns.PathsGrid = function(id) if id == 1434 then return 512, 32 end end
+            local function pieces()
+                local e = {}
+                for x = 0, 9 do e[key(x, 2, 5)] = pack(100, 0, today - 5) end
+                db.paths = { zones = { [1434] = { n = 10, e = e } } }
+                db.waysPass, db.waysShared, db.waysDay = nil, nil, nil
+            end
+            sync.enabled, sync.public = true, true
+            -- 1. a character that never saw it: one notice once the channel is joined, its time saved
+            db.waysShareOff, db.waysShareNotices = nil, nil
+            pieces()
+            fire("PLAYER_LOGIN")
+            advance(20)
+            local who = ns.PlayerKey()
+            assert(notices() == 1 and type(db.waysShareNotices) == "table" and type(db.waysShareNotices[who]) == "number",
+                ("the first notice: %d, saved %s"):format(notices(), tostring(db.waysShareNotices and db.waysShareNotices[who])))
+            local noticeAt = db.waysShareNotices[who]
+            assert(math.abs(noticeAt - time()) <= 20, "the notice's time is not the time it was shown")
+            -- 2. not before 10 min after the notice: a /reload at 8 min - then not before 5 min after it (13 min)
+            advance(460)
+            assert(ways() == 0, "a ways message within 10 min of the notice")
+            fire("PLAYER_LOGIN")
+            local reloadAt = time()
+            advance(20)
+            assert(notices() == 1, "the notice again after a /reload")
+            advance(250)
+            assert(ways() == 0 and time() - reloadAt < 300, "a ways message within 5 min of the /reload")
+            advance(60)
+            assert(ways() == 1 and time() - noticeAt >= 600, ("the first ways message: %d, %d s after the notice"):format(ways(), time() - noticeAt))
+            -- 3. Share off before the first login ("off = today"): no notice, no ways message, nothing new saved
+            printed, out = {}, {}
+            db.waysShareOff, db.waysShareNotices = true, nil
+            pieces()
+            local function snapshot()
+                local keys = {}
+                for k in pairs(db) do keys[#keys + 1] = tostring(k) end
+                table.sort(keys)
+                return table.concat(keys, ",")
+            end
+            local before = snapshot()
+            fire("PLAYER_LOGIN")
+            advance(900)
+            assert(notices() == 0 and ways() == 0, "Share off: a notice or a ways message")
+            assert(snapshot() == before and db.waysShareNotices == nil and db.waysPass == nil and db.waysShared == nil and db.waysDay == nil,
+                "Share off: something new in the saved data")
+            -- 4. Share on but not in the public channel: no notice (it says the character is seen there)
+            db.waysShareOff = nil
+            local chan = GetChannelName
+            GetChannelName = function() return 0 end
+            local inner, innerErr = pcall(function()
+                fire("PLAYER_LOGIN")
+                advance(60)
+                assert(notices() == 0 and db.waysShareNotices == nil, "a notice without the public channel")
+            end)
+            GetChannelName = chan
+            if not inner then error(innerErr, 0) end
+            -- 5. the old S4a-1 hint is gone everywhere; the notice has its nine translations, each with both "›"
+            for lang, dict in pairs(ns.Locales) do
+                for k in pairs(dict) do assert(not tostring(k):find("This build sends no ways", 1, true), lang .. ": the old hint is still there") end
+                local t = dict[S.NOTICE]
+                assert(type(t) == "string" and t ~= "" and t ~= S.NOTICE and select(2, t:gsub("\226\128\186", "")) == 2 and t:find("10", 1, true),
+                    lang .. ": the notice is not translated")
+            end
+        end)
+        ns.Print, C_ChatInfo.SendAddonMessage = keep.print, keep.send
+        sync.enabled, sync.public = keep.enabled, keep.public
+        db.waysShareOff, db.waysShareNotices = keep.shareOff, keep.notices
+        db.paths, db.waysPass, db.waysShared, db.waysDay = keep.paths, keep.pass, keep.shared, keep.day
+        S.Reset()
+        restore()
+        assert(ok, err)
     end
 end

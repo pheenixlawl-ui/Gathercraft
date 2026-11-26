@@ -778,7 +778,8 @@ ns.Locales.esES = {
     ["Use shared ways"] = "Usar caminos compartidos",
     ["Shares the ways you rode on earlier days with other Gathercraft players. A pseudonymous sender code is stored with them, and players in the channel can see which character sends. Turn off to stop sharing."] = "Comparte con otros jugadores de Gathercraft los caminos que recorriste en días anteriores. Se guarda con ellos un código de remitente seudónimo. Los jugadores del canal pueden ver qué personaje los envía. Desactiva esta opción para dejar de compartirlos.",
     ["Use ways reported by at least two other characters. Reports can be wrong. Your own ways take priority."] = "Usa caminos registrados por al menos otros dos personajes. Pueden contener errores. Tus caminos tienen prioridad.",
-    ["Way sharing is on. This build sends no ways. Shared ways from earlier days carry a sender code; your character is visible in the channel. Turn off in Options > Sharing."] = "Compartir caminos está activado. Esta versión no envía caminos. Los caminos compartidos de días anteriores llevan un código de remitente y tu personaje es visible en el canal. Desactívalo en Opciones > Sharing.",
+    -- (0.2.5 S4a-2) the first notice before ways are sent (F3 §10)
+    ["Gathercraft will start sharing your ridden ways from earlier days in 10 minutes. Your character is visible in the channel while it sends. Turn off: Options › Sharing › Share your ridden ways."] = "Gathercraft empezará en 10 minutos a compartir los caminos que recorriste en días anteriores. Tu personaje es visible en el canal mientras envía. Desactivar: Opciones › Compartir › Compartir mis caminos.",
     ["Own ways: %d. Outside the map grid: %d. Shared ways: 0."] = "Caminos propios: %d. Fuera de la cuadrícula: %d. Compartidos: 0.",
     ["Ways with unknown map size: %d."] = "Caminos con tamaño de mapa desconocido: %d.",
     ["Way collector on."] = "Recopilación de caminos activada.",
