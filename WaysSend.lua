@@ -66,7 +66,7 @@ local restWalk = {}
 -- (a change of a rest list - keys merged in, sent ones taken out - counted per list: a walk begun before it
 -- begins anew; weak keys: a list that is gone takes its count with it)
 local restVer = setmetatable({}, { __mode = "k" })
-local queue = {} -- the messages made, in the order they are sent: { text, zone, keys, values, steps, fromRest, last, gen }
+local queue = {} -- the messages made, in the order they are sent: { text, zone, keys, values, steps, fromRest, last, gen, madeAt }
 S.queue, S.work = queue, work
 
 local function InRest(pass, key)
@@ -257,52 +257,87 @@ end
 -- One message of the pass: up to 240 due keys whose chains fit into one W (250 bytes). Returns the message,
 -- or nil and what the pass does now: "done" (closed), "wait" (rest full, nothing sendable), "work" (keys not
 -- sorted yet), "empty" (nothing due now, the pass stays open).
-local function Encode(zone, edges, n)
-    local list = W.Encode(zone, edges)
-    return list and #list == 1 and list[1] or nil, list and #list or 0
+-- All keys in one W, or the longest first part of them (ascending) that the first W of all of them holds whole:
+-- that W itself when it holds exactly that part (one encoding, part 8), else made anew on its own; if even that is
+-- more than one W (its chains break up), a quarter fewer. (0.2.5 a4, R1 M3: the encoder says which keys its first W
+-- holds - no decoding of it.)
+-- (0.2.5 a5, R2-M2) In bites as well: m = { zone, keys (ascending), values }; every encoding makes the first W only
+-- (W.EncodeBegin(..., true): it ends where a second would begin). m.phase: "first" (all keys), "shrink" (the first
+-- m.n keys), then "made" (m.text holds the first m.n keys) or "none".
+local function Encoding(m, n)
+    local keys, values, edges = m.keys, m.values, {}
+    for i = 1, n do local k = keys[i] edges[k] = values[k] end
+    m.n, m.enc = n, W.EncodeBegin(m.zone, edges, true)
+    if not m.enc then m.phase = "none" end
 end
-local function Make(zone, keys, values, gen, fromRest, last)
-    -- All keys in one W, or the longest first part of them (ascending) that the first W of all of them holds
-    -- whole: that W itself when it holds exactly that part (one encoding, part 8), else made anew on its own; if
-    -- even that is more than one W (its chains break up), a quarter fewer.
-    local n = #keys
-    local edges = {}
-    for i = 1, n do edges[keys[i]] = values[keys[i]] end
-    local list, order, firstN = W.Encode(zone, edges)
-    local text = list and #list == 1 and list[1] or nil
-    if not text and list and #list > 1 then
-        -- (0.2.5 a4, R1 M3) the encoder says which keys its first W holds: no decoding of it (without that, as before)
-        local rows, count = {}, firstN
-        if type(order) == "table" and type(count) == "number" then
-            for i = 1, count do rows[order[i]] = true end
-        else
-            local _
-            _, rows, count = W.Decode(list[1])
-            rows, count = rows or {}, count or 0
-        end
-        local p = 0
-        while p < n and rows[keys[p + 1]] do p = p + 1 end
-        n = p
-        if p > 0 and count == p then text = list[1] end
+local function MakeBegin(m)
+    m.phase = "first"
+    Encoding(m, #m.keys)
+    return m
+end
+-- one bite of the making: the work done
+local function MakeStep(m, budget)
+    local e = m.enc
+    local used = W.EncodeStep(e, budget)
+    if e.phase ~= "done" then return used end
+    if not e.failed and #e.packets == 1 and not e.more then
+        m.text, m.phase = e.packets[1], "made"
+        return used
     end
-    while n > 0 do
-        if not text then
-            edges = {}
-            for i = 1, n do edges[keys[i]] = values[keys[i]] end
-            text = Encode(zone, edges, n)
+    local n = m.n
+    if m.phase == "first" then
+        if not e.failed and e.more then
+            local rows = {}
+            for i = 1, e.firstN do rows[e.order[i]] = true end
+            local p = 0
+            while p < n and rows[m.keys[p + 1]] do p = p + 1 end
+            n = p
+            if p > 0 and e.firstN == p then
+                m.n, m.text, m.phase = p, e.packets[1], "made"
+                return used
+            end
         end
-        if text then
-            local mk, mv = {}, {}
-            for i = 1, n do mk[i], mv[keys[i]] = keys[i], values[keys[i]] end
-            return { text = text, zone = zone, keys = mk, values = mv, steps = n, fromRest = fromRest,
-                last = (n == #keys) and last or keys[n], gen = gen }
-        end
+        m.phase = "shrink"
+    else
         n = floor(n * 3 / 4)
     end
+    if n <= 0 then
+        m.phase = "none"
+        return used
+    end
+    Encoding(m, n)
+    return used + 1
+end
+local function Message(m, gen, fromRest, last)
+    local n, keys, values = m.n, m.keys, m.values
+    local mk, mv = {}, {}
+    for i = 1, n do mk[i], mv[keys[i]] = keys[i], values[keys[i]] end
+    return { text = m.text, zone = m.zone, keys = mk, values = mv, steps = n, fromRest = fromRest,
+        last = (n == #keys) and last or keys[n], gen = gen }
+end
+-- (all of it at once: the tests, and S.Next asked without bites)
+local function Make(zone, keys, values, gen, fromRest, last)
+    local m = MakeBegin({ zone = zone, keys = keys, values = values })
+    while m.phase == "first" or m.phase == "shrink" do MakeStep(m, math.huge) end
+    if m.phase == "made" then return Message(m, gen, fromRest, last) end
 end
 S.Make = Make
 
-function S.Next(zone, gen, today, defer)
+-- (0.2.5 a5, R2-M2) A message is made in bites by the work frame: a job (one at a time, outside the queue - the queue
+-- holds made messages only). Its keys are looked at again first, SCAN_MAX of them a bite, as right before a message
+-- goes (R1 M4, R2-M3): touched, of today, changed or gone since - not in it; touched, of today or changed - into rest
+-- (rest full: no message, the zone waits for the next batch); a key of rest stays there, one no longer in rest is
+-- left out. Then the message is made in bites of the encoder; and the bite that puts it into the queue looks at its
+-- keys once more (one changed in between: looked at again, made anew). It notes its frame's time: the coordinator
+-- does not take it in the frame that made it (S.Take).
+local function NewJob(zone, keys, values, gen, fromRest, last, rebuild)
+    return { making = true, zone = zone, keys = keys, values = values, gen = gen, fromRest = fromRest, last = last,
+        rebuild = rebuild, phase = "check", ci = 1, kept = {}, kv = {} }
+end
+S.NewJob = NewJob
+
+-- (0.2.5 a5, R2-M2) bites: the work frame's call - a message to make is handed back as a job (NewJob), not made here
+function S.Next(zone, gen, today, defer, bites)
     local zones = Zones()
     local z = zones and zones[zone]
     local passes = Passes(false)
@@ -371,6 +406,13 @@ function S.Next(zone, gen, today, defer)
         end
         if rw.ready then
             if defer then return nil, "make" end -- (made at the start of the next frame)
+            if bites then
+                -- (R2-M2: looked at again and made by the job, in bites - the walk's lists go with it)
+                local keys, values = rw.keys, rw.values
+                rw.keys, rw.values = {}, {}
+                rw.at, rw.n, rw.big, rw.ready = 1, 0, 0, nil
+                return NewJob(zone, keys, values, gen, true, nil)
+            end
             local keys, values = rw.keys, rw.values
             local mk, mv = {}, {}
             for j = 1, rw.n do
@@ -416,7 +458,10 @@ function S.Next(zone, gen, today, defer)
                 if not W.WasTouched(zone, k) and v % 16384 <= today - 1 and restWalk[zone] then restWalk[zone].quiet = nil end
                 if #pass.rest + nAdd >= REST_MAX then
                     MergeInto(pass.rest, ADD, nAdd)
-                    if #kept > 0 then return Make(zone, kept, kv, gen, false, k - 1) end
+                    if #kept > 0 then
+                        if bites then return NewJob(zone, kept, kv, gen, false, k - 1) end
+                        return Make(zone, kept, kv, gen, false, k - 1)
+                    end
                     return nil, "wait"
                 end
                 nAdd = nAdd + 1
@@ -466,6 +511,7 @@ function S.Next(zone, gen, today, defer)
             wk.scan = { cursor = pass.cursor, i = i, keys = keys, values = values, passedTo = passedTo }
             return nil, "make"
         end
+        if bites then return NewJob(zone, keys, values, gen, false, passedTo) end
         return Make(zone, keys, values, gen, false, passedTo)
     end
     -- nothing due after the cursor up to where the look stopped
@@ -583,6 +629,7 @@ S.LIMITS = { window = WINDOW, windowMsgs = WINDOW_MSGS, windowSteps = WINDOW_STE
 local windowT, windowN = {}, {} -- the ways messages sent in the last 60 s: their times and steps (kept short)
 local fails, retryAt, pauseUntil = 0, -math.huge, -math.huge
 local pending            -- the message handed to the coordinator, waiting for its result
+local job                -- (R2-M2) the message being made, in bites (NewJob)
 local run = { gen = nil, list = nil, zi = 1, day = nil, seen = {} }
 local stats = { sent = 0, steps = 0, failed = 0, lastResult = nil, rebuilt = 0, dropped = 0 }
 S.stats, S.run = stats, run
@@ -618,11 +665,12 @@ local function Drop(why)
     for _, wk in pairs(work) do wk.scan = nil end -- (a message being gathered is gathered anew)
     -- (R1 M3: the profile, the own paths, the switches changed - what was touched may be no longer: rest anew)
     for k in pairs(restWalk) do restWalk[k] = nil end
-    pending = nil
+    pending, job = nil, nil
     run.list, run.zi = nil, 1
     if why then stats.dropped = stats.dropped + 1 end
 end
 S.Drop = Drop
+S.Job = function() return job end -- (the tests)
 
 -- The check right before a message goes: the pieces that fail go into rest, the message is made anew from
 -- the others (fewer keys, its own last key). Returns the message, or nil when none of it is left.
@@ -667,6 +715,87 @@ local function Recheck(msg, today)
 end
 S.Recheck = Recheck
 
+-- (0.2.5 a5, R2-M2) One bite of the job (NewJob): the work done. When it is over, j.done: j.msg (the message, with the
+-- time of its frame), or none and j.why - "empty" (none of its keys may go), "full" (rest is full), "none" (no W
+-- of them), "gone" (the pass is gone).
+local function JobStep(j, budget, today)
+    local zones = Zones()
+    local z = zones and zones[j.zone]
+    local passes = Passes(false)
+    local pass = passes and passes[j.zone]
+    if not pass then
+        j.done, j.why = true, "gone"
+        return 1
+    end
+    local zone = j.zone
+    if j.phase == "check" then
+        local keys, values, kept, kv = j.keys, j.values, j.kept, j.kv
+        local i, stop, nAdd = j.ci, j.ci + budget - 1, 0
+        if stop > #keys then stop = #keys end
+        while i <= stop do
+            local k = keys[i]
+            local v = z and z.e[k]
+            local day = v and v % 16384
+            if v ~= nil and v == values[k] and not W.WasTouched(zone, k) and day <= today - 1 and (not j.fromRest or InRest(pass, k)) then
+                kept[#kept + 1], kv[k] = k, v
+            elseif v ~= nil and not j.fromRest then
+                -- (touched, of today or changed: into rest - one only changed may go from rest at once: the look
+                -- through rest is not left alone for the day)
+                if not W.WasTouched(zone, k) and day <= today - 1 and restWalk[zone] then restWalk[zone].quiet = nil end
+                if not InRest(pass, k) then
+                    if #pass.rest + nAdd >= REST_MAX then
+                        MergeInto(pass.rest, ADD, nAdd)
+                        j.done, j.why = true, "full"
+                        return i - j.ci + 1
+                    end
+                    nAdd = nAdd + 1
+                    ADD[nAdd] = k
+                end
+            end
+            i = i + 1
+        end
+        MergeInto(pass.rest, ADD, nAdd)
+        local used = i - j.ci + 1
+        j.ci = i
+        if i > #keys then
+            if #kept == 0 then
+                j.done, j.why = true, "empty"
+            else
+                j.m, j.phase = MakeBegin({ zone = zone, keys = kept, values = kv }), "make"
+            end
+        end
+        return used
+    end
+    if j.phase == "make" then
+        local m = j.m
+        local used = 1
+        if m.phase == "first" or m.phase == "shrink" then used = MakeStep(m, budget) end
+        if m.phase == "made" then
+            j.phase = "final"
+        elseif m.phase == "none" then
+            j.done, j.why = true, "none"
+        end
+        return used
+    end
+    -- "final": the message's keys once more - as they were, not touched, not of today (rest is the job's own while it
+    -- runs: nothing else takes keys out of it or puts any in); one changed in between: looked at again, made anew
+    local m = j.m
+    local keys, values = m.keys, m.values
+    for i = 1, m.n do
+        local k = keys[i]
+        local v = z and z.e[k]
+        if v == nil or v ~= values[k] or W.WasTouched(zone, k) or v % 16384 > today - 1 then
+            j.keys, j.values, j.phase, j.ci, j.kept, j.kv, j.m = keys, values, "check", 1, {}, {}, nil
+            return m.n
+        end
+    end
+    j.msg = Message(m, j.gen, j.fromRest, j.last)
+    j.msg.madeAt = GetTime()
+    j.done = true
+    return m.n
+end
+S.JobStep = JobStep -- (the tests)
+
 -- For the coordinator: the text of the next ways message to send now, or nil
 function S.Take(now)
     if pending or now < pauseUntil or now < retryAt then return end
@@ -681,7 +810,8 @@ function S.Take(now)
     while queue[1] do
         local msg = queue[1]
         if msg.gen ~= st.generation then Drop(true) return end
-        if msg.rebuild then return end -- (the work frame makes it anew)
+        -- (0.2.5 a5, R2-M2) not in the frame that made it: that frame's time is the work frame's
+        if msg.madeAt == now then return end
         if not Fits(msg, now, today) then return end
         local fresh, why, keys, values = Recheck(msg, today)
         if fresh then
@@ -692,7 +822,9 @@ function S.Take(now)
         -- nothing of it left: its keys are in rest (or gone) - the cursor may go past them; of a message from
         -- rest they stay in rest. Rest full: not sent, the zone waits for the next batch.
         if why == "rebuild" then
-            queue[1] = { rebuild = true, zone = msg.zone, keys = keys, values = values, gen = msg.gen, fromRest = msg.fromRest, last = msg.last }
+            -- (R2-M2: made anew by the work frame, as a job in bites - its keys looked at again first, R2-M3)
+            table.remove(queue, 1)
+            job = NewJob(msg.zone, keys, values, msg.gen, msg.fromRest, msg.last, true)
             return
         end
         table.remove(queue, 1)
@@ -902,7 +1034,9 @@ function S.PingCommand()
 end
 
 -- The passes' work: messages made ahead (one waits at the most), in pieces of `budget` operations
-local function Work(budget, defer)
+-- (0.2.5 a5, R2-M2) A message is made in bites: the job first, while there is one; with a message waiting the work
+-- frame has nothing to do.
+local function Work(budget)
     Register()
     local st = W.State()
     if st.generation ~= run.gen then
@@ -911,29 +1045,29 @@ local function Work(budget, defer)
     end
     Notice(st)
     if not st.send then return 0 end
-    local q = queue[1]
-    if q then
-        -- (a message that lost keys right before it went: made anew, by the first bite of a frame)
-        if q.rebuild and not defer then
-            -- (0.2.5 a5, R2-M3) its keys looked at again right before they are encoded, as right before a message
-            -- goes (Recheck): one touched, of today or changed since into rest, one gone left out; rest full - it is
-            -- not made, the zone waits for the next batch (as the take does)
-            local same, why, keys, values = Recheck(q, Today())
-            if same then keys, values = q.keys, q.values end
-            local fresh = keys and Make(q.zone, keys, values, q.gen, q.fromRest, q.last)
-            if fresh then
-                queue[1] = fresh
-            else
-                table.remove(queue, 1)
-                if why == "full" then
-                    run.seen[q.zone], run.list = true, nil
-                elseif not q.fromRest then
-                    S.Sent(q)
-                end
+    if job then
+        local j = job
+        local used = JobStep(j, budget, Today())
+        if j.done then
+            job = nil
+            if j.msg then
+                queue[#queue + 1] = j.msg
+            elseif j.why == "full" then
+                -- (rest full: nothing moves, the zone waits for the next batch - as the take does)
+                run.seen[j.zone], run.list = true, nil
+            elseif j.why == "empty" or (j.why == "none" and j.rebuild) then
+                -- (none of its keys may go now: they are in rest, or gone - the cursor may go past them; of a message
+                -- from rest they stay in rest)
+                if not j.fromRest then S.Sent(j) end
+            elseif j.why == "none" then
+                -- (no W of them: nothing more of this zone now, as before)
+                run.seen[j.zone] = true
+                run.zi = run.zi + 1
             end
         end
-        return 0
+        return used
     end
+    if queue[1] then return 0 end
     local today = Today()
     if run.day ~= today then
         -- another day: a new batch (the passes go on at their cursors)
@@ -955,11 +1089,10 @@ local function Work(budget, defer)
         local used = Prepare(zone, z, budget)
         if used > 0 then return used end
     end
-    local msg, why = S.Next(zone, st.generation, today, defer)
-    if why == "make" then return 0 end -- (the frame ends: the message is made at the start of the next)
+    local msg, why = S.Next(zone, st.generation, today, false, true)
     if msg then
-        queue[#queue + 1] = msg
-        return msg.steps
+        job = msg -- (R2-M2: made in the next bites)
+        return 1
     end
     if why == "more" then return 1 end -- (the look goes on in the next bite)
     if why == "done" then
@@ -995,18 +1128,45 @@ local frame = CreateFrame("Frame")
 -- (a login or /reload begins a new session: nothing made waits, the batch begins anew; the passes go on)
 frame:RegisterEvent("PLAYER_LOGIN")
 frame:SetScript("OnEvent", function() S.Reset() end)
+-- (0.2.5 a5, R2-M2) What the coordinator spent in this frame - its take, the transport, the result (Sync.lua's send
+-- tick, before the work frame in the same frame): the work frame keeps it free. And a bite is foreseen as dear as
+-- BITE_MS at the least (the dearest kind of bite: the look through rest, a bite of a message being made) - a frame
+-- of small bites does not go on to the end of its time and then meet a dear one.
+local BITE_MS = 0.1
+S.BITE_MS = BITE_MS
+local coordAt, coordMs, takenAt = nil, 0, nil
+local function Spent(now, ms)
+    if coordAt ~= now then coordAt, coordMs = now, 0 end
+    coordMs = coordMs + ms
+end
+local take, result = S.Take, S.Result
+function S.Take(now)
+    local t0 = clock()
+    local text = take(now)
+    local t1 = clock()
+    Spent(now, t1 - t0)
+    takenAt = text and t1 or nil -- (the transport runs between the take and its result)
+    return text
+end
+function S.Result(ok, now)
+    local t0 = clock()
+    result(ok, now)
+    Spent(now, clock() - (takenAt or t0))
+    takenAt = nil
+end
 function S.Frame()
     if not ns.db then return end
     local t0 = clock()
-    local defer = false
+    local spent = 0
+    if coordAt == GetTime() then spent = coordMs end
+    coordAt, coordMs = nil, 0
     -- (0.2.5 a4, R1 M3) a bite begins only while it fits into FRAME_MS: by the largest bite of this frame so far
-    local now, biggest = t0, 0
-    while now - t0 + biggest < FRAME_MS do
-        if Work(64, defer) == 0 then break end
+    local now, biggest = t0, BITE_MS
+    while now - t0 + biggest + spent < FRAME_MS do
+        if Work(64) == 0 then break end
         local t = clock()
         if t - now > biggest then biggest = t - now end
         now = t
-        defer = true -- (part 8: a message - the dearest bite - only by the first bite of a frame)
     end
 end
 -- (S.Frame looked up each frame: the tests time it)

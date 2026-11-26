@@ -40,71 +40,79 @@ function W.InGrid(key, w, h)
     return dir ~= 4 and inside(x,y,w,h) and inside(x+dir%3-1,y+floor(dir/3)-1,w,h)
 end
 
--- (0.2.5 a4, R1 M3) The pieces' checks in one pass, protected as a whole (W.Encode): false when one of them is no
--- piece of a way. A number that cannot be compared (a secret value) breaks the pass; then the checks of before
--- run, piece by piece - with their own note - and give the same answer. (Before: a protected call for every
+-- (0.2.5 a4, R1 M3) The pieces' checks in one pass, protected as a whole: a bite fails when one of them is no piece
+-- of a way. A number that cannot be compared (a secret value) breaks the pass; then the checks of before run, piece
+-- by piece - with their own note - from the start, and give the same answer. (Before: a protected call for every
 -- number, two a piece - without issecretvalue, as in Classic, the most of an encoding's time.)
--- (0.2.5 a5, R2-N1) Where the game has its protection API (secret = issecretvalue), the pass asks it for every key
--- and value itself: one marked as protected - even a number that can still be compared - fails the pass, as the
--- checks of before do (with their note). Without the API the pass is as it was.
-local function Collect(edges, w, h, keys, steps, secret)
-    for key,v in pairs(edges) do
-        if secret and (secret(key) or secret(v)) then ns.AnySecret("ways piece", key, v) return false end
-        if not uint(v,2^48-1) then return false end
+-- (0.2.5 a5, R2-N1) Where the game has its protection API (mode "secret": issecretvalue), the pass asks it for every
+-- key and value itself: one marked as protected - even a number that can still be compared - fails the pass, as the
+-- checks of before do (with their note). Without the API the pass is as it was (mode "fast").
+-- (0.2.5 a5, R2-M2) In bites: `budget` pieces at the most, on where the last bite stopped (the table is the encoder's
+-- own: it does not change in between). Returns the pieces looked at, and "done", "bad" or nil (more to look at).
+local function CollectBite(e, budget)
+    local edges, w, h, keys, steps = e.edges, e.w, e.h, e.keys, e.steps
+    local checked = e.mode == "checked"
+    local secret = e.mode == "secret" and issecretvalue or nil
+    local key, used = e.at, 0
+    while used < budget do
+        local v
+        key, v = next(edges, key)
+        if key == nil then
+            e.at = nil
+            return used, "done"
+        end
+        used = used + 1
+        if checked then
+            if ns.AnySecret("ways piece", key,v) then return used, "bad" end
+        elseif secret and (secret(key) or secret(v)) then
+            ns.AnySecret("ways piece", key, v)
+            return used, "bad"
+        end
+        if not uint(v,2^48-1) then return used, "bad" end
         if W.InGrid(key,w,h) then
             local fields = floor(v / 16384)
             local n,c,f,swim = fields%256, floor(fields/256)%1024, floor(fields/262144)%256, floor(fields/67108864)
-            if n==0 or c<100 or f>n or swim>n then return false end
+            if n==0 or c<100 or f>n or swim>n then return used, "bad" end
             keys[#keys+1],steps[key] = key,stepValue(key%9,c,f,n)
         end
     end
-    return true
-end
-local function CollectChecked(edges, w, h, keys, steps)
-    for key,v in pairs(edges) do
-        if ns.AnySecret("ways piece", key,v) or not uint(v,2^48-1) then return false end
-        if W.InGrid(key,w,h) then
-            local fields = floor(v / 16384)
-            local n,c,f,swim = fields%256, floor(fields/256)%1024, floor(fields/262144)%256, floor(fields/67108864)
-            if n==0 or c<100 or f>n or swim>n then return false end
-            keys[#keys+1],steps[key] = key,stepValue(key%9,c,f,n)
-        end
-    end
-    return true
+    e.at = key
+    return used
 end
 
--- Input is one zone's own packed records (or the sender's selection of them).
--- This pure construction is called on demand; it registers no events or timers.
--- (0.2.5 a4) Besides the packets: the keys in the order they were written, and how many of them the first packet
--- holds - the sender learns what its first W holds without decoding it.
-function W.Encode(zone, edges)
-    if ns.AnySecret("ways encode", zone) or (issecretvalue and issecretvalue(edges)) then return end
-    local w,h = grid(zone)
-    if not w or type(edges) ~= "table" then return end
-    local keys, steps = {}, {}
-    local fine, good = pcall(Collect, edges, w, h, keys, steps, issecretvalue)
-    if not fine then
-        keys, steps = {}, {}
-        good = CollectChecked(edges, w, h, keys, steps)
-    end
-    if not good then return end
-    table.sort(keys)
-    local head = "WA"..symbols[floor(zone/4096)]..symbols[floor(zone/64)%64]..symbols[zone%64]
-    local packets,payload,size,count = {},{},5,0
-    local order, written, firstN = {}, 0, nil
-    local function flush()
-        packets[#packets+1]=head..table.concat(payload)
-        if not firstN then firstN = count end
-        payload,size,count={},5,0
-    end
-    for _,root in ipairs(keys) do
-        local key,continuing=root,false
-        while steps[key] do
+-- The chains written, on where the last bite stopped (e.ri: the root, e.key: the step written next, e.cont: inside a
+-- chain): `budget` steps written or roots passed at the most. With e.first it ends at the end of the first packet
+-- (e.more: keys were left for a second one). Returns the work done.
+local function WriteBite(e, budget)
+    local keys, steps, order, head, packets = e.keys, e.steps, e.order, e.head, e.packets
+    local payload, size, count, written = e.payload, e.size, e.count, e.written
+    local key, cont, ri = e.key, e.cont, e.ri
+    local used, ended = 0, false
+    while used < budget do
+        used = used + 1
+        if key == nil then
+            ri = ri + 1
+            key = keys[ri]
+            if key == nil then
+                ended = true
+                break
+            end
+            cont = false
+        end
+        if not steps[key] then
+            key = nil -- (a root written already, inside a chain from an earlier one)
+        else
             local dir,cell=key%9,floor(key/9)
             local x,y=cell%1024,floor(cell/1024)
-            local prefix=continuing and "" or ((count>0 and "." or "")..chainStart(x,y))
+            local prefix=cont and "" or ((count>0 and "." or "")..chainStart(x,y))
             if count==240 or size+#prefix+1>250 then
-                flush()
+                packets[#packets+1]=head..table.concat(payload)
+                if not e.firstN then e.firstN = count end
+                if e.first then
+                    e.more, e.phase, e.written = true, "done", written
+                    return used
+                end
+                payload,size,count={},5,0
                 prefix=chainStart(x,y)
             end
             -- (0.2.5 a4: a step inside a chain is its symbol alone - no joining with the empty prefix)
@@ -119,12 +127,69 @@ function W.Encode(zone, edges)
                 local d=dirs[i]
                 if steps[target+d] then following=target+d; break end
             end
-            if not following then break end
-            key,continuing=following,true
+            key, cont = following, following ~= nil
         end
     end
-    if count>0 then flush() end
-    return packets, order, firstN or 0
+    if ended then
+        if count>0 then
+            packets[#packets+1]=head..table.concat(payload)
+            if not e.firstN then e.firstN = count end
+        end
+        e.phase = "done"
+    end
+    e.payload, e.size, e.count, e.written, e.key, e.cont, e.ri = payload, size, count, written, key, cont, ri
+    return used
+end
+
+-- Input is one zone's own packed records (or the sender's selection of them).
+-- This pure construction is called on demand; it registers no events or timers.
+-- (0.2.5 a5, R2-M2) In bites: W.EncodeBegin(zone, edges, first) -> the encoding's state, or nil (no grid, no table, a
+-- protected zone); W.EncodeStep(e, budget) -> the work of one bite, until e.phase is "done": then e.failed (a piece
+-- that is no piece of a way: no packets), or e.packets, e.order (the keys in the order they were written) and e.firstN
+-- (how many of them the first packet holds). With first, only the first packet is made (e.more: keys were left).
+local function EncodeBegin(zone, edges, first)
+    if ns.AnySecret("ways encode", zone) or (issecretvalue and issecretvalue(edges)) then return end
+    local w,h = grid(zone)
+    if not w or type(edges) ~= "table" then return end
+    return { edges = edges, w = w, h = h, first = first, mode = issecretvalue and "secret" or "fast", phase = "collect",
+        keys = {}, steps = {}, packets = {}, order = {}, payload = {}, size = 5, count = 0, written = 0, ri = 0,
+        head = "WA"..symbols[floor(zone/4096)]..symbols[floor(zone/64)%64]..symbols[zone%64] }
+end
+local function EncodeStep(e, budget)
+    if e.phase == "collect" then
+        local fine, used, said = pcall(CollectBite, e, budget)
+        if not fine then
+            -- (a number that could not be compared broke the pass: the checks of before, from the start)
+            if e.mode == "checked" then
+                e.failed, e.phase = true, "done"
+            else
+                e.mode, e.at, e.keys, e.steps = "checked", nil, {}, {}
+            end
+            return 1
+        end
+        if said == "bad" then
+            e.failed, e.phase = true, "done"
+        elseif said == "done" then
+            e.phase = "sort"
+        end
+        return used + 1
+    elseif e.phase == "sort" then
+        table.sort(e.keys)
+        e.phase = "write"
+        return 1 + floor(#e.keys / 8)
+    elseif e.phase == "write" then
+        return WriteBite(e, budget)
+    end
+    return 0
+end
+W.EncodeBegin, W.EncodeStep = EncodeBegin, EncodeStep
+-- (all of it at once) the packets, the keys in the order they were written, how many of them the first packet holds
+function W.Encode(zone, edges)
+    local e = EncodeBegin(zone, edges)
+    if not e then return end
+    while e.phase ~= "done" do EncodeStep(e, math.huge) end
+    if e.failed then return end
+    return e.packets, e.order, e.firstN or 0
 end
 
 -- Build only local results. The count is the wire count, including duplicates.

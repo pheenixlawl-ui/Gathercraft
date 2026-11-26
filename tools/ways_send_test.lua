@@ -608,8 +608,9 @@ return function(part, env)
         assert(ok, err)
     elseif part == "frame" then
         -- (0.2.5 a4, R1 M3) WaysSync at most 0.5 ms in a frame, frame by frame by a fine clock - not from averaged
-        -- costs: the work frame (S.Frame) and the coordinator's take with its check before sending (S.Take, the
-        -- result) in the same frame. Codex' case: 244 keys in rest after the cursor (touched: they wait there) and
+        -- costs: the work frame (S.Frame) and the coordinator's tick (R2-M2: Sync.lua's real SendNext - the take with
+        -- its check before sending, the transport, the result) in the same frame, in either order; the game's clock
+        -- (GetTime) a frame on at each frame. Codex' case: 244 keys in rest after the cursor (touched: they wait there) and
         -- 256 smaller touched keys the cursor puts into rest, so rest is full at 500; the zone sorted, 600 due keys
         -- between. And 8,000 keys collected and sorted frame by frame. 15 runs each, the JIT off (the game's Lua has
         -- none), the memory collected before each run and not during its frames. The frame's CPU time (the thread's
@@ -636,7 +637,7 @@ return function(part, env)
         local out = {}
         local keep = { send = C_ChatInfo.SendAddonMessage, enabled = sync.enabled, public = sync.public, shareOff = db.waysShareOff,
             useOff = db.waysUseOff, collector = db.waysCollector, notices = db.waysShareNotices, paths = db.paths,
-            pass = db.waysPass, shared = db.waysShared, day = db.waysDay, clock = S.clock }
+            pass = db.waysPass, shared = db.waysShared, day = db.waysDay, clock = S.clock, getTime = GetTime }
         local jitOn = jit and jit.status and jit.status()
         local ok, err = pcall(function()
             C_ChatInfo.SendAddonMessage = function(prefix, msg) out[#out + 1] = prefix return 0 end
@@ -652,38 +653,85 @@ return function(part, env)
             S.clock = Wall -- (as the game's debugprofilestop: a fine wall clock)
             if jit and jit.off then jit.off() end
             local old = pack(100, 0, today - 5)
-            -- one frame as the game has it: the work frame, then the coordinator's take (and its result) - its cost
+            -- (0.2.5 a5, R2-M2) the real coordinator: Sync.lua's send tick (SendNext - the node queue, then the take, the
+            -- transport, the result), as the mock's timer list has it
+            -- (Sync.lua's timers are wrapped for /gcr perf: the wrapper is what the game calls, Sync.lua's own function
+            -- is its upvalue fn)
+            local function fromSync(fn)
+                local info = debug.getinfo(fn, "S")
+                if info and info.source:find("[/\\]Sync%.lua$") then return true end
+                for i = 1, 20 do
+                    local name, v = debug.getupvalue(fn, i)
+                    if not name then break end
+                    if name == "fn" and type(v) == "function" then return fromSync(v) end
+                end
+                return false
+            end
+            local tick
+            for _, t in ipairs(env.timers or {}) do
+                if not t.cancelled and t.every == 1.2 and fromSync(t.fn) then tick = t.fn end
+            end
+            assert(tick, "test setup: Sync.lua's send tick not found")
+            -- one frame as the game has it at the worst: the work frame and the coordinator's tick in the same frame - the
+            -- work frame first, or (first) the tick; the game's clock a frame on
+            local frameT = GetTime()
+            GetTime = function() return frameT end
+            local tickFirst = false
             local function frame()
+                frameT = frameT + 1 / 60
                 local w0, c0 = Wall(), Cycles()
-                S.Frame()
-                local text = S.Take(GetTime())
-                if text then S.Result(true, GetTime()) end
+                if tickFirst then
+                    tick()
+                    S.Frame()
+                else
+                    S.Frame()
+                    tick()
+                end
                 return Wall() - w0, (Cycles() - c0) / perMs
             end
+            -- (R2-M2: each frame by itself - every frame of all 15 runs is held to 0.5 ms, by the thread's CPU time and by
+            -- the wall clock; the runs with a frame over it counted. A frame over 0.5 ms by the wall clock whose thread
+            -- was off the CPU for 0.1 ms or more of it - the machine's other work (the game, other runs) - is counted
+            -- apart with its numbers, not as the code's: its CPU time is held to the limit as every frame's is)
             local function runs(name, build, frames, done)
-                local wallMax, cpuMax, worst = {}, {}, 0
+                local wallMax, cpuMax, worst, worstWall, overC, overW = {}, {}, 0, 0, 0, 0
+                local off, offWall, offCpu = 0, 0, 0
                 for rep = 1, 15 do
                     build()
                     collectgarbage("collect")
                     collectgarbage("stop")
-                    local wm, cm = 0, 0
+                    local wm, cm, wOver = 0, 0, false
                     for _ = 1, frames do
                         local wt, ct = frame()
                         if wt > wm then wm = wt end
                         if ct > cm then cm = ct end
+                        if wt > 0.5 then
+                            if wt - ct >= 0.1 then
+                                off = off + 1
+                                if wt > offWall then offWall, offCpu = wt, ct end
+                            else
+                                wOver = true
+                                if wt > worstWall then worstWall = wt end
+                            end
+                        end
                         if done() then break end
                     end
                     collectgarbage("restart")
                     assert(done(), name .. ": test setup: not done in " .. frames .. " frames")
                     wallMax[rep], cpuMax[rep] = wm, cm
                     if cm > worst then worst = cm end
+                    if cm > 0.5 then overC = overC + 1 end
+                    if wOver then overW = overW + 1 end
                 end
                 table.sort(wallMax)
                 table.sort(cpuMax)
-                note("MEASURE S4a-2 R1 frame: " .. name .. " (ms, the most in one frame, 15 runs: least / median / most)",
+                note("MEASURE S4a-2 frame: " .. name, ("over 0.5 ms %d/%d runs (CPU/wall); %d frames off the CPU (the most %.3f wall, %.3f CPU)"):format(
+                    overC, overW, off, offWall, offCpu))
+                note("MEASURE S4a-2 frame: " .. name .. " (ms, the most in one frame of a run, 15 runs: least / median / most)",
                     ("CPU %.3f / %.3f / %.3f, wall %.3f / %.3f / %.3f"):format(cpuMax[1], cpuMax[8], cpuMax[15], wallMax[1], wallMax[8], wallMax[15]))
-                return worst, wallMax[8]
+                return worst, worstWall, overC, overW
             end
+            local results = {}
             -- Codex' case
             local high, eA = {}, {}
             local function buildA()
@@ -703,12 +751,13 @@ return function(part, env)
                 while S.Prepare(1434, db.paths.zones[1434], 4096) > 0 do guard = guard + 1 assert(guard < 1000, "prepare never ends") end
             end
             local function doneA()
-                -- (rest full at 500, and the due keys after the touched ones made into a message: the window of 60 s
-                -- holds the next one back - the clock of the game does not move in these frames)
+                -- (rest full at 500, and the due keys after the touched ones made into a message - or sent already by the
+                -- coordinator's tick: the window of 60 s holds the next ones back, the clock does not move in these frames)
                 local p = db.waysPass and db.waysPass[1434]
-                return p and #p.rest == 500 and #S.queue > 0
+                return p and #p.rest == 500 and (#S.queue > 0 or S.stats.sent > results.sent0)
             end
-            local cpuA, wallA = runs("the full rest (244 + 256)", buildA, 400, doneA)
+            local function sentA() results.sent0 = S.stats.sent buildA() end
+            results[#results + 1] = { "the full rest (244 + 256)", runs("the full rest (244 + 256)", sentA, 400, doneA) }
             -- 8,000 keys collected and sorted
             local function buildB()
                 for k in pairs(touched) do touched[k] = nil end
@@ -720,7 +769,44 @@ return function(part, env)
                 S.Reset()
             end
             local function doneB() return S.work[1435] and S.work[1435].phase == "ready" end
-            local cpuB, wallB = runs("8,000 keys sorted", buildB, 2000, doneB)
+            results[#results + 1] = { "8,000 keys sorted", runs("8,000 keys sorted", buildB, 2000, doneB) }
+            -- (R2-M2) Codex' two cases: the saved cursor at -1, 500 old pieces in rest that may go, and a key touched in
+            -- this session after the cursor but before all of rest; the zone sorted as it is in the game; then real frames
+            -- up to the first message the coordinator sent with success. The pieces of rest in two rows of 250 (chains
+            -- of one W each), or apart - two grid cells between them in x and y, 180 in a row (each a chain of its own:
+            -- about 41 in a W)
+            local function buildRest(apart)
+                for k in pairs(touched) do touched[k] = nil end
+                local e, rest = {}, {}
+                local k0 = key(0, 1, 5)
+                e[k0] = old
+                touched[k0] = true
+                if apart then
+                    for i = 0, 499 do
+                        local k = key(2 * (i % 180), 10 + 2 * math.floor(i / 180), 5)
+                        e[k] = old
+                        rest[#rest + 1] = k
+                    end
+                else
+                    for y = 5, 6 do for x = 0, 249 do local k = key(x, y, 5) e[k] = old rest[#rest + 1] = k end end
+                end
+                table.sort(rest)
+                db.paths = { zones = { [1434] = { n = 501, e = e } } }
+                db.waysShared, db.waysDay = nil, nil
+                db.waysPass = { [1434] = { cut = today, cursor = -1, rest = rest } }
+                S.Reset()
+                results.sent0 = S.stats.sent
+                local guard = 0
+                while S.Prepare(1434, db.paths.zones[1434], 4096) > 0 do guard = guard + 1 assert(guard < 1000, "prepare never ends") end
+            end
+            local function doneRest() return S.stats.sent > results.sent0 end
+            results[#results + 1] = { "500 in rest, in chains", runs("500 in rest, in chains", function() buildRest(false) end, 600, doneRest) }
+            results[#results + 1] = { "500 in rest, apart", runs("500 in rest, apart", function() buildRest(true) end, 600, doneRest) }
+            -- (the same with the coordinator's tick before the work frame in each frame: the frame after a send)
+            tickFirst = true
+            results[#results + 1] = { "500 in rest, in chains, the tick first", runs("500 in rest, in chains, the tick first", function() buildRest(false) end, 600, doneRest) }
+            results[#results + 1] = { "500 in rest, apart, the tick first", runs("500 in rest, apart, the tick first", function() buildRest(true) end, 600, doneRest) }
+            tickFirst = false
             -- a call of Prepare(..., 64) books 65 at the most
             buildB()
             local most, calls = 0, 0
@@ -738,9 +824,9 @@ return function(part, env)
             -- looks at is asked whether it lies in the map grid): Codex' case, rest 244 and then 500 keys
             buildA()
             -- (not counted: the encoder's own questions while a message is made)
-            local looks, mostLooks, keepGrid, keepEncode, encoding = 0, 0, W.InGrid, W.Encode, false
+            local looks, mostLooks, keepGrid, keepEncode, encoding = 0, 0, W.InGrid, W.EncodeStep, false
             W.InGrid = function(...) if not encoding then looks = looks + 1 end return keepGrid(...) end
-            W.Encode = function(...) encoding = true local r, o, f = keepEncode(...) encoding = false return r, o, f end
+            W.EncodeStep = function(...) encoding = true local r = keepEncode(...) encoding = false return r end
             local okL, errL = pcall(function()
                 for _ = 1, 400 do
                     looks = 0
@@ -749,16 +835,23 @@ return function(part, env)
                     if m then S.Sent(m) elseif why ~= "more" then break end
                 end
             end)
-            W.InGrid, W.Encode = keepGrid, keepEncode
+            W.InGrid, W.EncodeStep = keepGrid, keepEncode
             if not okL then error(errL, 0) end
             note("MEASURE S4a-2 R1 frame: the most keys one call of S.Next looked at (rest 244, then 500)", mostLooks)
             assert(mostLooks > 0 and mostLooks <= 2 * S.SCAN_MAX, ("a call of S.Next looked at %d keys"):format(mostLooks))
-            assert(cpuA <= 0.5 and cpuB <= 0.5, ("a frame of WaysSync took %.3f ms (the full rest) / %.3f ms (sorting) of CPU time"):format(cpuA, cpuB))
-            assert(wallA <= 0.5 and wallB <= 0.5, ("the median of the runs' longest frames by the wall clock: %.3f / %.3f ms"):format(wallA, wallB))
+            -- (R2-M2) no frame over 0.5 ms in any run of the four cases, by CPU time and by the wall clock
+            local bad = {}
+            for _, r in ipairs(results) do
+                local name, cpu, wall, overC, overW = r[1], r[2], r[3], r[4], r[5]
+                if overC > 0 or overW > 0 then
+                    bad[#bad + 1] = ("%s: %d/%d runs over, the most %.3f / %.3f ms"):format(name, overC, overW, cpu, wall)
+                end
+            end
+            assert(#bad == 0, "a frame of WaysSync over 0.5 ms (CPU/wall) - " .. table.concat(bad, "; "))
         end)
         collectgarbage("restart")
         if jitOn and jit.on then jit.on() end
-        C_ChatInfo.SendAddonMessage, S.clock = keep.send, keep.clock
+        C_ChatInfo.SendAddonMessage, S.clock, GetTime = keep.send, keep.clock, keep.getTime
         sync.enabled, sync.public = keep.enabled, keep.public
         db.waysShareOff, db.waysUseOff, db.waysCollector, db.waysShareNotices = keep.shareOff, keep.useOff, keep.collector, keep.notices
         db.paths, db.waysPass, db.waysShared, db.waysDay = keep.paths, keep.pass, keep.shared, keep.day
@@ -1154,12 +1247,11 @@ return function(part, env)
             local made = work()
             assert(made and made.steps == 3, "test setup: a message of A, B and C")
             touched[A] = true
-            local now = GetTime()
-            assert(S.Take(now) == nil and S.queue[1] and S.queue[1].rebuild, "test setup: the take drops the message for a new one")
+            local now = GetTime() + 1 -- (the coordinator's tick in a later frame than the one that made it)
+            assert(S.Take(now) == nil and #S.queue == 0 and S.Job() and S.Job().rebuild, "test setup: the take drops the message for a new one")
             touched[B] = true
-            S.Work(64)
-            local q = S.queue[1]
-            assert(q and not q.rebuild and q.text, "the new message was not made")
+            local q = work()
+            assert(q and q.text, "the new message was not made")
             local r, n = rows(q.text)
             local pass = passOf(1434)
             assert(n == 1 and r[C] and not r[B] and #q.keys == 1, ("the new message holds %d keys (B in it: %s)"):format(n, tostring(r[B] ~= nil)))
@@ -1844,38 +1936,43 @@ return function(part, env)
                 for k in pairs(S.work) do S.work[k] = nil end
                 if not okRun then error(errRun, 0) end
             end
-            -- a message only by the first bite of a frame; a later bite ends the frame, the message comes with the next
+            -- (0.2.5 a5, R2-M2) a message is made in bites: the work's calls give a job first and the message a few bites
+            -- later; the coordinator does not take it in the frame that made it, it takes it in a later one
             do
                 local e0 = {}
                 for x = 0, 9 do e0[key(x, 2, 5)] = pack(100, 0, today - 5) end
                 db.paths = { zones = { [1434] = { n = 10, e = e0 } } }
                 db.waysShared, db.waysPass, db.waysDay = nil, nil, nil
                 S.Reset()
-                local ready = false
+                local sawJob = false
                 for _ = 1, 200 do
-                    if S.work[1434] and S.work[1434].phase == "ready" then ready = true break end
-                    S.Work(64, true)
+                    if #S.queue > 0 then break end
+                    S.Work(64)
+                    if S.Job() then sawJob = true end
                 end
-                assert(ready and #S.queue == 0, "test setup: the zone sorted, no message yet")
-                assert(S.Work(64, true) == 0 and #S.queue == 0, "a message made by a later bite of a frame")
-                S.Work(64)
-                assert(#S.queue == 1 and #S.queue[1].keys == 10, "the first bite of the next frame made no message")
-                -- the check right before sending makes no message: a piece of it changed - it becomes a rebuild order,
-                -- made anew by the first bite of a frame
-                local makes, realMake = 0, S.Make
-                S.Make = function(...) makes = makes + 1 return realMake(...) end
+                assert(sawJob and #S.queue == 1 and #S.queue[1].keys == 10 and not S.Job(),
+                    ("the message in bites: a job %s, %d messages"):format(tostring(sawJob), #S.queue))
+                local now = S.queue[1].madeAt
+                assert(now and S.Take(now) == nil and #S.queue == 1, "the coordinator took the message in the frame that made it")
+                -- the check right before sending makes no message: a piece of it changed - a job of the others, made in
+                -- bites by the work frame (nothing encoded in the coordinator's take)
+                local encodes, realBegin = 0, W.EncodeBegin
+                W.EncodeBegin = function(...) encodes = encodes + 1 return realBegin(...) end
                 e0[key(3, 2, 5)] = pack(150, 0, today - 5)
-                local text = S.Take(GetTime())
-                S.Make = realMake
-                assert(text == nil and makes == 0 and S.queue[1] and S.queue[1].rebuild, ("the check before sending: text %s, %d made"):format(tostring(text), makes))
-                assert(S.Work(64, true) == 0 and S.queue[1].rebuild, "a rebuild by a later bite of a frame")
-                S.Work(64)
-                assert(S.queue[1] and not S.queue[1].rebuild and #S.queue[1].keys == 9, "the rebuild order not made anew")
+                local text = S.Take(now + 1)
+                W.EncodeBegin = realBegin
+                assert(text == nil and encodes == 0 and #S.queue == 0 and S.Job() and S.Job().rebuild,
+                    ("the check before sending: text %s, %d encoded"):format(tostring(text), encodes))
+                for _ = 1, 50 do
+                    if #S.queue > 0 then break end
+                    S.Work(64)
+                end
+                assert(S.queue[1] and not S.Job() and #S.queue[1].keys == 9, "the rebuild not made anew")
                 S.Reset()
                 db.paths, db.waysPass = { zones = {} }, nil
             end
             -- the same through the frame itself: with a clock that stands still a frame works until Work says 0 - the
-            -- frame that sorts the zone ends without the message, the next one makes it
+            -- zone sorted and the message made in bites in one frame; the coordinator takes it in a later frame
             do
                 local e0 = {}
                 for x = 0, 9 do e0[key(x, 2, 5)] = pack(100, 0, today - 5) end
@@ -1886,14 +1983,15 @@ return function(part, env)
                 S.clock = function() return 0 end
                 local okF, errF = pcall(function()
                     S.Frame()
-                    assert(S.work[1434] and S.work[1434].phase == "ready" and #S.queue == 0,
+                    assert(S.work[1434] and S.work[1434].phase == "ready" and #S.queue == 1 and S.queue[1].madeAt == GetTime(),
                         ("the frame that sorted the zone: %s, %d messages"):format(tostring(S.work[1434] and S.work[1434].phase), #S.queue))
-                    S.Frame()
-                    assert(#S.queue == 1, "the next frame made no message")
+                    assert(S.Take(GetTime()) == nil, "the coordinator took the message in the frame that made it")
+                    assert(S.Take(GetTime() + 1 / 60), "the coordinator did not take the message in the next frame")
+                    S.Result(true, GetTime() + 1 / 60)
                 end)
                 S.clock = keepClock
                 S.Reset()
-                db.paths, db.waysPass = { zones = {} }, nil
+                db.paths, db.waysPass, db.waysDay = { zones = {} }, nil, nil
                 if not okF then error(errF, 0) end
             end
             -- a full message of 240 keys in two chains (two W): the first W is the message - one encoding
@@ -1903,10 +2001,10 @@ return function(part, env)
                 for x = 0, 39 do keys[#keys + 1] = key(x, 1, 5) end
                 table.sort(keys)
                 for _, k in ipairs(keys) do values[k] = pack(100, 0, today - 5) end
-                local encodes, realEncode = 0, W.Encode
-                W.Encode = function(...) encodes = encodes + 1 return realEncode(...) end
+                local encodes, realBegin = 0, W.EncodeBegin
+                W.EncodeBegin = function(...) encodes = encodes + 1 return realBegin(...) end
                 local m = S.Make(1434, keys, values, 0, false, keys[#keys])
-                W.Encode = realEncode
+                W.EncodeBegin = realBegin
                 local _, rows, n = W.Decode(m.text)
                 assert(encodes == 1 and n == m.steps and n >= 230 and rows[keys[n]] and not rows[keys[n + 1]],
                     ("a message of 240 keys: %d encodings, %d steps"):format(encodes, n or -1))
@@ -2056,6 +2154,12 @@ return function(part, env)
             -- 4. the cost of each kind of bite, each timed over many repetitions (the clock here knows whole ms), the JIT
             -- off (closer to the game's Lua 5.1) and on: making a full message, a look of SCAN_MAX keys, a bite of the
             -- sorting, the check right before sending (the coordinator's take)
+            local ffi = require("ffi")
+            pcall(ffi.cdef, "int QueryPerformanceCounter(int64_t *); int QueryPerformanceFrequency(int64_t *);")
+            local qc = ffi.new("int64_t[1]")
+            ffi.C.QueryPerformanceFrequency(qc)
+            local freq = tonumber(qc[0])
+            local function Wall() ffi.C.QueryPerformanceCounter(qc) return tonumber(qc[0]) * 1000 / freq end
             local keys240, values240 = {}, {}
             for x = 0, 199 do keys240[#keys240 + 1] = key(x, 0, 5) end
             for x = 0, 39 do keys240[#keys240 + 1] = key(x, 1, 5) end
@@ -2101,6 +2205,28 @@ return function(part, env)
                 end
                 c.sort = total / bites
                 db.waysPass[1435].cursor = -1
+                -- (0.2.5 a5, R2-M2) the dearest bite of a message of 240 keys made in bites (the work frame's job): each
+                -- bite by a fine clock, the median of 15 makings for each bite, the dearest of them
+                local perBite = {}
+                for rep = 1, 15 do
+                    local j = S.NewJob(1435, keys240, values240, 0, false, keys240[#keys240])
+                    local b = 0
+                    while not j.done do
+                        local t0 = Wall()
+                        S.JobStep(j, 64, day + 1)
+                        b = b + 1
+                        perBite[b] = perBite[b] or {}
+                        perBite[b][rep] = Wall() - t0
+                        assert(b < 1000, "the job never ends")
+                    end
+                    assert(j.msg and j.msg.steps >= 230, "test setup: the job made no message of the 240 keys")
+                end
+                c.bite, c.bites = 0, #perBite
+                for _, list in ipairs(perBite) do
+                    table.sort(list)
+                    local m = list[math.ceil(#list / 2)]
+                    if m > c.bite then c.bite = m end
+                end
                 return c
             end
             local on = jit and jit.status and jit.status()
@@ -2114,9 +2240,13 @@ return function(part, env)
                 "check before sending", ("%.4f"):format(ci.recheck))
             S.work[1435] = nil
             db.waysPass = nil
-            -- a frame at the most: small bites up to FRAME_MS and one more, or a message by the first bite (then the
-            -- frame ends) - and the coordinator's check before sending in the same frame
-            local function worst(c) return math.max(S.FRAME_MS + math.max(c.scan, c.sort), c.make) + c.recheck end
+            note("MEASURE S4a-2 budget: the dearest bite of a message made in bites (ms)", ("JIT off %.4f, on %.4f, %d bites"):format(ci.bite, cj.bite, ci.bites))
+            -- (0.2.5 a5, R2-M2) a frame at the most: a bite begins while the frame's time so far, the dearest bite of the
+            -- frame (BITE_MS at the least) and what the coordinator spent in it fit into FRAME_MS - so FRAME_MS less
+            -- BITE_MS and one bite; a message is made in bites (no bite makes a whole one); the coordinator's check before
+            -- sending takes a made message, never in the frame that made it - in a frame without the work frame's work
+            -- (a message waits: nothing to do) or with the work frame after it, which keeps its time free
+            local function worst(c) return math.max(S.FRAME_MS - S.BITE_MS + math.max(S.BITE_MS, c.scan, c.sort, c.bite), c.recheck) end
             note("MEASURE S4a-2 budget: a frame at the most (ms), JIT off", ("%.3f"):format(worst(ci)), "JIT on", ("%.3f"):format(worst(cj)))
             assert(worst(ci) <= 0.5 and worst(cj) <= 0.5, ("a frame of WaysSync up to %.3f ms (JIT off), %.3f ms (JIT on)"):format(worst(ci), worst(cj)))
 
