@@ -86,6 +86,8 @@ local sendTicker                -- the ticker that sends the queue, one message 
 -- channel, only with no node message waiting and WAY_QUIET seconds after the last one (WaysSend.lua)
 local WAY_PREFIX, WAY_QUIET = "GathercraftW", 5
 local lastNodeAt = -math.huge
+-- the ways' own texts sent in the last minute: their echo is ours (as sentAt for the nodes, kept apart)
+local waySentAt = {}
 local channelID
 local rate = {}               -- sender -> { start, count }
 local lastQuery = {}          -- mapID -> time (kept in the saved data: a /reload doesn't ask again)
@@ -195,8 +197,8 @@ local function IsSelf(sender)
     return sender == playerName or short == ns.Readable(UnitName("player"), "sync") or selfNames[short] == true
 end
 
-local function LearnSelf(sender, text)
-    local t = sentAt[text]
+local function LearnSelf(sender, text, sent)
+    local t = (sent or sentAt)[text]
     if not t or time() - t > 10 then return false end
     local short, me = ShortName(sender), ns.Readable(UnitName("player"), "sync")
     if me and short:sub(1, #me + 1) == me .. " " then
@@ -399,6 +401,15 @@ local function Send(...)
     return false, result
 end
 
+local function WaySent(text)
+    local t = time()
+    waySentAt[text] = t
+    for old, at in pairs(waySentAt) do
+        if t - at > 60 then waySentAt[old] = nil end
+    end
+end
+ns.SyncWaySent = WaySent -- (the tests)
+
 -- (0.2.5 S4a-2) No node message waits: a ways message may go. Success is the result's success value (the
 -- game's Enum) or true; anything else, an error or a result that cannot be read is a failure (F4 §B).
 local function SendWay()
@@ -409,11 +420,17 @@ local function SendWay()
     local text = W.Take(now)
     if not text then return end
     local result = Send(WAY_PREFIX, text, "CHANNEL", channelID)
+    WaySent(text)
     local ok = result == true or (RESULT.Success ~= nil and result == RESULT.Success)
     if ns.AnySecret("ways send", result) then ok = false end
     W.Result(ok, now, result)
 end
 ns.SyncWayQuiet = function(now) return #queue == 0 and now - lastNodeAt >= WAY_QUIET end
+-- (WaysSend: what it counts) the sender is oneself (also a two-part name, learned from the echo of an own
+-- ways text), the sender is blocked
+ns.SyncSenderFlags = function(sender, text)
+    return IsSelf(sender) or LearnSelf(sender, text, waySentAt), DB().blocked[ShortName(sender)] == true
+end
 
 local function SendNext()
     local item
@@ -1106,12 +1123,24 @@ local function WithinBudget()
 end
 
 local function Receive(prefix, text, distribution, sender, dry)
+    if prefix == WAY_PREFIX then
+        -- (0.2.5 S4a-2) the ways' own prefix: WaysSend only counts what comes (receiving is S4a-3). None of
+        -- it is a node message: it touches neither the node budget, nor the peer list, nor the node counters
+        if not dry and ns.WaysSend and ns.WaysSend.Heard then ns.WaysSend.Heard(text, distribution, sender) end
+        return
+    end
     if prefix ~= PREFIX then
         -- (every addon's messages pass this handler)
         if not dry then
             local cur = PerfNow()
             cur.other = cur.other + 1
         end
+        return
+    end
+    -- (0.2.5 S4a-2, F4.4 §1) a W under Gathercraft is wrongly addressed: it ends here, right after the
+    -- prefix - before the node rate, the peer list and the 40 places of the second (only counted)
+    if text:byte(1) == 87 then
+        if not dry and ns.WaysSend and ns.WaysSend.Misaddressed then ns.WaysSend.Misaddressed() end
         return
     end
     if not DB().enabled then return end
@@ -1502,5 +1531,6 @@ ns.SyncDisplayName = DisplayName
 ns.SyncCommand = Command
 ns.SyncSetAnnounce = SetAnnounce
 ns.SyncPerf = Perf
+ns.SyncStatsRef = stats -- (the tests: what the node budget let through and dropped)
 -- (/gcr perf on: the event script above, measured while it is on)
 frame:SetScript("OnEvent", Wrap("Sync", frame:GetScript("OnEvent")))

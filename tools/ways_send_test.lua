@@ -614,5 +614,201 @@ return function(part, env)
         S.Reset()
         restore()
         assert(ok, err)
+    elseif part == "receive" then
+        -- (part 9, F4.3 §3 and §5, F4.4 §1-2) No receiving yet. GathercraftW is only counted - from the public
+        -- channel, never from a blocked player, the own echo apart; nothing saved, nothing answered. With Share,
+        -- Use and the collector off: not registered in a fresh session, and after switching off dropped first
+        -- of all. A W under Gathercraft ends right after the prefix: Codex' 39-plus-1 probe imports at once.
+        local fire, advance = env.fire, env.advance
+        local db = ns.db
+        local sync = db.sync
+        local WTEXT = "WAAWaAoFAg"
+        local regs, out, printed = {}, {}, {}
+        local counts = {}
+        for k, v in pairs(sync.counts or {}) do counts[k] = v end
+        local keep = { reg = C_ChatInfo.RegisterAddonMessagePrefix, send = C_ChatInfo.SendAddonMessage, print = ns.Print,
+            full = UnitFullName, chan = GetChannelName, enabled = sync.enabled, public = sync.public,
+            shareOff = db.waysShareOff, useOff = db.waysUseOff, collector = db.waysCollector }
+        local fresh
+        local maps = { 2531, 2532, 2533, 2534, 2535 }
+        local ok, err = pcall(function()
+            C_ChatInfo.RegisterAddonMessagePrefix = function(p) regs[#regs + 1] = p return true end
+            C_ChatInfo.SendAddonMessage = function(prefix, msg) out[#out + 1] = { prefix = prefix, msg = msg } return 0 end
+            ns.Print = function(t) printed[#printed + 1] = t end
+            UnitFullName = function(u) if u == "player" then return "Test Player", "Forever" end end
+            sync.enabled, sync.public = true, true
+            local function msg(prefix, text, who, dist)
+                fire("CHAT_MSG_ADDON", prefix, text, dist or "CHANNEL", who, nil, nil, nil, "GathercraftSync")
+            end
+            local function regsW()
+                local n = 0
+                for _, p in ipairs(regs) do if p == S.PREFIX then n = n + 1 end end
+                return n
+            end
+            local function waysOut()
+                local n = 0
+                for _, o in ipairs(out) do if o.prefix == S.PREFIX then n = n + 1 end end
+                return n
+            end
+            local h = S.heard
+            local function heard() return { ways = h.ways, pings = h.pings, echo = h.echo, misaddressed = h.misaddressed } end
+            local function moved(a, what)
+                local b = heard()
+                return ("ways %+d, pings %+d, echo %+d, misaddressed %+d (%s)"):format(b.ways - a.ways, b.pings - a.pings,
+                    b.echo - a.echo, b.misaddressed - a.misaddressed, what)
+            end
+            local function same(a, b) return a.ways == b.ways and a.pings == b.pings and a.echo == b.echo and a.misaddressed == b.misaddressed end
+            local function snapshot()
+                local keys = {}
+                for k, v in pairs(db) do keys[#keys + 1] = tostring(k) .. "=" .. type(v) end
+                table.sort(keys)
+                local w = {}
+                for _, k in ipairs({ "waysPass", "waysShared", "waysDay", "waysShareNotices" }) do
+                    local t = db[k]
+                    if type(t) == "table" then
+                        local inner = {}
+                        for a, b in pairs(t) do inner[#inner + 1] = tostring(a) .. ":" .. tostring(type(b) == "table" and "t" or b) end
+                        table.sort(inner)
+                        w[#w + 1] = k .. "{" .. table.concat(inner, ",") .. "}"
+                    end
+                end
+                return table.concat(keys, ",") .. "|" .. table.concat(w, ";")
+            end
+            local stats = ns.SyncStatsRef
+            assert(type(stats) == "table" and type(stats.dropped) == "number", "test setup: Sync's statistics")
+            local function peers()
+                local n = 0
+                for _ in pairs(stats.peers) do n = n + 1 end
+                return n
+            end
+
+            -- 1. a fresh session, Share, Use and the collector off: GathercraftW is never registered
+            advance(2)
+            assert(S.Registered(), "test setup: this session registered the prefix (Share on)")
+            db.waysShareOff, db.waysUseOff, db.waysCollector = true, true, nil
+            local fdb = { waysShareOff = true, waysUseOff = true, sync = { enabled = true, public = true, blocked = {} } }
+            fresh = setmetatable({ db = fdb }, { __index = ns })
+            assert(loadfile(env.root .. "/WaysSend.lua"))("Gathercraft", fresh)
+            local F = rawget(fresh, "WaysSend")
+            assert(F and F ~= S and ns.WaysSend == S, "test setup: a second sender of its own")
+            fire("PLAYER_LOGIN")
+            advance(30)
+            assert(regsW() == 0 and not F.Registered(), "all off, a fresh session: GathercraftW registered")
+            -- the same session, the collector on: registered, once; off again: not again
+            fdb.waysCollector = true
+            advance(2)
+            assert(regsW() == 1 and F.Registered(), ("the collector on: %d registrations"):format(regsW()))
+            fdb.waysCollector = nil
+            advance(2)
+            assert(regsW() == 1, "registered again")
+            rawset(fresh, "db", false)
+
+            -- 2. registered (this session), then all off: P and W are dropped first of all - nothing counted,
+            -- sent, printed or saved, no node counter or peer moved
+            local before, sentBefore, printedBefore, heardBefore = snapshot(), #out, #printed, heard()
+            local receivedBefore, peersBefore = stats.received, peers()
+            for i = 1, 5 do
+                msg(S.PREFIX, "P", "Other" .. i .. "-Forever")
+                msg(S.PREFIX, WTEXT, "Other" .. i .. "-Forever")
+                msg(S.PREFIX, "P", "Test Player-Forever")
+            end
+            assert(same(heard(), heardBefore), "all off: " .. moved(heardBefore, "counted"))
+            assert(#out == sentBefore and #printed == printedBefore, "all off: something sent or printed")
+            assert(snapshot() == before, "all off: something new saved")
+            assert(stats.received == receivedBefore and peers() == peersBefore, "all off: a node counter or the peer list moved")
+
+            -- 3. Use on (Share and the collector off): counted - the W and P of others, the own echo apart;
+            -- nothing answered, nothing saved, no node counter or peer
+            db.waysUseOff = nil
+            before, sentBefore, heardBefore = snapshot(), #out, heard()
+            msg(S.PREFIX, WTEXT, "Other1-Forever")
+            msg(S.PREFIX, "P", "Other2-Forever")
+            msg(S.PREFIX, "P", "Test Player-Forever")
+            msg(S.PREFIX, WTEXT, "Test Player-Forever")
+            local now = heard()
+            assert(now.ways == heardBefore.ways + 1 and now.pings == heardBefore.pings + 1 and now.echo == heardBefore.echo + 1
+                and now.misaddressed == heardBefore.misaddressed, "Use on: " .. moved(heardBefore, "one W, one P, one own echo"))
+            assert(#out == sentBefore and snapshot() == before, "Use on: something sent or saved")
+            assert(stats.received == receivedBefore and peers() == peersBefore, "Use on: a node counter or the peer list moved")
+            -- not counted: a blocked player, the guild, public sharing off, Sync off, the channel not joined,
+            -- the own identity not certain
+            heardBefore = heard()
+            sync.blocked["Blocked-Forever"] = true
+            msg(S.PREFIX, "P", "Blocked-Forever")
+            sync.blocked["Blocked-Forever"] = nil
+            msg(S.PREFIX, "P", "Other3-Forever", "GUILD")
+            sync.public = false
+            msg(S.PREFIX, "P", "Other4-Forever")
+            sync.public, sync.enabled = true, false
+            msg(S.PREFIX, "P", "Other5-Forever")
+            sync.enabled = true
+            GetChannelName = function() return 0 end
+            msg(S.PREFIX, "P", "Other6-Forever")
+            GetChannelName = keep.chan
+            UnitFullName = function() end
+            msg(S.PREFIX, "P", "Other7-Forever")
+            UnitFullName = function(u) if u == "player" then return "Test Player", "Forever" end end
+            assert(same(heard(), heardBefore), "counted where it may not: " .. moved(heardBefore, "nothing"))
+            -- the echo of an own ways text from a two-part name the client does not know yet: the own echo
+            heardBefore = heard()
+            local name = UnitName
+            UnitName = function(u) if u == "player" then return "Test" end return name(u) end
+            UnitFullName = function(u) if u == "player" then return "Test", "Forever" end end
+            local okEcho, errEcho = pcall(function()
+                ns.SyncWaySent("P")
+                msg(S.PREFIX, "P", "Test Earthroot-Forever")
+                assert(h.echo == heardBefore.echo + 1 and h.pings == heardBefore.pings, "a two-part name: " .. moved(heardBefore, "one own echo"))
+            end)
+            UnitName = name
+            UnitFullName = function(u) if u == "player" then return "Test Player", "Forever" end end
+            if not okEcho then error(errEcho, 0) end
+
+            -- 4. (F4.4 §1) a W under Gathercraft ends right after the prefix: Codex' probe on this client - in one
+            -- second 39 node messages (two reports of the probe's spot, 37 of others), then the third report
+            local function probe(map, withW)
+                advance(1.5)
+                sync.pending[map], sync.pending[map + 1] = nil, nil
+                local id = "o99" .. map
+                local entry = ("N:%d;%s,h,5000,5000,2447"):format(map, id)
+                msg("Gathercraft", entry, "ProbeA-Forever")
+                msg("Gathercraft", entry, "ProbeB-Forever")
+                local p = sync.pending[map] and sync.pending[map][1]
+                assert(p and p.rc == 2 and not ns.FindNode(map, id, 0.5, 0.5, 1), "probe setup: two reports waiting")
+                for i = 1, 37 do
+                    msg("Gathercraft", ("N:%d;o99%d%02d,h,%d,1000,2447"):format(map + 1, map, i, 500 + i * 250), "Filler" .. i .. "-Forever")
+                end
+                local dropped, mis = stats.dropped, h.misaddressed
+                if withW then msg("Gathercraft", WTEXT, "ProbeC-Forever") end
+                msg("Gathercraft", entry, "ProbeC-Forever")
+                return ns.FindNode(map, id, 0.5, 0.5, 1) ~= nil, stats.dropped - dropped, h.misaddressed - mis
+            end
+            local imported, lost = probe(2531, false)
+            assert(imported and lost == 0, "the 40 node messages alone: the spot not imported at once")
+            local imported2, lost2, mis2 = probe(2533, true)
+            assert(imported2 and lost2 == 0 and mis2 == 1, ("a W under Gathercraft before the third report: imported %s, %d lost in the node budget, %d misaddressed")
+                :format(tostring(imported2), lost2, mis2))
+            -- (F4.3 §5) 40 node messages and 10 W under the own prefix in one second: every node message through,
+            -- the 10 W counted (their own window comes with S4a-3)
+            advance(1.5)
+            local dropped0, ways0 = stats.dropped, h.ways
+            for i = 1, 10 do msg(S.PREFIX, WTEXT, "Wsender" .. i .. "-Forever") end
+            for i = 1, 40 do msg("Gathercraft", ("N:2535;o99253%02d,h,%d,2000,2447"):format(i, 240 * i), "Node" .. i .. "-Forever") end
+            assert(stats.dropped == dropped0 and h.ways - ways0 == 10 and #(sync.pending[2535] or {}) == 40,
+                ("40 N and 10 W: %d lost, %d W counted, %d reports waiting"):format(stats.dropped - dropped0, h.ways - ways0, #(sync.pending[2535] or {})))
+        end)
+        C_ChatInfo.RegisterAddonMessagePrefix, C_ChatInfo.SendAddonMessage, ns.Print = keep.reg, keep.send, keep.print
+        UnitFullName, GetChannelName = keep.full, keep.chan
+        sync.enabled, sync.public = keep.enabled, keep.public
+        db.waysShareOff, db.waysUseOff, db.waysCollector = keep.shareOff, keep.useOff, keep.collector
+        if fresh then rawset(fresh, "db", false) end
+        for _, m in ipairs(maps) do
+            sync.pending[m] = nil
+            if ns.db.nodes then ns.db.nodes[m] = nil end
+        end
+        if sync.counts then
+            for k in pairs(sync.counts) do sync.counts[k] = counts[k] end
+        end
+        restore()
+        assert(ok, err)
     end
 end

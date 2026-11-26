@@ -507,8 +507,59 @@ local function Notice(st)
     ns.Print(ns.L[S.NOTICE])
 end
 
+---------------------------------------------------------------------------
+-- (part 9) No receiving in S4a-2: what comes under GathercraftW is only counted (S4a-3 takes it in). With
+-- Share, Use and the collector all off it is dropped as the very first thing - nothing counted, kept or
+-- sent (F4.4 §2). Counted only from the public channel (joined, Sync and public sharing on, the
+-- distribution CHANNEL), never from a blocked player, and only once the own identity is certain (an echo
+-- before it cannot be told apart: dropped). A P from oneself is the own echo, from another character a
+-- ping seen. Nothing is ever answered, nothing is saved.
+-- The prefix is registered only once Share, Use or the collector is on; the game has no unregistering:
+-- after all three are switched off the handler drops everything.
+---------------------------------------------------------------------------
+local heard = { ways = 0, pings = 0, echo = 0, misaddressed = 0 }
+S.heard = heard
+local registered = false
+local function AllOff(db)
+    return db.waysShareOff and db.waysUseOff and db.waysCollector ~= true
+end
+function S.Heard(text, distribution, sender)
+    local db = ns.db
+    if not db or AllOff(db) then return end
+    local sync = db.sync
+    if distribution ~= "CHANNEL" or not (sync and sync.enabled == true and sync.public == true) then return end
+    if ns.AnySecret("ways heard", text, sender) or type(text) ~= "string" or type(sender) ~= "string" then return end
+    local channel = GetChannelName and GetChannelName("GathercraftSync")
+    if ns.AnySecret("ways heard channel", channel) or type(channel) ~= "number" or channel <= 0 then return end
+    local mine, blocked = ns.SyncSenderFlags(sender, text)
+    if blocked then return end
+    local own = W.SelfID()
+    if not own then return end
+    local b = text:byte(1)
+    if b == 80 then
+        if mine or W.SenderID(sender) == own then
+            heard.echo = heard.echo + 1
+            if S.OnEcho then S.OnEcho() end
+        else
+            heard.pings = heard.pings + 1
+        end
+    elseif b == 87 and not mine and W.SenderID(sender) ~= own then
+        heard.ways = heard.ways + 1
+    end
+end
+function S.Misaddressed() heard.misaddressed = heard.misaddressed + 1 end
+local function Register()
+    if registered then return end
+    local db = ns.db
+    if not db or AllOff(db) then return end
+    registered = true
+    if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then C_ChatInfo.RegisterAddonMessagePrefix(S.PREFIX) end
+end
+S.Registered = function() return registered end
+
 -- The passes' work: messages made ahead (one waits at the most), in pieces of `budget` operations
 local function Work(budget)
+    Register()
     local st = W.State()
     if st.generation ~= run.gen then
         Drop(run.gen ~= nil)
