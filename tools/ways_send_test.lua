@@ -605,6 +605,71 @@ return function(part, env)
         S.Reset()
         restore()
         assert(ok, err)
+    elseif part == "chain" then
+        -- (0.2.5 a4, R1 M4) The keys gathered for a message whose making is put off (defer: made at the start of the
+        -- next frame) are looked at again right before they are encoded: one touched or with another value in
+        -- between is not in the message but in rest; one gone is in neither. (Codex: two due keys, one touched in
+        -- between - the W held both, rest was empty.)
+        local today = 20000 % 16384
+        local old = pack(100, 0, today - 5)
+        local function case(what, change)
+            local e = {}
+            local k1, k2, k3 = key(10, 3, 5), key(11, 3, 5), key(12, 3, 5)
+            e[k1], e[k2], e[k3] = old, old, old
+            setup({ [1434] = e }, today)
+            local z = ns.db.paths.zones[1434]
+            S.Begin(today)
+            local guard = 0
+            while S.Prepare(1434, z, 64) > 0 do guard = guard + 1 assert(guard < 1000, "prepare never ends") end
+            local msg, why = S.Next(1434, 0, today, true)
+            assert(not msg and why == "make", what .. ": test setup: the making put off, " .. tostring(why))
+            change(e, k2)
+            msg, why = S.Next(1434, 0, today)
+            assert(msg, what .. ": no message: " .. tostring(why))
+            local _, rows, count = W.Decode(msg.text)
+            local inMsg = rows and rows[k2] ~= nil
+            local inRest = S.InRest(passOf(1434), k2)
+            restore()
+            return count, inMsg, inRest, #msg.keys
+        end
+        local count, inMsg, inRest, n = case("touched", function(_, k) touched[k] = true end)
+        assert(count == 2 and n == 2 and not inMsg and inRest, ("touched in between: %d keys in the W, the key in it %s, in rest %s"):format(count, tostring(inMsg), tostring(inRest)))
+        count, inMsg, inRest, n = case("changed", function(e, k) e[k] = pack(120, 0, today - 5) end)
+        assert(count == 2 and n == 2 and not inMsg and inRest, ("changed in between: %d keys in the W, the key in it %s, in rest %s"):format(count, tostring(inMsg), tostring(inRest)))
+        count, inMsg, inRest, n = case("gone", function(e, k) e[k] = nil end)
+        assert(count == 2 and n == 2 and not inMsg and not inRest, ("gone in between: %d keys in the W, the key in it %s, in rest %s"):format(count, tostring(inMsg), tostring(inRest)))
+        count, inMsg, inRest, n = case("unchanged", function() end)
+        assert(count == 3 and n == 3 and inMsg and not inRest, ("nothing in between: %d keys in the W"):format(count))
+        -- rest full (500 touched pieces after them, waiting): the key touched in between can go into no rest - the
+        -- message ends before it, and the cursor stops there
+        do
+            local e = {}
+            local k1, k2, k3 = key(10, 3, 5), key(11, 3, 5), key(12, 3, 5)
+            e[k1], e[k2], e[k3] = old, old, old
+            local rest = {}
+            for y = 8, 9 do for x = 0, 249 do local k = key(x, y, 5) e[k] = old touched[k] = true rest[#rest + 1] = k end end
+            table.sort(rest)
+            setup({ [1434] = e }, today)
+            ns.db.waysPass = { [1434] = { cut = today, cursor = -1, rest = rest } }
+            local z = ns.db.paths.zones[1434]
+            local guard = 0
+            while S.Prepare(1434, z, 64) > 0 do guard = guard + 1 assert(guard < 1000, "prepare never ends") end
+            local msg, why
+            for _ = 1, 10 do
+                msg, why = S.Next(1434, 0, today, true)
+                if why ~= "more" then break end -- (256 keys looked at a bite: the 500 in rest are passed over two)
+            end
+            assert(not msg and why == "make", "rest full: test setup: the making put off, " .. tostring(why))
+            touched[k2] = true
+            msg, why = S.Next(1434, 0, today)
+            local pass = passOf(1434)
+            assert(msg and #msg.keys == 1 and msg.keys[1] == k1 and msg.last == k2 - 1 and not S.InRest(pass, k2),
+                ("rest full: the message %s, its last %s (wanted %d)"):format(msg and table.concat(msg.keys, ",") or tostring(why), tostring(msg and msg.last), k2 - 1))
+            S.Sent(msg)
+            msg, why = S.Next(1434, 0, today)
+            assert(not msg and why == "wait" and pass.cursor == k2 - 1, ("rest full: after it %s, the cursor %d"):format(tostring(msg and "a message" or why), pass.cursor))
+            restore()
+        end
     elseif part == "restfirst" then
         -- (0.2.5 a4, R1 M2) Codex' case: the saved cursor at -1, a full rest of 500 old pieces that may go, all of
         -- them after the cursor, and a smaller key touched in this session right after the cursor (it can go into no

@@ -314,6 +314,21 @@ function S.Next(zone, gen, today, defer)
     local i, keys, values, passedTo
     if sc and sc.cursor == pass.cursor then
         i, keys, values, passedTo = sc.i, sc.keys, sc.values, sc.passedTo
+        -- (0.2.5 a4, R1 M4) the keys gathered in an earlier bite are looked at again before they are encoded, as
+        -- right before a message goes (Recheck): one gone is left out; one touched, changed or of today since goes
+        -- into rest - rest full: the message ends before it (the cursor stops there)
+        local kept, kv = {}, {}
+        for j = 1, #keys do
+            local k = keys[j]
+            local v = z.e[k]
+            if v ~= nil and v == values[k] and not W.WasTouched(zone, k) and v % 16384 <= today - 1 then
+                kept[#kept + 1], kv[k] = k, v
+            elseif v ~= nil and not InRest(pass, k) and not AddRest(pass, k) then
+                if #kept > 0 then return Make(zone, kept, kv, gen, false, k - 1) end
+                return nil, "wait"
+            end
+        end
+        keys, values = kept, kv
     else
         i, keys, values, passedTo = After(sorted, n, pass.cursor), {}, {}, pass.cursor
     end
