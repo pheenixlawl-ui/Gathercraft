@@ -445,9 +445,13 @@ return function(part, env)
                 raw(row(1434, i, 10, 1), "Guild" .. i .. "-Forever", "GUILD")
                 raw(row(1434, i, 10, 1), "Nowhere" .. i .. "-Forever", "CHANNEL")
                 event(row(1434, i, 10, 1), "Blocked-Forever")
+                -- (0.2.5 a8: the 72 messages in two frames and the 10 after them in a third - more than 60 in one frame
+                -- is a burst, see "arrival" 11)
+                if i == 6 then advance(1 / 60) end
             end
             sync.blocked["Blocked-Forever"] = nil
             assert(dropped(zero) == "other 24, unknown 12" and R.Waiting() == 0, "what takes no place: " .. dropped(zero))
+            advance(1 / 60)
             for i = 1, 10 do event(row(1434, i, 11, 1), "After" .. i .. "-Forever") end
             assert(R.Waiting() == 10 and dropped(zero) == "other 24, unknown 12", "the window was not free: " .. dropped(zero))
         end)
@@ -1740,6 +1744,8 @@ return function(part, env)
                     raw(row(1434, i, 6, 4), ("Off%d-Forever"):format(i), "CHANNEL", 5, "Trade")
                     raw(row(1434, i, 7, 4), ("Off%d-Forever"):format(i), "GUILD")
                     event(row(1434, i, 8, 4), "Test Player-Forever")
+                    -- (0.2.5 a8: the 150 messages in three frames - more than 60 in one frame is a burst)
+                    if i % 10 == 0 then advance(1 / 60) end
                 end
                 for _ = 1, 60 do S.Frame() end
                 settle()
