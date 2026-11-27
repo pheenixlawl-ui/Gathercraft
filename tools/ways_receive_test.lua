@@ -318,8 +318,13 @@ return function(part, env)
             for i = 1, 40 do node(("N:2541;o99254%02d,h,%d,2000,2447"):format(i, 240 * i), "NodeA" .. i .. "-Forever") end
             for i = 1, 10 do event(row(1434, 5, i, 3), "Wsender" .. i .. "-Forever") end
             assert(R.Waiting() == 10 and dropped(zero) == "", ("10 W after 40 node messages: %d waiting, dropped %s"):format(R.Waiting(), dropped(zero)))
+            -- (it is dropped without its sender's code being worked out: in a flood the dearest part of a message)
+            local codes, senderID = 0, W.SenderID
+            W.SenderID = function(...) codes = codes + 1 return senderID(...) end
             event(row(1434, 5, 11, 3), "Wsender11-Forever")
+            W.SenderID = senderID
             assert(R.Waiting() == 10 and dropped(zero) == "busy 1", ("the 11th W: %d waiting, dropped %s"):format(R.Waiting(), dropped(zero)))
+            assert(codes == 0, "the 11th W: its sender's code was worked out")
             assert(stats.dropped == dropped0 and stats.received == received0 + 40 and peers() == peers0 + 40
                 and #(sync.pending[2541] or {}) == 40,
                 ("the node messages: %d lost, %d received, %d peers more, %d reports waiting"):format(stats.dropped - dropped0,
@@ -456,7 +461,11 @@ return function(part, env)
             assert(send(row(1435, 0, 13, 240)) == "quota 1" and day() == 2880 and minute() == 0, "240 steps beside 2,880 of the day")
             assert(send(row(1435, 0, 13, 120)) == "" and day() == 3000, "3,000 steps a day: " .. day())
             advance(61)
-            assert(send(row(1435, 0, 14, 1)) == "quota 1" and minute() == 0, "the 3,001st step of the day")
+            decodes = 0
+            W.DecodeBegin = function(...) decodes = decodes + 1 return begin(...) end
+            said = send(row(1435, 0, 14, 1))
+            W.DecodeBegin = begin
+            assert(said == "quota 1" and minute() == 0 and decodes == 0, ("the 3,001st step of the day: %s, %d looks at the message"):format(said, decodes))
             assert(send(row(1435, 0, 14, 1), "Other-Forever") == "", "another sender on the same day")
             today = today + 1
             assert(send(row(1435, 0, 14, 1)) == "" and day() == 1, "the next day: " .. day())
@@ -1005,6 +1014,22 @@ return function(part, env)
             -- (the pieces that came are of today and have one code: the next one pushes out the first of them)
             send(one(1434, 1, 1), C)
             assert(ids(1436, 1, 1) == "none" and ids(1436, 2, 1) == tostring(b) and R.Count() == 4, "the pieces that came are pushed out in their order")
+            -- a piece reported again on a later day is pushed out by its new day: X and Y of day 1 (the zone full); Z comes
+            -- and pushes X out; on day 2 Y is reported again; V comes and pushes Z out (day 1); U comes: Y and V are both
+            -- of day 2 - the smaller key goes, Y
+            LIM.zone, LIM.total = 2, 100
+            fresh()
+            send(one(1434, 1, 1), A) send(one(1434, 2, 1), A) send(one(1434, 9, 1), A)
+            assert(ids(1434, 1, 1) == "none" and ids(1434, 2, 1) ~= "none" and ids(1434, 9, 1) ~= "none", "test setup: X pushed out")
+            today = today + 1
+            send(one(1434, 2, 1), A)
+            send(one(1434, 5, 1), A)
+            assert(ids(1434, 9, 1) == "none" and ids(1434, 2, 1) ~= "none" and ids(1434, 5, 1) ~= "none", "the piece of the day before was not pushed out first")
+            send(one(1434, 7, 1), A)
+            assert(ids(1434, 2, 1) == "none" and ids(1434, 5, 1) ~= "none" and ids(1434, 7, 1) ~= "none",
+                "a piece reported again was not pushed out by its new day: " .. dump())
+            today = today - 1
+            LIM.zone, LIM.total = 100, 4
             -- a piece with two codes is never pushed out: a store of them takes no new piece
             fresh()
             for x = 1, 4 do send(one(1434, x, 1), A) send(one(1434, x, 1), B) end
@@ -1260,6 +1285,23 @@ return function(part, env)
             assert(not R.Usable(), "Use on: usable before the look through the store")
             expectTaken("Use on", "New1-Forever", 20)
             assert(not R.Read(1436, key(1, 1, 5)) and R.Usable(), "Use on: the old piece is still there, or the store not usable")
+
+            -- a change while a message is still being checked (not yet reserved): dropped - no account, nothing stored
+            fresh()
+            event(row(1434, 0, 14, 60), "Checking-Forever")
+            local guard = 0
+            while not (R.Job() and R.Job().phase == "decode" and R.Job().d.count > 20) do
+                assert(R.Work(1) > 0, "test setup: no work")
+                guard = guard + 1
+                assert(guard < 500, "test setup: never being checked")
+            end
+            zero = drops()
+            W.Set("use", false)
+            settle()
+            W.Set("use", true)
+            settle()
+            assert(dropped(zero) == "aborted 1" and not R.Job() and R.Accounts() == 0 and db.waysForeign == nil,
+                "a change while a message is being checked: " .. dropped(zero))
 
             -- the same with the switch changed in the saved data alone (no call tells the receiver): the next bite sees it
             a = half()
@@ -2132,24 +2174,8 @@ return function(part, env)
                 late = false
                 assert(r.cpu < 1, "the messages after the work frame: " .. r.cpu)
             else
-                -- the limit stock with the collector: 200,000 pieces (4 zones of 50,000) with 8 codes each
-                db.waysCollector = true
-                begin()
-                collectgarbage("collect")
-                local kb0 = collectgarbage("count")
-                for z = 0, 3 do
-                    for i = 0, 49999 do
-                        local k = key(i % 250, floor(i / 250), 5)
-                        for c = 1, 8 do
-                            R.Put(1434 + z, k, 1000000 + ((i * 31 + c * 977 + z) % 2000) * 8 + c, 100 + (i % 4) * 50, i % 3 == 0, today - i % 80, true)
-                        end
-                    end
-                end
-                collectgarbage("collect")
-                local kb = collectgarbage("count") - kb0
-                assert(R.Count() == 200000 and R.Total() == 200000 and #R.Read(1434, key(3, 3, 5)).ids == 8, "test setup: the limit stock")
                 -- the saved data as the game writes it: one line a value
-                local bytes, lines = 0, 0
+                local bytes, lines
                 local function size(v, depth)
                     for k, x in pairs(v) do
                         local head = depth + (type(k) == "number" and #("[" .. k .. "] = ") or #('["' .. k .. '"] = '))
@@ -2164,6 +2190,41 @@ return function(part, env)
                         end
                     end
                 end
+                -- (for comparison: the plain limit - 30,000 pieces, 4 zones of 7,500, with 2 codes each)
+                begin()
+                collectgarbage("collect")
+                local kb0 = collectgarbage("count")
+                for z = 0, 3 do
+                    for i = 0, 7499 do
+                        local k = key(i % 250, floor(i / 250), 5)
+                        R.Put(1434 + z, k, 1000000 + (i * 31 + z) % 2000, 100 + (i % 4) * 50, i % 3 == 0, today - i % 80, false)
+                        R.Put(1434 + z, k, 2000000 + (i * 17 + z) % 2000, 100, false, today - i % 80, false)
+                    end
+                end
+                collectgarbage("collect")
+                local kbPlain = collectgarbage("count") - kb0
+                assert(R.Count() == 30000 and #R.Read(1434, key(3, 3, 5)).ids == 2, "test setup: the plain limit stock")
+                bytes, lines = 0, 0
+                size(db.waysForeign, 1)
+                note("MEASURE S4a-3 stock: 30,000 pieces x 2 codes:", ("saved data about %.1f MB in %d lines, memory %.1f MB"):format(
+                    bytes / 1048576, lines, kbPlain / 1024))
+                -- the limit stock with the collector: 200,000 pieces (4 zones of 50,000) with 8 codes each
+                db.waysCollector = true
+                begin()
+                collectgarbage("collect")
+                kb0 = collectgarbage("count")
+                for z = 0, 3 do
+                    for i = 0, 49999 do
+                        local k = key(i % 250, floor(i / 250), 5)
+                        for c = 1, 8 do
+                            R.Put(1434 + z, k, 1000000 + ((i * 31 + c * 977 + z) % 2000) * 8 + c, 100 + (i % 4) * 50, i % 3 == 0, today - i % 80, true)
+                        end
+                    end
+                end
+                collectgarbage("collect")
+                local kb = collectgarbage("count") - kb0
+                assert(R.Count() == 200000 and R.Total() == 200000 and #R.Read(1434, key(3, 3, 5)).ids == 8, "test setup: the limit stock")
+                bytes, lines = 0, 0
                 size(db.waysForeign, 1)
                 note("MEASURE S4a-3 stock: 200,000 pieces x 8 codes:", ("saved data about %.1f MB in %d lines, memory %.1f MB"):format(
                     bytes / 1048576, lines, kb / 1024))
