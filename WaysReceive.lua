@@ -119,10 +119,14 @@ local function Total()
     end
     return total
 end
-local function Zone(s, zoneID, make)
+local function Zone(s, zoneID)
     local z = s[zoneID]
     if Good(z) then return z end
-    if not make then return end
+end
+-- the zone's record, made when there is none
+local function MakeZone(s, zoneID)
+    local z = s[zoneID]
+    if Good(z) then return z end
     z = { n = 0, e = {}, i = {} }
     s[zoneID] = z
     indexes[zoneID] = nil
@@ -330,11 +334,11 @@ end
 local function Merge(s, zoneID, key, id, stage, normal, today, collector, job)
     local z = Zone(s, zoneID)
     local meta = z and z.e[key]
-    if meta == nil then
+    if not z or meta == nil then
         local room = Room(s, zoneID, z, collector, job)
         if room == nil then return "wait" end
         if not room then return "full" end
-        z = Zone(s, zoneID, true)
+        z = MakeZone(s, zoneID)
         Log(job, zoneID, key, false, false)
         z.e[key] = Pack(id, 1, normal, stage, today)
         z.n = z.n + 1
@@ -533,8 +537,8 @@ local DEAR_MS = 0.3
 R.DEAR_MS = DEAR_MS
 local function Tight(zoneID, collector)
     local s = Store()
-    local z = s and s[zoneID]
-    if Good(z) and z.n >= (collector and LIMITS.zoneCollector or LIMITS.zone) then return true end
+    local z = s and Zone(s, zoneID)
+    if z and z.n >= (collector and LIMITS.zoneCollector or LIMITS.zone) then return true end
     return Total() >= (collector and LIMITS.totalCollector or LIMITS.total)
 end
 -- how dear the receiver's next bite may be at the most, in ms (0: as any bite)
@@ -643,6 +647,11 @@ local function PassStep(budget, st, today, db)
         end)
         pass.run = run
         return 1 + #run.zones
+    end
+    if not s then
+        -- (a look under way has its store: run.s)
+        pass.run = nil
+        return 1
     end
     local limit = st.collector and LIMITS.idsCollector or LIMITS.ids
     local used = 0
