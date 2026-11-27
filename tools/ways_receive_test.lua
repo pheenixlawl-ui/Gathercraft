@@ -2047,9 +2047,16 @@ return function(part, env)
             hold(dropped(zero) == "" and counted() == c0 and #S.heardLog == log0 and R.Waiting() == 0 and codes == 0,
                 ("15 messages came: dropped %s, counted %s (was %s), %d kept, %d waiting, %d codes worked out"):format(
                     dropped(zero), counted(), c0, #S.heardLog - log0, R.Waiting(), codes))
-            S.Frame()
+            -- (the work frame looks at four at a time while its time lasts - on a busy machine not at all 15 in one frame:
+            -- the frames after go on)
+            local workFrames = 0
+            repeat
+                S.Frame()
+                workFrames = workFrames + 1
+                later(1 / 60)
+            until queued() <= 0 or workFrames == 50
             W.SenderID = senderID
-            hold(queued() <= 0, ("after the work frame: %d in line"):format(queued()))
+            hold(queued() <= 0, ("after %d work frames: %d in line"):format(workFrames, queued()))
             settle()
             look()
             settle()
