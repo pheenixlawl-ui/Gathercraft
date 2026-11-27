@@ -2365,8 +2365,11 @@ return function(part, env)
                 come(row(1434, 3, i, 1), "Guild" .. i .. "-Forever", "GUILD")
                 come(row(1434, 3, i, 1), "Nowhere" .. i .. "-Forever", "CHANNEL")
                 comes(row(1434, 3, i, 1), "Blocked-Forever")
+                -- (0.2.5 a8: the 75 messages in three frames - more than 60 in one frame is a burst, see 11)
+                if i == 6 then later(1 / 60) end
             end
             sync.blocked["Blocked-Forever"] = nil
+            later(1 / 60)
             for i = 1, 10 do comes(row(1434, 4, i, 1), "After" .. i .. "-Forever") end
             assert(dropped(zero) == "other 24, unknown 12" and inLine() == 10 and queued() == 15,
                 ("what takes no place in the window: dropped %s, %d W in line, %d in line"):format(dropped(zero), inLine(), (queued())))
@@ -2440,6 +2443,47 @@ return function(part, env)
             assert(h.echo == echo + 1 and echoes == 1 and R.stats.taken == 0 and R.Waiting() == 0 and dropped(zero) == "" and db.waysForeign == nil
                 and R.Accounts() == 0 and lastKept(2) == "P:self W:self",
                 ("the own code at the look: %d echoes, %d taken in, dropped %s, kept %s"):format(h.echo - echo, R.stats.taken, dropped(zero), lastKept(2)))
+
+            -- 11. (0.2.5 a8, Codex' check of S4a-3 round 2, R2-M1) a burst: of the messages that come in one frame, those
+            -- after the first R.LIMITS.burst (60) are dropped at once as "burst" - only counted: not told apart (no
+            -- origin, no own name, no window, no account), nothing kept for /gcr ways heard, no place in line. The own
+            -- P echo too, in a burst. In the next frame the same kind of message is taken as before, the own echo told
+            -- at once; /gcr ways says how many a burst dropped.
+            begin()
+            zero = drops()
+            local BURST = R.LIMITS.burst
+            hold(BURST == 60, "test setup: the burst limit " .. tostring(BURST))
+            for i = 1, 60 do come(row(1434, 5, i, 1), "Burst" .. i .. "-Forever", "CHANNEL", 5, "Trade") end
+            assert(dropped(zero) == "other 60" and queued() == 0, "60 messages from another channel in a frame: dropped " .. dropped(zero))
+            local last = S.heardLog[#S.heardLog]
+            local origins, senderBlocked = 0, ns.SyncSenderBlocked
+            ns.SyncSenderBlocked = function(...) origins = origins + 1 return senderBlocked(...) end
+            comes(row(1434, 5, 61, 1), "BurstW-Forever")
+            echo, echoes = h.echo, 0
+            S.OnEcho = function(...) echoes = echoes + 1 return onEcho(...) end
+            comes("P", "Test Player-Forever")
+            ns.SyncSenderBlocked = senderBlocked
+            assert(dropped(zero) == "burst 2, other 60" and queued() == 0 and S.heardLog[#S.heardLog] == last and origins == 0
+                and h.echo == echo and echoes == 0,
+                ("the 61st and 62nd in the frame: dropped %s, %d in line, kept anew %s, %d told apart, %d echoes"):format(dropped(zero),
+                    queued(), tostring(S.heardLog[#S.heardLog] ~= last), origins, echoes))
+            -- the next frame: as before
+            later(1 / 60)
+            comes(row(1434, 5, 62, 1), "BurstW-Forever")
+            comes("P", "Test Player-Forever")
+            S.OnEcho = onEcho
+            assert(dropped(zero) == "burst 2, other 60" and queued() == 1 and inLine() == 1 and h.echo == echo + 1 and echoes == 1,
+                ("the next frame: dropped %s, %d in line (%d W), %d echoes told"):format(dropped(zero), queued(), inLine(), echoes))
+            local printed, print0 = {}, ns.Print
+            ns.Print = function(t) printed[#printed + 1] = t end
+            slash("ways")
+            ns.Print = print0
+            local want = (ns.L["Ways not looked at, more than %d in one frame: %d."]):format(60, R.dropped.burst)
+            local said = false
+            for _, l in ipairs(printed) do if l == want then said = true end end
+            assert(said, "/gcr ways does not say the burst: " .. table.concat(printed, " / "))
+            look()
+            settle()
             assert(#bad == 0, table.concat(bad, "; "))
         end)
         sync.blocked["Blocked-Forever"] = nil
@@ -2781,13 +2825,18 @@ return function(part, env)
                 S.Reset()
                 check()
                 assert(flood.came <= 60 * S.ARRIVE_MS, ("the coming of 60 messages alone took %.3f ms, foreseen are %.3f"):format(flood.came, 60 * S.ARRIVE_MS))
-                -- (noted, not held to the limit) 240 messages in one frame: 160 W from the public channel (10 take a
-                -- place, 150 are dropped as busy), 40 P (10 find a place in line), 40 W from another channel
-                local most = measure("(noted) 240 messages in a frame", function() return burst(160, 40, 40) end, 400,
+                -- (0.2.5 a8, Codex' check of S4a-3 round 2, R2-M1: held to the limit now, as every cell) 240 messages in
+                -- one frame: 160 W from the public channel, 40 P, 40 W from another channel. The first R.LIMITS.burst (60)
+                -- are told apart as they come (10 W take a place, 50 are dropped as busy); the 180 after them are dropped
+                -- at once as a burst, only counted
+                local most = measure("240 messages in a frame", function() return burst(160, 40, 40) end, 400,
                     function() return R.stats.taken == 10 and queued() <= 0 end)
-                assert(R.dropped.busy == 150 and R.dropped.other == 40 and most.cpu < 1.5, "240 messages in a frame: " .. most.cpu)
+                results[#results + 1] = most
+                assert(R.dropped.busy == 50 and R.dropped.other == 0 and (R.dropped.burst or 0) == 180,
+                    ("240 messages in a frame: dropped busy %d, other %d, burst %s"):format(R.dropped.busy, R.dropped.other, tostring(R.dropped.burst)))
                 assert(most.came <= 240 * S.ARRIVE_MS, ("the coming of 240 messages alone took %.3f ms, foreseen are %.3f"):format(most.came, 240 * S.ARRIVE_MS))
                 note("MEASURE S4a-3 frame: the coming of 240 messages alone:", ("%.3f ms (the median of the runs)"):format(most.came))
+                check()
                 -- 7. (noted, not held to the limit: the game hands the messages out before the frames' own work) the ten
                 -- messages after the work frame of their frame
                 late = true
