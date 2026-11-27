@@ -821,6 +821,7 @@ ns.Locales.esES = {
     ["Shared ways: %d, of them usable for the net (reported by 2 or more characters): %d. Sender accounts in this session: %d of %d."] = "Caminos compartidos: %d, de ellos utilizables para la red (notificados por 2 o más personajes): %d. Cuentas de remitentes en esta sesión: %d de %d.",
     ["Ways taken in: %d messages (%d steps), %d waiting. Pieces not stored at the limits: %d, pushed out: %d, expired: %d."] = "Caminos incorporados: %d mensajes (%d pasos), %d en espera. Tramos no guardados por los límites: %d, desplazados: %d, caducados: %d.",
     ["Ways dropped: %d busy, %d other channel, %d unknown origin, %d own name not known, %d not wanted, %d over a sender's limit, %d sender accounts full, %d invalid, %d buffer full, %d too old, %d aborted."] = "Caminos descartados: %d por saturación, %d de otro canal, %d de origen desconocido, %d con nombre propio desconocido, %d no deseados, %d por encima del límite de un remitente, %d con cuentas de remitentes llenas, %d no válidos, %d con el búfer lleno, %d demasiado antiguos, %d cancelados.",
+    ["Ways not looked at, more than %d in one frame: %d."] = "Caminos no mirados, más de %d en un fotograma: %d.",
     ["Shared ways deleted: %d."] = "Caminos compartidos eliminados: %d.",
     -- Manual ways donation (0.2.3).
     ["Share my ways..."] = "Compartir mis caminos...",

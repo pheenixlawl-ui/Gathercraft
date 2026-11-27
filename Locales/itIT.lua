@@ -821,6 +821,7 @@ ns.Locales.itIT = {
     ["Shared ways: %d, of them usable for the net (reported by 2 or more characters): %d. Sender accounts in this session: %d of %d."] = "Percorsi condivisi: %d, di cui utilizzabili per la rete (segnalati da 2 o più personaggi): %d. Account mittenti in questa sessione: %d di %d.",
     ["Ways taken in: %d messages (%d steps), %d waiting. Pieces not stored at the limits: %d, pushed out: %d, expired: %d."] = "Percorsi acquisiti: %d messaggi (%d passi), %d in attesa. Tratti non salvati ai limiti: %d, rimossi: %d, scaduti: %d.",
     ["Ways dropped: %d busy, %d other channel, %d unknown origin, %d own name not known, %d not wanted, %d over a sender's limit, %d sender accounts full, %d invalid, %d buffer full, %d too old, %d aborted."] = "Percorsi scartati: %d per sovraccarico, %d da un altro canale, %d di origine sconosciuta, %d con nome proprio sconosciuto, %d non desiderati, %d oltre il limite di un mittente, %d con account mittenti pieni, %d non validi, %d con buffer pieno, %d troppo vecchi, %d interrotti.",
+    ["Ways not looked at, more than %d in one frame: %d."] = "Percorsi non esaminati, più di %d in un fotogramma: %d.",
     ["Shared ways deleted: %d."] = "Percorsi condivisi eliminati: %d.",
     -- Manual ways donation (0.2.3).
     ["Share my ways..."] = "Condividi i miei percorsi...",

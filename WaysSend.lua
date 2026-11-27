@@ -956,15 +956,24 @@ local function TypeOf(v)
     if ns.AnySecret("ways heard field", v) then return false end
     return type(v)
 end
+-- (0.2.5 a8, Codex' check of S4a-3 round 2, R2-M1) the value as Field gives it and its type as TypeOf gives it -
+-- with one check of the value, not two
+local function Seen(v, where)
+    if v == nil then return nil, "nil" end
+    if ns.AnySecret(where, v) then return false, false end
+    return v, type(v)
+end
 local function Keep(b, distribution, localID, name, channel, class, f5, f6, f9)
-    local id, label = Field(localID, "ways heard number"), Field(name, "ways heard name")
+    -- (a8: the channel fields' number and name are checked once - for the value and its type)
+    local id, idType = Seen(localID, "ways heard number")
+    local label, labelType = Seen(name, "ways heard name")
     if id ~= nil and id ~= false and type(id) ~= "number" then id = false end
     if label ~= nil and label ~= false then label = type(label) == "string" and label:sub(1, 32) or false end
     local chan = Field(channel, "ways heard channel")
     if chan ~= false and (type(chan) ~= "number" or chan <= 0) then chan = nil end -- (not readable: false; none: nil)
     local entry = { kind = b == 80 and "P" or "W", distribution = type(distribution) == "string" and distribution or false,
         id = id, name = label, channel = chan, class = class,
-        types = { TypeOf(f5), TypeOf(f6), TypeOf(localID), TypeOf(name), TypeOf(f9) } }
+        types = { TypeOf(f5), TypeOf(f6), idType, labelType, TypeOf(f9) } }
     heardLog[#heardLog + 1] = entry
     if #heardLog > HEARD_KEEP then table.remove(heardLog, 1) end
     return entry
@@ -996,6 +1005,13 @@ S.QUEUE, S.ARRIVE_MS = QUEUE, ARRIVE_MS
 local line = { kind = {}, text = {}, sender = {}, localID = {}, name = {}, f5 = {}, f6 = {}, f9 = {}, channel = {}, at = {}, stamp = {} }
 local lineAt, lineN, lineW = 0, 0, 0 -- (a ring: the next to look at is the place lineAt % QUEUE + 1; lineN wait, lineW of them W)
 local arrived = 0                    -- (the messages that came since the last work frame)
+-- (0.2.5 a8, Codex' check of S4a-3 round 2, R2-M1) A burst: of the messages that come in one frame (one GetTime),
+-- the first BURST are told apart as below; every one after them is dropped at once as "burst" - only counted: not
+-- told apart (no secret check, no blocked list, no origin, no own name, no window), nothing kept, no place in line.
+-- The game hands every message to the handler on its own, so each of them costs its frame; from a burst the
+-- second's window takes 10 W at the most anyhow. The own P echo in a burst is dropped too. The next frame: as before.
+local BURST = R.LIMITS.burst
+local burstAt, burstN = nil, 0
 local function Look(b, text, sender, localID, name, f5, f6, f9, channel, at, stamp)
     local db = ns.db
     if not db or AllOff(db) then return end
@@ -1030,6 +1046,11 @@ function S.Heard(text, distribution, sender, localID, name, f5, f6, f9)
     local sync = db.sync
     if not (sync and sync.enabled == true and sync.public == true) then return end
     arrived = arrived + 1
+    -- (0.2.5 a8, R2-M1) past the burst's limit: only counted
+    local now = GetTime()
+    if now ~= burstAt then burstAt, burstN = now, 0 end
+    burstN = burstN + 1
+    if burstN > BURST then return R.Drop("burst") end
     if ns.AnySecret("ways heard", text, sender) or type(text) ~= "string" or type(sender) ~= "string" then return end
     -- (0.2.5 a5, R2-M1) the kind and where it came from before anything that learns: a P or W from another channel
     -- (or a blocked player) right after the own one with the same text never makes its sender oneself
@@ -1071,7 +1092,6 @@ function S.Heard(text, distribution, sender, localID, name, f5, f6, f9)
         end
         return
     end
-    local now = GetTime()
     if b == 87 then
         -- (F3 §5.3) not wanted - Use and the collector off: counted, and no place taken
         if R.Unwanted() then
@@ -1308,6 +1328,7 @@ function S.Reset()
         for i = 1, QUEUE do list[i] = nil end
     end
     lineAt, lineN, lineW, arrived = 0, 0, 0, 0
+    burstAt, burstN = nil, 0
 end
 
 -- the work frame: at most 0.3 ms a frame of the passes' work (WaysSync all in all 0.5 ms, F3 §5.4).

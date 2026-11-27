@@ -55,6 +55,7 @@ local LIMITS = {
     daySteps = 3000,                 -- steps per sender a day
     accounts = 200,                  -- senders a session
     buffer = 20, age = 30,           -- messages waiting, and for how long (s)
+    burst = 60,                      -- (0.2.5 a8, R2-M1) P/W told apart in one frame; the ones after: dropped as a burst
     ids = 2, idsCollector = 8,       -- sender codes kept with a piece
     zone = 8000, total = 30000,      -- pieces
     zoneCollector = 50000, totalCollector = 200000,
@@ -69,8 +70,8 @@ for n = 0, 63 do digit[sym[n]:byte()] = n end
 
 local stats = { taken = 0, steps = 0, new = 0, changed = 0, full = 0, evicted = 0, expired = 0 }
 local dropped = { other = 0, unknown = 0, identity = 0, unwanted = 0, busy = 0, quota = 0, accounts = 0, invalid = 0,
-    buffer = 0, old = 0, aborted = 0 }
-local REASONS = { "busy", "other", "unknown", "identity", "unwanted", "quota", "accounts", "invalid", "buffer", "old", "aborted" }
+    buffer = 0, old = 0, aborted = 0, burst = 0 }
+local REASONS = { "busy", "other", "unknown", "identity", "unwanted", "quota", "accounts", "invalid", "buffer", "old", "aborted", "burst" }
 local RESULT = { waiting = "waiting", taken = "taken in" }
 for _, reason in ipairs(REASONS) do RESULT[reason] = "dropped (" .. reason .. ")" end
 R.stats, R.dropped = stats, dropped
@@ -1002,6 +1003,10 @@ function R.Status()
     ns.Print((L["Ways dropped: %d busy, %d other channel, %d unknown origin, %d own name not known, %d not wanted, %d over a sender's limit, %d sender accounts full, %d invalid, %d buffer full, %d too old, %d aborted."]):format(
         dropped.busy, dropped.other, dropped.unknown, dropped.identity, dropped.unwanted, dropped.quota, dropped.accounts,
         dropped.invalid, dropped.buffer, dropped.old, dropped.aborted))
+    -- (0.2.5 a8, R2-M1) what a burst dropped: only when there was one
+    if dropped.burst > 0 then
+        ns.Print((L["Ways not looked at, more than %d in one frame: %d."]):format(LIMITS.burst, dropped.burst))
+    end
 end
 
 -- (the tests) a piece as it is stored: { ids, normal, cost, day } - nil when there is none

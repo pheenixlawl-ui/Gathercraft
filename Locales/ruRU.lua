@@ -821,6 +821,7 @@ ns.Locales.ruRU = {
     ["Shared ways: %d, of them usable for the net (reported by 2 or more characters): %d. Sender accounts in this session: %d of %d."] = "Полученных путей: %d, из них пригодных для сети (сообщены 2 или более персонажами): %d. Учётных записей отправителей в этом сеансе: %d из %d.",
     ["Ways taken in: %d messages (%d steps), %d waiting. Pieces not stored at the limits: %d, pushed out: %d, expired: %d."] = "Принято путей: %d сообщений (%d шагов), %d в ожидании. Не сохранено участков из-за пределов: %d, вытеснено: %d, устарело: %d.",
     ["Ways dropped: %d busy, %d other channel, %d unknown origin, %d own name not known, %d not wanted, %d over a sender's limit, %d sender accounts full, %d invalid, %d buffer full, %d too old, %d aborted."] = "Отброшено путей: %d из-за перегрузки, %d из другого канала, %d неизвестного происхождения, %d при неизвестном собственном имени, %d нежелательных, %d сверх предела отправителя, %d при заполненных учётных записях отправителей, %d недопустимых, %d при полном буфере, %d слишком старых, %d прерванных.",
+    ["Ways not looked at, more than %d in one frame: %d."] = "Пути не просмотрены, больше %d за один кадр: %d.",
     ["Shared ways deleted: %d."] = "Полученные пути удалены: %d.",
     -- Manual ways donation (0.2.3).
     ["Share my ways..."] = "Поделиться моими путями...",
