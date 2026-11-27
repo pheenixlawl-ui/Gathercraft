@@ -696,6 +696,19 @@ return function(part, env)
             GetChannelName = function(name) if name == "GathercraftSync" then return 7, name end return 0 end
             settle()
             assert(dropped(zero) == "unknown 1" and not R.Read(1434, key(30, 30, 5)), "not in the channel: " .. dropped(zero))
+            -- (a7: the answer to the last question about an origin is kept - the same channel fields are another answer
+            -- once GathercraftSync has another number: channel 7 while it is 7 - from it; the same while it is 8 - from
+            -- another channel; and from it again while it is 7)
+            zero = drops()
+            raw(row(1434, 40, 34, 2), OTHER, "CHANNEL", 7)
+            GetChannelName = function(name) if name == "GathercraftSync" then return 8, name end return 0 end
+            raw(row(1434, 40, 35, 2), OTHER, "CHANNEL", 7)
+            GetChannelName = function(name) if name == "GathercraftSync" then return 7, name end return 0 end
+            raw(row(1434, 40, 36, 2), OTHER, "CHANNEL", 7)
+            settle()
+            assert(dropped(zero) == "other 1" and R.Read(1434, key(40, 34, 5)) and not R.Read(1434, key(40, 35, 5)) and R.Read(1434, key(40, 36, 5)),
+                ("the same channel fields while GathercraftSync has another number: dropped %s, stored %s/%s/%s, %d waiting"):format(dropped(zero),
+                    tostring(R.Read(1434, key(40, 34, 5)) ~= nil), tostring(R.Read(1434, key(40, 35, 5)) ~= nil), tostring(R.Read(1434, key(40, 36, 5)) ~= nil), R.Waiting()))
             -- the own name not known for sure: every W is dropped - a foreign one, and the own echo (it could not be
             -- told apart); nothing stored, no account
             zero = drops()
@@ -2284,6 +2297,13 @@ return function(part, env)
             look()
             settle()
             assert(R.stats.taken == 20, "12 and 8: taken in " .. R.stats.taken)
+            -- (the receiver itself takes no 21st either - R.Offer asked directly, past the line: its own check stays)
+            begin()
+            zero = drops()
+            for i = 1, 21 do R.Offer(row(1434, 0, i, 3), id(("Direct%d-Forever"):format(i)), nil, frameT) end
+            assert(R.Waiting() == 20 and dropped(zero) == "buffer 1", ("21 W offered to the receiver directly: %d waiting, dropped %s"):format(R.Waiting(), dropped(zero)))
+            settle()
+            assert(R.stats.taken == 20, "the 20 offered directly: taken in " .. R.stats.taken)
             -- f. the line's places are P's too: 20 P in line, a W finds no place (dropped as "buffer"), a 21st P is not
             -- looked at; the 20 are looked at in their order, and the line goes on after it was full
             begin()
