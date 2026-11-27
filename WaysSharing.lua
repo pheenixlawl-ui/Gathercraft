@@ -49,7 +49,7 @@ function W.State()
     state.expire=enabled and (use or collector)
     state.useForeign=enabled and use
     state.receive=state.expire and public and joined and W.SelfID() ~= nil
-    -- Eligibility only. There is no transport or foreign store in S4a-1.
+    -- Eligibility only: the transport is WaysSend.lua's, the foreign store WaysReceive.lua's.
     local who=ns.PlayerKey()
     local seen=who and db.waysShareNotices and db.waysShareNotices[who]
     state.send=enabled and public and joined and share and loggedAt~=nil and type(seen)=="number"
@@ -74,10 +74,14 @@ function W.Command(rest)
         W.Set("collector",cmd=="collector on")
         ns.Print(cmd=="collector on" and L["Way collector on."] or L["Way collector off."])
     elseif cmd=="clear" then
-        -- No foreign records yet. Invalidate any caller holding an earlier generation.
+        -- (0.2.5 a6, S4a-3) The foreign store goes; whoever holds an earlier generation - a message waiting or
+        -- being taken in - is invalid.
         state.generation=state.generation+1
+        local gone = ns.WaysReceive and ns.WaysReceive.Clear() or 0
+        ns.Print((L["Shared ways deleted: %d."]):format(gone))
     elseif cmd~="" then
         ns.Print(L["  /gcr ways         - way counts; collector on or off"])
+        ns.Print(L["  /gcr ways clear   - delete the shared ways taken in from others"])
     else
         local total,outside,unknown=0,0,0
         local p=ns.db and ns.db.paths
@@ -89,7 +93,7 @@ function W.Command(rest)
                 elseif not W.InGrid(k,w,h) then outside=outside+1 end
             end
         end
-        ns.Print((L["Own ways: %d. Outside the map grid: %d. Shared ways: 0."]):format(total,outside))
+        ns.Print((L["Own ways: %d. Outside the map grid: %d."]):format(total,outside))
         if unknown>0 then ns.Print((L["Ways with unknown map size: %d."]):format(unknown)) end
     end
 end

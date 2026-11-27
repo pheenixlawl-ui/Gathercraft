@@ -887,16 +887,21 @@ local function Notice(st)
 end
 
 ---------------------------------------------------------------------------
--- (part 9) No receiving in S4a-2: what comes under GathercraftW is only counted (S4a-3 takes it in). With
--- Share, Use and the collector all off it is dropped as the very first thing - nothing counted, kept or
--- sent (F4.4 §2). Counted only from the public channel (joined, Sync and public sharing on, the
--- distribution CHANNEL, and - R1 M1 - the event's own channel fields saying GathercraftSync: Origin below),
--- never from a blocked player, and only once the own identity is certain (an echo
--- before it cannot be told apart: dropped). A P from oneself is the own echo, from another character a
--- ping seen. Nothing is ever answered, nothing is saved.
+-- (part 9; 0.2.5 a6, S4a-3) What comes under GathercraftW. With Share, Use and the collector all off it is
+-- dropped as the very first thing - nothing counted, kept or sent (F4.4 §2). It counts only from the public
+-- channel (joined, Sync and public sharing on, the distribution CHANNEL, and - R1 M1 - the event's own
+-- channel fields saying GathercraftSync: Origin below), never from a blocked player, and only once the own
+-- identity is certain (an echo before it cannot be told apart: dropped). A P from oneself is the own echo,
+-- from another character a ping seen. A W of another character goes on to WaysReceive.lua (R.Offer: its
+-- own window, the sender's account, the buffer - taken in by the work frame); a W dropped here is counted
+-- by its reason (the guild or another channel, an origin not known, the own name not known). Nothing is
+-- ever answered.
+-- The order (R2-M1, kept for the receiver): the kind, the blocked list (only asked, nothing learned) and
+-- where the message came from - before anything that learns who oneself is.
 -- The prefix is registered only once Share, Use or the collector is on; the game has no unregistering:
 -- after all three are switched off the handler drops everything.
 ---------------------------------------------------------------------------
+local R = ns.WaysReceive
 local heard = { ways = 0, pings = 0, echo = 0, misaddressed = 0, other = 0, unknown = 0 }
 -- (0.2.5 a4, R1 M1) Where a P or W came from, by the event's own channel fields (the 7th, its number; the 8th,
 -- its name): "sync" when they say GathercraftSync as it is now - its number, or its name (also as
@@ -951,10 +956,12 @@ local function Keep(b, distribution, localID, name, channel, class, f5, f6, f9)
     if label ~= nil and label ~= false then label = type(label) == "string" and label:sub(1, 32) or false end
     local chan = Field(channel, "ways heard channel")
     if chan ~= false and (type(chan) ~= "number" or chan <= 0) then chan = nil end -- (not readable: false; none: nil)
-    heardLog[#heardLog + 1] = { kind = b == 80 and "P" or "W", distribution = type(distribution) == "string" and distribution or false,
+    local entry = { kind = b == 80 and "P" or "W", distribution = type(distribution) == "string" and distribution or false,
         id = id, name = label, channel = chan, class = class,
         types = { TypeOf(f5), TypeOf(f6), TypeOf(localID), TypeOf(name), TypeOf(f9) } }
+    heardLog[#heardLog + 1] = entry
     if #heardLog > HEARD_KEEP then table.remove(heardLog, 1) end
+    return entry
 end
 function S.Heard(text, distribution, sender, localID, name, f5, f6, f9)
     local db = ns.db
@@ -968,28 +975,42 @@ function S.Heard(text, distribution, sender, localID, name, f5, f6, f9)
     if b ~= 80 and b ~= 87 then return end
     if ns.SyncSenderBlocked(sender) then return end
     local channel = GetChannelName and GetChannelName("GathercraftSync")
+    -- (0.2.5 a6, S4a-3: a W that ends here is counted by its reason - the guild or another channel, an origin not
+    -- known, the own name not known)
     if distribution ~= "CHANNEL" then
-        Keep(b, distribution, localID, name, channel, "other", f5, f6, f9)
+        local entry = Keep(b, distribution, localID, name, channel, "other", f5, f6, f9)
+        if b == 87 then R.Drop("other", entry) end
         return
     end
     if ns.AnySecret("ways heard channel", channel) or type(channel) ~= "number" or channel <= 0 then
-        Keep(b, distribution, localID, name, channel, "unknown", f5, f6, f9)
+        local entry = Keep(b, distribution, localID, name, channel, "unknown", f5, f6, f9)
+        if b == 87 then R.Drop("unknown", entry) end
         return
     end
     local own = W.SelfID()
     if not own then
-        Keep(b, distribution, localID, name, channel, "unknown", f5, f6, f9)
+        local entry = Keep(b, distribution, localID, name, channel, "unknown", f5, f6, f9)
+        if b == 87 then R.Drop("identity", entry) end
         return
     end
     local from = Origin(channel, localID, name)
     if from ~= "sync" then
         heard[from] = heard[from] + 1
-        Keep(b, distribution, localID, name, channel, from, f5, f6, f9)
+        local entry = Keep(b, distribution, localID, name, channel, from, f5, f6, f9)
+        if b == 87 then R.Drop(from, entry) end
         return
     end
     local mine = ns.SyncSenderFlags(sender, text)
-    local isSelf = mine or W.SenderID(sender) == own
-    Keep(b, distribution, localID, name, channel, isSelf and "self" or "foreign", f5, f6, f9)
+    -- (0.2.5 a6, S4a-3) a W that is not the own one by its name, and not wanted or with the ways' window full: dropped
+    -- and counted here already - without working out its sender's code (in a flood the dearest part of a message)
+    if b == 87 and not mine and (R.Unwanted() or R.Busy()) then
+        heard.ways = heard.ways + 1
+        R.Offer(text, nil, Keep(b, distribution, localID, name, channel, "foreign", f5, f6, f9))
+        return
+    end
+    local id = W.SenderID(sender)
+    local isSelf = mine or id == own
+    local entry = Keep(b, distribution, localID, name, channel, isSelf and "self" or "foreign", f5, f6, f9)
     if b == 80 then
         if isSelf then
             heard.echo = heard.echo + 1
@@ -998,7 +1019,9 @@ function S.Heard(text, distribution, sender, localID, name, f5, f6, f9)
             heard.pings = heard.pings + 1
         end
     elseif not isSelf then
+        -- (0.2.5 a6, S4a-3) a W of another character from the public channel: to the receiver
         heard.ways = heard.ways + 1
+        R.Offer(text, id, entry)
     end
 end
 function S.HeardCommand()
@@ -1017,8 +1040,10 @@ function S.HeardCommand()
         local e = heardLog[i]
         local types = {}
         for k = 1, 5 do types[k] = show(e.types[k], "nil") end
+        -- (0.2.5 a6, S4a-3) a W with what became of it: waiting, taken in, or dropped and why
         ns.Print((L["  %d. %s, %s, channel %s / %s, GathercraftSync now %s: %s; fields 5-9: %s"]):format(#heardLog - i + 1, e.kind,
-            show(e.distribution, "-"), show(e.id, "-"), show(e.name, "-"), show(e.channel, L["not joined"]), e.class, table.concat(types, ", ")))
+            show(e.distribution, "-"), show(e.id, "-"), show(e.name, "-"), show(e.channel, L["not joined"]),
+            e.result and (e.class .. ", " .. e.result) or e.class, table.concat(types, ", ")))
     end
 end
 function S.Misaddressed() heard.misaddressed = heard.misaddressed + 1 end
@@ -1200,6 +1225,7 @@ frame:SetScript("OnEvent", function() S.Reset() end)
 local BITE_MS = 0.1
 S.BITE_MS = BITE_MS
 local coordAt, coordMs, takenAt = nil, 0, nil
+local receiveTurn = false
 local function Spent(now, ms)
     if coordAt ~= now then coordAt, coordMs = now, 0 end
     coordMs = coordMs + ms
@@ -1225,12 +1251,33 @@ function S.Frame()
     if coordAt == GetTime() then spent = coordMs end
     coordAt, coordMs = nil, 0
     -- (0.2.5 a4, R1 M3) a bite begins only while it fits into FRAME_MS: by the largest bite of this frame so far
-    local now, biggest = t0, BITE_MS
-    while now - t0 + biggest + spent < FRAME_MS do
-        if Work(64) == 0 then break end
-        local t = clock()
-        if t - now > biggest then biggest = t - now end
-        now = t
+    -- (0.2.5 a6, S4a-3) the receiver's work (a message checked and taken in, the look through the store) and the
+    -- sender's take turns in the same time of a frame; the frame ends when neither has anything to do
+    -- A bite of the receiver at a limit of its store may be dear (R.Dear): it begins only while that much fits; when
+    -- it does not, the sender may still have a small one.
+    local now, biggest, idle = t0, BITE_MS, 0
+    while true do
+        receiveTurn = not receiveTurn
+        local need = biggest
+        if receiveTurn then
+            local dear = R.Dear()
+            if dear > need then need = dear end
+        end
+        local used = 0
+        if now - t0 + need + spent < FRAME_MS then
+            if receiveTurn then used = R.Work(64) else used = Work(64) end
+        elseif need == biggest then
+            break
+        end
+        if used == 0 then
+            idle = idle + 1
+            if idle == 2 then break end
+        else
+            idle = 0
+            local t = clock()
+            if t - now > biggest then biggest = t - now end
+            now = t
+        end
     end
 end
 -- (S.Frame looked up each frame: the tests time it)
@@ -1288,7 +1335,9 @@ function S.Status()
     else
         ns.Print((L["Sending ways: waits - %s."]):format(L[WAITS[why]]))
     end
-    ns.Print((L["Heard, not taken in yet: %d ways, %d pings seen, %d own echoes, %d misaddressed W."]):format(
+    -- (0.2.5 a6, S4a-3) the foreign pieces, the senders' accounts, what was taken in and what was dropped, by reason
+    R.Status()
+    ns.Print((L["Heard: %d ways, %d pings seen, %d own echoes, %d misaddressed W."]):format(
         heard.ways, heard.pings, heard.echo, heard.misaddressed))
 end
 
@@ -1306,6 +1355,14 @@ function W.Command(rest)
     end
 end
 
--- (/gcr perf: the coordinator's take and result and the counting of what comes - booked to "WaysSync" as
+-- (0.2.5 a6, S4a-3) What a message that came cost in this frame is kept free by the work frame, as the
+-- coordinator's time is (a message comes before the frames' own work).
+local Heard = S.Heard
+local function HeardTimed(...)
+    local t0 = clock()
+    Heard(...)
+    Spent(GetTime(), clock() - t0)
+end
+-- (/gcr perf: the coordinator's take and result and what comes under the ways' prefix - booked to "WaysSync" as
 -- the work frame is; Sync.lua looks them up at each call)
-S.Take, S.Result, S.Heard = Wrap("WaysSync", S.Take), Wrap("WaysSync", S.Result), Wrap("WaysSync", S.Heard)
+S.Take, S.Result, S.Heard = Wrap("WaysSync", S.Take), Wrap("WaysSync", S.Result), Wrap("WaysSync", HeardTimed)

@@ -1,0 +1,893 @@
+local _, ns = ...
+local W = ns.WaysSync
+local floor = math.floor
+
+---------------------------------------------------------------------------
+-- (0.2.5 a6, S4a-3) Receiving the ways (concept F3 §5.2, §5.3, §6, §7, §9; F4 §C-§F; F4.1 Nr. 3; F4.2 Nr. 3;
+-- F4.3 §2; F4.4 §2). Foreign pieces are taken in, stored and counted here - nothing of them is used for a
+-- way or drawn (that is S4a-4).
+--   The entry is WaysSend.lua's S.Heard: only a W under GathercraftW from the public Sync channel as it is
+--   now, from another character, comes here (R.Offer). Here: wanted at all (Use or the collector on), the
+--   ways' own window (10 W in a second window - independent of the 40 places of the node messages), the
+--   sender's account (see below), the buffer (20 messages, 30 s). Nothing is decoded in the event: the
+--   work frame (WaysSend.lua's S.Frame, within WaysSync's 0.5 ms a frame) decodes a message in bites, all
+--   or nothing, reserves its steps on the sender's account and takes its pieces in, in bites.
+--   Accounts, by the sender's code (24 bits, WaysIdentity.lua), per session of the receiver: 300 steps in
+--   a sliding 60 s (by the time the message came) and 3,000 a day. At most 200 accounts a session; with
+--   all 200 taken every new code stays out until the session ends (midnight frees none: it only empties
+--   the days' counters; the 60 s go on over it). Counted are the steps as they were sent - a piece sent
+--   twice in one message counts twice and is stored once. The steps are reserved when the message is
+--   checked, booked when it is taken in, given back when it is aborted.
+--   The store: ns.db.waysForeign[zone] = { n = pieces, e = { [key] = number }, i = { [key] = more codes } },
+--   the key as Paths.lua has it. The number holds the day of the last report (14 bits), the cost's stage
+--   (0-3: 100/150/200/300), "normal" (one report without a fall), how many codes are kept (1-8) and the
+--   smallest code; i holds the others: the second code as a number, with three or more (the collector)
+--   the codes after the first as four letters each. No name is ever stored.
+--   Joining (F3 §6.3): normal by OR, the cost's highest stage, the latest day, the smallest 2 codes (the
+--   collector: 8) - the same whatever the order, the split into messages or a repeat. The own code never
+--   counts.
+--   Limits: 8,000 pieces a zone and 30,000 in all (the collector: 50,000 and 200,000). A new piece at a
+--   limit pushes out a piece with one code only - the zone's limit first (a full zone without such a piece
+--   drops the new one and pushes out nothing elsewhere), then the limit of all; the oldest day first, then
+--   the smallest zone, then the smallest key. Pieces not reported for 90 days expire, in bites - only with
+--   Sync on and Use or the collector on; after every change of the switches, a login and at a new day the
+--   whole store is looked through first: until then nothing is taken in and R.Usable() says no (S4a-4
+--   asks it before it uses foreign pieces).
+--   Changes (F4 §F): every message waiting and the one being taken in carry the generation of W.State()
+--   they came in; after any change of it they are dropped - what was written of a message half taken in
+--   is taken back (the pieces, the pieces pushed out, the codes), its steps are given back.
+---------------------------------------------------------------------------
+local R = {}
+ns.WaysReceive = R
+
+local LIMITS = {
+    window = 10,                     -- W in a second window
+    minute = 60, minuteSteps = 300,  -- steps per sender in a sliding 60 s
+    daySteps = 3000,                 -- steps per sender a day
+    accounts = 200,                  -- senders a session
+    buffer = 20, age = 30,           -- messages waiting, and for how long (s)
+    ids = 2, idsCollector = 8,       -- sender codes kept with a piece
+    zone = 8000, total = 30000,      -- pieces
+    zoneCollector = 50000, totalCollector = 200000,
+    expire = 90,                     -- days
+}
+R.LIMITS = LIMITS
+
+local DAYS, KEYS = 16384, 16777216
+local sym = W.Symbols
+local digit = {}
+for n = 0, 63 do digit[sym[n]:byte()] = n end
+
+local stats = { taken = 0, steps = 0, new = 0, changed = 0, full = 0, evicted = 0, expired = 0 }
+local dropped = { other = 0, unknown = 0, identity = 0, unwanted = 0, busy = 0, quota = 0, accounts = 0, invalid = 0,
+    buffer = 0, old = 0, aborted = 0 }
+local REASONS = { "busy", "other", "unknown", "identity", "unwanted", "quota", "accounts", "invalid", "buffer", "old", "aborted" }
+local RESULT = { waiting = "waiting", taken = "taken in" }
+for _, reason in ipairs(REASONS) do RESULT[reason] = "dropped (" .. reason .. ")" end
+R.stats, R.dropped = stats, dropped
+
+-- a message is dropped: counted by its reason; /gcr ways heard says it with the message
+local function Drop(reason, entry)
+    dropped[reason] = dropped[reason] + 1
+    if entry then entry.result = RESULT[reason] end
+end
+R.Drop = Drop
+
+---------------------------------------------------------------------------
+-- The store
+---------------------------------------------------------------------------
+local function Pack(id1, n, normal, stage, day)
+    return (((id1 * 16 + n) * 2 + normal) * 4 + stage) * DAYS + day
+end
+local function Unpack(meta)
+    local day = meta % DAYS
+    local r = (meta - day) / DAYS
+    local stage = r % 4
+    r = (r - stage) / 4
+    local normal = r % 2
+    r = (r - normal) / 2
+    local n = r % 16
+    return (r - n) / 16, n, normal, stage, day
+end
+local function Store(make)
+    local db = ns.db
+    if not db then return end
+    local s = db.waysForeign
+    if type(s) ~= "table" then
+        if not make then return end
+        s = {}
+        db.waysForeign = s
+    end
+    return s
+end
+local function Good(z)
+    return type(z) == "table" and type(z.e) == "table" and type(z.i) == "table" and type(z.n) == "number"
+end
+-- how many pieces there are in all: by the zones' counts (the look through the store sets them right)
+local countedFor, total = nil, 0
+local indexes, building = {}, nil
+local function Total()
+    local s = Store()
+    if s ~= countedFor then
+        countedFor, total = s, 0
+        indexes, building = {}, nil
+        if s then
+            for _, z in pairs(s) do
+                if Good(z) then total = total + z.n end
+            end
+        end
+    end
+    return total
+end
+local function Zone(s, zoneID, make)
+    local z = s[zoneID]
+    if Good(z) then return z end
+    if not make then return end
+    z = { n = 0, e = {}, i = {} }
+    s[zoneID] = z
+    indexes[zoneID] = nil
+    return z
+end
+-- the store is empty: no table of it stays in the saved data
+local function Tidy()
+    local db = ns.db
+    local s = db and db.waysForeign
+    if type(s) == "table" and next(s) == nil then
+        db.waysForeign = nil
+        countedFor, total = nil, 0
+        indexes, building = {}, nil
+    end
+end
+
+-- a piece's codes, the smallest first, in `ids` (one list for all: read, changed, written back)
+local ids = {}
+local function ReadIds(z, key, id1, n)
+    ids[1] = id1
+    if n < 2 then return 1 end
+    local v = z.i[key]
+    if n == 2 then
+        if type(v) ~= "number" then return 1 end
+        ids[2] = v
+        return 2
+    end
+    if type(v) ~= "string" or #v ~= (n - 1) * 4 then return 1 end
+    for j = 2, n do
+        local a, b, c, d = v:byte((j - 2) * 4 + 1, (j - 2) * 4 + 4)
+        ids[j] = ((digit[a] * 64 + digit[b]) * 64 + digit[c]) * 64 + digit[d]
+    end
+    return n
+end
+local letters = {}
+local function IdsValue(n)
+    if n < 2 then return nil end
+    if n == 2 then return ids[2] end
+    for j = 2, n do
+        local id = ids[j]
+        letters[j - 1] = sym[floor(id / 262144)] .. sym[floor(id / 4096) % 64] .. sym[floor(id / 64) % 64] .. sym[id % 64]
+    end
+    return table.concat(letters, "", 1, n - 1)
+end
+
+-- what a message being taken in changed, to take it back: zone, key, the number and the codes of before
+-- (false: there was none)
+local function Log(job, zoneID, key, meta, more)
+    if not job then return end
+    local log = job.log
+    local p = #log
+    log[p + 1], log[p + 2], log[p + 3], log[p + 4] = zoneID, key, meta or false, more or false
+end
+
+---------------------------------------------------------------------------
+-- Pushing out at the limits: per zone the pieces with one code, in order (the oldest day, then the smallest
+-- key) - a heap of day * 2^24 + key, made in bites when the zone (or the store) is first full, in memory
+-- only. A piece that changed since (a second code, a later day, gone) is found out when it comes up.
+---------------------------------------------------------------------------
+local units = 0 -- work a bite did beyond its steps (the heaps)
+local function SiftDown(heap, n, i)
+    local v = heap[i]
+    while true do
+        local c = i * 2
+        if c > n then break end
+        if c < n and heap[c + 1] < heap[c] then c = c + 1 end
+        if heap[c] >= v then break end
+        heap[i] = heap[c]
+        i = c
+    end
+    heap[i] = v
+end
+local function Push(ix, v)
+    local heap = ix.heap
+    local i = ix.n + 1
+    ix.n = i
+    while i > 1 do
+        local p = floor(i / 2)
+        if heap[p] <= v then break end
+        heap[i] = heap[p]
+        i = p
+    end
+    heap[i] = v
+end
+local function Pop(ix)
+    local heap, n = ix.heap, ix.n
+    local last = heap[n]
+    heap[n] = nil
+    n = n - 1
+    ix.n = n
+    if n > 0 then
+        heap[1] = last
+        SiftDown(heap, n, 1)
+    end
+    units = units + 4
+end
+local function Index(zoneID, z)
+    local ix = indexes[zoneID]
+    if ix and (ix.z ~= z or (ix.ready and ix.n > 2 * z.n + 64)) then ix = nil end
+    if not ix then
+        ix = { z = z, heap = {}, n = 0, ready = false, phase = "scan" }
+        indexes[zoneID] = ix
+    end
+    if not ix.ready then building = ix end
+    return ix
+end
+local function BuildStep(ix, budget)
+    local used = 0
+    if ix.phase == "scan" then
+        local e, heap, n, key = ix.z.e, ix.heap, ix.n, ix.key
+        while used < budget do
+            local meta
+            key, meta = next(e, key)
+            if key == nil then
+                ix.phase, ix.at = "heap", floor(n / 2)
+                break
+            end
+            used = used + 1
+            local _, count, _, _, day = Unpack(meta)
+            if count == 1 then
+                n = n + 1
+                heap[n] = day * KEYS + key
+            end
+        end
+        ix.n, ix.key = n, key
+        return used + 1
+    end
+    local heap, n, at = ix.heap, ix.n, ix.at
+    while at >= 1 and used < budget do
+        SiftDown(heap, n, at)
+        at = at - 1
+        used = used + 2
+    end
+    ix.at = at
+    if at < 1 then
+        ix.ready = true
+        if building == ix then building = nil end
+    end
+    return used + 1
+end
+-- the zone's piece to push out next: its key and day - nil when it has none with one code only
+local function Top(ix, z)
+    local heap, e = ix.heap, z.e
+    while ix.n > 0 do
+        local v = heap[1]
+        local key = v % KEYS
+        local day = (v - key) / KEYS
+        local meta = e[key]
+        if meta then
+            local _, count, _, _, d = Unpack(meta)
+            if count == 1 and d == day then return key, day end
+        end
+        Pop(ix)
+    end
+end
+local function Evict(s, zoneID, z, key, job)
+    Log(job, zoneID, key, z.e[key], z.i[key])
+    z.e[key], z.i[key] = nil, nil
+    z.n = z.n - 1
+    total = total - 1
+    local ix = indexes[zoneID]
+    if ix and ix.ready then Pop(ix) end
+    if job then job.evicted = job.evicted + 1 else stats.evicted = stats.evicted + 1 end
+    if z.n <= 0 and next(z.e) == nil then
+        s[zoneID] = nil
+        indexes[zoneID] = nil
+    end
+    units = units + 4
+end
+-- room for a new piece in this zone: true; false (the piece is dropped); nil (an order of pieces to push out is
+-- being made: come again)
+local function Room(s, zoneID, z, collector, job)
+    local zoneLimit = collector and LIMITS.zoneCollector or LIMITS.zone
+    local totalLimit = collector and LIMITS.totalCollector or LIMITS.total
+    if z and z.n >= zoneLimit then
+        local ix = Index(zoneID, z)
+        if not ix.ready then return nil end
+        local key = Top(ix, z)
+        if not key then return false end
+        Evict(s, zoneID, z, key, job)
+        return true
+    end
+    if Total() >= totalLimit then
+        local bestZone, bestKey, bestDay
+        for id, zz in pairs(s) do
+            if Good(zz) then
+                units = units + 1
+                local ix = Index(id, zz)
+                if not ix.ready then return nil end
+                local key, day = Top(ix, zz)
+                if key and (not bestKey or day < bestDay or (day == bestDay and (id < bestZone or (id == bestZone and key < bestKey)))) then
+                    bestZone, bestKey, bestDay = id, key, day
+                end
+            end
+        end
+        if not bestKey then return false end
+        Evict(s, bestZone, s[bestZone], bestKey, job)
+        return true
+    end
+    return true
+end
+
+-- One report of a piece by the sender `id` (F3 §6.3): "new", "changed", "same" - or "full" (no room: dropped),
+-- "wait" (see Room)
+local function Merge(s, zoneID, key, id, stage, normal, today, collector, job)
+    local z = Zone(s, zoneID)
+    local meta = z and z.e[key]
+    if meta == nil then
+        local room = Room(s, zoneID, z, collector, job)
+        if room == nil then return "wait" end
+        if not room then return "full" end
+        z = Zone(s, zoneID, true)
+        Log(job, zoneID, key, false, false)
+        z.e[key] = Pack(id, 1, normal, stage, today)
+        z.n = z.n + 1
+        total = total + 1
+        local ix = indexes[zoneID]
+        if ix and ix.z == z and ix.ready then
+            Push(ix, today * KEYS + key)
+        elseif ix then
+            -- (an order not made to its end, or of another table: made anew when it is needed)
+            indexes[zoneID] = nil
+            if building == ix then building = nil end
+        end
+        return "new"
+    end
+    local id1, n, normal0, stage0, day0 = Unpack(meta)
+    local limit = collector and LIMITS.idsCollector or LIMITS.ids
+    local had = n
+    n = ReadIds(z, key, id1, n)
+    local changed = n ~= had
+    local pos, found = n + 1, false
+    for j = 1, n do
+        local other = ids[j]
+        if other == id then
+            found = true
+            break
+        elseif other > id then
+            pos = j
+            break
+        end
+    end
+    if not found then
+        for j = n, pos, -1 do ids[j + 1] = ids[j] end
+        ids[pos] = id
+        n = n + 1
+        if pos <= limit then changed = true end
+    end
+    if n > limit then
+        -- (the largest go - also those of a list from the collector's time)
+        if had > limit then changed = true end
+        n = limit
+    end
+    if stage0 > stage then stage = stage0 end
+    if normal0 == 1 then normal = 1 end
+    local day = day0 > today and day0 or today
+    local now = Pack(ids[1], n, normal, stage, day)
+    if now == meta and not changed then return "same" end
+    local more = z.i[key]
+    Log(job, zoneID, key, meta, more)
+    z.e[key] = now
+    if changed then z.i[key] = IdsValue(n) end
+    if n == 1 and day ~= day0 then
+        local ix = indexes[zoneID]
+        if ix and ix.z == z and ix.ready then Push(ix, day * KEYS + key) end
+    end
+    return "changed"
+end
+
+-- what a message half taken in wrote is taken back, the last first - in the store it wrote to (job.s: after a
+-- change of the profile that is no longer the store of now)
+local function Rollback(job)
+    local log, s = job.log, job.s
+    local counted = s == countedFor
+    for p = #log - 3, 1, -4 do
+        local zoneID, key, meta, more = log[p], log[p + 1], log[p + 2], log[p + 3]
+        local z = s[zoneID]
+        if not Good(z) then
+            z = { n = 0, e = {}, i = {} }
+            s[zoneID] = z
+        end
+        local had = z.e[key] ~= nil
+        z.e[key], z.i[key] = meta or nil, more or nil
+        if meta and not had then
+            z.n = z.n + 1
+            if counted then total = total + 1 end
+        elseif had and not meta then
+            z.n = z.n - 1
+            if counted then total = total - 1 end
+        end
+    end
+    for p = #log - 3, 1, -4 do
+        local z = s[log[p]]
+        if Good(z) and z.n <= 0 and next(z.e) == nil then s[log[p]] = nil end
+    end
+    indexes, building = {}, nil
+    -- (the store is empty again: no table of it stays in the saved data)
+    if next(s) == nil and job.db and job.db.waysForeign == s then
+        job.db.waysForeign = nil
+        if counted then countedFor, total = nil, 0 end
+    end
+end
+
+---------------------------------------------------------------------------
+-- The senders' accounts, in memory only: { t, n: the steps booked and when their messages came; day, used: the
+-- day's steps; reserved: the steps of the message being taken in }
+---------------------------------------------------------------------------
+local accounts, nAccounts = {}, 0
+-- the steps booked in the 60 s before `at`; what is older goes (messages are taken in in the order they came)
+local function Used(a, at)
+    local t, n = a.t, a.n
+    local o, sum = 0, 0
+    for i = 1, #t do
+        local ti, ni = t[i], n[i]
+        t[i], n[i] = nil, nil
+        if at - ti < LIMITS.minute then
+            o = o + 1
+            t[o], n[o] = ti, ni
+            sum = sum + ni
+        end
+    end
+    return sum
+end
+-- the same without taking anything off (a message waiting may still be measured from its own, earlier time)
+local function Peek(a, at)
+    local t, n = a.t, a.n
+    local sum = 0
+    for i = 1, #t do
+        if at - t[i] < LIMITS.minute then sum = sum + n[i] end
+    end
+    return sum
+end
+-- the message's steps reserved on its sender's account: nil - or why not
+local function Reserve(job, today)
+    local a = accounts[job.id]
+    if not a and nAccounts >= LIMITS.accounts then return "accounts" end
+    local minute = a and (Used(a, job.at) + a.reserved) or 0
+    local day = a and ((a.day == today and a.used or 0) + a.reserved) or 0
+    if minute + job.count > LIMITS.minuteSteps or day + job.count > LIMITS.daySteps then return "quota" end
+    if not a then
+        a = { t = {}, n = {}, day = today, used = 0, reserved = 0 }
+        accounts[job.id] = a
+        nAccounts = nAccounts + 1
+    end
+    a.reserved = a.reserved + job.count
+    job.acct = a
+end
+local function Book(job, today)
+    local a = job.acct
+    a.reserved = a.reserved - job.count
+    a.t[#a.t + 1], a.n[#a.n + 1] = job.at, job.count
+    if a.day ~= today then a.day, a.used = today, 0 end
+    a.used = a.used + job.count
+end
+
+---------------------------------------------------------------------------
+-- The entry (from WaysSend.lua's S.Heard): a W of another character, from the public Sync channel as it is now.
+-- Nothing is decoded here.
+---------------------------------------------------------------------------
+local buffer, bufN = {}, 0
+local current -- the message being checked or taken in
+local win = { start = -math.huge, count = 0 }
+-- (F3 §5.3) a W is not wanted: Use and the collector off
+function R.Unwanted()
+    local db = ns.db
+    return not db or (db.waysUseOff and db.waysCollector ~= true) or false
+end
+-- (F4.3 §2) the ways' own window is full: 10 came in the second window that began with a message
+function R.Busy()
+    return win.count >= LIMITS.window and GetTime() - win.start < 1
+end
+function R.Offer(text, id, entry)
+    local db = ns.db
+    if not db then return end
+    -- (F3 §5.3) not wanted: Use and the collector off - dropped at once, only counted
+    if R.Unwanted() then return Drop("unwanted", entry) end
+    -- (F4.3 §2) the ways' own window: 10 in a second window that begins with a message
+    local now = GetTime()
+    if now - win.start >= 1 then win.start, win.count = now, 0 end
+    if win.count >= LIMITS.window then return Drop("busy", entry) end
+    win.count = win.count + 1
+    local st = W.State()
+    if not st.receive then return Drop("unwanted", entry) end
+    if type(id) ~= "number" then return Drop("invalid", entry) end
+    -- the sender's account: full, or no place for a new sender - dropped without a look at the message
+    local a = accounts[id]
+    if a then
+        if Peek(a, now) + a.reserved >= LIMITS.minuteSteps
+            or (a.day == ns.PathsToday() and a.used or 0) + a.reserved >= LIMITS.daySteps then
+            return Drop("quota", entry)
+        end
+    elseif nAccounts >= LIMITS.accounts then
+        return Drop("accounts", entry)
+    end
+    if bufN >= LIMITS.buffer then return Drop("buffer", entry) end
+    bufN = bufN + 1
+    buffer[bufN] = { text = text, id = id, at = now, gen = st.generation, entry = entry }
+    if entry then entry.result = RESULT.waiting end
+end
+
+---------------------------------------------------------------------------
+-- The work, in bites (from WaysSend.lua's work frame)
+---------------------------------------------------------------------------
+-- At a limit every new piece pushes one out: a table that loses a key and gets another with little room left
+-- is put in order by the game now and then, all of it at once (a zone's 8,000 pieces: a tenth of a millisecond and
+-- more) - no bite can be cut around that. The work frame is told to foresee such a bite as dear (R.Dear).
+local DEAR_MS = 0.25
+R.DEAR_MS = DEAR_MS
+local function Tight(zoneID, collector)
+    local s = Store()
+    local z = s and s[zoneID]
+    if Good(z) and z.n >= (collector and LIMITS.zoneCollector or LIMITS.zone) then return true end
+    return Total() >= (collector and LIMITS.totalCollector or LIMITS.total)
+end
+-- how dear the receiver's next bite may be at the most, in ms (0: as any bite)
+function R.Dear()
+    local job = current
+    if job and job.phase == "take" and job.tight then return DEAR_MS end
+    return 0
+end
+local function AbortJob()
+    local job = current
+    current = nil
+    if job.phase == "take" then
+        if job.s then Rollback(job) end
+        job.acct.reserved = job.acct.reserved - job.count
+    end
+    Drop("aborted", job.entry)
+end
+local function JobStep(job, budget, st, today)
+    -- (F3 §9: the state that holds now, before every bite)
+    if job.gen ~= st.generation or not st.receive then
+        AbortJob()
+        return 1
+    end
+    local d = job.d
+    if job.phase == "decode" then
+        local used = W.DecodeStep(d, budget)
+        if d.failed then
+            current = nil
+            Drop("invalid", job.entry)
+        elseif d.done then
+            job.count = d.count
+            local why = Reserve(job, today)
+            if why then
+                current = nil
+                Drop(why, job.entry)
+            else
+                job.phase, job.i, job.log = "take", 1, {}
+                job.new, job.changed, job.full, job.evicted = 0, 0, 0, 0
+                job.tight = Tight(d.zone, st.collector)
+            end
+        end
+        return used + 1
+    end
+    local s = job.s
+    if not s then
+        s = Store(true)
+        job.s, job.db = s, ns.db
+    elseif ns.db ~= job.db or ns.db.waysForeign ~= s then
+        -- (another profile, or the store is another table: nothing more is written)
+        AbortJob()
+        return 1
+    end
+    Total()
+    local keys, vals, n, zoneID, id, collector = d.keys, d.vals, d.n, d.zone, job.id, st.collector
+    local i, used = job.i, 0
+    units = 0
+    while i <= n and used + units < budget do
+        local v = vals[i]
+        local what = Merge(s, zoneID, keys[i], id, floor(v / 2), v % 2, today, collector, job)
+        if what == "wait" then
+            used = used + BuildStep(building, budget)
+            break
+        end
+        if what == "new" then
+            job.new = job.new + 1
+        elseif what == "changed" then
+            job.changed = job.changed + 1
+        elseif what == "full" then
+            job.full = job.full + 1
+        end
+        i, used = i + 1, used + 1
+    end
+    job.i = i
+    job.tight = Tight(zoneID, collector)
+    if i > n then
+        current = nil
+        Book(job, today)
+        stats.taken, stats.steps = stats.taken + 1, stats.steps + job.count
+        stats.new, stats.changed = stats.new + job.new, stats.changed + job.changed
+        stats.full, stats.evicted = stats.full + job.full, stats.evicted + job.evicted
+        if job.entry then job.entry.result = RESULT.taken end
+        Tidy()
+    end
+    return used + units + 1
+end
+
+-- The look through the whole store: what was not reported for 90 days goes; a list of codes longer than the
+-- switches allow now is cut to the smallest; what is no piece goes; the zones' counts are set right.
+local pass = { db = nil, gen = nil, day = nil, run = nil }
+local function PassStep(budget, st, today, db)
+    local s = Store()
+    local run = pass.run
+    if run and (run.gen ~= st.generation or run.db ~= db or run.s ~= s) then run = nil end
+    if not run then
+        if not s then
+            pass.db, pass.gen, pass.day, pass.run = db, st.generation, today, nil
+            return 1
+        end
+        run = { gen = st.generation, db = db, s = s, day = today, zones = {}, zi = 1, key = nil, seen = 0, gone = 0 }
+        for id in pairs(s) do run.zones[#run.zones + 1] = id end
+        table.sort(run.zones, function(a, b)
+            local ta, tb = type(a), type(b)
+            if ta ~= tb then return ta < tb end
+            if ta == "number" or ta == "string" then return a < b end
+            return tostring(a) < tostring(b)
+        end)
+        pass.run = run
+        return 1 + #run.zones
+    end
+    local limit = st.collector and LIMITS.idsCollector or LIMITS.ids
+    local used = 0
+    while used < budget do
+        local zoneID = run.zones[run.zi]
+        if zoneID == nil then
+            pass.db, pass.gen, pass.day, pass.run = db, run.gen, run.day, nil
+            -- (the count of all, by the zones' counts as they are now)
+            total = 0
+            for _, z in pairs(s) do
+                if Good(z) then total = total + z.n end
+            end
+            countedFor = s
+            Tidy()
+            return used + 1
+        end
+        used = used + 1
+        local z = s[zoneID]
+        if type(zoneID) ~= "number" or not Good(z) then
+            s[zoneID] = nil
+            indexes[zoneID] = nil
+            run.zi, run.key, run.seen, run.gone = run.zi + 1, nil, 0, 0
+        else
+            local e, more = z.e, z.i
+            local key, meta = next(e, run.key)
+            if key == nil then
+                local n = run.seen - run.gone
+                z.n = n
+                if n == 0 then
+                    s[zoneID] = nil
+                    indexes[zoneID] = nil
+                end
+                run.zi, run.key, run.seen, run.gone = run.zi + 1, nil, 0, 0
+            else
+                run.key = key
+                run.seen = run.seen + 1
+                local fine = type(key) == "number" and type(meta) == "number" and meta >= 0 and meta == floor(meta)
+                    and meta < 70368744177664 and key >= 0 and key < 9437184 and key == floor(key) and key % 9 ~= 4
+                local id1, n, normal, stage, day
+                if fine then
+                    id1, n, normal, stage, day = Unpack(meta)
+                    local v = more[key]
+                    if n < 1 or n > 8 then
+                        fine = false
+                    elseif n == 1 then
+                        if v ~= nil then more[key] = nil end
+                    elseif n == 2 then
+                        fine = type(v) == "number" and v > id1 and v < KEYS and v == floor(v)
+                    else
+                        fine = type(v) == "string" and #v == (n - 1) * 4 and not v:find("[^%w%-_]")
+                    end
+                end
+                if not fine then
+                    e[key], more[key] = nil, nil
+                    run.gone = run.gone + 1
+                elseif today - day > LIMITS.expire then
+                    e[key], more[key] = nil, nil
+                    run.gone = run.gone + 1
+                    stats.expired = stats.expired + 1
+                elseif n > limit then
+                    -- (F4 §F, the collector off: the lists are cut to the smallest codes; normal and the cost stay)
+                    ReadIds(z, key, id1, n)
+                    e[key] = Pack(id1, limit, normal, stage, day)
+                    more[key] = IdsValue(limit)
+                end
+            end
+        end
+    end
+    return used
+end
+
+local seenGen
+function R.Work(budget)
+    local db = ns.db
+    if not db then return 0 end
+    local st = W.State()
+    local gen = st.generation
+    if gen ~= seenGen then
+        -- a change (F4 §F): what came before it never writes
+        seenGen = gen
+        if current then AbortJob() end
+        local kept = 0
+        for i = 1, bufN do
+            local m = buffer[i]
+            buffer[i] = nil
+            if m.gen == gen then
+                kept = kept + 1
+                buffer[kept] = m
+            else
+                Drop("aborted", m.entry)
+            end
+        end
+        bufN = kept
+        return 1
+    end
+    if not st.expire then return 0 end
+    local today = ns.PathsToday()
+    if current then return JobStep(current, budget, st, today) end
+    if pass.gen ~= gen or pass.day ~= today or pass.db ~= db then return PassStep(budget, st, today, db) end
+    if bufN == 0 then return 0 end
+    local m = table.remove(buffer, 1)
+    bufN = bufN - 1
+    if m.gen ~= gen or not st.receive then
+        Drop("aborted", m.entry)
+    elseif GetTime() - m.at > LIMITS.age then
+        Drop("old", m.entry)
+    else
+        local d = W.DecodeBegin(m.text)
+        if d then
+            m.d, m.phase = d, "decode"
+            current = m
+        else
+            Drop("invalid", m.entry)
+        end
+    end
+    return 1
+end
+
+-- Foreign pieces may be used (S4a-4 asks): Sync and Use on, and the store looked through since the last change of
+-- the switches, the login and the day's beginning
+function R.Usable()
+    local st = W.State()
+    return st.useForeign == true and pass.run == nil and pass.db == ns.db and pass.gen == st.generation
+        and pass.day == ns.PathsToday()
+end
+
+-- /gcr ways clear: the foreign store goes; what waits and what is being taken in is dropped. Returns the pieces
+-- that went.
+function R.Clear()
+    -- (a message half taken in is taken back first: the pieces counted are those that were there)
+    if current then AbortJob() end
+    local n = 0
+    local s = Store()
+    if s then
+        for _, z in pairs(s) do
+            if Good(z) then n = n + z.n end
+        end
+    end
+    for i = bufN, 1, -1 do
+        Drop("aborted", buffer[i].entry)
+        buffer[i] = nil
+    end
+    bufN = 0
+    if ns.db then ns.db.waysForeign = nil end
+    countedFor, total = nil, 0
+    indexes, building = {}, nil
+    pass.run = nil
+    return n
+end
+
+-- a session begins (login, /reload): nothing waits, no accounts, no counters
+function R.Reset()
+    if current then AbortJob() end
+    for i = bufN, 1, -1 do buffer[i] = nil end
+    bufN, current = 0, nil
+    accounts, nAccounts = {}, 0
+    R.accounts = accounts
+    win.start, win.count = -math.huge, 0
+    for k in pairs(stats) do stats[k] = 0 end
+    for k in pairs(dropped) do dropped[k] = 0 end
+    countedFor, total = nil, 0
+    indexes, building = {}, nil
+    pass.db, pass.gen, pass.day, pass.run = nil, nil, nil, nil
+    seenGen = nil
+end
+
+-- the pieces stored, those the net could use (two codes or more), the zones
+function R.Count()
+    local pieces, capable, zones = 0, 0, 0
+    local s = Store()
+    if s then
+        for _, z in pairs(s) do
+            if Good(z) then
+                zones = zones + 1
+                for _, meta in pairs(z.e) do
+                    if type(meta) == "number" then
+                        pieces = pieces + 1
+                        local _, n = Unpack(meta)
+                        if n >= 2 then capable = capable + 1 end
+                    end
+                end
+            end
+        end
+    end
+    return pieces, capable, zones
+end
+
+-- /gcr ways: the foreign pieces, the accounts, what was taken in and what was dropped, by its reason
+function R.Status()
+    local L = ns.L
+    local pieces, capable = R.Count()
+    ns.Print((L["Shared ways: %d, of them usable for the net (reported by 2 or more characters): %d. Sender accounts in this session: %d of %d."]):format(
+        pieces, capable, nAccounts, LIMITS.accounts))
+    ns.Print((L["Ways taken in: %d messages (%d steps), %d waiting. Pieces not stored at the limits: %d, pushed out: %d, expired: %d."]):format(
+        stats.taken, stats.steps, bufN + (current and 1 or 0), stats.full, stats.evicted, stats.expired))
+    ns.Print((L["Ways dropped: %d busy, %d other channel, %d unknown origin, %d own name not known, %d not wanted, %d over a sender's limit, %d sender accounts full, %d invalid, %d buffer full, %d too old, %d aborted."]):format(
+        dropped.busy, dropped.other, dropped.unknown, dropped.identity, dropped.unwanted, dropped.quota, dropped.accounts,
+        dropped.invalid, dropped.buffer, dropped.old, dropped.aborted))
+end
+
+-- (the tests) a piece as it is stored: { ids, normal, cost, day } - nil when there is none
+local COSTS = { 100, 150, 200, 300 }
+function R.Read(zoneID, key)
+    local s = Store()
+    local z = s and Zone(s, zoneID)
+    local meta = z and z.e[key]
+    if not meta then return end
+    local id1, n, normal, stage, day = Unpack(meta)
+    n = ReadIds(z, key, id1, n)
+    local list = {}
+    for j = 1, n do list[j] = ids[j] end
+    return { ids = list, normal = normal == 1, cost = COSTS[stage + 1], day = day }
+end
+-- (the tests, the measuring) a report put into the store directly, as a message's step is
+function R.Put(zoneID, key, id, cost, normal, day, collector)
+    local s = Store(true)
+    Total()
+    local stage = cost < 125 and 0 or cost < 175 and 1 or cost < 250 and 2 or 3
+    units = 0
+    local what
+    repeat
+        what = Merge(s, zoneID, key, id, stage, normal and 1 or 0, day, collector, nil)
+        if what == "wait" then BuildStep(building, math.huge) end
+    until what ~= "wait"
+    return what
+end
+R.Job = function() return current end
+R.Waiting = function() return bufN end
+R.Account = function(id) return accounts[id] end
+R.Accounts = function() return nAccounts end
+R.Pass = function() return pass end
+R.Total = Total
+R.accounts = accounts
+
+local frame = CreateFrame("Frame")
+frame:RegisterEvent("PLAYER_LOGIN")
+frame:RegisterEvent("PLAYER_LOGOUT")
+-- (a logout or /reload while a message is half taken in: nothing of it stays in the saved data)
+function R.Logout()
+    if current then AbortJob() end
+end
+frame:SetScript("OnEvent", function(_, event)
+    if event == "PLAYER_LOGIN" then
+        R.Reset()
+    else
+        R.Logout()
+    end
+end)

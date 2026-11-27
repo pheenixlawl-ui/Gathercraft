@@ -42,6 +42,7 @@ Rares.lua
 WaysWire.lua
 WaysIdentity.lua
 WaysSharing.lua
+WaysReceive.lua
 WaysSend.lua
 WaysDonation.lua
 WaysDonationUI.lua

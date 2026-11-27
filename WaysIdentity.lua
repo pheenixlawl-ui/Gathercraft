@@ -35,6 +35,9 @@ function W.SenderID(sender, localRealm)
     return hi%256*65536+lo
 end
 
+-- (0.2.5 a6, S4a-3) The own code is asked for in every frame (W.State) and with every message that comes: it is
+-- worked out anew only when the name or the realm the game gives is another one.
+local ownName, ownRealm, ownID
 function W.SelfID()
     if not UnitFullName then return end
     local name,realm = UnitFullName("player")
@@ -43,5 +46,8 @@ function W.SelfID()
         realm = GetNormalizedRealmName and GetNormalizedRealmName()
     end
     if ns.AnySecret("ways player realm",realm) or type(realm) ~= "string" or realm == "" then return end
-    return W.SenderID(name,realm)
+    if name ~= ownName or realm ~= ownRealm then
+        ownName, ownRealm, ownID = name, realm, W.SenderID(name,realm)
+    end
+    return ownID
 end

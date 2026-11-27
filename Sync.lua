@@ -1167,8 +1167,10 @@ end
 
 local function Receive(prefix, text, distribution, sender, dry, localID, chanName, f5, f6, f9)
     if prefix == WAY_PREFIX then
-        -- (0.2.5 S4a-2) the ways' own prefix: WaysSend only counts what comes (receiving is S4a-3). None of
-        -- it is a node message: it touches neither the node budget, nor the peer list, nor the node counters.
+        -- (0.2.5 S4a-2) the ways' own prefix: WaysSend's S.Heard looks at what comes (0.2.5 a6, S4a-3: a W of
+        -- another character from the public channel goes on from there to WaysReceive.lua, with a window of
+        -- its own). None of it is a node message: it touches neither the node budget, nor the peer list, nor
+        -- the node counters.
         -- (0.2.5 a4, R1 M1) with the event's own channel fields: where it came from decides what it counts as
         -- (0.2.5 a5) and the event's fields 5, 6 and 9 - /gcr ways heard shows only their types
         if not dry and ns.WaysSend and ns.WaysSend.Heard then ns.WaysSend.Heard(text, distribution, sender, localID, chanName, f5, f6, f9) end

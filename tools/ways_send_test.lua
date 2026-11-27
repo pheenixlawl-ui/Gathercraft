@@ -1268,7 +1268,7 @@ return function(part, env)
                 line:format(2, "P", "GUILD", "-", "-", "7", "other", "nil, nil, nil, nil, nil"),
                 line:format(3, "P", "CHANNEL", "-", "-", "7", "unknown", "nil, nil, nil, nil, nil"),
                 line:format(4, "P", "CHANNEL", "7", "GathercraftSync", "7", "self", "nil, nil, number, string, nil"),
-                line:format(5, "W", "CHANNEL", "7", "GathercraftSync", "7", "foreign", "nil, nil, number, string, nil"),
+                line:format(5, "W", "CHANNEL", "7", "GathercraftSync", "7", "foreign, waiting", "nil, nil, number, string, nil"), -- (0.2.5 a6: with what became of the W)
             }
             assert(#printed == #want, ("/gcr ways heard said %d lines, not %d: %s"):format(#printed, #want, table.concat(printed, " | ")))
             for i = 1, #want do assert(printed[i] == want[i], ("line %d: %s (wanted %s)"):format(i, tostring(printed[i]), want[i])) end
@@ -2046,7 +2046,7 @@ return function(part, env)
             answer = 0
             -- 5. what was heard
             local h = S.heard
-            has(L["Heard, not taken in yet: %d ways, %d pings seen, %d own echoes, %d misaddressed W."]:format(h.ways, h.pings, h.echo, h.misaddressed), "heard")
+            has(L["Heard: %d ways, %d pings seen, %d own echoes, %d misaddressed W."]:format(h.ways, h.pings, h.echo, h.misaddressed), "heard")
             -- 6. /gcr perf on: its own part "WaysSync", with calls
             for i = #printed, 1, -1 do printed[i] = nil end
             slash("perf on")

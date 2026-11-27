@@ -34,6 +34,9 @@ local L = ns.L or setmetatable({}, { __index = function(_, k) return k end })
 --   (0.2.5 S4a-2) "WaysSync": sending the ways - the work frame that makes
 --   the messages, what the sync coordinator asks of it, the counting of
 --   what comes under the ways' own prefix.
+--   (0.2.5 a6, S4a-3) And receiving them: the look at every message that
+--   comes under the ways' prefix, and the work frame's part that checks
+--   the messages, takes them in and looks through the foreign store.
 --   The result is one line in chat and in a box to copy (Ctrl+C): chat
 --   lines cannot be copied in the game.
 ---------------------------------------------------------------------------
