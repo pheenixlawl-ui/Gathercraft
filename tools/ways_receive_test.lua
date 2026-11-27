@@ -815,8 +815,10 @@ return function(part, env)
             local decision = assert(body:find('if from ~= "sync" then', 1, true), "the origin decision not found")
             local decided = assert(body:find("\n    end\n", decision, true))
             local before, after = body:sub(1, decided), body:sub(decided)
+            -- ((0.2.5 a8) GetTime: the frame of the burst's counter, read before anything else)
             local allowed = { ["S.Heard"] = true, AllOff = true, ["ns.AnySecret"] = true, type = true, ["text:byte"] = true,
-                ["ns.SyncSenderBlocked"] = true, GetChannelName = true, Keep = true, ["R.Drop"] = true, ["W.SelfID"] = true, Origin = true }
+                ["ns.SyncSenderBlocked"] = true, GetChannelName = true, Keep = true, ["R.Drop"] = true, ["W.SelfID"] = true, Origin = true,
+                GetTime = true }
             local calls = callsOf(before, allowed, "before the origin decision")
             assert(calls >= 12, "test setup: the calls before the origin decision were not read (" .. calls .. ")")
             local LEARNS = { "SyncSenderFlags", "LearnSelf", "selfNames", "IsSelf" }
