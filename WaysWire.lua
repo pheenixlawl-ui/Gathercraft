@@ -193,47 +193,98 @@ function W.Encode(zone, edges)
 end
 
 -- Build only local results. The count is the wire count, including duplicates.
-function W.Decode(text)
+-- (0.2.5 a6, S4a-3) In bites, for the receiver: W.DecodeBegin(text) -> the decoding's state, or nil (no text of a W,
+-- no zone with a size); W.DecodeStep(d, budget) -> the work of one bite (a chain's start, a step or a separator each
+-- count one), until d.done or d.failed. All or nothing: a text that fails leaves nothing to take. Then d.zone, d.count
+-- (the steps as they were sent, a piece sent twice counted twice), and the pieces once each: d.n of them, d.keys[i]
+-- and d.vals[i] = stage * 2 + (1 when one of its steps was sent as normal) - a piece sent twice in one text is joined
+-- as the store joins them (the highest stage, normal when one of them is).
+local byteDigit = {}
+for n = 0, 63 do byteDigit[alphabet:byte(n + 1)] = n end
+local function DecodeBegin(text)
     if ns.AnySecret("ways decode",text) or type(text)~="string" or #text<10 or #text>250
         or text:sub(1,2)~="WA" then return end
-    local function numberAt(pos,len)
-        local n=0
-        for i=pos,pos+len-1 do
-            local d=digits[text:sub(i,i)]
-            if not d then return end
-            n=n*64+d
-        end
-        return n
-    end
-    local zone=numberAt(3,3)
-    local w,h=grid(zone)
+    local a, b, c = byteDigit[text:byte(3)], byteDigit[text:byte(4)], byteDigit[text:byte(5)]
+    if not (a and b and c) then return end
+    local zone = (a*64+b)*64+c
+    local w,h = grid(zone)
     if not w then return end
-    local rows,pos,count={},6,0
-    while pos<=#text do
-        local word=numberAt(pos,4)
-        if not word or word%16~=0 then return end
-        local x,y=floor(word/16384),floor(word/16)%1024
-        pos=pos+4
-        if not inside(x,y,w,h) or not digits[text:sub(pos,pos)] then return end
-        while pos<=#text and text:sub(pos,pos)~="." do
-            local v=digits[text:sub(pos,pos)]
-            if not v or count==240 then return end
-            local dir=dirs[floor(v/8)+1]
-            local k=(y*1024+x)*9+dir
-            x,y=x+dir%3-1,y+floor(dir/3)-1
-            if not inside(x,y,w,h) then return end
-            local cost,normal=costs[floor(v/2)%4+1],v%2==0
-            local row=rows[k]
-            if row then
-                row.cost=math.max(row.cost,cost)
-                row.normal=row.normal or normal
-            else
-                rows[k]={cost=cost,normal=normal}
-            end
-            pos,count=pos+1,count+1
+    return { text = text, len = #text, zone = zone, w = w, h = h, pos = 6, x = 0, y = 0, chain = false, count = 0,
+        n = 0, keys = {}, vals = {}, at = {} }
+end
+local function DecodeStep(d, budget)
+    if d.done or d.failed then return 0 end
+    local text, len, w, h = d.text, d.len, d.w, d.h
+    local pos, x, y, chain, count, n = d.pos, d.x, d.y, d.chain, d.count, d.n
+    local keys, vals, at = d.keys, d.vals, d.at
+    local byte = string.byte
+    local used, failed = 0, false
+    while used < budget do
+        if pos > len then
+            d.done = true
+            break
         end
-        if pos==#text then return end -- trailing separator
-        pos=pos+1
+        used = used + 1
+        if not chain then
+            -- a chain's start: four digits, the lower four bits empty, inside the grid - and a step after it
+            if pos + 4 > len then failed = true break end
+            local a, b, c, e = byteDigit[byte(text, pos)], byteDigit[byte(text, pos + 1)], byteDigit[byte(text, pos + 2)],
+                byteDigit[byte(text, pos + 3)]
+            if not (a and b and c and e) then failed = true break end
+            local word = ((a*64+b)*64+c)*64+e
+            if word%16~=0 then failed = true break end
+            x,y=floor(word/16384),floor(word/16)%1024
+            pos=pos+4
+            if not inside(x,y,w,h) or not byteDigit[byte(text, pos)] then failed = true break end
+            chain = true
+        else
+            local ch = byte(text, pos)
+            if ch == 46 then
+                if pos==len then failed = true break end -- trailing separator
+                pos, chain = pos + 1, false
+            else
+                local v=byteDigit[ch]
+                if not v or count==240 then failed = true break end
+                local dir=dirs[floor(v/8)+1]
+                local k=(y*1024+x)*9+dir
+                x,y=x+dir%3-1,y+floor(dir/3)-1
+                if not inside(x,y,w,h) then failed = true break end
+                local stage,normal=floor(v/2)%4,v%2==0 and 1 or 0
+                local i=at[k]
+                if i then
+                    local old=vals[i]
+                    local s0,n0=floor(old/2),old%2
+                    if s0>stage then stage=s0 end
+                    if n0==1 then normal=1 end
+                    vals[i]=stage*2+normal
+                else
+                    n=n+1
+                    keys[n],vals[n],at[k]=k,stage*2+normal,n
+                end
+                pos,count=pos+1,count+1
+            end
+        end
     end
-    return zone,rows,count
+    if failed then
+        d.failed, d.n, d.count = true, 0, 0
+        return used
+    end
+    d.pos, d.x, d.y, d.chain, d.count, d.n = pos, x, y, chain, count, n
+    if pos > len then d.done = true end -- (the text's end can only be reached right after a step)
+    return used
+end
+W.DecodeBegin, W.DecodeStep = DecodeBegin, DecodeStep
+function W.Decode(text)
+    local d = DecodeBegin(text)
+    if not d then return end
+    while not d.done do
+        DecodeStep(d, math.huge)
+        if d.failed then return end
+    end
+    local rows = {}
+    for i = 1, d.n do
+        local v = d.vals[i]
+        rows[d.keys[i]] = { cost = costs[floor(v/2)+1], normal = v%2 == 1 }
+    end
+    return d.zone,rows,d.count
 end
