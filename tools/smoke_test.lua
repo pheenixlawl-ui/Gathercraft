@@ -36869,6 +36869,12 @@ for _, part in ipairs({ "passes", "send", "transitions", "notice", "receive", "p
         assert(loadfile(ROOT .. "/tools/ways_send_test.lua"))()(part, { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note, timers = timers })
     end)
 end
+-- (0.2.5 a6) S4a-3: receiving the ways
+for _, part in ipairs({ "merge", "window", "quota", "origin", "validate", "store", "transitions", "expiry", "off", "display", "frame", "stock" }) do
+    step("S4a-3: " .. part, function()
+        assert(loadfile(ROOT .. "/tools/ways_receive_test.lua"))()(part, { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note, timers = timers })
+    end)
+end
 
 -- (0.2.4 a2) how many collects of farm runs were compared with a full collect (see step)
 note("MEASURE collect check:", ns.RouteCollectCheck.checks, "collects compared with a full collect,", ns.RouteCollectCheck.partial,
