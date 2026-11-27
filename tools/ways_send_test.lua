@@ -702,23 +702,26 @@ return function(part, env)
             -- the wall clock; the runs with a frame over it counted. A frame over 0.5 ms by the wall clock whose thread
             -- was off the CPU for 0.1 ms or more of it - the machine's other work (the game, other runs) - is counted
             -- apart with its numbers, not as the code's: its CPU time is held to the limit as every frame's is)
+            -- (0.2.5 a7, S4a-3 R1-M2) noted apart, each the most in one frame of a run - the least, the median and the most
+            -- of the 15 runs: the CPU time, the wall time counted (the frames not set apart), the raw wall time (all)
             local function runs(name, build, frames, done)
-                local wallMax, cpuMax, worst, worstWall, overC, overW = {}, {}, 0, 0, 0, 0
+                local wallMax, rawMax, cpuMax, worst, worstWall, overC, overW = {}, {}, {}, 0, 0, 0, 0
                 local off, offWall, offCpu = 0, 0, 0
                 for rep = 1, 15 do
                     build()
                     collectgarbage("collect")
                     collectgarbage("stop")
-                    local wm, cm, wOver = 0, 0, false
+                    local wm, raw, cm, wOver = 0, 0, 0, false
                     for _ = 1, frames do
                         local wt, ct = frame()
-                        if wt > wm then wm = wt end
+                        if wt > raw then raw = wt end
                         if ct > cm then cm = ct end
-                        if wt > 0.5 then
-                            if wt - ct >= 0.1 then
-                                off = off + 1
-                                if wt > offWall then offWall, offCpu = wt, ct end
-                            else
+                        if wt > 0.5 and wt - ct >= 0.1 then
+                            off = off + 1
+                            if wt > offWall then offWall, offCpu = wt, ct end
+                        else
+                            if wt > wm then wm = wt end
+                            if wt > 0.5 then
                                 wOver = true
                                 if wt > worstWall then worstWall = wt end
                             end
@@ -727,17 +730,18 @@ return function(part, env)
                     end
                     collectgarbage("restart")
                     assert(done(), name .. ": test setup: not done in " .. frames .. " frames")
-                    wallMax[rep], cpuMax[rep] = wm, cm
+                    wallMax[rep], rawMax[rep], cpuMax[rep] = wm, raw, cm
                     if cm > worst then worst = cm end
                     if cm > 0.5 then overC = overC + 1 end
                     if wOver then overW = overW + 1 end
                 end
                 table.sort(wallMax)
+                table.sort(rawMax)
                 table.sort(cpuMax)
-                note("MEASURE S4a-2 frame: " .. name, ("over 0.5 ms %d/%d runs (CPU/wall); %d frames off the CPU (the most %.3f wall, %.3f CPU)"):format(
-                    overC, overW, off, offWall, offCpu))
-                note("MEASURE S4a-2 frame: " .. name .. " (ms, the most in one frame of a run, 15 runs: least / median / most)",
-                    ("CPU %.3f / %.3f / %.3f, wall %.3f / %.3f / %.3f"):format(cpuMax[1], cpuMax[8], cpuMax[15], wallMax[1], wallMax[8], wallMax[15]))
+                note("MEASURE S4a-2 frame: " .. name .. ":", ("CPU %.3f/%.3f/%.3f, wall counted %.3f/%.3f/%.3f, wall raw %.3f/%.3f/%.3f"):format(
+                    cpuMax[1], cpuMax[8], cpuMax[15], wallMax[1], wallMax[8], wallMax[15], rawMax[1], rawMax[8], rawMax[15]))
+                note("MEASURE S4a-2 frame: " .. name .. ", over 0.5 ms:", ("%d/%d of 15 runs (CPU / wall counted); set apart %d frames%s"):format(
+                    overC, overW, off, off > 0 and (", the most %.3f wall with %.3f CPU"):format(offWall, offCpu) or ""))
                 return worst, worstWall, overC, overW
             end
             local results = {}
@@ -1419,9 +1423,12 @@ return function(part, env)
     elseif part == "keepfree" then
         -- (0.2.5 a5, R2-M2) The work frame keeps free what the coordinator spent in its frame, and foresees a bite as dear
         -- as BITE_MS at the least - by a clock the test moves: each reading a fixed step on (each bite as long as it).
-        -- Bites of 0.15 ms: two in a frame (0.3, then 0.45 would be over FRAME_MS); with 0.15 ms of the coordinator's
-        -- in the same frame one; with its 0.15 ms in the frame before, two. Bites of 0.01 ms: not up to FRAME_MS, but to
-        -- FRAME_MS less BITE_MS (30, not 40).
+        -- Bites of 0.08 ms: three in a frame (0.24, then 0.32 would be over FRAME_MS); with 0.08 ms of the coordinator's
+        -- in the same frame two; with its 0.08 ms in the frame before, three. Bites of 0.01 ms: not up to FRAME_MS, but
+        -- to FRAME_MS less BITE_MS (20, not 30).
+        -- (0.2.5 a7, S4a-3 R1-M2) The reserve: no bite begins later than 0.2 ms into the frame - so a bite twice as
+        -- dear as the dearest foreseen (0.2 ms in place of BITE_MS), at the last moment a bite may begin, still ends by
+        -- 0.4 ms of the frame, and 0.1 ms of the 0.5 ms are left for what the frame's own clock does not see.
         local keepState, keepClock = W.State, S.clock
         local state = { send = true, generation = 1 }
         local okK, errK = pcall(function()
@@ -1432,8 +1439,22 @@ return function(part, env)
             ns.PathsGrid = function(id) if id == 1435 then return 512, 64 end end
             ns.db.waysDay = { day = today, steps = 2400 } -- (the day full: the sorting is the frames' work)
             W.State = function() return state end
-            local t, step, reads = 0, 0.15, 0
-            S.clock = function() local v = t t = t + step reads = reads + 1 return v end
+            local t, step, reads = 0, 0.08, 0
+            -- (dearAt: the reading after which the clock goes on by dear - the bite that begins then is that long)
+            local dearAt, dear, began, first, last = nil, 0, 0, 0, 0
+            S.clock = function()
+                local v = t
+                reads = reads + 1
+                if reads == 1 then first = v end
+                last = v
+                if reads == dearAt then
+                    began = v - first
+                    t = t + dear
+                else
+                    t = t + step
+                end
+                return v
+            end
             local function bites()
                 reads = 0
                 S.Frame()
@@ -1449,17 +1470,39 @@ return function(part, env)
             S.Frame()
             fresh()
             local now = GetTime()
-            step = 0.15
+            step = 0.08
             local b0 = bites()
             S.Take(now)
             local b1 = bites()
             S.Take(now - 1)
             local b2 = bites()
-            assert(b0 == 2 and b1 == 1 and b2 == 2, ("bites of 0.15 ms: %d alone, %d after 0.15 ms of the coordinator in the frame, %d after it in the frame before"):format(b0, b1, b2))
+            assert(b0 == 3 and b1 == 2 and b2 == 3, ("bites of 0.08 ms: %d alone, %d after 0.08 ms of the coordinator in the frame, %d after it in the frame before"):format(b0, b1, b2))
             step = 0.01
             local b3 = bites()
             local want = math.floor((S.FRAME_MS - S.BITE_MS) / 0.01 + 0.5)
             assert(b3 >= want - 1 and b3 <= want + 1, ("bites of 0.01 ms: %d in a frame (wanted %d, one more or less by rounding)"):format(b3, want))
+            -- (R1-M2) the reserve. The last bite of such a frame, 0.2 ms dear: when it began, when the frame's work ended
+            assert(S.BITE_MS == 0.1, "test setup: the dearest bite foreseen is " .. S.BITE_MS)
+            dearAt, dear = b3, 0.2
+            local b4 = bites()
+            dearAt = nil
+            local ended = last - first
+            assert(b4 == b3 and began > 0.15 and began <= 0.2 + 1e-9,
+                ("the last bite of a frame of small bites began at %.3f ms (%d bites; the latest a bite may begin: 0.2 ms)"):format(began, b4))
+            assert(ended <= 0.4 + 1e-9, ("a bite of 0.2 ms at the last moment: the frame's work ended at %.3f ms (held: 0.4 ms)"):format(ended))
+            -- (and the same with messages that came in the frame: each foreseen at ARRIVE_MS, the last bite that much earlier)
+            -- (this part's saved data has no Sync switches: for the ten messages it has them, on)
+            ns.db.sync = { enabled = true, public = true, blocked = {} }
+            for i = 1, 10 do S.Heard("X", "CHANNEL", "Junk" .. i .. "-Forever", 7, "GathercraftSync") end
+            ns.db.sync = nil
+            reads = 0
+            dearAt, dear = 1000, 0
+            S.Frame()
+            local b5 = reads - 1
+            local wantCame = math.floor((S.FRAME_MS - S.BITE_MS - 10 * S.ARRIVE_MS) / 0.01 + 0.5)
+            dearAt = nil
+            assert(b5 >= wantCame - 1 and b5 <= wantCame + 1 and b5 < b3,
+                ("bites of 0.01 ms with 10 messages that came in the frame: %d (wanted %d; %d without them)"):format(b5, wantCame, b3))
         end)
         W.State, S.clock = keepState, keepClock
         S.Reset()

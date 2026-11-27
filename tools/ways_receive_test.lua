@@ -2413,6 +2413,10 @@ return function(part, env)
         -- none), the memory collected before each run and not during its frames. The frame's CPU time (the thread's
         -- own) is held to 0.5 ms, and the wall clock; a frame over it by the wall clock whose thread was off the CPU
         -- for 0.1 ms or more is counted apart with its numbers (the machine's other work). At rest: no garbage.
+        -- (a7, R1-M2) Every cell is noted with three times apart, each the most in one frame of a run - the least, the
+        -- median and the most of the 15 runs: the CPU time, the wall time counted (the frames not set apart) and the
+        -- raw wall time (all frames). And with the work frame's own view, by its clock: the dearest single bite, and
+        -- how late in the frame its work ended at the most.
         -- "stock" (F3 §13): the limit stock with the collector - 200,000 pieces with 8 codes each - measured: the saved
         -- data's size, the memory, the most work in one frame while it is looked through and while pieces come.
         local ffi = require("ffi")
@@ -2452,7 +2456,6 @@ return function(part, env)
             end
             assert(tick, "test setup: Sync.lua's send tick not found")
             C_ChatInfo.SendAddonMessage = function() return 0 end
-            S.clock = Wall
             -- (the JIT off for the frames that are measured, what it compiled before thrown away; on for the setups)
             local function interpreted(on)
                 if not (jit and jit.off) then return end
@@ -2469,8 +2472,20 @@ return function(part, env)
             -- frame, the coordinator's tick - or (late) the messages after the work frame
             local late = false
             local cameMs = 0
+            -- (the work frame's own clock, listened to: the times it read in this frame - the first when it began, one
+            -- after every bite)
+            local read, reads = {}, 0
+            S.clock = function()
+                local now = Wall()
+                reads = reads + 1
+                read[reads] = now
+                return now
+            end
+            local listened = S.clock
+            local biteMs, endMs = 0, 0
             local function frame(incoming)
                 frameT = frameT + 1 / 60
+                reads = 0
                 local w0, c0 = Wall(), Cycles()
                 if incoming and not late then
                     for i = 1, #incoming do
@@ -2481,6 +2496,7 @@ return function(part, env)
                     cameMs = (Cycles() - c0) / perMs
                 end
                 S.Frame()
+                local framed = reads
                 tick()
                 if incoming and late then
                     for i = 1, #incoming do
@@ -2488,16 +2504,26 @@ return function(part, env)
                         S.Heard(m[1], "CHANNEL", m[2], m[3] or 7, m[4] or "GathercraftSync")
                     end
                 end
-                return Wall() - w0, (Cycles() - c0) / perMs
+                local wall, cpu = Wall() - w0, (Cycles() - c0) / perMs
+                -- (the bites of the work frame, by its own clock; a bite during which the thread was off the CPU is
+                -- the machine's, as the frame is: left out when the frame is set apart)
+                if not (wall > 0.5 and wall - cpu >= 0.1) then
+                    for i = 2, framed do
+                        if read[i] - read[i - 1] > biteMs then biteMs = read[i] - read[i - 1] end
+                    end
+                    if framed >= 2 and read[framed] - read[1] > endMs then endMs = read[framed] - read[1] end
+                end
+                return wall, cpu
             end
             -- `runs` of a case: build() sets it up and returns what comes in which frame (a function of the frame's
             -- number, or nil); frames up to done()
             local function measure(name, build, frames, done, runs)
                 runs = runs or 15
-                local wallMax, cpuMax, worst, worstWall, overC, overW = {}, {}, 0, 0, 0, 0
+                local wallMax, rawMax, cpuMax, worst, worstWall, overC, overW = {}, {}, {}, 0, 0, 0, 0
                 local off, offWall, offCpu = 0, 0, 0
-                local lastFrames = 0
+                local lastFrames, framesLeast, framesMost = 0, math.huge, 0
                 local came = {}
+                biteMs, endMs = 0, 0
                 for rep = 1, runs do
                     local incoming = build(rep)
                     local cameMost = 0
@@ -2505,18 +2531,20 @@ return function(part, env)
                     interpreted(true)
                     collectgarbage("collect")
                     collectgarbage("stop")
-                    local wm, cm, wOver, finished = 0, 0, false, false
+                    local wm, raw, cm, wOver, finished = 0, 0, 0, false, false
                     for f = 1, frames do
                         cameMs = 0
                         local wt, ct = frame(incoming and incoming(f))
                         if cameMs > cameMost then cameMost = cameMs end
-                        if wt > wm then wm = wt end
+                        if wt > raw then raw = wt end
                         if ct > cm then cm = ct end
-                        if wt > 0.5 then
-                            if wt - ct >= 0.1 then
-                                off = off + 1
-                                if wt > offWall then offWall, offCpu = wt, ct end
-                            else
+                        if wt > 0.5 and wt - ct >= 0.1 then
+                            -- (set apart: over by the wall clock, the thread off the CPU for 0.1 ms or more)
+                            off = off + 1
+                            if wt > offWall then offWall, offCpu = wt, ct end
+                        else
+                            if wt > wm then wm = wt end
+                            if wt > 0.5 then
                                 wOver = true
                                 if wt > worstWall then worstWall = wt end
                             end
@@ -2530,21 +2558,31 @@ return function(part, env)
                     interpreted(false)
                     assert(finished, ("%s: test setup: not done in %d frames (%d taken in, %d waiting, dropped: %s)"):format(name, frames,
                         R.stats.taken, R.Waiting(), dropped(zeroDrops)))
-                    wallMax[rep], cpuMax[rep], came[rep] = wm, cm, cameMost
+                    if lastFrames < framesLeast then framesLeast = lastFrames end
+                    if lastFrames > framesMost then framesMost = lastFrames end
+                    wallMax[rep], rawMax[rep], cpuMax[rep], came[rep] = wm, raw, cm, cameMost
                     if cm > worst then worst = cm end
                     if cm > 0.5 then overC = overC + 1 end
                     if wOver then overW = overW + 1 end
                 end
                 table.sort(wallMax)
+                table.sort(rawMax)
                 table.sort(cpuMax)
                 table.sort(came)
                 local mid = floor((runs + 1) / 2)
-                -- (the most in one frame of a run, in ms: the least, the median and the most of the runs; the runs with a
-                -- frame over 0.5 ms; the frames whose thread was off the CPU)
-                note("MEASURE S4a-3 " .. part .. ": " .. name .. ":", ("CPU %.3f/%.3f/%.3f wall %.3f/%.3f/%.3f, over %d/%d of %d, off-CPU %d"):format(
-                    cpuMax[1], cpuMax[mid], cpuMax[runs], wallMax[1], wallMax[mid], wallMax[runs], overC, overW, runs, off))
+                -- (the most in one frame of a run, in ms: the least, the median and the most of the runs - the CPU time,
+                -- the wall time counted, the raw wall time; the runs with a frame over 0.5 ms by the CPU time / by the
+                -- wall time counted; the frames set apart, the thread off the CPU)
+                -- (three lines: the mock cuts a note at a fixed length)
+                note("MEASURE S4a-3 " .. part .. ": " .. name .. ":", ("CPU %.3f/%.3f/%.3f, wall counted %.3f/%.3f/%.3f, wall raw %.3f/%.3f/%.3f"):format(
+                    cpuMax[1], cpuMax[mid], cpuMax[runs], wallMax[1], wallMax[mid], wallMax[runs], rawMax[1], rawMax[mid], rawMax[runs]))
+                note("MEASURE S4a-3 " .. part .. ": " .. name .. ", over 0.5 ms:", ("%d/%d of %d runs (CPU / wall counted); set apart %d frames%s"):format(
+                    overC, overW, runs, off, off > 0 and (", the most %.3f wall with %.3f CPU"):format(offWall, offCpu) or ""))
+                note("MEASURE S4a-3 " .. part .. ": " .. name .. ", the work frame:", ("dearest bite %.3f, work ended at %.3f at the most; %d-%d frames"):format(
+                    biteMs, endMs, framesLeast, framesMost))
                 -- (came: what the coming of a frame's messages took alone, the most in a frame - the median of the runs)
-                return { name = name, cpu = worst, wall = worstWall, overC = overC, overW = overW, frames = lastFrames, came = came[mid] }
+                return { name = name, cpu = worst, wall = worstWall, overC = overC, overW = overW, frames = framesMost, came = came[mid],
+                    bite = biteMs, ended = endMs }
             end
             local results = {}
             local function check()
@@ -2605,7 +2643,7 @@ return function(part, env)
                 end
                 local made = collectgarbage("count") - kb
                 collectgarbage("restart")
-                S.clock = Wall
+                S.clock = listened
                 interpreted(false)
                 note("MEASURE S4a-3 frame: at rest, 1,000 pieces stored:", ("garbage in 1,000 frames %.2f KB, a frame at the most %.3f ms"):format(made, most))
                 -- (as the sender's test holds it: less than 1 KB in 1,000 frames - nothing made frame by frame)
@@ -2632,7 +2670,7 @@ return function(part, env)
                     begin()
                     for i = 0, 7999 do R.Put(1436, key(i % 200, floor(i / 200), 5), 900, 100, true, today - 1 - i % 40, false) end
                     return tenASecond(1, function() return 1436 end, function(n) return 40 + n end)
-                end, 1500, function() return R.stats.taken == 10 end, 9)
+                end, 1500, function() return R.stats.taken == 10 end)
                 assert(R.stats.evicted == 2400 and db.waysForeign[1436].n == 8000, "test setup: pushed out " .. R.stats.evicted)
                 -- 4. the look through a store of 30,000 pieces, half of them expired - and ten messages coming meanwhile
                 results[#results + 1] = measure("look through 30,000, 10 W coming", function()
@@ -2643,7 +2681,7 @@ return function(part, env)
                         end
                     end
                     return tenASecond(1, function() return 1438 end, function(n) return n end)
-                end, 3000, function() return R.Usable() and R.stats.taken == 10 end, 9)
+                end, 3000, function() return R.Usable() and R.stats.taken == 10 end)
                 assert(R.stats.expired == 15000, "test setup: expired " .. R.stats.expired)
                 -- 5. a burst in one frame: 20 W from the public channel (10 take a place, 10 are dropped as busy), 5 P,
                 -- 5 W from another channel - and a flood of 60: 40 W (10 take a place, 30 are dropped as busy), 10 P,
@@ -2892,19 +2930,40 @@ return function(part, env)
                 size(db.waysForeign, 1)
                 note("MEASURE S4a-3 stock: 200,000 pieces x 8 codes:", ("saved data about %.1f MB in %d lines, memory %.1f MB"):format(
                     bytes / 1048576, lines, kb / 1024))
-                -- the look through it (every piece; none expires), frame by frame
+                -- the look through it (every piece; none expires), frame by frame - 15 times: a new session of the
+                -- receiver each time (the store has to be looked through again)
                 frameT = frameT + 120
                 today = today + 1
-                local r = measure("look through 200,000", function() return nil end, 60000, function() return R.Usable() end, 1)
+                local r = measure("look through 200,000", function()
+                    R.Reset()
+                    frameT = frameT + 120
+                    return nil
+                end, 60000, function() return R.Usable() end)
                 results[#results + 1] = r
+                assert(R.stats.expired == 0 and R.Count() == 200000, "test setup: the look through the limit stock took a piece")
+                -- a new session with the store looked through (not measured), the orders of the pieces to push out not made
+                local function session()
+                    R.Reset()
+                    frameT = frameT + 120
+                    W.State()
+                    local guard = 0
+                    while not R.Usable() do
+                        R.Work(64)
+                        guard = guard + 1
+                        assert(guard < 10000000, "test setup: the look through the store never ends")
+                    end
+                end
                 -- ten messages of 240 new pieces into the full store: the orders of the pieces to push out are made (every
                 -- zone's, 200,000 pieces looked at) - no piece has one code only, so the new pieces are dropped
-                frameT = frameT + 120
-                local incoming = tenASecond(1, function() return 1438 end, function(n) return n end)
-                results[#results + 1] = measure("10 W x 240 into the full store", function() return incoming end, 60000,
-                    function() return R.stats.taken == 10 end, 1)
+                local round = 0
+                results[#results + 1] = measure("10 W x 240 into the full store", function()
+                    session()
+                    round = round + 1
+                    return tenASecond(1, function() return 1438 end, function(n) return n end)
+                end, 60000, function() return R.stats.taken == 10 end)
                 assert(R.stats.full == 2400 and R.Count() == 200000, "test setup: the full store took a piece")
-                -- the same with 3,000 pieces of one code among them: 2,400 of them are pushed out, the oldest first
+                -- the same with 3,000 pieces of one code among them: 2,400 of them are pushed out, the oldest first (in
+                -- the runs after the first: the 600 left and the 2,400 that came the run before - 3,000 again)
                 local z = db.waysForeign[1434]
                 for i = 0, 2999 do
                     local k = key(i % 250, floor(i / 250), 5)
@@ -2915,10 +2974,22 @@ return function(part, env)
                 R.Reset()
                 for i = 0, 2999 do R.Put(1434, key(i % 250, 300 + floor(i / 250), 5), 777, 100, true, today - 3 - i % 50, true) end
                 assert(R.Count() == 200000, "test setup: the limit stock with pieces of one code")
-                frameT = frameT + 120
-                incoming = tenASecond(1, function() return 1438 end, function(n) return 20 + n end)
-                results[#results + 1] = measure("10 W x 240, 2,400 pushed out", function() return incoming end, 120000,
-                    function() return R.stats.taken == 10 end, 1)
+                round = 0
+                results[#results + 1] = measure("10 W x 240, 2,400 pushed out", function()
+                    session()
+                    round = round + 1
+                    -- (new pieces every run: two zones, two halves of the grid, four blocks of rows)
+                    local q = floor(round / 2)
+                    local zone, x0, y0 = 1438 + round % 2, (q % 2) * 256, 1 + floor(q / 2) * 10
+                    local list = {}
+                    for i = 1, 10 do
+                        serial = serial + 1
+                        list[i] = { row(zone, x0, y0 + i, 240), ("Frame%d-Forever"):format(serial) }
+                    end
+                    return function(f)
+                        if f == 1 then return list end
+                    end
+                end, 120000, function() return R.stats.taken == 10 end)
                 assert(R.stats.evicted == 2400 and R.stats.full == 0 and R.Count() == 200000 and R.Total() == 200000,
                     ("test setup: %d pushed out, %d not stored"):format(R.stats.evicted, R.stats.full))
                 check()

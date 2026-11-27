@@ -35,7 +35,8 @@ local REST_MAX, OPEN_MAX, MSG_STEPS = 500, 3, 240
 local QUEUE_MAX = 10
 -- (part 8) the most keys the cursor looks at in one bite: a zone of thousands of pieces with few of them due
 -- is gone through over several bites, never in one. (0.2.5 a4, R1 M3: 64, not 256 - a frame works in bites up
--- to 0.4 ms and then does one bite more, which must stay within the 0.5 ms; rest is looked at in bites as well)
+-- to FRAME_MS less BITE_MS and then does one bite more, which must stay within the 0.5 ms; rest is looked at in
+-- bites as well)
 local SCAN_MAX = 64
 S.REST_MAX, S.OPEN_MAX, S.MSG_STEPS, S.QUEUE_MAX, S.SCAN_MAX = REST_MAX, OPEN_MAX, MSG_STEPS, QUEUE_MAX, SCAN_MAX
 
@@ -1309,8 +1310,13 @@ function S.Reset()
     lineAt, lineN, lineW, arrived = 0, 0, 0, 0
 end
 
--- the work frame: at most 0.4 ms a frame of the passes' work (WaysSync all in all 0.5 ms, F3 §5.4)
-local FRAME_MS = 0.4
+-- the work frame: at most 0.3 ms a frame of the passes' work (WaysSync all in all 0.5 ms, F3 §5.4).
+-- (0.2.5 a7, S4a-3 R1-M2: 0.3, not 0.4. A bite begins only while it is foreseen to end within FRAME_MS, and it is
+-- foreseen as dear as BITE_MS at the least: no bite begins later than 0.2 ms into the frame. With 0.4 a frame's
+-- work ended at 0.4 ms when all went as foreseen - and beside other work of the machine a bite took two or three
+-- times its usual time now and then (measured: up to 0.3 ms in place of 0.1), a frame came to 0.5 ms. Now a bite
+-- twice as dear as foreseen, at the last moment, still ends by 0.4 ms.)
+local FRAME_MS = 0.3
 S.FRAME_MS = FRAME_MS
 local clock = function() return (S.clock or debugprofilestop)() end
 local frame = CreateFrame("Frame")
