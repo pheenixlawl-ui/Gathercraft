@@ -1070,16 +1070,18 @@ function S.Heard(text, distribution, sender, localID, name, f5, f6, f9)
         if b == 87 then R.Drop("unknown", entry) end
         return
     end
-    if not W.SelfID() then
-        local entry = Keep(b, distribution, localID, name, channel, "unknown", f5, f6, f9)
-        if b == 87 then R.Drop("identity", entry) end
-        return
-    end
+    -- (0.2.5 a8, Codex' check of S4a-3 round 2, R2-N1) where it came from, as far as the fields tell it, before the
+    -- own name: another channel stays "other" and no channel fields "unknown" when the own name is not known
     local from = Origin(channel, localID, name)
     if from ~= "sync" then
         heard[from] = heard[from] + 1
         local entry = Keep(b, distribution, localID, name, channel, from, f5, f6, f9)
         if b == 87 then R.Drop(from, entry) end
+        return
+    end
+    if not W.SelfID() then
+        local entry = Keep(b, distribution, localID, name, channel, "unknown", f5, f6, f9)
+        if b == 87 then R.Drop("identity", entry) end
         return
     end
     -- from the public Sync channel. The own name (it may be learned here, from the echo of an own text): the own

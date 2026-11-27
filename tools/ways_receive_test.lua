@@ -830,8 +830,9 @@ return function(part, env)
             local _, flags = send:gsub("SyncSenderFlags", "")
             assert(flags == 1 and after:find("ns.SyncSenderFlags(sender, text)", 1, true), "the learning call is not once, after the decision")
             -- (after the decision and the own name: the window - only counted -, the places; nothing else is called)
+            -- ((0.2.5 a8, R2-N1) the own code is asked after the origin decision: W.SelfID)
             local afterKnown = { ["ns.SyncSenderFlags"] = true, Keep = true, ["S.OnEcho"] = true, GetTime = true, ["R.Unwanted"] = true,
-                ["R.Drop"] = true, ["R.Arrive"] = true, ["R.Waiting"] = true, ["R.Stamp"] = true }
+                ["R.Drop"] = true, ["R.Arrive"] = true, ["R.Waiting"] = true, ["R.Stamp"] = true, ["W.SelfID"] = true }
             assert(callsOf(after, afterKnown, "after the origin decision") >= 8, "test setup: the calls after the origin decision were not read")
             local window = assert(after:find("R.Arrive(", 1, true), "the ways' window is not counted when a W comes")
             assert(window > after:find("ns.SyncSenderFlags", 1, true) and not before:find("R.Arrive", 1, true), "the window is counted before the own check")
