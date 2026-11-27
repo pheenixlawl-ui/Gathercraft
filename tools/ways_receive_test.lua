@@ -452,6 +452,8 @@ return function(part, env)
                 assert(send(row(1435, 0, i, 240)) == "", "a message of the day " .. i)
                 advance(61)
             end
+            -- (2,880 used: 240 more are looked at and do not fit into the day; 120 do)
+            assert(send(row(1435, 0, 13, 240)) == "quota 1" and day() == 2880 and minute() == 0, "240 steps beside 2,880 of the day")
             assert(send(row(1435, 0, 13, 120)) == "" and day() == 3000, "3,000 steps a day: " .. day())
             advance(61)
             assert(send(row(1435, 0, 14, 1)) == "quota 1" and minute() == 0, "the 3,001st step of the day")
@@ -508,7 +510,31 @@ return function(part, env)
             assert(send(row(1437, 1, 1, 1), "One-Forever") == "" and send("WAAWaAoFA!", "Bad-Forever") == "invalid 1" and R.Accounts() == 1,
                 "a message that is no W left an account")
             assert(send(row(1437, 2, 1, 1), "Two-Forever") == "" and send(row(1437, 3, 1, 1), "Three-Forever") == "accounts 1", "two accounts")
+            -- (two new senders waiting for the one place left: the first gets it, the second is turned away at its check)
+            fresh()
+            advance(1.01)
+            R.LIMITS.accounts = 1
+            local zero = drops()
+            event(row(1437, 2, 1, 1), "Two-Forever")
+            event(row(1437, 3, 1, 1), "Three-Forever")
+            assert(R.Waiting() == 2, "test setup: both waiting")
+            settle()
+            assert(dropped(zero) == "accounts 1" and R.Accounts() == 1 and R.Read(1437, key(2, 1, 5)) and not R.Read(1437, key(3, 1, 5)),
+                "two new senders and one place: " .. dropped(zero))
             R.LIMITS.accounts = 200
+            -- the minute counts from when a message came, not from when it was taken in: 240 steps come and are taken in
+            -- 20 s later; 61 s after they came the next 240 fit
+            fresh()
+            advance(61)
+            event(row(1437, 0, 5, 240), X)
+            local came, real = GetTime(), GetTime
+            GetTime = function() return real() + 20 end
+            settle()
+            GetTime = real
+            local booked = R.Account(x)
+            assert(booked and #booked.t == 1 and booked.t[1] == came, "the steps are not booked at the time their message came")
+            advance(61)
+            assert(send(row(1437, 0, 6, 240)) == "", "61 s after the first message came: the next 240 do not fit")
 
             -- 5. the vector with a piece sent twice: two steps on the account, one piece stored (the higher cost, normal)
             fresh()
