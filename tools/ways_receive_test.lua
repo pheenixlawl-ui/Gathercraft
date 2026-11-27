@@ -2484,6 +2484,23 @@ return function(part, env)
             assert(said, "/gcr ways does not say the burst: " .. table.concat(printed, " / "))
             look()
             settle()
+
+            -- 12. (0.2.5 a8, Codex' check of S4a-3 round 2, R2-N1) where a message came from is told before the own
+            -- name: the number of GathercraftSync is 7, the own name not known (UnitFullName gives nothing) - a W from
+            -- 5/Trade is "other", one without channel fields "unknown", one from 7/GathercraftSync "identity"; all three
+            -- dropped, none waits
+            begin()
+            zero = drops()
+            local unit = UnitFullName
+            UnitFullName = function() end
+            come(row(1434, 6, 1, 1), "NoSelf1-Forever", "CHANNEL", 5, "Trade")
+            come(row(1434, 6, 2, 1), "NoSelf2-Forever", "CHANNEL")
+            comes(row(1434, 6, 3, 1), "NoSelf3-Forever")
+            UnitFullName = unit
+            assert(dropped(zero) == "identity 1, other 1, unknown 1" and queued() == 0,
+                ("the own name not known: dropped %s, %d in line"):format(dropped(zero), queued()))
+            look()
+            settle()
             assert(#bad == 0, table.concat(bad, "; "))
         end)
         sync.blocked["Blocked-Forever"] = nil
