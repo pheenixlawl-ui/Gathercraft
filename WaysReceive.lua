@@ -529,7 +529,7 @@ end
 -- At a limit every new piece pushes one out: a table that loses a key and gets another with little room left
 -- is put in order by the game now and then, all of it at once (a zone's 8,000 pieces: a tenth of a millisecond and
 -- more) - no bite can be cut around that. The work frame is told to foresee such a bite as dear (R.Dear).
-local DEAR_MS = 0.25
+local DEAR_MS = 0.3
 R.DEAR_MS = DEAR_MS
 local function Tight(zoneID, collector)
     local s = Store()
