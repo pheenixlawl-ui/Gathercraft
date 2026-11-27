@@ -6,11 +6,12 @@ local floor = math.floor
 -- (0.2.5 a6, S4a-3) Receiving the ways (concept F3 §5.2, §5.3, §6, §7, §9; F4 §C-§F; F4.1 Nr. 3; F4.2 Nr. 3;
 -- F4.3 §2; F4.4 §2). Foreign pieces are taken in, stored and counted here - nothing of them is used for a
 -- way or drawn (that is S4a-4).
---   The entry is WaysSend.lua's look at a message that came (in the work frame, a moment after it came - with
---   the time it came): only a W under GathercraftW from the public Sync channel as it was then, from another
---   character, comes here (R.Offer). Here: wanted at all (Use or the collector on), the
---   ways' own window (10 W in a second window - independent of the 40 places of the node messages), the
---   sender's account (see below), the buffer (20 messages, 30 s). Nothing is decoded in the event: the
+--   The entry is WaysSend.lua: only a W under GathercraftW from the public Sync channel as it was when the W
+--   came, from another character, comes here. When it comes (R.Arrive): the ways' own window (10 W in a second
+--   window - independent of the 40 places of the node messages), only counted. A moment later, in the work
+--   frame, with the time it came (R.Offer): wanted at all (Use or the collector on), the sender's account (see
+--   below), the buffer (30 s; 20 W wait at the most - those WaysSend.lua has in line for its look and those in
+--   the buffer together, see there). Nothing is decoded in the event: the
 --   work frame (WaysSend.lua's S.Frame, within WaysSync's 0.5 ms a frame) decodes a message in bites, all
 --   or nothing, reserves its steps on the sender's account and takes its pieces in, in bites.
 --   Accounts, by the sender's code (24 bits, WaysIdentity.lua), per session of the receiver: 300 steps in
@@ -610,22 +611,22 @@ function R.Unwanted()
     local db = ns.db
     return not db or (db.waysUseOff and db.waysCollector ~= true) or false
 end
--- (F4.3 §2) the ways' own window is full: 10 came in the second window that began with a message (`at`: when the
--- message asked about came)
-function R.Busy(at)
-    return win.count >= LIMITS.window and (at or GetTime()) - win.start < 1
+-- (F4.3 §2; a7, R1-M1) the ways' own window, counted when a W comes (`now`): 10 in a second window that begins
+-- with a W. Only a counter - false: the window is full, the W is dropped as busy (WaysSend.lua counts it)
+function R.Arrive(now)
+    if now - win.start >= 1 then win.start, win.count = now, 0 end
+    if win.count >= LIMITS.window then return false end
+    win.count = win.count + 1
+    return true
 end
--- `at`: when the message came (now, without it); `stamp`: the receiver's stamp of then (R.Stamp)
+-- a W that had its place in the window when it came. `at`: when it came (now, without it); `stamp`: the receiver's
+-- stamp of then (R.Stamp)
 function R.Offer(text, id, entry, at, stamp)
     local db = ns.db
     if not db then return end
     -- (F3 §5.3) not wanted: Use and the collector off - dropped at once, only counted
     if R.Unwanted() then return Drop("unwanted", entry) end
-    -- (F4.3 §2) the ways' own window: 10 in a second window that begins with a message
     local now = at or GetTime()
-    if now - win.start >= 1 then win.start, win.count = now, 0 end
-    if win.count >= LIMITS.window then return Drop("busy", entry) end
-    win.count = win.count + 1
     local st = Observe(W.State())
     -- (F4 §F) a change since the message came: it had its place in the window, and never writes
     if stamp ~= nil and stamp ~= epoch then return Drop("aborted", entry) end

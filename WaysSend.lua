@@ -888,13 +888,13 @@ end
 
 ---------------------------------------------------------------------------
 -- (part 9; 0.2.5 a6, S4a-3) What comes under GathercraftW. With Share, Use and the collector all off it is
--- dropped as the very first thing - nothing counted, kept or sent (F4.4 §2). Else it is put in line when it comes
--- and looked at by the work frame (see S.Heard and Look below). It counts only from the public
+-- dropped as the very first thing - nothing counted, kept or sent (F4.4 §2). Else it is told apart when it comes
+-- and what is left is put in line and looked at by the work frame (see S.Heard and Look below). It counts only from the public
 -- channel (joined, Sync and public sharing on, the distribution CHANNEL, and - R1 M1 - the event's own
 -- channel fields saying GathercraftSync: Origin below), never from a blocked player, and only once the own
 -- identity is certain (an echo before it cannot be told apart: dropped). A P from oneself is the own echo,
--- from another character a ping seen. A W of another character goes on to WaysReceive.lua (R.Offer: its
--- own window, the sender's account, the buffer - taken in by the work frame); a W dropped here is counted
+-- from another character a ping seen. A W of another character goes on to WaysReceive.lua (R.Arrive: its
+-- own window; R.Offer: the sender's account, the buffer - taken in by the work frame); a W dropped here is counted
 -- by its reason (the guild or another channel, an origin not known, the own name not known). Nothing is
 -- ever answered.
 -- The order (R2-M1, kept for the receiver): the kind, the blocked list (only asked, nothing learned) and
@@ -908,8 +908,13 @@ local heard = { ways = 0, pings = 0, echo = 0, misaddressed = 0, other = 0, unkn
 -- its name): "sync" when they say GathercraftSync as it is now - its number, or its name (also as
 -- "7. GathercraftSync", then with its number) - and none names another channel; "other" when one does;
 -- "unknown" when neither can be read. Only "sync" counts; the others are counted apart, never as a hit.
+-- (a7, R1-M1: asked for every P and W when it comes - the answer to the last question is kept: the messages of a
+-- channel all ask the same)
+local lastChannel, lastID, lastName, lastFrom
 local function Origin(channel, localID, name)
     if ns.AnySecret("ways heard origin", localID, name) then return "unknown" end
+    if lastFrom and channel == lastChannel and localID == lastID and name == lastName then return lastFrom end
+    lastChannel, lastID, lastName, lastFrom = channel, localID, name, nil
     local byNumber, byName
     if type(localID) == "number" and localID > 0 then byNumber = localID == channel end
     if type(name) == "string" and name ~= "" then
@@ -920,9 +925,8 @@ local function Origin(channel, localID, name)
             byName = name:lower() == "gathercraftsync"
         end
     end
-    if byNumber == false or byName == false then return "other" end
-    if byNumber or byName then return "sync" end
-    return "unknown"
+    lastFrom = ((byNumber == false or byName == false) and "other") or ((byNumber or byName) and "sync") or "unknown"
+    return lastFrom
 end
 S.Origin = Origin
 S.heard = heard
@@ -964,68 +968,47 @@ local function Keep(b, distribution, localID, name, channel, class, f5, f6, f9)
     if #heardLog > HEARD_KEEP then table.remove(heardLog, 1) end
     return entry
 end
--- (0.2.5 a6, after the S4a-3 report: "a flood") A message is looked at by the work frame, not when it comes: when
--- it comes it is only put in line - what the event gave, the time, the number GathercraftSync has at that moment
--- and the receiver's stamp (R.Stamp: it changes with every change of the switches, the channel or the profile, a
--- /gcr ways clear and a login). Every message that came costs the frame it came in a foreseen ARRIVE_MS of the work
--- frame's time. The line holds QUEUE messages; what comes with it full is not looked at: a W is counted as busy
--- at once, nothing of it kept.
--- The look (Look, from the work frame, in the order the messages came) is what the handler did before, the same
--- checks in the same order - a moment later, with three things as they were when the message came: its time (the
--- ways' window, the sender's minute, the 30 s of waiting), the channel's number (where it came from) and the stamp
--- (a W that came before a change is dropped as aborted: it never writes).
-local QUEUE, LOOKS, ARRIVE_MS = 240, 4, 0.003
+-- (0.2.5 a6, after the S4a-3 report: "a flood"; a7, R1-M1) A message is not worked on when it comes. When it comes
+-- (S.Heard) it is only told apart, by what can be seen at once and in the order kept since R2-M1: the kind (a P or
+-- a W), the blocked list, where it came from (the event's channel fields and the number GathercraftSync has at
+-- that moment) - and only then, for a message from the public Sync channel, whether its sender's name is the own.
+-- What ends there is counted there, by its true reason, and kept for /gcr ways heard: another channel or the
+-- guild, an origin not known, the own name not known, the own echo, a W that is not wanted. For a W of another
+-- name from the public channel the ways' window (10 in a second window, R.Arrive) is counted then, as a counter
+-- only: the 11th is dropped as busy - counted, nothing kept of it. No sender's code is worked out when a message
+-- comes, nothing is decoded, no account is asked.
+-- What is left waits in line for the work frame: its text, the time it came, the channel's number and the
+-- receiver's stamp of then (R.Stamp: it changes with every change of the switches, the channel or the profile, a
+-- /gcr ways clear and a login - a W that came before a change is dropped as aborted: it never writes).
+-- (R1-M1) The line has QUEUE places, as many as the receiver's buffer (order nr. 7, F3 §5.3: at most 20 W wait).
+-- The W in line and the W in the buffer are counted together: a W that comes while 20 wait - in line, in the
+-- buffer, or both - is dropped at once as "buffer", counted, nothing kept of it. There is no second limit: a look
+-- moves a W from the line into the buffer, never more than were in line. A P waits in a free place of the line
+-- and counts for no W; with all places taken it is not looked at.
+-- Every message that came costs the frame it came in a foreseen ARRIVE_MS of the work frame's time (0.004 ms:
+-- the dearest kind of coming - a W from another channel, kept for /gcr ways heard - took 0.002 ms in the mock).
+-- The look (Look, from the work frame, in the order the messages came): the sender's code (the dearest part of a
+-- message) - a P of the own code is the own echo, of another a ping seen; a W of another code goes to the
+-- receiver (R.Offer) with the time it came and its stamp.
+local QUEUE, LOOKS, ARRIVE_MS = R.LIMITS.buffer, 4, 0.004
 S.QUEUE, S.ARRIVE_MS = QUEUE, ARRIVE_MS
-local line = { text = {}, distribution = {}, sender = {}, localID = {}, name = {}, f5 = {}, f6 = {}, f9 = {}, channel = {}, at = {}, stamp = {} }
-local lineAt, lineN = 0, 0 -- (a ring: the next to look at is the place lineAt % QUEUE + 1, lineN wait)
-local arrived = 0          -- (the messages that came since the last work frame)
-local function Look(text, distribution, sender, localID, name, f5, f6, f9, channel, at, stamp)
+local line = { kind = {}, text = {}, sender = {}, localID = {}, name = {}, f5 = {}, f6 = {}, f9 = {}, channel = {}, at = {}, stamp = {} }
+local lineAt, lineN, lineW = 0, 0, 0 -- (a ring: the next to look at is the place lineAt % QUEUE + 1; lineN wait, lineW of them W)
+local arrived = 0                    -- (the messages that came since the last work frame)
+local function Look(b, text, sender, localID, name, f5, f6, f9, channel, at, stamp)
     local db = ns.db
     if not db or AllOff(db) then return end
     local sync = db.sync
     if not (sync and sync.enabled == true and sync.public == true) then return end
-    if ns.AnySecret("ways heard", text, sender) or type(text) ~= "string" or type(sender) ~= "string" then return end
-    -- (0.2.5 a5, R2-M1) the kind and where it came from before anything that learns: a P or W from another channel
-    -- (or a blocked player) right after the own one with the same text never makes its sender oneself
-    local b = text:byte(1)
-    if b ~= 80 and b ~= 87 then return end
-    if ns.SyncSenderBlocked(sender) then return end
-    -- (0.2.5 a6, S4a-3: a W that ends here is counted by its reason - the guild or another channel, an origin not
-    -- known, the own name not known)
-    if distribution ~= "CHANNEL" then
-        local entry = Keep(b, distribution, localID, name, channel, "other", f5, f6, f9)
-        if b == 87 then R.Drop("other", entry) end
-        return
-    end
-    if ns.AnySecret("ways heard channel", channel) or type(channel) ~= "number" or channel <= 0 then
-        local entry = Keep(b, distribution, localID, name, channel, "unknown", f5, f6, f9)
-        if b == 87 then R.Drop("unknown", entry) end
-        return
-    end
     local own = W.SelfID()
     if not own then
-        local entry = Keep(b, distribution, localID, name, channel, "unknown", f5, f6, f9)
+        local entry = Keep(b, "CHANNEL", localID, name, channel, "unknown", f5, f6, f9)
         if b == 87 then R.Drop("identity", entry) end
         return
     end
-    local from = Origin(channel, localID, name)
-    if from ~= "sync" then
-        heard[from] = heard[from] + 1
-        local entry = Keep(b, distribution, localID, name, channel, from, f5, f6, f9)
-        if b == 87 then R.Drop(from, entry) end
-        return
-    end
-    local mine = ns.SyncSenderFlags(sender, text)
-    -- (0.2.5 a6, S4a-3) a W that is not the own one by its name, and not wanted or with the ways' window full: dropped
-    -- and counted here already - without working out its sender's code (in a flood the dearest part of a message)
-    if b == 87 and not mine and (R.Unwanted() or R.Busy(at)) then
-        heard.ways = heard.ways + 1
-        R.Offer(text, nil, Keep(b, distribution, localID, name, channel, "foreign", f5, f6, f9), at, stamp)
-        return
-    end
     local id = W.SenderID(sender)
-    local isSelf = mine or id == own
-    local entry = Keep(b, distribution, localID, name, channel, isSelf and "self" or "foreign", f5, f6, f9)
+    local isSelf = id == own
+    local entry = Keep(b, "CHANNEL", localID, name, channel, isSelf and "self" or "foreign", f5, f6, f9)
     if b == 80 then
         if isSelf then
             heard.echo = heard.echo + 1
@@ -1039,24 +1022,82 @@ local function Look(text, distribution, sender, localID, name, f5, f6, f9, chann
         R.Offer(text, id, entry, at, stamp)
     end
 end
--- the handler: with Share, Use and the collector all off (or Sync, or the public channel) nothing at all - else the
--- message is put in line
+-- the handler: with Share, Use and the collector all off (or Sync, or the public channel) nothing at all
 function S.Heard(text, distribution, sender, localID, name, f5, f6, f9)
     local db = ns.db
     if not db or AllOff(db) then return end
     local sync = db.sync
     if not (sync and sync.enabled == true and sync.public == true) then return end
     arrived = arrived + 1
-    if lineN >= QUEUE then
-        if not ns.AnySecret("ways heard", text) and type(text) == "string" and text:byte(1) == 87 then R.Drop("busy") end
+    if ns.AnySecret("ways heard", text, sender) or type(text) ~= "string" or type(sender) ~= "string" then return end
+    -- (0.2.5 a5, R2-M1) the kind and where it came from before anything that learns: a P or W from another channel
+    -- (or a blocked player) right after the own one with the same text never makes its sender oneself
+    local b = text:byte(1)
+    if b ~= 80 and b ~= 87 then return end
+    if ns.SyncSenderBlocked(sender) then return end
+    local channel = GetChannelName and GetChannelName("GathercraftSync")
+    -- (0.2.5 a6, S4a-3: a W that ends here is counted by its reason - the guild or another channel, an origin not
+    -- known, the own name not known)
+    if distribution ~= "CHANNEL" then
+        local entry = Keep(b, distribution, localID, name, channel, "other", f5, f6, f9)
+        if b == 87 then R.Drop("other", entry) end
+        return
+    end
+    if ns.AnySecret("ways heard channel", channel) or type(channel) ~= "number" or channel <= 0 then
+        local entry = Keep(b, distribution, localID, name, channel, "unknown", f5, f6, f9)
+        if b == 87 then R.Drop("unknown", entry) end
+        return
+    end
+    if not W.SelfID() then
+        local entry = Keep(b, distribution, localID, name, channel, "unknown", f5, f6, f9)
+        if b == 87 then R.Drop("identity", entry) end
+        return
+    end
+    local from = Origin(channel, localID, name)
+    if from ~= "sync" then
+        heard[from] = heard[from] + 1
+        local entry = Keep(b, distribution, localID, name, channel, from, f5, f6, f9)
+        if b == 87 then R.Drop(from, entry) end
+        return
+    end
+    -- from the public Sync channel. The own name (it may be learned here, from the echo of an own text): the own
+    -- echo ends here - it takes no place, in the window or in line
+    if ns.SyncSenderFlags(sender, text) then
+        Keep(b, distribution, localID, name, channel, "self", f5, f6, f9)
+        if b == 80 then
+            heard.echo = heard.echo + 1
+            if S.OnEcho then S.OnEcho() end
+        end
+        return
+    end
+    local now = GetTime()
+    if b == 87 then
+        -- (F3 §5.3) not wanted - Use and the collector off: counted, and no place taken
+        if R.Unwanted() then
+            heard.ways = heard.ways + 1
+            R.Drop("unwanted", Keep(b, distribution, localID, name, channel, "foreign", f5, f6, f9))
+            return
+        end
+        -- (F4.3 §2; R1-M1) the ways' window, counted as the W comes: with it full the W never waits
+        if not R.Arrive(now) then
+            heard.ways = heard.ways + 1
+            R.Drop("busy")
+            return
+        end
+        -- (R1-M1) at most 20 W wait, in line and in the buffer together
+        if lineN >= QUEUE or lineW + R.Waiting() >= R.LIMITS.buffer then
+            heard.ways = heard.ways + 1
+            R.Drop("buffer")
+            return
+        end
+        lineW = lineW + 1
+    elseif lineN >= QUEUE then
         return
     end
     local i = (lineAt + lineN) % QUEUE + 1
     lineN = lineN + 1
-    local now = GetTime()
-    line.text[i], line.distribution[i], line.sender[i], line.localID[i], line.name[i] = text, distribution, sender, localID, name
-    line.f5[i], line.f6[i], line.f9[i] = f5, f6, f9
-    line.channel[i] = GetChannelName and GetChannelName("GathercraftSync")
+    line.kind[i], line.text[i], line.sender[i], line.localID[i], line.name[i] = b, text, sender, localID, name
+    line.f5[i], line.f6[i], line.f9[i], line.channel[i] = f5, f6, f9, channel
     line.at[i], line.stamp[i] = now, R.Stamp(now)
 end
 -- up to `most` of the messages in line looked at (all of them without it); returns how many
@@ -1065,17 +1106,18 @@ function S.Look(most)
     while lineN > 0 and (not most or n < most) do
         local i = lineAt % QUEUE + 1
         lineAt, lineN = i, lineN - 1
-        local text, distribution, sender, localID, name = line.text[i], line.distribution[i], line.sender[i], line.localID[i], line.name[i]
+        local b, text, sender, localID, name = line.kind[i], line.text[i], line.sender[i], line.localID[i], line.name[i]
         local f5, f6, f9, channel = line.f5[i], line.f6[i], line.f9[i], line.channel[i]
         -- (nothing of a message stays in the line once it is looked at)
-        line.text[i], line.distribution[i], line.sender[i], line.localID[i], line.name[i] = nil, nil, nil, nil, nil
+        line.kind[i], line.text[i], line.sender[i], line.localID[i], line.name[i] = nil, nil, nil, nil, nil
         line.f5[i], line.f6[i], line.f9[i], line.channel[i] = nil, nil, nil, nil
+        if b == 87 then lineW = lineW - 1 end
         n = n + 1
-        Look(text, distribution, sender, localID, name, f5, f6, f9, channel, line.at[i], line.stamp[i])
+        Look(b, text, sender, localID, name, f5, f6, f9, channel, line.at[i], line.stamp[i])
     end
     return n
 end
-S.Queued = function() return lineN end -- (the tests)
+S.Queued = function() return lineN, lineW end -- (the tests)
 function S.HeardCommand()
     local L = ns.L
     if #heardLog == 0 then
@@ -1264,7 +1306,7 @@ function S.Reset()
     for _, list in pairs(line) do
         for i = 1, QUEUE do list[i] = nil end
     end
-    lineAt, lineN, arrived = 0, 0, 0
+    lineAt, lineN, lineW, arrived = 0, 0, 0, 0
 end
 
 -- the work frame: at most 0.4 ms a frame of the passes' work (WaysSync all in all 0.5 ms, F3 §5.4)

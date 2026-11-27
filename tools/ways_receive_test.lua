@@ -781,49 +781,53 @@ return function(part, env)
             -- 3. the code itself: in the receive path no call that learns stands before the decision where the message
             -- came from. Every call before it is one of a known few; none of those learns; the learning call stands once,
             -- after it; the receiver is offered the W after it.
-            -- (a message is put in line by the handler, S.Heard, and looked at by Look: the receive path is Look)
+            -- (a7, R1-M1: a message is told apart by the handler, S.Heard, when it comes - the receive path up to the
+            -- window is the handler; Look, in the work frame, works out the sender's code and offers the W)
             local send = source("WaysSend.lua")
-            local from = assert(send:find("\nlocal function Look(", 1, true), "Look not found")
+            local words = { ["and"] = true, ["or"] = true, ["not"] = true, ["if"] = true, ["function"] = true, ["return"] = true,
+                ["elseif"] = true, ["while"] = true, ["until"] = true }
+            local function callsOf(text, known, what)
+                local n = 0
+                for name in text:gmatch("([%a_][%w_%.:]*)%s*%(") do
+                    if not words[name] then
+                        n = n + 1
+                        assert(known[name], ("a call %s that is not known: %s"):format(what, name))
+                    end
+                end
+                return n
+            end
+            local from = assert(send:find("\nfunction S.Heard(", 1, true), "S.Heard not found")
             local to = assert(send:find("\nend\n", from, true))
             local body = send:sub(from, to):gsub("%-%-[^\n]*", "")
             local decision = assert(body:find('if from ~= "sync" then', 1, true), "the origin decision not found")
             local decided = assert(body:find("\n    end\n", decision, true))
             local before, after = body:sub(1, decided), body:sub(decided)
-            local allowed = { Look = true, AllOff = true, ["ns.AnySecret"] = true, type = true, ["text:byte"] = true,
-                ["ns.SyncSenderBlocked"] = true, Keep = true, ["R.Drop"] = true, ["W.SelfID"] = true, Origin = true }
-            -- (the handler decides nothing: it puts the message in line - no call of it learns, keeps, counts a hit or
-            -- offers; the channel's number is read there, once)
-            local hFrom = assert(send:find("\nfunction S.Heard(", 1, true), "S.Heard not found")
-            local handler = send:sub(hFrom, (assert(send:find("\nend\n", hFrom, true)))):gsub("%-%-[^\n]*", "")
-            local inHandler = { ["S.Heard"] = true, AllOff = true, ["ns.AnySecret"] = true, type = true, ["text:byte"] = true, ["R.Drop"] = true,
-                GetTime = true, GetChannelName = true, ["R.Stamp"] = true }
-            local handlerCalls = 0
-            for name in handler:gmatch("([%a_][%w_%.:]*)%s*%(") do
-                if name ~= "and" and name ~= "or" and name ~= "not" and name ~= "if" and name ~= "function" and name ~= "return" then
-                    handlerCalls = handlerCalls + 1
-                    assert(inHandler[name], "a call in the handler that is not known: " .. name)
-                end
-            end
-            assert(handlerCalls >= 7, "test setup: the handler's calls were not read (" .. handlerCalls .. ")")
-            local _, numbers = send:gsub('GetChannelName%("GathercraftSync"%)', "")
-            assert(numbers == 1 and handler:find('GetChannelName("GathercraftSync")', 1, true) and not body:find("GetChannelName", 1, true),
-                "the channel's number is not read once, when a message comes")
-            local words = { ["and"] = true, ["or"] = true, ["not"] = true, ["if"] = true, ["function"] = true, ["return"] = true,
-                ["elseif"] = true, ["while"] = true, ["until"] = true }
-            local calls = 0
-            for name in before:gmatch("([%a_][%w_%.:]*)%s*%(") do
-                if not words[name] then
-                    calls = calls + 1
-                    assert(allowed[name], "a call before the origin decision that is not known: " .. name)
-                end
-            end
+            local allowed = { ["S.Heard"] = true, AllOff = true, ["ns.AnySecret"] = true, type = true, ["text:byte"] = true,
+                ["ns.SyncSenderBlocked"] = true, GetChannelName = true, Keep = true, ["R.Drop"] = true, ["W.SelfID"] = true, Origin = true }
+            local calls = callsOf(before, allowed, "before the origin decision")
             assert(calls >= 12, "test setup: the calls before the origin decision were not read (" .. calls .. ")")
             local LEARNS = { "SyncSenderFlags", "LearnSelf", "selfNames", "IsSelf" }
             for _, w in ipairs(LEARNS) do assert(not before:find(w, 1, true), w .. " before the origin decision") end
             local _, flags = send:gsub("SyncSenderFlags", "")
             assert(flags == 1 and after:find("ns.SyncSenderFlags(sender, text)", 1, true), "the learning call is not once, after the decision")
-            local offer = assert(after:find("R.Offer(", 1, true), "the receiver is not offered the W")
-            assert(offer > after:find("ns.SyncSenderFlags", 1, true) and not before:find("R.Offer", 1, true), "the W is offered before the own check")
+            -- (after the decision and the own name: the window - only counted -, the places; nothing else is called)
+            local afterKnown = { ["ns.SyncSenderFlags"] = true, Keep = true, ["S.OnEcho"] = true, GetTime = true, ["R.Unwanted"] = true,
+                ["R.Drop"] = true, ["R.Arrive"] = true, ["R.Waiting"] = true, ["R.Stamp"] = true }
+            assert(callsOf(after, afterKnown, "after the origin decision") >= 8, "test setup: the calls after the origin decision were not read")
+            local window = assert(after:find("R.Arrive(", 1, true), "the ways' window is not counted when a W comes")
+            assert(window > after:find("ns.SyncSenderFlags", 1, true) and not before:find("R.Arrive", 1, true), "the window is counted before the own check")
+            -- (the handler works out no sender's code and offers nothing: that is the work frame's look)
+            for _, w in ipairs({ "SenderID", "R.Offer", "Decode" }) do assert(not body:find(w, 1, true), w .. " in the handler") end
+            local _, numbers = send:gsub('GetChannelName%("GathercraftSync"%)', "")
+            assert(numbers == 1 and body:find('GetChannelName("GathercraftSync")', 1, true), "the channel's number is not read once, when a message comes")
+            local lFrom = assert(send:find("\nlocal function Look(", 1, true), "Look not found")
+            local lookBody = send:sub(lFrom, (assert(send:find("\nend\n", lFrom, true)))):gsub("%-%-[^\n]*", "")
+            local inLook = { Look = true, AllOff = true, ["W.SelfID"] = true, Keep = true, ["R.Drop"] = true, ["W.SenderID"] = true,
+                ["S.OnEcho"] = true, ["R.Offer"] = true }
+            assert(callsOf(lookBody, inLook, "in the look") >= 7, "test setup: the look's calls were not read")
+            for _, w in ipairs(LEARNS) do assert(not lookBody:find(w, 1, true), w .. " in the look") end
+            assert(lookBody:find("R.Offer(text, id, entry, at, stamp)", 1, true) and not lookBody:find("GetChannelName", 1, true)
+                and not lookBody:find("GetTime", 1, true), "the look does not offer the W with the time and the stamp of when it came")
             -- (the helpers called before the decision learn nothing)
             local function fn(text, head)
                 local s = assert(text:find(head, 1, true), head .. " not found")
@@ -2004,11 +2008,13 @@ return function(part, env)
             assert(files > 50 and toc:find("WaysSharing.lua\nWaysReceive.lua\nWaysSend.lua", 1, true), "the files' order")
         end)
     elseif part == "arrival" then
-        -- (0.2.5 a6, after the S4a-3 report: "a flood") A message under the ways' prefix is only put in line when it
-        -- comes - with the time it came, the number GathercraftSync had then and the receiver's stamp; the work frame
-        -- looks at the messages in line, in the order they came, a few at a time within its 0.4 ms. What a message
-        -- counts as is decided by the same checks in the same order as before - a moment later. So a frame's cost no
-        -- longer grows with all a message's work, only with the putting in line.
+        -- (0.2.5 a6, after the S4a-3 report: "a flood"; a7, R1-M1) A message under the ways' prefix is not worked on
+        -- when it comes. When it comes it is told apart by what can be seen at once - its kind, the blocked list,
+        -- where it came from, the own name - and what ends there is counted there by its true reason; for a W of
+        -- another name from the public channel the ways' window is counted then (the 11th of a second never waits).
+        -- What is left waits in line - with the time it came, the number GathercraftSync had then and the receiver's
+        -- stamp - for the work frame, which works out the sender's code and hands a W to the receiver. At most 20 W
+        -- wait: those in line and those in the receiver's buffer together.
         -- come(): the message through the real handler, not looked at; look(): the line looked through.
         local function come(text, who, dist, localID, name) fire0("CHAT_MSG_ADDON", S.PREFIX, text, dist or "CHANNEL", who, nil, nil, localID, name) end
         local function comes(text, who) come(text, who, "CHANNEL", 7, "GathercraftSync") end
@@ -2031,23 +2037,39 @@ return function(part, env)
                 -- (a work frame: what came before it is not foreseen as a cost of the next one)
                 S.Frame()
             end
+            -- the W that wait: in line and in the receiver's buffer
+            local function inLine()
+                local _, w = queued()
+                return w or -1
+            end
+            local function waiting() return inLine() + R.Waiting() end
+            local function lastKept(n)
+                local kinds = {}
+                for i = math.max(1, #S.heardLog - n + 1), #S.heardLog do
+                    local e = S.heardLog[i]
+                    kinds[#kinds + 1] = e.kind .. ":" .. e.class .. (e.result and ("=" .. e.result) or "")
+                end
+                return table.concat(kinds, " ")
+            end
 
-            -- 1. nothing is decided when a message comes: 12 W from the public channel, a P, a W from another channel,
-            -- a W from the guild - no counter moves, nothing is kept for /gcr ways heard, nothing waits in the buffer,
-            -- no sender's code is worked out; the work frame of the same frame looks at them
+            -- 1. what is decided when a message comes, and what is not: 12 W from the public channel in one moment, a
+            -- P, a W from another channel, a W from the guild. The 11th and 12th W are dropped as busy at once -
+            -- counted, nothing kept of them; the two from elsewhere are counted and kept as "other". Ten W and the P
+            -- wait in line: nothing of them is counted or kept yet, nothing waits in the buffer - and no sender's
+            -- code is worked out for any of the 15. The work frame looks at the eleven.
             begin()
-            local zero, c0, log0 = drops(), counted(), #S.heardLog
+            local zero, c0 = drops(), counted()
             local codes, senderID = 0, W.SenderID
             W.SenderID = function(...) codes = codes + 1 return senderID(...) end
             for i = 1, 12 do comes(row(1434, 0, i, 3), "Came" .. i .. "-Forever") end
             comes("P", "Pinger-Forever")
             come(row(1434, 0, 20, 3), "Trader-Forever", "CHANNEL", 5, "Trade")
             come(row(1434, 0, 21, 3), "Guildy-Forever", "GUILD")
-            hold(queued() == 15, ("15 messages came: %d in line"):format(queued()))
-            hold(dropped(zero) == "" and counted() == c0 and #S.heardLog == log0 and R.Waiting() == 0 and codes == 0,
-                ("15 messages came: dropped %s, counted %s (was %s), %d kept, %d waiting, %d codes worked out"):format(
-                    dropped(zero), counted(), c0, #S.heardLog - log0, R.Waiting(), codes))
-            -- (the work frame looks at four at a time while its time lasts - on a busy machine not at all 15 in one frame:
+            assert(queued() == 11 and inLine() == 10, ("15 messages came: %d in line, %d of them W"):format(queued(), inLine()))
+            assert(dropped(zero) == "busy 2, other 2" and R.Waiting() == 0 and codes == 0,
+                ("15 messages came: dropped %s, %d waiting in the buffer, %d codes worked out"):format(dropped(zero), R.Waiting(), codes))
+            assert(lastKept(2) == "W:other=dropped (other) W:other=dropped (other)", "kept when the 15 came: " .. lastKept(5))
+            -- (the work frame looks at four at a time while its time lasts - on a busy machine not at all 11 in one frame:
             -- the frames after go on)
             local workFrames = 0
             repeat
@@ -2062,28 +2084,30 @@ return function(part, env)
             settle()
             assert(R.stats.taken == 10 and dropped(zero) == "busy 2, other 2", ("the 15 messages: %d taken in, dropped %s"):format(R.stats.taken, dropped(zero)))
             assert(h.pings == tonumber(c0:match("^%d+/(%d+)")) + 1, "the P was not counted as a ping seen")
-            -- (/gcr ways heard: the last five, in the order they came - the last W from the public channel, the P, the
-            -- two from elsewhere)
-            local kinds = {}
-            for i, e in ipairs(S.heardLog) do kinds[i] = e.kind .. ":" .. e.class end
-            assert(table.concat(kinds, " ") == "W:foreign W:foreign P:foreign W:other W:other", "the order of the looks: " .. table.concat(kinds, " "))
+            -- (/gcr ways heard: the last five - the W from the public channel in the order they came, then the P)
+            assert(lastKept(5) == "W:foreign=taken in W:foreign=taken in W:foreign=taken in W:foreign=taken in P:foreign",
+                "the order of the looks: " .. lastKept(5))
 
             -- 2. the time that counts is the time a message came: the ways' window, the sender's minute, the 30 s
-            -- a. ten W at t, three 0.5 s later (the same window: busy), four 1.1 s after t (a new window) - all looked
-            -- at only 5 s later
+            -- a. (R1-M1) eleven W in one second: the 11th is dropped as busy when it comes - it never waits. Ten W at t,
+            -- three 0.5 s later (the same window), four 1.1 s after t (a new window) - all looked at only 5 s later
             begin()
             zero = drops()
             for i = 1, 10 do comes(row(1434, 0, i, 3), "Win" .. i .. "-Forever") end
+            assert(queued() == 10 and dropped(zero) == "", ("ten W in a second: %d in line, dropped %s"):format(queued(), dropped(zero)))
             later(0.5)
-            for i = 11, 13 do comes(row(1434, 0, i, 3), "Win" .. i .. "-Forever") end
+            comes(row(1434, 0, 11, 3), "Win11-Forever")
+            assert(queued() == 10 and waiting() == 10 and dropped(zero) == "busy 1",
+                ("the 11th W of a second, when it came: %d in line, %d W waiting, dropped %s"):format(queued(), waiting(), dropped(zero)))
+            for i = 12, 13 do comes(row(1434, 0, i, 3), "Win" .. i .. "-Forever") end
             later(0.6)
             for i = 14, 17 do comes(row(1434, 0, i, 3), "Win" .. i .. "-Forever") end
             later(5)
-            hold(queued() == 17 and dropped(zero) == "", ("the window: %d in line, dropped %s"):format(queued(), dropped(zero)))
+            assert(queued() == 14 and dropped(zero) == "busy 3", ("the window: %d in line, dropped %s"):format(queued(), dropped(zero)))
             look()
             assert(R.Waiting() == 14 and dropped(zero) == "busy 3", ("the window by the time the messages came: %d waiting, dropped %s"):format(R.Waiting(), dropped(zero)))
             settle()
-            assert(R.stats.taken == 14, "the window: taken in " .. R.stats.taken)
+            assert(R.stats.taken == 14 and not R.Read(1434, key(0, 11, 5)), "the window: taken in " .. R.stats.taken)
             -- b. 30 s: a message that came 31 s ago is too old when the work comes to it; one of 29 s is taken in
             begin()
             zero = drops()
@@ -2140,11 +2164,14 @@ return function(part, env)
             hold(counted() == c0, "all off between coming and look: something counted")
             changed("Sync off", function() sync.enabled = false end, "", function() sync.enabled = true end)
             hold(counted() == c0, "Sync off between coming and look: something counted")
+            -- (the own name no longer known at the look: dropped by that reason)
+            changed("the own name not known at the look", function() UnitFullName = function() end end, "identity 2",
+                function() UnitFullName = function(u) if u == "player" then return "Test Player", "Forever" end end end)
             -- (a login: nothing waits)
             begin()
             comes(row(1434, 0, 1, 3), "Login1-Forever")
             fire0("PLAYER_LOGIN")
-            hold(queued() <= 0, ("a login: %d in line"):format(queued()))
+            hold(queued() <= 0 and inLine() <= 0, ("a login: %d in line"):format(queued()))
             zero = drops()
             look()
             settle()
@@ -2159,13 +2186,14 @@ return function(part, env)
             assert(R.stats.taken == 1, "a message after a change was not taken in")
             db.waysCollector = nil
 
-            -- 4. where a message came from is judged by the number GathercraftSync had when it came (a message that
-            -- says only its channel's number): 7 then and 8 at the look - from GathercraftSync; a message of channel 5
-            -- that came while GathercraftSync was 7, and GathercraftSync is 5 at the look - from another channel
+            -- 4. where a message came from is judged when it comes, by the number GathercraftSync has then (a message
+            -- that says only its channel's number): 7 then and 5 at the look - the message of channel 7 is from
+            -- GathercraftSync and taken in, the message of channel 5 was from another channel and never waited
             begin()
             zero = drops()
             come(row(1434, 0, 1, 3), "Seven-Forever", "CHANNEL", 7)
             come(row(1434, 0, 2, 3), "Five-Forever", "CHANNEL", 5)
+            assert(queued() == 1 and dropped(zero) == "other 1", ("channel 7 and channel 5 came: %d in line, dropped %s"):format(queued(), dropped(zero)))
             GetChannelName = function(name) if name == "GathercraftSync" then return 5, name end return 0 end
             look()
             GetChannelName = function(name) if name == "GathercraftSync" then return 7, name end return 0 end
@@ -2173,55 +2201,188 @@ return function(part, env)
             assert(dropped(zero) == "other 1" and R.stats.taken == 1 and R.Read(1434, key(0, 1, 5)) and not R.Read(1434, key(0, 2, 5)),
                 ("the channel's number of when a message came: %d taken in, dropped %s"):format(R.stats.taken, dropped(zero)))
 
-            -- 5. all off when a message comes: it is not even put in line
+            -- 5. all off when a message comes: it is not even told apart
             begin()
+            zero, c0 = drops(), counted()
             db.waysUseOff = true
             comes(row(1434, 0, 1, 3), "Off-Forever")
-            hold(queued() <= 0, ("all off: %d in line"):format(queued()))
+            come(row(1434, 0, 1, 3), "Off-Forever", "GUILD")
+            hold(queued() <= 0 and dropped(zero) == "" and counted() == c0, ("all off: %d in line, dropped %s"):format(queued(), dropped(zero)))
             db.waysUseOff = nil
 
-            -- 6. the line holds 240: what comes with it full is not looked at - a W is counted as busy at once (nothing
-            -- kept), anything else passes; the 240 are looked at in their order
+            -- 6. (R1-M1; order nr. 7, F3 §5.3) at most 20 W wait - in line and in the buffer together
+            -- a. 21 W that may come, before the first work frame (ten a second: the window is never full): 20 wait,
+            -- the 21st is dropped as "buffer" when it comes - counted, nothing kept of it
             begin()
-            zero, log0 = drops(), #S.heardLog
-            for i = 1, 240 do comes("P", "Line" .. i .. "-Forever") end
-            hold(queued() == 240, ("240 came: %d in line"):format(queued()))
+            zero = drops()
+            for s = 0, 1 do
+                for i = 1, 10 do comes(row(1434, s, i, 3), ("First%d-Forever"):format(s * 10 + i)) end
+                later(1)
+            end
+            assert(waiting() == 20 and queued() == 20 and dropped(zero) == "", ("20 W before the first work frame: %d waiting, dropped %s"):format(waiting(), dropped(zero)))
+            codes = 0
+            W.SenderID = function(...) codes = codes + 1 return senderID(...) end
+            local kept0 = lastKept(5)
+            comes(row(1434, 0, 21, 3), "First21-Forever")
+            W.SenderID = senderID
+            assert(waiting() == 20 and queued() == 20 and dropped(zero) == "buffer 1",
+                ("the 21st W before the first work frame: %d waiting (%d in line, %d in the buffer), dropped %s"):format(waiting(), queued(), R.Waiting(), dropped(zero)))
+            assert(codes == 0 and lastKept(5) == kept0, "the 21st W: its sender's code was worked out, or something of it kept")
+            -- (the look moves them into the buffer - 20 still, none lost, none more)
+            look()
+            assert(waiting() == 20 and R.Waiting() == 20 and queued() == 0 and dropped(zero) == "buffer 1",
+                ("the 20 looked at: %d in the buffer, dropped %s"):format(R.Waiting(), dropped(zero)))
+            -- b. with 20 in the buffer the next W never comes into the line
+            later(1)
+            comes(row(1434, 0, 22, 3), "First22-Forever")
+            assert(queued() == 0 and waiting() == 20 and dropped(zero) == "buffer 2",
+                ("a W with the buffer full: %d in line, %d waiting, dropped %s"):format(queued(), waiting(), dropped(zero)))
+            -- c. the reason is the true one: with 20 waiting, a W from another channel, the guild or an origin not known
+            -- is counted by where it came from; the own W back and a blocked player's W are counted nowhere; a P is no W
+            -- - it waits and is looked at
+            sync.blocked["Blocked-Forever"] = true
+            come(row(1434, 0, 24, 3), "Trader-Forever", "CHANNEL", 5, "Trade")
+            come(row(1434, 0, 24, 3), "Guildy-Forever", "GUILD")
+            come(row(1434, 0, 24, 3), "Nowhere-Forever", "CHANNEL")
+            comes(row(1434, 0, 24, 3), "Test Player-Forever")
+            comes(row(1434, 0, 24, 3), "Blocked-Forever")
+            sync.blocked["Blocked-Forever"] = nil
+            assert(dropped(zero) == "buffer 2, other 2, unknown 1" and queued() == 0,
+                ("with 20 waiting, W from elsewhere, the own, a blocked one: dropped %s, %d in line"):format(dropped(zero), queued()))
+            local pings = h.pings
+            comes("P", "Pinger-Forever")
+            assert(queued() == 1 and inLine() == 0 and waiting() == 20, ("a P with 20 W waiting: %d in line, %d W waiting"):format(queued(), waiting()))
+            look()
+            assert(h.pings == pings + 1, "a P with 20 W waiting was not looked at")
+            -- d. a place is free again when the work takes a W out of the buffer
+            local guard = 0
+            while R.Waiting() == 20 do
+                R.Work(64)
+                guard = guard + 1
+                assert(guard < 100000, "test setup: the work takes nothing out of the buffer")
+            end
+            later(1)
+            comes(row(1434, 0, 23, 3), "First23-Forever")
+            assert(queued() == 1 and waiting() == 20 and dropped(zero) == "buffer 2, other 2, unknown 1",
+                ("a place free again: %d in line, %d waiting, dropped %s"):format(queued(), waiting(), dropped(zero)))
+            look()
+            settle()
+            assert(R.stats.taken == 21 and R.Read(1434, key(0, 23, 5)) and not R.Read(1434, key(0, 21, 5)) and not R.Read(1434, key(0, 22, 5)) and not R.Read(1434, key(0, 24, 5)),
+                ("the 21 that had a place: %d taken in"):format(R.stats.taken))
+            -- e. line and buffer together: 12 in the buffer, 8 in line - the 21st is dropped
+            begin()
+            zero = drops()
+            for i = 1, 10 do comes(row(1434, 0, i, 3), ("Both%d-Forever"):format(i)) end
+            later(1)
+            for i = 11, 12 do comes(row(1434, 0, i, 3), ("Both%d-Forever"):format(i)) end
+            look()
+            for i = 13, 20 do comes(row(1434, 0, i, 3), ("Both%d-Forever"):format(i)) end
+            assert(R.Waiting() == 12 and inLine() == 8 and dropped(zero) == "", ("12 in the buffer, 8 in line: %d / %d, dropped %s"):format(R.Waiting(), inLine(), dropped(zero)))
+            later(1)
+            comes(row(1434, 0, 21, 3), "Both21-Forever")
+            assert(waiting() == 20 and dropped(zero) == "buffer 1", ("the 21st with 12 and 8 waiting: %d waiting, dropped %s"):format(waiting(), dropped(zero)))
+            look()
+            settle()
+            assert(R.stats.taken == 20, "12 and 8: taken in " .. R.stats.taken)
+            -- f. the line's places are P's too: 20 P in line, a W finds no place (dropped as "buffer"), a 21st P is not
+            -- looked at; the 20 are looked at in their order, and the line goes on after it was full
+            begin()
+            zero = drops()
+            pings = h.pings
+            for i = 1, 20 do comes("P", "Line" .. i .. "-Forever") end
+            assert(queued() == 20 and inLine() == 0, ("20 P came: %d in line"):format(queued()))
             comes(row(1434, 0, 1, 3), "Over1-Forever")
             comes("P", "Over2-Forever")
-            hold(queued() == 240 and dropped(zero) == "busy 1", ("the line full: %d in line, dropped %s"):format(queued(), dropped(zero)))
-            local pings = h.pings
+            assert(queued() == 20 and dropped(zero) == "buffer 1", ("the line full: %d in line, dropped %s"):format(queued(), dropped(zero)))
             look()
-            hold(h.pings == pings + 240 and queued() == 0, ("the 240: %d pings seen, %d in line"):format(h.pings - pings, queued()))
-            -- (and the line goes on after it was full: its places are used again)
+            assert(h.pings == pings + 20 and queued() == 0, ("the 20 P: %d pings seen, %d in line"):format(h.pings - pings, queued()))
             for i = 1, 300 do
-                comes(row(1434, 0, 2, 3), "Again" .. i .. "-Forever")
-                if i % 7 == 0 then look() end
+                later(0.2)
+                comes(row(1434, 0, 2, 3), "Again" .. (i % 100) .. "-Forever")
+                if i % 7 == 0 then
+                    look()
+                    settle()
+                end
             end
             look()
             settle()
-            hold(queued() == 0, ("the line after it was full: %d in line"):format(queued()))
-            assert(R.Read(1434, key(0, 2, 5)), "the line after it was full: nothing taken in")
+            assert(queued() == 0 and inLine() == 0 and R.stats.taken == 300 and dropped(zero) == "buffer 1",
+                ("the line after it was full: %d in line, %d taken in, dropped %s"):format(queued(), R.stats.taken, dropped(zero)))
 
-            -- 7. the own P back, looked at a moment later: it is the own echo (the ping hears of it then: S.OnEcho; the
-            -- ping itself is the sender's test "S4a-2: ping", through this same line)
+            -- 7. the reason is the true one with the window full too: ten W took the second's places - a W from another
+            -- channel, the guild, an origin not known is counted by where it came from; the own W back, a blocked
+            -- player's W and a P count nowhere; with Use and the collector off a W is "not wanted", not busy. And none
+            -- of them takes a place in the window: after twelve rounds of them, ten W find the second free.
             begin()
+            zero = drops()
+            for i = 1, 10 do comes(row(1434, 0, i, 3), ("Full%d-Forever"):format(i)) end
+            sync.blocked["Blocked-Forever"] = true
+            come(row(1434, 1, 1, 3), "Trader-Forever", "CHANNEL", 5, "Trade")
+            come(row(1434, 1, 1, 3), "Guildy-Forever", "GUILD")
+            come(row(1434, 1, 1, 3), "Nowhere-Forever", "CHANNEL")
+            comes(row(1434, 1, 1, 3), "Test Player-Forever")
+            comes(row(1434, 1, 1, 3), "Blocked-Forever")
+            comes("P", "Pinger-Forever")
+            assert(dropped(zero) == "other 2, unknown 1" and queued() == 11, ("the window full, from elsewhere: dropped %s, %d in line"):format(dropped(zero), queued()))
+            comes(row(1434, 1, 2, 3), "Full11-Forever")
+            assert(dropped(zero) == "busy 1, other 2, unknown 1", "the window full, a W that may come: " .. dropped(zero))
+            db.waysUseOff, db.waysShareOff = true, nil
+            comes(row(1434, 1, 3, 3), "Full12-Forever")
+            db.waysUseOff, db.waysShareOff = nil, true
+            assert(dropped(zero) == "busy 1, other 2, unknown 1, unwanted 1" and queued() == 11, "the window full, a W not wanted: " .. dropped(zero))
+            UnitFullName = function() end
+            comes(row(1434, 1, 4, 3), "Full13-Forever")
+            UnitFullName = function(u) if u == "player" then return "Test Player", "Forever" end end
+            assert(dropped(zero) == "busy 1, identity 1, other 2, unknown 1, unwanted 1", "the window full, the own name not known: " .. dropped(zero))
+            look()
+            settle()
+            begin()
+            zero = drops()
+            for i = 1, 12 do
+                if i <= 5 then comes("P", "Pinger" .. i .. "-Forever") end
+                comes(row(1434, 3, i, 1), "Test Player-Forever")
+                come(row(1434, 3, i, 1), "Trade" .. i .. "-Forever", "CHANNEL", 5, "Trade")
+                come(row(1434, 3, i, 1), "Guild" .. i .. "-Forever", "GUILD")
+                come(row(1434, 3, i, 1), "Nowhere" .. i .. "-Forever", "CHANNEL")
+                comes(row(1434, 3, i, 1), "Blocked-Forever")
+            end
+            sync.blocked["Blocked-Forever"] = nil
+            for i = 1, 10 do comes(row(1434, 4, i, 1), "After" .. i .. "-Forever") end
+            assert(dropped(zero) == "other 24, unknown 12" and inLine() == 10 and queued() == 15,
+                ("what takes no place in the window: dropped %s, %d W in line, %d in line"):format(dropped(zero), inLine(), (queued())))
+            look()
+            settle()
+            assert(R.stats.taken == 10, "the ten after what takes no place: taken in " .. R.stats.taken)
+
+            -- 8. the own P back: it is the own echo by its name when it comes - counted and told then (S.OnEcho; the
+            -- ping itself is the sender's test "S4a-2: ping"), whatever waits: 20 W in the buffer, the line full of P
+            begin()
+            for s = 0, 1 do
+                for i = 1, 10 do comes(row(1434, s, i, 3), ("Echo%d-Forever"):format(s * 10 + i)) end
+                later(1)
+            end
+            look()
+            for i = 1, 20 do comes("P", "EchoP" .. i .. "-Forever") end
+            assert(R.Waiting() == 20 and queued() == 20, "test setup: 20 W in the buffer, 20 P in line")
             local echo, echoes, onEcho = h.echo, 0, S.OnEcho
             S.OnEcho = function(...) echoes = echoes + 1 return onEcho(...) end
             comes("P", "Test Player-Forever")
-            hold(h.echo == echo and echoes == 0, "the echo was counted when it came")
-            later(0.02)
-            S.Frame()
             S.OnEcho = onEcho
-            assert(h.echo == echo + 1 and echoes == 1, ("the own echo, looked at in the work frame: %d counted, %d told"):format(h.echo - echo, echoes))
+            assert(h.echo == echo + 1 and echoes == 1, ("the own echo with everything full: %d counted, %d told"):format(h.echo - echo, echoes))
+            look()
+            settle()
 
-            -- 8. the work frame looks at what came within its time: 60 messages in one frame are all looked at a few
-            -- frames later, the ten W that had a place are taken in; a frame whose messages alone are foreseen to
-            -- take its time looks at none
+            -- 9. the work frame looks at what waits within its time: of 60 messages in one frame (40 W, 10 P, 10 W from
+            -- another channel) 30 W are dropped as busy and the 10 from elsewhere counted when they come; 20 wait and
+            -- are looked at a few frames later, the ten W taken in. A frame whose messages alone are foreseen to take
+            -- its time looks at none.
             begin()
             zero = drops()
             for i = 1, 40 do comes(row(1434, 0, i, 3), "Flood" .. i .. "-Forever") end
             for i = 1, 10 do comes("P", "FloodP" .. i .. "-Forever") end
             for i = 1, 10 do come(row(1434, 0, 50, 3), "FloodT" .. i .. "-Forever", "CHANNEL", 5, "Trade") end
+            assert(queued() == 20 and inLine() == 10 and dropped(zero) == "busy 30, other 10",
+                ("60 messages came: %d in line, dropped %s"):format(queued(), dropped(zero)))
             local frames = 0
             repeat
                 later(1 / 60)
@@ -2234,13 +2395,14 @@ return function(part, env)
             for i = 1, 200 do comes("P", "Many" .. i .. "-Forever") end
             later(1 / 60)
             S.Frame()
-            hold(queued() == 200, ("200 messages in a frame: %d in line after its work frame"):format(queued()))
+            hold(queued() == 20, ("200 messages in a frame: %d in line after its work frame"):format(queued()))
             later(1 / 60)
             S.Frame()
-            hold(queued() >= 0 and queued() < 200, ("the frame after: %d in line"):format(queued()))
+            hold(queued() >= 0 and queued() < 20, ("the frame after: %d in line"):format(queued()))
             look()
             assert(#bad == 0, table.concat(bad, "; "))
         end)
+        sync.blocked["Blocked-Forever"] = nil
         S.Reset()
         if not okAll then error(errAll, 0) end
     elseif part == "frame" or part == "stock" or part == "tables" then
@@ -2485,9 +2647,10 @@ return function(part, env)
                 assert(R.stats.expired == 15000, "test setup: expired " .. R.stats.expired)
                 -- 5. a burst in one frame: 20 W from the public channel (10 take a place, 10 are dropped as busy), 5 P,
                 -- 5 W from another channel - and a flood of 60: 40 W (10 take a place, 30 are dropped as busy), 10 P,
-                -- 10 W from another channel. A message is only put in line when it comes; the work frame looks at the
-                -- line within its time, the rest of it in the frames after. Both are held to the limit; the coming of
-                -- the 60 alone is held to 0.1 ms (it was 0.2 to 0.3 ms with all a message's work done when it came).
+                -- 10 W from another channel. A message is only told apart when it comes (a7, R1-M1: where it came from,
+                -- the own name, the ways' window - 30 of the 40 W never wait); the work frame looks at what waits within
+                -- its time, the rest of it in the frames after. Both are held to the limit; the coming of the 60 alone
+                -- is held to what the work frame foresees for it (60 x ARRIVE_MS - it keeps that much of its time free).
                 local function burst(w, p, other)
                     begin()
                     local list = {}
@@ -2539,12 +2702,13 @@ return function(part, env)
                 db.waysPass, db.waysShared, db.waysDay = nil, nil, nil
                 S.Reset()
                 check()
-                assert(flood.came < 0.1, ("the coming of 60 messages alone took %.3f ms"):format(flood.came))
-                -- (noted, not held to the limit) 240 messages in one frame - as many as the line holds: 160 W from the
-                -- public channel (10 take a place, 150 are dropped as busy), 40 P, 40 W from another channel
+                assert(flood.came <= 60 * S.ARRIVE_MS, ("the coming of 60 messages alone took %.3f ms, foreseen are %.3f"):format(flood.came, 60 * S.ARRIVE_MS))
+                -- (noted, not held to the limit) 240 messages in one frame: 160 W from the public channel (10 take a
+                -- place, 150 are dropped as busy), 40 P (10 find a place in line), 40 W from another channel
                 local most = measure("(noted) 240 messages in a frame", function() return burst(160, 40, 40) end, 400,
                     function() return R.stats.taken == 10 and queued() <= 0 end)
-                assert(R.dropped.busy == 150 and most.cpu < 1.5, "240 messages in a frame: " .. most.cpu)
+                assert(R.dropped.busy == 150 and R.dropped.other == 40 and most.cpu < 1.5, "240 messages in a frame: " .. most.cpu)
+                assert(most.came <= 240 * S.ARRIVE_MS, ("the coming of 240 messages alone took %.3f ms, foreseen are %.3f"):format(most.came, 240 * S.ARRIVE_MS))
                 note("MEASURE S4a-3 frame: the coming of 240 messages alone:", ("%.3f ms (the median of the runs)"):format(most.came))
                 -- 7. (noted, not held to the limit: the game hands the messages out before the frames' own work) the ten
                 -- messages after the work frame of their frame
