@@ -1147,7 +1147,7 @@ function S.HeardCommand()
         ns.Print(L["Ways heard: nothing since the load (kept in memory only)."])
         return
     end
-    ns.Print((L["Ways heard: the last %d P/W messages, the newest first (kept in memory only):"]):format(#heardLog))
+    ns.Print((L["Ways heard: the last %d P/W messages looked at, the newest first (kept in memory only). Messages turned away for a full window, full places or a burst are only counted (see /gcr ways):"]):format(#heardLog))
     local function show(v, absent)
         if v == false then return L["not readable"] end
         if v == nil then return absent end
