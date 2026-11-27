@@ -1929,7 +1929,7 @@ return function(part, env)
             local line = L["  %d. %s, %s, channel %s / %s, GathercraftSync now %s: %s; fields 5-9: %s"]
             local types = "nil, nil, number, string, nil"
             local want = {
-                (L["Ways heard: the last %d P/W messages, the newest first (kept in memory only):"]):format(5),
+                (L["Ways heard: the last %d P/W messages looked at, the newest first (kept in memory only). Messages turned away for a full window, full places or a burst are only counted (see /gcr ways):"]):format(5),
                 line:format(1, "W", "CHANNEL", "7", "GathercraftSync", "7", "foreign, waiting", types),
                 line:format(2, "W", "CHANNEL", "7", "GathercraftSync", "7", "foreign, taken in", types),
                 line:format(3, "W", "CHANNEL", "7", "GathercraftSync", "7", "foreign, dropped (invalid)", types),

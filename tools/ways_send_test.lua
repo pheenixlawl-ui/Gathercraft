@@ -1280,7 +1280,7 @@ return function(part, env)
             local nr, none = L["not readable"], L["not joined"]
             local line = L["  %d. %s, %s, channel %s / %s, GathercraftSync now %s: %s; fields 5-9: %s"]
             local want = {
-                (L["Ways heard: the last %d P/W messages, the newest first (kept in memory only):"]):format(5),
+                (L["Ways heard: the last %d P/W messages looked at, the newest first (kept in memory only). Messages turned away for a full window, full places or a burst are only counted (see /gcr ways):"]):format(5),
                 line:format(1, "P", "CHANNEL", nr, "-", "7", "unknown", "string, number, " .. nr .. ", nil, number"),
                 line:format(2, "P", "GUILD", "-", "-", "7", "other", "nil, nil, nil, nil, nil"),
                 line:format(3, "P", "CHANNEL", "-", "-", "7", "unknown", "nil, nil, nil, nil, nil"),
@@ -1320,7 +1320,7 @@ return function(part, env)
             assert(#printed == 1 and printed[1] == L["Ways heard: nothing since the load (kept in memory only)."], "after a /reload: " .. table.concat(printed, " | "))
             -- the texts in every translation, with the same placeholders
             local keys = { "Ways heard: nothing since the load (kept in memory only).",
-                "Ways heard: the last %d P/W messages, the newest first (kept in memory only):",
+                "Ways heard: the last %d P/W messages looked at, the newest first (kept in memory only). Messages turned away for a full window, full places or a burst are only counted (see /gcr ways):",
                 "  %d. %s, %s, channel %s / %s, GathercraftSync now %s: %s; fields 5-9: %s", "not readable",
                 "  /gcr ways heard   - the last five P/W messages heard (kept in memory only)" }
             for lang, dict in pairs(ns.Locales) do
