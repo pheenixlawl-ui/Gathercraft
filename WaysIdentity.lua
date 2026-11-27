@@ -6,6 +6,19 @@ local function clean(text)
         return string.char(c:byte()+32)
     end))
 end
+-- (0.2.5 a6, S4a-3) The code is worked out for every P and W that comes: the XOR of two bytes by a table of the
+-- XOR of two half bytes (before: bit by bit, eight rounds a byte - the dearest part of a message in a flood).
+local xor4 = {}
+for a = 0, 15 do
+    for b = 0, 15 do
+        local x, bit, p, q = 0, 1, a, b
+        for _ = 1, 4 do
+            if p % 2 ~= q % 2 then x = x + bit end
+            p, q, bit = floor(p / 2), floor(q / 2), bit * 2
+        end
+        xor4[a * 16 + b] = x
+    end
+end
 
 function W.SenderID(sender, localRealm)
     if ns.AnySecret("ways identity", sender, localRealm) or type(sender) ~= "string" then return end
@@ -21,13 +34,11 @@ function W.SenderID(sender, localRealm)
     local bytes = name .. "-" .. realm
     local lo, hi = 0x9dc5, 0x811c
     for i=1,#bytes do
-        local byte, mask = bytes:byte(i), 1
-        for _=1,8 do
-            if byte%2 == 1 then
-                lo = lo + (floor(lo/mask)%2 == 0 and mask or -mask)
-            end
-            byte, mask = floor(byte/2), mask*2
-        end
+        -- (the byte XORed into the lowest byte of the hash)
+        local byte = bytes:byte(i)
+        local low = lo%256
+        local b4, l4 = byte%16, low%16
+        lo = lo - low + xor4[(low-l4)+(byte-b4)/16]*16 + xor4[l4*16+b4]
         -- FNV prime 0x01000193, exact in two 16-bit limbs.
         local product = lo*403
         hi, lo = (hi*403+lo*256+floor(product/65536))%65536, product%65536
