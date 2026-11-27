@@ -3,6 +3,15 @@
 return function(part, env)
     local ns = env.ns
     local W, S = assert(ns.WaysSync, "W module missing"), assert(ns.WaysSend, "S4a-2 sender missing")
+    -- (0.2.5 a6) a message under the ways' prefix is put in line when it comes and looked at by the work frame: here
+    -- the line is looked at right after the handler, as the work frame of the same frame does
+    do
+        local fire0 = env.fire
+        env = setmetatable({ fire = function(event, ...)
+            fire0(event, ...)
+            if event == "CHAT_MSG_ADDON" and S.Look then S.Look() end
+        end }, { __index = env })
+    end
     local function key(x, y, d) return (y * 1024 + x) * 9 + d end
     local function pack(cost, falls, day, count) return ((falls * 1024 + cost) * 256 + (count or 2)) * 16384 + day end
     local keep = { grid = ns.PathsGrid, today = ns.PathsToday, db = ns.db, touched = W.WasTouched }
@@ -1241,6 +1250,10 @@ return function(part, env)
             ns.Print = function(t) printed[#printed + 1] = t end
             sync.enabled, sync.public = true, true
             db.waysShareOff, db.waysUseOff, db.waysCollector = nil, nil, nil
+            -- (0.2.5 a6: the switches are set in the saved data alone here, in the frame the messages come in - the state
+            -- is read once after it, as every frame's work does; a W that comes in the very frame of such a change,
+            -- before the state is read, is dropped as aborted: see the receiver's test "S4a-3: arrival")
+            W.State()
             local function event(text, who, dist, localID, name, f5, f6, f9)
                 fire("CHAT_MSG_ADDON", S.PREFIX, text, dist or "CHANNEL", who, f5, f6, localID, name, f9)
             end

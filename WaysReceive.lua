@@ -6,8 +6,9 @@ local floor = math.floor
 -- (0.2.5 a6, S4a-3) Receiving the ways (concept F3 §5.2, §5.3, §6, §7, §9; F4 §C-§F; F4.1 Nr. 3; F4.2 Nr. 3;
 -- F4.3 §2; F4.4 §2). Foreign pieces are taken in, stored and counted here - nothing of them is used for a
 -- way or drawn (that is S4a-4).
---   The entry is WaysSend.lua's S.Heard: only a W under GathercraftW from the public Sync channel as it is
---   now, from another character, comes here (R.Offer). Here: wanted at all (Use or the collector on), the
+--   The entry is WaysSend.lua's look at a message that came (in the work frame, a moment after it came - with
+--   the time it came): only a W under GathercraftW from the public Sync channel as it was then, from another
+--   character, comes here (R.Offer). Here: wanted at all (Use or the collector on), the
 --   ways' own window (10 W in a second window - independent of the 40 places of the node messages), the
 --   sender's account (see below), the buffer (20 messages, 30 s). Nothing is decoded in the event: the
 --   work frame (WaysSend.lua's S.Frame, within WaysSync's 0.5 ms a frame) decodes a message in bites, all
@@ -581,32 +582,53 @@ local function Book(job, today)
 end
 
 ---------------------------------------------------------------------------
--- The entry (from WaysSend.lua's S.Heard): a W of another character, from the public Sync channel as it is now.
--- Nothing is decoded here.
+-- The entry (from WaysSend.lua's look at a message that came): a W of another character, from the public Sync
+-- channel as it was when the message came. Nothing is decoded here.
 ---------------------------------------------------------------------------
 local buffer, bufN = {}, 0
 local current -- the message being checked or taken in
 local win = { start = -math.huge, count = 0 }
+-- The stamp: a number that changes with every change of W.State()'s generation the receiver comes to see, with
+-- /gcr ways clear and with a login. A message is given the stamp of when it came - the state read anew for the
+-- first message of a frame's time, and when the generation moved since (a switch set by its command or the
+-- options, a clear); at the look at it (R.Offer, the state read anew) another stamp means a change since it came -
+-- or one made in the saved data alone in the very frame it came in, before or after it: it never writes.
+local epoch, lastGen, stampAt = 0, nil, nil
+local function Observe(st)
+    if st.generation ~= lastGen then lastGen, epoch = st.generation, epoch + 1 end
+    return st
+end
+function R.Stamp(now)
+    if now ~= stampAt or W.Generation() ~= lastGen then
+        stampAt = now
+        Observe(W.State())
+    end
+    return epoch
+end
 -- (F3 §5.3) a W is not wanted: Use and the collector off
 function R.Unwanted()
     local db = ns.db
     return not db or (db.waysUseOff and db.waysCollector ~= true) or false
 end
--- (F4.3 §2) the ways' own window is full: 10 came in the second window that began with a message
-function R.Busy()
-    return win.count >= LIMITS.window and GetTime() - win.start < 1
+-- (F4.3 §2) the ways' own window is full: 10 came in the second window that began with a message (`at`: when the
+-- message asked about came)
+function R.Busy(at)
+    return win.count >= LIMITS.window and (at or GetTime()) - win.start < 1
 end
-function R.Offer(text, id, entry)
+-- `at`: when the message came (now, without it); `stamp`: the receiver's stamp of then (R.Stamp)
+function R.Offer(text, id, entry, at, stamp)
     local db = ns.db
     if not db then return end
     -- (F3 §5.3) not wanted: Use and the collector off - dropped at once, only counted
     if R.Unwanted() then return Drop("unwanted", entry) end
     -- (F4.3 §2) the ways' own window: 10 in a second window that begins with a message
-    local now = GetTime()
+    local now = at or GetTime()
     if now - win.start >= 1 then win.start, win.count = now, 0 end
     if win.count >= LIMITS.window then return Drop("busy", entry) end
     win.count = win.count + 1
-    local st = W.State()
+    local st = Observe(W.State())
+    -- (F4 §F) a change since the message came: it had its place in the window, and never writes
+    if stamp ~= nil and stamp ~= epoch then return Drop("aborted", entry) end
     if not st.receive then return Drop("unwanted", entry) end
     if type(id) ~= "number" then return Drop("invalid", entry) end
     -- the sender's account: full, or no place for a new sender - dropped without a look at the message
@@ -849,7 +871,7 @@ local seenGen
 function R.Work(budget)
     local db = ns.db
     if not db then return 0 end
-    local st = W.State()
+    local st = Observe(W.State())
     local gen = st.generation
     if gen ~= seenGen then
         -- a change (F4 §F): what came before it never writes
@@ -921,6 +943,8 @@ function R.Clear()
     countedFor, total = nil, 0
     indexes, building = {}, nil
     pass.run = nil
+    -- (a message that came before and is not looked at yet never writes)
+    epoch = epoch + 1
     return n
 end
 
@@ -938,6 +962,7 @@ function R.Reset()
     indexes, building = {}, nil
     pass.db, pass.gen, pass.day, pass.run = nil, nil, nil, nil
     seenGen = nil
+    epoch, lastGen, stampAt = epoch + 1, nil, nil
 end
 
 -- the pieces stored, those the net could use (two codes or more), the zones

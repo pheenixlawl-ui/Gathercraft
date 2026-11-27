@@ -57,6 +57,11 @@ function W.State()
     return state
 end
 
+-- (0.2.5 a6) The generation as W.State() left it last - nothing read anew.
+function W.Generation()
+    return state.generation
+end
+
 -- The real first notice and its timestamp belong to the transport in S4a-2.
 function W.Refresh()
     W.State()

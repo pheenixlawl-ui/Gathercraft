@@ -888,7 +888,8 @@ end
 
 ---------------------------------------------------------------------------
 -- (part 9; 0.2.5 a6, S4a-3) What comes under GathercraftW. With Share, Use and the collector all off it is
--- dropped as the very first thing - nothing counted, kept or sent (F4.4 §2). It counts only from the public
+-- dropped as the very first thing - nothing counted, kept or sent (F4.4 §2). Else it is put in line when it comes
+-- and looked at by the work frame (see S.Heard and Look below). It counts only from the public
 -- channel (joined, Sync and public sharing on, the distribution CHANNEL, and - R1 M1 - the event's own
 -- channel fields saying GathercraftSync: Origin below), never from a blocked player, and only once the own
 -- identity is certain (an echo before it cannot be told apart: dropped). A P from oneself is the own echo,
@@ -963,7 +964,22 @@ local function Keep(b, distribution, localID, name, channel, class, f5, f6, f9)
     if #heardLog > HEARD_KEEP then table.remove(heardLog, 1) end
     return entry
 end
-function S.Heard(text, distribution, sender, localID, name, f5, f6, f9)
+-- (0.2.5 a6, after the S4a-3 report: "a flood") A message is looked at by the work frame, not when it comes: when
+-- it comes it is only put in line - what the event gave, the time, the number GathercraftSync has at that moment
+-- and the receiver's stamp (R.Stamp: it changes with every change of the switches, the channel or the profile, a
+-- /gcr ways clear and a login). Every message that came costs the frame it came in a foreseen ARRIVE_MS of the work
+-- frame's time. The line holds QUEUE messages; what comes with it full is not looked at: a W is counted as busy
+-- at once, nothing of it kept.
+-- The look (Look, from the work frame, in the order the messages came) is what the handler did before, the same
+-- checks in the same order - a moment later, with three things as they were when the message came: its time (the
+-- ways' window, the sender's minute, the 30 s of waiting), the channel's number (where it came from) and the stamp
+-- (a W that came before a change is dropped as aborted: it never writes).
+local QUEUE, LOOKS, ARRIVE_MS = 240, 4, 0.003
+S.QUEUE, S.ARRIVE_MS = QUEUE, ARRIVE_MS
+local line = { text = {}, distribution = {}, sender = {}, localID = {}, name = {}, f5 = {}, f6 = {}, f9 = {}, channel = {}, at = {}, stamp = {} }
+local lineAt, lineN = 0, 0 -- (a ring: the next to look at is the place lineAt % QUEUE + 1, lineN wait)
+local arrived = 0          -- (the messages that came since the last work frame)
+local function Look(text, distribution, sender, localID, name, f5, f6, f9, channel, at, stamp)
     local db = ns.db
     if not db or AllOff(db) then return end
     local sync = db.sync
@@ -974,7 +990,6 @@ function S.Heard(text, distribution, sender, localID, name, f5, f6, f9)
     local b = text:byte(1)
     if b ~= 80 and b ~= 87 then return end
     if ns.SyncSenderBlocked(sender) then return end
-    local channel = GetChannelName and GetChannelName("GathercraftSync")
     -- (0.2.5 a6, S4a-3: a W that ends here is counted by its reason - the guild or another channel, an origin not
     -- known, the own name not known)
     if distribution ~= "CHANNEL" then
@@ -1003,9 +1018,9 @@ function S.Heard(text, distribution, sender, localID, name, f5, f6, f9)
     local mine = ns.SyncSenderFlags(sender, text)
     -- (0.2.5 a6, S4a-3) a W that is not the own one by its name, and not wanted or with the ways' window full: dropped
     -- and counted here already - without working out its sender's code (in a flood the dearest part of a message)
-    if b == 87 and not mine and (R.Unwanted() or R.Busy()) then
+    if b == 87 and not mine and (R.Unwanted() or R.Busy(at)) then
         heard.ways = heard.ways + 1
-        R.Offer(text, nil, Keep(b, distribution, localID, name, channel, "foreign", f5, f6, f9))
+        R.Offer(text, nil, Keep(b, distribution, localID, name, channel, "foreign", f5, f6, f9), at, stamp)
         return
     end
     local id = W.SenderID(sender)
@@ -1021,9 +1036,46 @@ function S.Heard(text, distribution, sender, localID, name, f5, f6, f9)
     elseif not isSelf then
         -- (0.2.5 a6, S4a-3) a W of another character from the public channel: to the receiver
         heard.ways = heard.ways + 1
-        R.Offer(text, id, entry)
+        R.Offer(text, id, entry, at, stamp)
     end
 end
+-- the handler: with Share, Use and the collector all off (or Sync, or the public channel) nothing at all - else the
+-- message is put in line
+function S.Heard(text, distribution, sender, localID, name, f5, f6, f9)
+    local db = ns.db
+    if not db or AllOff(db) then return end
+    local sync = db.sync
+    if not (sync and sync.enabled == true and sync.public == true) then return end
+    arrived = arrived + 1
+    if lineN >= QUEUE then
+        if not ns.AnySecret("ways heard", text) and type(text) == "string" and text:byte(1) == 87 then R.Drop("busy") end
+        return
+    end
+    local i = (lineAt + lineN) % QUEUE + 1
+    lineN = lineN + 1
+    local now = GetTime()
+    line.text[i], line.distribution[i], line.sender[i], line.localID[i], line.name[i] = text, distribution, sender, localID, name
+    line.f5[i], line.f6[i], line.f9[i] = f5, f6, f9
+    line.channel[i] = GetChannelName and GetChannelName("GathercraftSync")
+    line.at[i], line.stamp[i] = now, R.Stamp(now)
+end
+-- up to `most` of the messages in line looked at (all of them without it); returns how many
+function S.Look(most)
+    local n = 0
+    while lineN > 0 and (not most or n < most) do
+        local i = lineAt % QUEUE + 1
+        lineAt, lineN = i, lineN - 1
+        local text, distribution, sender, localID, name = line.text[i], line.distribution[i], line.sender[i], line.localID[i], line.name[i]
+        local f5, f6, f9, channel = line.f5[i], line.f6[i], line.f9[i], line.channel[i]
+        -- (nothing of a message stays in the line once it is looked at)
+        line.text[i], line.distribution[i], line.sender[i], line.localID[i], line.name[i] = nil, nil, nil, nil, nil
+        line.f5[i], line.f6[i], line.f9[i], line.channel[i] = nil, nil, nil, nil
+        n = n + 1
+        Look(text, distribution, sender, localID, name, f5, f6, f9, channel, line.at[i], line.stamp[i])
+    end
+    return n
+end
+S.Queued = function() return lineN end -- (the tests)
 function S.HeardCommand()
     local L = ns.L
     if #heardLog == 0 then
@@ -1208,6 +1260,11 @@ function S.Reset()
     fails, retryAt, pauseUntil = 0, -math.huge, -math.huge
     for k in pairs(work) do work[k] = nil end
     for k in pairs(restWalk) do restWalk[k] = nil end
+    -- (nothing that came waits to be looked at)
+    for _, list in pairs(line) do
+        for i = 1, QUEUE do list[i] = nil end
+    end
+    lineAt, lineN, arrived = 0, 0, 0
 end
 
 -- the work frame: at most 0.4 ms a frame of the passes' work (WaysSync all in all 0.5 ms, F3 §5.4)
@@ -1247,13 +1304,23 @@ end
 function S.Frame()
     if not ns.db then return end
     local t0 = clock()
-    local spent = 0
-    if coordAt == GetTime() then spent = coordMs end
+    -- (0.2.5 a6) what came since the last work frame was put in line: foreseen at ARRIVE_MS a message
+    local spent = arrived * ARRIVE_MS
+    arrived = 0
+    if coordAt == GetTime() then spent = spent + coordMs end
     coordAt, coordMs = nil, 0
     -- (0.2.5 a4, R1 M3) a bite begins only while it fits into FRAME_MS: by the largest bite of this frame so far
+    -- (0.2.5 a6) first the messages in line, in the order they came, LOOKS at a time - each such look a bite as any
+    -- other; what does not fit waits for the next frame
+    local now, biggest, idle = t0, BITE_MS, 0
+    while lineN > 0 and now - t0 + biggest + spent < FRAME_MS do
+        S.Look(LOOKS)
+        local t = clock()
+        if t - now > biggest then biggest = t - now end
+        now = t
+    end
     -- (0.2.5 a6, S4a-3) the receiver's work (a message checked and taken in, the look through the store) and the
     -- sender's take turns in the same time of a frame; the frame ends when neither has anything to do
-    local now, biggest, idle = t0, BITE_MS, 0
     while now - t0 + biggest + spent < FRAME_MS do
         receiveTurn = not receiveTurn
         local used
@@ -1344,14 +1411,6 @@ function W.Command(rest)
     end
 end
 
--- (0.2.5 a6, S4a-3) What a message that came cost in this frame is kept free by the work frame, as the
--- coordinator's time is (a message comes before the frames' own work).
-local Heard = S.Heard
-local function HeardTimed(...)
-    local t0 = clock()
-    Heard(...)
-    Spent(GetTime(), clock() - t0)
-end
 -- (/gcr perf: the coordinator's take and result and what comes under the ways' prefix - booked to "WaysSync" as
 -- the work frame is; Sync.lua looks them up at each call)
-S.Take, S.Result, S.Heard = Wrap("WaysSync", S.Take), Wrap("WaysSync", S.Result), Wrap("WaysSync", HeardTimed)
+S.Take, S.Result, S.Heard = Wrap("WaysSync", S.Take), Wrap("WaysSync", S.Result), Wrap("WaysSync", S.Heard)
