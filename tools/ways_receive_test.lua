@@ -97,7 +97,36 @@ return function(part, env)
             assert(guard < 2000000, "the receiver's work never ends")
         end
     end
-    -- the store as text: zone/key:codes:normal:cost:day, in order
+    -- The store's layout, read here on its own (not with the addon's functions): a zone's pieces lie in parts 0-255,
+    -- a key's part is the top 8 of the low 24 bits of key * m (m: the zone's multiplier, odd, below 2^24)
+    local function partOf(z, k) return floor(k * z.m % 16777216 / 65536) end
+    local function inPart(all, z, k)
+        local t = all[partOf(z, k)]
+        return t and t[k]
+    end
+    -- a value put into the store directly (nil takes it out; a part left empty goes)
+    local function put(all, z, k, v)
+        local b = partOf(z, k)
+        if v == nil then
+            if all[b] then
+                all[b][k] = nil
+                if next(all[b]) == nil then all[b] = nil end
+            end
+        else
+            all[b] = all[b] or {}
+            all[b][k] = v
+        end
+    end
+    -- the entries in all the parts of e or i
+    local function inParts(all)
+        local n = 0
+        for _, t in pairs(all) do
+            for _ in pairs(t) do n = n + 1 end
+        end
+        return n
+    end
+    -- the store as text: zone/key:codes:normal:cost:day, in order - and its layout checked on the way: the
+    -- multiplier, only parts 0-255, none empty, every piece in the part its key says, no codes without a piece
     local function dump()
         local s = db.waysForeign
         if s == nil then return "" end
@@ -106,11 +135,25 @@ return function(part, env)
         table.sort(zones)
         local out = {}
         for _, z in ipairs(zones) do
+            local rec = s[z]
+            local m = rec.m
+            assert(type(m) == "number" and m % 2 == 1 and m > 0 and m < 16777216, ("zone %d: its multiplier is %s"):format(z, tostring(m)))
             local keys = {}
-            for k in pairs(s[z].e) do keys[#keys + 1] = k end
+            for b, t in pairs(rec.e) do
+                assert(type(b) == "number" and b >= 0 and b <= 255 and b == floor(b) and type(t) == "table", "what is no part in e: " .. tostring(b))
+                assert(next(t) ~= nil, "an empty part stayed in e")
+                for k in pairs(t) do
+                    assert(partOf(rec, k) == b, ("zone %d: the piece %d lies in part %d, its key says %d"):format(z, k, b, partOf(rec, k)))
+                    keys[#keys + 1] = k
+                end
+            end
             table.sort(keys)
-            assert(s[z].n == #keys, ("zone %d says %d pieces and has %d"):format(z, s[z].n, #keys))
-            for k in pairs(s[z].i) do assert(s[z].e[k] ~= nil, "codes without a piece") end
+            assert(rec.n == #keys, ("zone %d says %d pieces and has %d"):format(z, rec.n, #keys))
+            for b, t in pairs(rec.i) do
+                assert(type(b) == "number" and b >= 0 and b <= 255 and b == floor(b) and type(t) == "table", "what is no part in i: " .. tostring(b))
+                assert(next(t) ~= nil, "an empty part stayed in i")
+                for k in pairs(t) do assert(partOf(rec, k) == b and inPart(rec.e, rec, k) ~= nil, "codes without a piece") end
+            end
             for _, k in ipairs(keys) do
                 local p = R.Read(z, k)
                 out[#out + 1] = ("%d/%d:%s:%s:%d:%d"):format(z, k, table.concat(p.ids, ","), tostring(p.normal), p.cost, p.day)
@@ -1500,20 +1543,39 @@ return function(part, env)
                 old(1435, x, 1, 300)
             end
             local z = db.waysForeign[1434]
-            z.e[key(1, 9, 5)] = "x"
-            z.e[key(2, 9, 5)] = -1
-            z.e[key(3, 9, 5)] = 1.5
-            z.e[key(4, 9, 4)] = z.e[key(1, 3, 5)]     -- (a key of no direction)
-            z.e["k"] = z.e[key(1, 3, 5)]
-            z.i[key(2, 3, 5)] = 12                     -- (a second code with a piece that says it has one)
+            local good = inPart(z.e, z, key(1, 3, 5))
+            assert(type(good) == "number", "test setup: a piece of the zone")
+            put(z.e, z, key(1, 9, 5), "x")
+            put(z.e, z, key(2, 9, 5), -1)
+            put(z.e, z, key(3, 9, 5), 1.5)
+            put(z.e, z, key(4, 9, 4), good)            -- (a key of no direction)
+            z.e[partOf(z, key(1, 3, 5))].k = good      -- (a key that is no number)
+            put(z.i, z, key(2, 3, 5), 12)              -- (a second code with a piece that says it has one)
+            -- (the parts) a piece in another part than its key says; what is no part: a text for a number, a number
+            -- that is none of 0-255, a part that is no table - in e and in i; codes of a part without pieces
+            local wrong = (partOf(z, key(5, 9, 5)) + 1) % 256
+            z.e[wrong] = z.e[wrong] or {}
+            z.e[wrong][key(5, 9, 5)] = good
+            local free
+            for b = 0, 255 do
+                if z.e[b] == nil and z.i[b] == nil and b ~= wrong then free = b break end
+            end
+            assert(free, "test setup: a part not in use")
+            z.e.part, z.e[256], z.e[0.5], z.e[free] = { [key(6, 9, 5)] = good }, { [key(7, 9, 5)] = good }, { [key(8, 9, 5)] = good }, 7
+            z.i.part, z.i[300], z.i[free] = { [key(1, 3, 5)] = 12 }, "x", { [key(9, 9, 5)] = 12 }
             z.n = 999
             db.waysForeign[1438] = "junk"
-            db.waysForeign.junk = { n = 1, e = {}, i = {} }
+            db.waysForeign.junk = { n = 1, m = 1, e = {}, i = {} }
+            -- (a zone without a multiplier, or with one that is none, is no zone)
+            db.waysForeign[1436] = { n = 1, e = { [0] = { [key(1, 1, 5)] = good } }, i = {} }
+            db.waysForeign[1437] = { n = 1, m = 4, e = { [0] = { [key(1, 1, 5)] = good } }, i = {} }
+            db.waysForeign[1439] = { n = 1, m = 16777217, e = { [0] = { [key(1, 1, 5)] = good } }, i = {} }
             settle()
             assert(R.stats.expired == 20, "expired: " .. R.stats.expired)
             assert(db.waysForeign[1435] == nil and db.waysForeign[1438] == nil and db.waysForeign.junk == nil and count(db.waysForeign) == 1,
                 "an empty zone or what is no zone stayed")
-            assert(z.n == 20 and count(z.e) == 20 and count(z.i) == 0, ("the zone after the look: %d, %d pieces, %d code lists"):format(z.n, count(z.e), count(z.i)))
+            assert(z.n == 20 and inParts(z.e) == 20 and inParts(z.i) == 0, ("the zone after the look: %d, %d pieces, %d code lists"):format(z.n, inParts(z.e), inParts(z.i)))
+            dump()
             for x = 0, 9 do
                 assert(not R.Read(1434, key(x, 1, 5)) and R.Read(1434, key(x, 2, 5)) and R.Read(1434, key(x, 3, 5)), "90 days stay, 91 go")
             end
@@ -1870,7 +1932,7 @@ return function(part, env)
             local function walk(v, where)
                 if type(v) == "table" then
                     for k, x in pairs(v) do
-                        assert(type(k) == "number" or k == "n" or k == "e" or k == "i", "a key in the store: " .. tostring(k))
+                        assert(type(k) == "number" or k == "n" or k == "m" or k == "e" or k == "i", "a key in the store: " .. tostring(k))
                         walk(x, where .. "/" .. tostring(k))
                     end
                 elseif type(v) == "string" then
@@ -1901,7 +1963,7 @@ return function(part, env)
             end
             assert(files > 50 and toc:find("WaysSharing.lua\nWaysReceive.lua\nWaysSend.lua", 1, true), "the files' order")
         end)
-    elseif part == "frame" or part == "stock" then
+    elseif part == "frame" or part == "stock" or part == "tables" then
         -- (order nr. 13, F3 §5.4) WaysSync at most 0.5 ms in a frame all in all - what comes under the ways' prefix
         -- (S.Heard, as Sync.lua's handler calls it), the work frame (S.Frame: the receiver's work and the sender's) and
         -- the coordinator's tick (Sync.lua's real SendNext) in the same frame; the game's clock a frame on at each
@@ -2196,6 +2258,124 @@ return function(part, env)
                 end, 200, function() return R.stats.taken == 10 end)
                 late = false
                 assert(r.cpu < 1, "the messages after the work frame: " .. r.cpu)
+            elseif part == "tables" then
+                -- (0.2.5 a6, after the S4a-3 report: "a full zone") The game puts a table in order all at once when a
+                -- new key finds no room in it - a zone's 8,000 pieces in one table: tenths of a millisecond in one step,
+                -- which no bite can be cut around (and the same when such a table grows). So no table of the foreign
+                -- store, and none of the orders of pieces to push out, holds more than 1,024 entries - whatever the
+                -- keys are - and the dearest single step stays small: at a full zone (every new piece pushes one out)
+                -- and while a zone grows. A step is one report put into the store (R.Put: what a message's step does),
+                -- timed by the thread's own CPU time, the JIT off, nothing collected meanwhile; held is the 3rd dearest
+                -- of the steps (one step alone may be the machine's), noted the dearest.
+                local MOST, STEP_MS = 1024, 0.05
+                local function widest(t, seen)
+                    seen = seen or {}
+                    local most, n = 0, 0
+                    for k, v in pairs(t) do
+                        n = n + 1
+                        -- (an order's z is its zone's record: the store's, looked at there)
+                        if type(v) == "table" and k ~= "z" and not seen[v] then
+                            seen[v] = true
+                            local w = widest(v, seen)
+                            if w > most then most = w end
+                        end
+                    end
+                    return n > most and n or most
+                end
+                local DIRS = { 0, 1, 2, 3, 5, 6, 7, 8 }
+                local PAIRS = { { 5, 2 }, { 7, 0 }, { 1, 3 } }
+                -- the keys of a zone's pieces, by their pattern: piece i (from 0) of the lane (0: the stock; 1, 2: what
+                -- comes at the limit)
+                local patterns = {
+                    { "rows", function(i, lane) return key(i % 250, lane * 100 + floor(i / 250), 5) end },
+                    -- one column, all its 8 directions: the keys 9,216 apart (the same but for the direction by 256)
+                    { "a column", function(i, lane) return key(7 + lane, floor(i / 8), DIRS[i % 8 + 1]) end },
+                    -- every 256th field of the grid: the keys 2,304 apart
+                    { "256 apart", function(i, lane) return PAIRS[lane + 1][floor(i / 4000) + 1] + 2304 * (i % 4000) end },
+                }
+                local bad = {}
+                local function hold(ok, text)
+                    if not ok then bad[#bad + 1] = text end
+                end
+                local orders = R.Orders or function() return {} end
+                -- `count` steps, each timed: fn(i) is the step; returns the times in order, the dearest last
+                local function timed(count, fn)
+                    interpreted(true)
+                    collectgarbage("collect")
+                    collectgarbage("stop")
+                    local times = {}
+                    for i = 0, count - 1 do
+                        local c0 = Cycles()
+                        fn(i)
+                        times[i + 1] = (Cycles() - c0) / perMs
+                    end
+                    collectgarbage("restart")
+                    interpreted(false)
+                    table.sort(times)
+                    return times
+                end
+                local function report(name, times)
+                    local n = #times
+                    note("MEASURE S4a-3 tables: " .. name .. ":", ("a step: median %.4f ms, the 3rd dearest %.4f, the dearest %.4f (of %d)"):format(
+                        times[floor((n + 1) / 2)], times[n - 2], times[n], n))
+                    hold(times[n - 2] < STEP_MS, ("%s: the 3rd dearest step took %.3f ms"):format(name, times[n - 2]))
+                end
+                -- 1. a zone at the plain limit (8,000 pieces), by each pattern: 16,000 new pieces, each pushes one out
+                for _, p in ipairs(patterns) do
+                    local name, at = p[1], p[2]
+                    begin()
+                    for i = 0, 7999 do R.Put(1436, at(i, 0), 900, 100, true, today - 1 - i % 40, false) end
+                    assert(R.Total() == 8000 and R.Count() == 8000, "test setup: 8,000 pieces, " .. name)
+                    hold(widest(db.waysForeign) <= MOST, ("%s, 8,000 pieces: a table of the store holds %d entries"):format(name, widest(db.waysForeign)))
+                    -- (the order of the pieces to push out is made with the first one that comes: not a step of these)
+                    assert(R.Put(1436, at(0, 1), 901, 100, true, today, false) == "new", "test setup: the first piece at the limit")
+                    local times = timed(15999, function(i)
+                        local j = i + 1
+                        R.Put(1436, at(j % 8000, 1 + floor(j / 8000)), 901, 100, true, today, false)
+                    end)
+                    assert(R.Total() == 8000 and R.Count() == 8000 and R.stats.evicted == 16000, ("test setup: %s, pushed out %d"):format(name, R.stats.evicted))
+                    -- (what is left is the last 8,000 that came: the oldest day went first, then the smallest key)
+                    assert(R.Read(1436, at(0, 0)) == nil and R.Read(1436, at(0, 1)) == nil and R.Read(1436, at(7999, 2)) ~= nil,
+                        "test setup: " .. name .. ", what was pushed out")
+                    hold(widest(db.waysForeign) <= MOST, ("%s, at the limit: a table of the store holds %d entries"):format(name, widest(db.waysForeign)))
+                    hold(widest(orders()) <= MOST, ("%s, at the limit: a table of an order holds %d entries"):format(name, widest(orders())))
+                    report("a full zone (8,000), " .. name, times)
+                end
+                -- 2. the collector: a zone growing from nothing to its limit (50,000 pieces), then 60,000 new pieces at
+                -- the limit
+                db.waysCollector = true
+                begin()
+                local at = patterns[1][2]
+                local times = timed(50000, function(i) R.Put(1437, at(i, 0), 900, 100, true, today - 1 - i % 40, true) end)
+                assert(R.Total() == 50000, "test setup: 50,000 pieces")
+                hold(widest(db.waysForeign) <= MOST, ("the collector's zone, 50,000 pieces: a table of the store holds %d entries"):format(widest(db.waysForeign)))
+                report("a zone growing to 50,000", times)
+                assert(R.Put(1437, at(0, 3), 901, 100, true, today, true) == "new", "test setup: the first piece at the collector's limit")
+                times = timed(59999, function(i) R.Put(1437, at(i + 1, 3), 901, 100, true, today, true) end)
+                assert(R.Total() == 50000 and R.stats.evicted == 60000, "test setup: the collector's zone, pushed out " .. R.stats.evicted)
+                hold(widest(db.waysForeign) <= MOST, ("the collector's zone, at the limit: a table of the store holds %d entries"):format(widest(db.waysForeign)))
+                hold(widest(orders()) <= MOST, ("the collector's zone, at the limit: a table of an order holds %d entries"):format(widest(orders())))
+                report("a full zone (50,000)", times)
+                db.waysCollector = nil
+                -- 3. a zone's multiplier is its own, by chance: 16 zones do not all get the same, and each is an odd
+                -- number below 2^24 (dump() checks it, and every piece's part by it)
+                begin()
+                local seen, different = {}, 0
+                for zone = 1434, 1439 do
+                    for round = 1, 3 do
+                        R.Put(zone, key(1, 1, 5), 900, 100, true, today, false)
+                        local m = db.waysForeign[zone].m
+                        if not seen[m] then seen[m], different = true, different + 1 end
+                        if round < 3 then
+                            dump()
+                            db.waysForeign[zone] = nil
+                            R.Reset()
+                        end
+                    end
+                end
+                dump()
+                hold(different >= 9, ("18 zones made got %d different multipliers"):format(different))
+                assert(#bad == 0, table.concat(bad, "; "))
             else
                 -- the saved data as the game writes it: one line a value
                 local bytes, lines
@@ -2267,7 +2447,8 @@ return function(part, env)
                 local z = db.waysForeign[1434]
                 for i = 0, 2999 do
                     local k = key(i % 250, floor(i / 250), 5)
-                    z.e[k], z.i[k] = nil, nil
+                    put(z.e, z, k, nil)
+                    put(z.i, z, k, nil)
                     z.n = z.n - 1
                 end
                 R.Reset()

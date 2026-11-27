@@ -18,11 +18,18 @@ local floor = math.floor
 --   the days' counters; the 60 s go on over it). Counted are the steps as they were sent - a piece sent
 --   twice in one message counts twice and is stored once. The steps are reserved when the message is
 --   checked, booked when it is taken in, given back when it is aborted.
---   The store: ns.db.waysForeign[zone] = { n = pieces, e = { [key] = number }, i = { [key] = more codes } },
---   the key as Paths.lua has it. The number holds the day of the last report (14 bits), the cost's stage
---   (0-3: 100/150/200/300), "normal" (one report without a fall), how many codes are kept (1-8) and the
---   smallest code; i holds the others: the second code as a number, with three or more (the collector)
---   the codes after the first as four letters each. No name is ever stored.
+--   The store: ns.db.waysForeign[zone] = { n = pieces, m = the zone's multiplier, e = { [part] = { [key] =
+--   number } }, i = { [part] = { [key] = more codes } } }, the key as Paths.lua has it. The number holds the
+--   day of the last report (14 bits), the cost's stage (0-3: 100/150/200/300), "normal" (one report without
+--   a fall), how many codes are kept (1-8) and the smallest code; i holds the others: the second code as a
+--   number, with three or more (the collector) the codes after the first as four letters each. No name is
+--   ever stored.
+--   A zone's pieces lie in 256 small tables (parts 0-255), not in one: the game puts a table in order all at
+--   once when a new key finds no room in it - 8,000 pieces in one table are tenths of a millisecond in one
+--   step, at a full zone (a piece out, a piece in) again and again, and no bite can be cut around it. The
+--   part is the top 8 of the low 24 bits of key * m; m is an odd number below 2^24 the zone gets by chance
+--   when it is made, on this computer only (never sent) - whatever keys come, no sender can aim them at one
+--   part. A part that is empty is no table. The orders of the pieces to push out are kept in pages of 1,024.
 --   Joining (F3 §6.3): normal by OR, the cost's highest stage, the latest day, the smallest 2 codes (the
 --   collector: 8) - the same whatever the order, the split into messages or a repeat. The own code never
 --   counts.
@@ -101,7 +108,9 @@ local function Store(make)
     return s
 end
 local function Good(z)
-    return type(z) == "table" and type(z.e) == "table" and type(z.i) == "table" and type(z.n) == "number"
+    if type(z) ~= "table" or type(z.e) ~= "table" or type(z.i) ~= "table" or type(z.n) ~= "number" then return false end
+    local m = z.m
+    return type(m) == "number" and m > 0 and m < KEYS and m % 2 == 1
 end
 -- how many pieces there are in all: by the zones' counts (the look through the store sets them right)
 local countedFor, total = nil, 0
@@ -119,6 +128,10 @@ local function Total()
     end
     return total
 end
+-- a zone's multiplier, by chance: an odd number below 2^24
+local function Salt()
+    return math.random(0, 8388607) * 2 + 1
+end
 local function Zone(s, zoneID)
     local z = s[zoneID]
     if Good(z) then return z end
@@ -127,10 +140,44 @@ end
 local function MakeZone(s, zoneID)
     local z = s[zoneID]
     if Good(z) then return z end
-    z = { n = 0, e = {}, i = {} }
+    z = { n = 0, m = Salt(), e = {}, i = {} }
     s[zoneID] = z
     indexes[zoneID] = nil
     return z
+end
+-- the part of the zone a key lies in (0-255)
+local function Part(z, key)
+    local h = key * z.m % KEYS
+    return (h - h % 65536) / 65536
+end
+-- the piece's number (nil: there is none) and its part
+local function Find(z, key)
+    local h = key * z.m % KEYS
+    local b = (h - h % 65536) / 65536
+    local t = z.e[b]
+    if type(t) == "table" then return t[key], b end
+    return nil, b
+end
+-- the codes of a piece after its first
+local function More(z, b, key)
+    local t = z.i[b]
+    if type(t) == "table" then return t[key] end
+end
+-- a value into a part of e or i (`all`); nil takes it out, and a part left empty is no table
+local function Set(all, b, key, v)
+    local t = all[b]
+    if v == nil then
+        if type(t) == "table" then
+            t[key] = nil
+            if next(t) == nil then all[b] = nil end
+        end
+    else
+        if type(t) ~= "table" then
+            t = {}
+            all[b] = t
+        end
+        t[key] = v
+    end
 end
 -- the store is empty: no table of it stays in the saved data
 local function Tidy()
@@ -145,10 +192,10 @@ end
 
 -- a piece's codes, the smallest first, in `ids` (one list for all: read, changed, written back)
 local ids = {}
-local function ReadIds(z, key, id1, n)
+local function ReadIds(z, b, key, id1, n)
     ids[1] = id1
     if n < 2 then return 1 end
-    local v = z.i[key]
+    local v = More(z, b, key)
     if n == 2 then
         if type(v) ~= "number" then return 1 end
         ids[2] = v
@@ -187,39 +234,67 @@ end
 -- only. A piece that changed since (a second code, a later day, gone) is found out when it comes up.
 ---------------------------------------------------------------------------
 local units = 0 -- work a bite did beyond its steps (the heaps)
-local function SiftDown(heap, n, i)
-    local v = heap[i]
+-- The heap lies in pages of 1,024 (no table of it grows beyond that): its place i (from 1) is the slot i % 1024 + 1
+-- of the page (i - i % 1024) / 1024 + 1 - the two children of a place, 2i and 2i + 1, lie in the same page.
+local PAGE = 1024
+local function SiftDown(pages, n, i)
+    local o = i % PAGE
+    local page = pages[(i - o) / PAGE + 1]
+    local v = page[o + 1]
     while true do
         local c = i * 2
         if c > n then break end
-        if c < n and heap[c + 1] < heap[c] then c = c + 1 end
-        if heap[c] >= v then break end
-        heap[i] = heap[c]
-        i = c
+        local oc = c % PAGE
+        local pc = pages[(c - oc) / PAGE + 1]
+        local cv = pc[oc + 1]
+        if c < n then
+            local other = pc[oc + 2]
+            if other < cv then c, oc, cv = c + 1, oc + 1, other end
+        end
+        if cv >= v then break end
+        page[o + 1] = cv
+        i, o, page = c, oc, pc
     end
-    heap[i] = v
+    page[o + 1] = v
+end
+-- the page of the place i, made when there is none (the first page's first slot is no place: filled, the page a list)
+local function PageOf(pages, i, o)
+    local p = (i - o) / PAGE + 1
+    local page = pages[p]
+    if not page then
+        page = p == 1 and { 0 } or {}
+        pages[p] = page
+    end
+    return page
 end
 local function Push(ix, v)
-    local heap = ix.heap
+    local pages = ix.heap
     local i = ix.n + 1
     ix.n = i
+    local o = i % PAGE
+    local page = PageOf(pages, i, o)
     while i > 1 do
-        local p = floor(i / 2)
-        if heap[p] <= v then break end
-        heap[i] = heap[p]
-        i = p
+        local parent = (i - i % 2) / 2
+        local op = parent % PAGE
+        local pp = pages[(parent - op) / PAGE + 1]
+        local pv = pp[op + 1]
+        if pv <= v then break end
+        page[o + 1] = pv
+        i, o, page = parent, op, pp
     end
-    heap[i] = v
+    page[o + 1] = v
 end
 local function Pop(ix)
-    local heap, n = ix.heap, ix.n
-    local last = heap[n]
-    heap[n] = nil
+    local pages, n = ix.heap, ix.n
+    local o = n % PAGE
+    local page = pages[(n - o) / PAGE + 1]
+    local last = page[o + 1]
+    page[o + 1] = nil
     n = n - 1
     ix.n = n
     if n > 0 then
-        heap[1] = last
-        SiftDown(heap, n, 1)
+        pages[1][2] = last
+        SiftDown(pages, n, 1)
     end
     units = units + 4
 end
@@ -236,22 +311,35 @@ end
 local function BuildStep(ix, budget)
     local used = 0
     if ix.phase == "scan" then
-        local e, heap, n, key = ix.z.e, ix.heap, ix.n, ix.key
+        -- (part by part: ix.b the part being read - ix.t its table, ix.key the last key read of it)
+        local e, pages, n = ix.z.e, ix.heap, ix.n
+        local b, part, key = ix.b, ix.t, ix.key
         while used < budget do
-            local meta
-            key, meta = next(e, key)
-            if key == nil then
-                ix.phase, ix.at = "heap", floor(n / 2)
-                break
-            end
             used = used + 1
-            local _, count, _, _, day = Unpack(meta)
-            if count == 1 then
-                n = n + 1
-                heap[n] = day * KEYS + key
+            if not part then
+                b, part = next(e, b)
+                if b == nil then
+                    ix.phase, ix.at = "heap", floor(n / 2)
+                    break
+                end
+                if type(part) ~= "table" then part = nil end
+                key = nil
+            else
+                local meta
+                key, meta = next(part, key)
+                if key == nil then
+                    part = nil
+                else
+                    local _, count, _, _, day = Unpack(meta)
+                    if count == 1 then
+                        n = n + 1
+                        local o = n % PAGE
+                        PageOf(pages, n, o)[o + 1] = day * KEYS + key
+                    end
+                end
             end
         end
-        ix.n, ix.key = n, key
+        ix.n, ix.b, ix.t, ix.key = n, b, part, key
         return used + 1
     end
     local heap, n, at = ix.heap, ix.n, ix.at
@@ -269,12 +357,12 @@ local function BuildStep(ix, budget)
 end
 -- the zone's piece to push out next: its key and day - nil when it has none with one code only
 local function Top(ix, z)
-    local heap, e = ix.heap, z.e
+    local first = ix.heap[1]
     while ix.n > 0 do
-        local v = heap[1]
+        local v = first[2]
         local key = v % KEYS
         local day = (v - key) / KEYS
-        local meta = e[key]
+        local meta = Find(z, key)
         if meta then
             local _, count, _, _, d = Unpack(meta)
             if count == 1 and d == day then return key, day end
@@ -283,14 +371,21 @@ local function Top(ix, z)
     end
 end
 local function Evict(s, zoneID, z, key, job)
-    Log(job, zoneID, key, z.e[key], z.i[key])
-    z.e[key], z.i[key] = nil, nil
+    local meta, b = Find(z, key)
+    Log(job, zoneID, key, meta, More(z, b, key))
+    Set(z.e, b, key, nil)
+    Set(z.i, b, key, nil)
     z.n = z.n - 1
     total = total - 1
     local ix = indexes[zoneID]
     if ix and ix.ready then Pop(ix) end
     if job then job.evicted = job.evicted + 1 else stats.evicted = stats.evicted + 1 end
     if z.n <= 0 and next(z.e) == nil then
+        -- (a message taken back makes the zone again as it was: with its multiplier)
+        if job then
+            if not job.salts then job.salts = {} end
+            job.salts[zoneID] = z.m
+        end
         s[zoneID] = nil
         indexes[zoneID] = nil
     end
@@ -333,14 +428,16 @@ end
 -- "wait" (see Room)
 local function Merge(s, zoneID, key, id, stage, normal, today, collector, job)
     local z = Zone(s, zoneID)
-    local meta = z and z.e[key]
+    local meta, b
+    if z then meta, b = Find(z, key) end
     if not z or meta == nil then
         local room = Room(s, zoneID, z, collector, job)
         if room == nil then return "wait" end
         if not room then return "full" end
+        -- (the piece pushed out may have been the zone's last: the zone is made anew then, with another multiplier)
         z = MakeZone(s, zoneID)
         Log(job, zoneID, key, false, false)
-        z.e[key] = Pack(id, 1, normal, stage, today)
+        Set(z.e, Part(z, key), key, Pack(id, 1, normal, stage, today))
         z.n = z.n + 1
         total = total + 1
         local ix = indexes[zoneID]
@@ -356,7 +453,7 @@ local function Merge(s, zoneID, key, id, stage, normal, today, collector, job)
     local id1, n, normal0, stage0, day0 = Unpack(meta)
     local limit = collector and LIMITS.idsCollector or LIMITS.ids
     local had = n
-    n = ReadIds(z, key, id1, n)
+    n = ReadIds(z, b, key, id1, n)
     local changed = n ~= had
     local pos, found = n + 1, false
     for j = 1, n do
@@ -385,10 +482,9 @@ local function Merge(s, zoneID, key, id, stage, normal, today, collector, job)
     local day = day0 > today and day0 or today
     local now = Pack(ids[1], n, normal, stage, day)
     if now == meta and not changed then return "same" end
-    local more = z.i[key]
-    Log(job, zoneID, key, meta, more)
-    z.e[key] = now
-    if changed then z.i[key] = IdsValue(n) end
+    Log(job, zoneID, key, meta, More(z, b, key))
+    Set(z.e, b, key, now)
+    if changed then Set(z.i, b, key, IdsValue(n)) end
     if n == 1 and day ~= day0 then
         local ix = indexes[zoneID]
         if ix and ix.z == z and ix.ready then Push(ix, day * KEYS + key) end
@@ -405,11 +501,13 @@ local function Rollback(job)
         local zoneID, key, meta, more = log[p], log[p + 1], log[p + 2], log[p + 3]
         local z = s[zoneID]
         if not Good(z) then
-            z = { n = 0, e = {}, i = {} }
+            z = { n = 0, m = job.salts and job.salts[zoneID] or Salt(), e = {}, i = {} }
             s[zoneID] = z
         end
-        local had = z.e[key] ~= nil
-        z.e[key], z.i[key] = meta or nil, more or nil
+        local was, b = Find(z, key)
+        local had = was ~= nil
+        Set(z.e, b, key, meta or nil)
+        Set(z.i, b, key, more or nil)
         if meta and not had then
             z.n = z.n + 1
             if counted then total = total + 1 end
@@ -530,23 +628,9 @@ end
 ---------------------------------------------------------------------------
 -- The work, in bites (from WaysSend.lua's work frame)
 ---------------------------------------------------------------------------
--- At a limit every new piece pushes one out: a table that loses a key and gets another with little room left
--- is put in order by the game now and then, all of it at once (a zone's 8,000 pieces: a tenth of a millisecond and
--- more) - no bite can be cut around that. The work frame is told to foresee such a bite as dear (R.Dear).
-local DEAR_MS = 0.3
-R.DEAR_MS = DEAR_MS
-local function Tight(zoneID, collector)
-    local s = Store()
-    local z = s and Zone(s, zoneID)
-    if z and z.n >= (collector and LIMITS.zoneCollector or LIMITS.zone) then return true end
-    return Total() >= (collector and LIMITS.totalCollector or LIMITS.total)
-end
--- how dear the receiver's next bite may be at the most, in ms (0: as any bite)
-function R.Dear()
-    local job = current
-    if job and job.phase == "take" and job.tight then return DEAR_MS end
-    return 0
-end
+-- (At a limit every new piece pushes one out. With a zone's pieces in one table the game put that table in order
+-- now and then, all of it at once, and such a bite had to be foreseen as dear: with the parts - see the store - a
+-- bite at a limit is a bite as any other.)
 local function AbortJob()
     local job = current
     current = nil
@@ -577,7 +661,6 @@ local function JobStep(job, budget, st, today)
             else
                 job.phase, job.i, job.log = "take", 1, {}
                 job.new, job.changed, job.full, job.evicted = 0, 0, 0, 0
-                job.tight = Tight(d.zone, st.collector)
             end
         end
         return used + 1
@@ -612,7 +695,6 @@ local function JobStep(job, budget, st, today)
         i, used = i + 1, used + 1
     end
     job.i = i
-    job.tight = Tight(zoneID, collector)
     if i > n then
         current = nil
         Book(job, today)
@@ -626,8 +708,16 @@ local function JobStep(job, budget, st, today)
 end
 
 -- The look through the whole store: what was not reported for 90 days goes; a list of codes longer than the
--- switches allow now is cut to the smallest; what is no piece goes; the zones' counts are set right.
+-- switches allow now is cut to the smallest; what is no piece goes (also a piece that lies in another part than
+-- its key says), what is no part goes; the zones' counts are set right. Zone by zone, part by part: run.b the
+-- part being read (run.t its table, run.more its codes' table, run.key the last key read); then the zone's i.
 local pass = { db = nil, gen = nil, day = nil, run = nil }
+local function IsPart(b)
+    return type(b) == "number" and b >= 0 and b <= 255 and b == floor(b)
+end
+local function NextZone(run)
+    run.zi, run.b, run.t, run.more, run.key, run.codes, run.cb, run.seen, run.gone = run.zi + 1, nil, nil, nil, nil, nil, nil, 0, 0
+end
 local function PassStep(budget, st, today, db)
     local s = Store()
     local run = pass.run
@@ -673,27 +763,57 @@ local function PassStep(budget, st, today, db)
         if type(zoneID) ~= "number" or not Good(z) then
             s[zoneID] = nil
             indexes[zoneID] = nil
-            run.zi, run.key, run.seen, run.gone = run.zi + 1, nil, 0, 0
-        else
-            local e, more = z.e, z.i
-            local key, meta = next(e, run.key)
-            if key == nil then
+            NextZone(run)
+        elseif run.codes then
+            -- (the zone's pieces are read) what lies in i and is no part with codes goes: not a table, not a part's
+            -- number, empty, or of a part without pieces
+            local all = z.i
+            local b, t = next(all, run.cb)
+            if b == nil then
                 local n = run.seen - run.gone
                 z.n = n
                 if n == 0 then
                     s[zoneID] = nil
                     indexes[zoneID] = nil
                 end
-                run.zi, run.key, run.seen, run.gone = run.zi + 1, nil, 0, 0
+                NextZone(run)
+            else
+                run.cb = b
+                if not IsPart(b) or type(t) ~= "table" or next(t) == nil or type(z.e[b]) ~= "table" then all[b] = nil end
+            end
+        elseif not run.t then
+            -- the next part of the zone (what is no part goes)
+            local b, t = next(z.e, run.b)
+            if b == nil then
+                run.codes, run.cb = true, nil
+            else
+                run.b = b
+                if not IsPart(b) or type(t) ~= "table" then
+                    z.e[b] = nil
+                else
+                    local more = z.i[b]
+                    run.t, run.key, run.more = t, nil, type(more) == "table" and more or nil
+                end
+            end
+        else
+            local t, more, b = run.t, run.more, run.b
+            local key, meta = next(t, run.key)
+            if key == nil then
+                -- (the part's end: a part left empty is no table)
+                if next(t) == nil then z.e[b] = nil end
+                if more and next(more) == nil then z.i[b] = nil end
+                run.t, run.more = nil, nil
             else
                 run.key = key
                 run.seen = run.seen + 1
                 local fine = type(key) == "number" and type(meta) == "number" and meta >= 0 and meta == floor(meta)
                     and meta < 70368744177664 and key >= 0 and key < 9437184 and key == floor(key) and key % 9 ~= 4
+                    and Part(z, key) == b
                 local id1, n, normal, stage, day
                 if fine then
                     id1, n, normal, stage, day = Unpack(meta)
-                    local v = more[key]
+                    local v
+                    if more then v = more[key] end
                     if n < 1 or n > 8 then
                         fine = false
                     elseif n == 1 then
@@ -705,16 +825,18 @@ local function PassStep(budget, st, today, db)
                     end
                 end
                 if not fine then
-                    e[key], more[key] = nil, nil
+                    t[key] = nil
+                    if more then more[key] = nil end
                     run.gone = run.gone + 1
                 elseif today - day > LIMITS.expire then
-                    e[key], more[key] = nil, nil
+                    t[key] = nil
+                    if more then more[key] = nil end
                     run.gone = run.gone + 1
                     stats.expired = stats.expired + 1
-                elseif n > limit then
+                elseif n > limit and more then
                     -- (F4 §F, the collector off: the lists are cut to the smallest codes; normal and the cost stay)
-                    ReadIds(z, key, id1, n)
-                    e[key] = Pack(id1, limit, normal, stage, day)
+                    ReadIds(z, b, key, id1, n)
+                    t[key] = Pack(id1, limit, normal, stage, day)
                     more[key] = IdsValue(limit)
                 end
             end
@@ -826,11 +948,15 @@ function R.Count()
         for _, z in pairs(s) do
             if Good(z) then
                 zones = zones + 1
-                for _, meta in pairs(z.e) do
-                    if type(meta) == "number" then
-                        pieces = pieces + 1
-                        local _, n = Unpack(meta)
-                        if n >= 2 then capable = capable + 1 end
+                for _, part in pairs(z.e) do
+                    if type(part) == "table" then
+                        for _, meta in pairs(part) do
+                            if type(meta) == "number" then
+                                pieces = pieces + 1
+                                local _, n = Unpack(meta)
+                                if n >= 2 then capable = capable + 1 end
+                            end
+                        end
                     end
                 end
             end
@@ -857,10 +983,11 @@ local COSTS = { 100, 150, 200, 300 }
 function R.Read(zoneID, key)
     local s = Store()
     local z = s and Zone(s, zoneID)
-    local meta = z and z.e[key]
+    if not z then return end
+    local meta, b = Find(z, key)
     if not meta then return end
     local id1, n, normal, stage, day = Unpack(meta)
-    n = ReadIds(z, key, id1, n)
+    n = ReadIds(z, b, key, id1, n)
     local list = {}
     for j = 1, n do list[j] = ids[j] end
     return { ids = list, normal = normal == 1, cost = COSTS[stage + 1], day = day }
@@ -884,6 +1011,7 @@ R.Account = function(id) return accounts[id] end
 R.Accounts = function() return nAccounts end
 R.Pass = function() return pass end
 R.Total = Total
+R.Orders = function() return indexes end
 R.accounts = accounts
 
 local frame = CreateFrame("Frame")

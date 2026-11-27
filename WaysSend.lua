@@ -1253,22 +1253,11 @@ function S.Frame()
     -- (0.2.5 a4, R1 M3) a bite begins only while it fits into FRAME_MS: by the largest bite of this frame so far
     -- (0.2.5 a6, S4a-3) the receiver's work (a message checked and taken in, the look through the store) and the
     -- sender's take turns in the same time of a frame; the frame ends when neither has anything to do
-    -- A bite of the receiver at a limit of its store may be dear (R.Dear): it begins only while that much fits; when
-    -- it does not, the sender may still have a small one.
     local now, biggest, idle = t0, BITE_MS, 0
-    while true do
+    while now - t0 + biggest + spent < FRAME_MS do
         receiveTurn = not receiveTurn
-        local need = biggest
-        if receiveTurn then
-            local dear = R.Dear()
-            if dear > need then need = dear end
-        end
-        local used = 0
-        if now - t0 + need + spent < FRAME_MS then
-            if receiveTurn then used = R.Work(64) else used = Work(64) end
-        elseif need == biggest then
-            break
-        end
+        local used
+        if receiveTurn then used = R.Work(64) else used = Work(64) end
         if used == 0 then
             idle = idle + 1
             if idle == 2 then break end
