@@ -1283,7 +1283,7 @@ return function(part, env)
         local ok, err = pcall(run, function()
             local BASE = "Base-Forever"
             local n = 0
-            local before
+            local before, multipliers
             -- a store to begin with, a message of 30 pieces half taken in (one of them changes a piece that was there,
             -- with the limit of all reached: the others push pieces out), and one more message waiting
             local function half()
@@ -1295,6 +1295,7 @@ return function(part, env)
                 R.Put(1434, key(4, 10, 5), 601, 150, false, today - 3, false)
                 settle()
                 before = dump()
+                multipliers = { [1434] = db.waysForeign[1434].m, [1435] = db.waysForeign[1435].m }
                 assert(R.Count() == 11, "test setup: the store to begin with")
                 local who = ("Half%d-Forever"):format(n)
                 event(row(1434, 0, 10, 30), who)
@@ -1309,6 +1310,8 @@ return function(part, env)
                 assert(R.Job().i < 30 and R.Waiting() == 1 and a.reserved == 30 and dump() ~= before and R.Read(1434, key(3, 10, 5))
                     and R.Job().evicted >= 8 and #R.Read(1434, key(4, 10, 5)).ids == 2 and R.Read(1434, key(4, 10, 5)).normal,
                     "test setup: half taken in")
+                -- (the ten pieces of the other zone are pushed out by now: that zone is gone)
+                assert(R.Job().evicted >= 10 and db.waysForeign[1435] == nil, "test setup: the other zone still there")
                 return a, who
             end
             -- after the change: nothing of the message stays, however long the work goes on
@@ -1320,6 +1323,13 @@ return function(part, env)
                 assert(not R.Job() and R.Waiting() == 0, what .. ": something still waits or is being taken in")
                 assert(a.reserved == 0 and #a.t == 0 and a.used == 0, what .. ": the steps were not given back")
                 assert(dump() == before, what .. ": the store is not as before - " .. dump():sub(1, 300))
+                -- (a zone that was emptied by the message and is made again has its multiplier of before; after
+                -- /gcr ways clear there is no store)
+                if before ~= "" then
+                    for zone, m in pairs(multipliers) do
+                        assert(db.waysForeign[zone].m == m, ("%s: zone %d has another multiplier than before"):format(what, zone))
+                    end
+                end
                 assert(dropped(zero) == wantDropped, what .. ": dropped " .. dropped(zero) .. " (wanted " .. wantDropped .. ")")
             end
             local function taken(what, who, y)
