@@ -36874,7 +36874,7 @@ end
 -- (0.2.5 a6) S4a-3: receiving the ways
 for _, part in ipairs({ "merge", "window", "quota", "origin", "validate", "store", "transitions", "expiry", "off", "display", "frame", "stock" }) do
     step("S4a-3: " .. part, function()
-        assert(loadfile(ROOT .. "/tools/ways_receive_test.lua"))()(part, { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note, timers = timers })
+        assert(loadfile(ROOT .. "/tools/ways_receive_test.lua"))()(part, { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note, timers = timers, eventFrames = eventFrames })
     end)
 end
 

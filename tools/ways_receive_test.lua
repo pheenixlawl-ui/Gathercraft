@@ -1467,8 +1467,21 @@ return function(part, env)
             assert(dump() == before and R.Waiting() == 0 and not R.Job() and R.Accounts() == 0 and a.reserved == 0, "a login: " .. dump():sub(1, 200))
             -- a logout with a message half taken in: nothing of it is in the saved data
             a = half()
-            -- (the receiver's own handler of PLAYER_LOGOUT: the other parts' logout is not this test's)
-            R.Logout()
+            -- (the receiver's own handler of PLAYER_LOGOUT - a frame that listens to nothing else: the other parts'
+            -- logout is not this test's)
+            local leaving
+            for f in pairs(env.eventFrames["PLAYER_LOGOUT"] or {}) do
+                local others = 0
+                for event, set in pairs(env.eventFrames) do
+                    if event ~= "PLAYER_LOGOUT" and set[f] then others = others + 1 end
+                end
+                if others == 0 then
+                    assert(not leaving, "test setup: two frames that only listen to the logout")
+                    leaving = f
+                end
+            end
+            assert(leaving, "the receiver does not listen to the logout")
+            leaving.__scripts.OnEvent(leaving, "PLAYER_LOGOUT")
             assert(dump() == before and not R.Job() and a.reserved == 0, "a logout: " .. dump():sub(1, 200))
         end)
         if other then ns.db = db end
@@ -2061,10 +2074,11 @@ return function(part, env)
                 interpreted(true)
                 for _ = 1, 50 do frame() end
                 assert(R.Usable(), "test setup: at rest")
+                -- (by the thread's own CPU time: a frame during which the machine did something else is not the code's)
                 local most = 0
                 for _ = 1, 200 do
-                    local wt = frame()
-                    if wt > most then most = wt end
+                    local _, ct = frame()
+                    if ct > most then most = ct end
                 end
                 -- (the fine clock of this test makes garbage itself: the frames counted for garbage run on the game's clock)
                 S.clock = keepMore.clock

@@ -879,15 +879,13 @@ R.accounts = accounts
 
 local frame = CreateFrame("Frame")
 frame:RegisterEvent("PLAYER_LOGIN")
-frame:RegisterEvent("PLAYER_LOGOUT")
+frame:SetScript("OnEvent", function() R.Reset() end)
 -- (a logout or /reload while a message is half taken in: nothing of it stays in the saved data)
 function R.Logout()
     if current then AbortJob() end
 end
-frame:SetScript("OnEvent", function(_, event)
-    if event == "PLAYER_LOGIN" then
-        R.Reset()
-    else
-        R.Logout()
-    end
-end)
+-- (a frame of its own for the logout: the tests find the starter data's loader as the one frame that listens to
+-- both the login and the logout)
+local leaving = CreateFrame("Frame")
+leaving:RegisterEvent("PLAYER_LOGOUT")
+leaving:SetScript("OnEvent", function() R.Logout() end)
