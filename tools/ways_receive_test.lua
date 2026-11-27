@@ -2400,6 +2400,26 @@ return function(part, env)
             S.Frame()
             hold(queued() >= 0 and queued() < 20, ("the frame after: %d in line"):format(queued()))
             look()
+
+            -- 10. the own code, with a name that is not known as the own when the message comes (Sync.lua's question
+            -- says no): the message waits as any other of the channel, and the look - which works out the code -
+            -- finds the own echo: a P is counted and told as the echo, a W is kept as "self" and goes nowhere
+            begin()
+            zero = drops()
+            local flags = ns.SyncSenderFlags
+            ns.SyncSenderFlags = function() return false, false end
+            echo, echoes = h.echo, 0
+            S.OnEcho = function(...) echoes = echoes + 1 return onEcho(...) end
+            comes("P", "Test Player-Forever")
+            comes(row(1434, 0, 1, 3), "Test Player-Forever")
+            ns.SyncSenderFlags = flags
+            assert(queued() == 2 and h.echo == echo and echoes == 0, ("the own code under a name not known: %d in line, %d echoes"):format(queued(), h.echo - echo))
+            look()
+            S.OnEcho = onEcho
+            settle()
+            assert(h.echo == echo + 1 and echoes == 1 and R.stats.taken == 0 and R.Waiting() == 0 and dropped(zero) == "" and db.waysForeign == nil
+                and R.Accounts() == 0 and lastKept(2) == "P:self W:self",
+                ("the own code at the look: %d echoes, %d taken in, dropped %s, kept %s"):format(h.echo - echo, R.stats.taken, dropped(zero), lastKept(2)))
             assert(#bad == 0, table.concat(bad, "; "))
         end)
         sync.blocked["Blocked-Forever"] = nil
