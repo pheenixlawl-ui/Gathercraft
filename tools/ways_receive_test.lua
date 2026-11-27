@@ -1834,7 +1834,8 @@ return function(part, env)
             for file in toc:gmatch("[^\n]+") do
                 if file:match("%.lua$") and not file:match("^#") and not file:match("^Libs") then
                     files = files + 1
-                    local text = source((file:gsub("\\", "/")))
+                    -- (the code: a comment may name the store or the receiver)
+                    local text = source((file:gsub("\\", "/"))):gsub("%-%-[^\n]*", "")
                     if file ~= "WaysReceive.lua" then
                         assert(not text:find("waysForeign", 1, true), file .. " reads the foreign store")
                     end
@@ -1933,6 +1934,7 @@ return function(part, env)
                 runs = runs or 15
                 local wallMax, cpuMax, worst, worstWall, overC, overW = {}, {}, 0, 0, 0, 0
                 local off, offWall, offCpu = 0, 0, 0
+                local lastFrames = 0
                 for rep = 1, runs do
                     local incoming = build(rep)
                     local zeroDrops = drops()
@@ -1954,7 +1956,7 @@ return function(part, env)
                             end
                         end
                         if done(f) then
-                            finished = true
+                            finished, lastFrames = true, f
                             break
                         end
                     end
@@ -1970,11 +1972,11 @@ return function(part, env)
                 table.sort(wallMax)
                 table.sort(cpuMax)
                 local mid = floor((runs + 1) / 2)
-                note("MEASURE S4a-3 " .. part .. ": " .. name, ("over 0.5 ms %d/%d of %d runs (CPU/wall); %d frames off the CPU (the most %.3f wall, %.3f CPU)"):format(
-                    overC, overW, runs, off, offWall, offCpu))
-                note("MEASURE S4a-3 " .. part .. ": " .. name .. " (ms, the most in one frame of a run: least / median / most)",
-                    ("CPU %.3f / %.3f / %.3f, wall %.3f / %.3f / %.3f"):format(cpuMax[1], cpuMax[mid], cpuMax[runs], wallMax[1], wallMax[mid], wallMax[runs]))
-                return { name = name, cpu = worst, wall = worstWall, overC = overC, overW = overW }
+                -- (the most in one frame of a run, in ms: the least, the median and the most of the runs; the runs with a
+                -- frame over 0.5 ms; the frames whose thread was off the CPU)
+                note("MEASURE S4a-3 " .. part .. ": " .. name .. ":", ("CPU %.3f/%.3f/%.3f wall %.3f/%.3f/%.3f, over %d/%d of %d, off-CPU %d"):format(
+                    cpuMax[1], cpuMax[mid], cpuMax[runs], wallMax[1], wallMax[mid], wallMax[runs], overC, overW, runs, off))
+                return { name = name, cpu = worst, wall = worstWall, overC = overC, overW = overW, frames = lastFrames }
             end
             local results = {}
             local function check()
@@ -2036,19 +2038,19 @@ return function(part, env)
                 collectgarbage("restart")
                 S.clock = Wall
                 interpreted(false)
-                note("MEASURE S4a-3 frame: at rest, with a store of 1,000 pieces", ("garbage in 1,000 frames %.2f KB, the most in one of 200 frames %.3f ms"):format(made, most))
+                note("MEASURE S4a-3 frame: at rest, 1,000 pieces stored:", ("garbage in 1,000 frames %.2f KB, a frame at the most %.3f ms"):format(made, most))
                 -- (as the sender's test holds it: less than 1 KB in 1,000 frames - nothing made frame by frame)
                 assert(made < 1, ("garbage at rest: %.2f KB in 1,000 frames"):format(made))
                 assert(most < 0.1, ("a frame at rest took %.3f ms"):format(most))
 
                 -- 2. ten messages of 240 new pieces each in one frame, every second, three seconds: checked and taken in
-                results[#results + 1] = measure("10 W of 240 steps in a frame, 3 s", function()
+                results[#results + 1] = measure("10 W x 240 steps in a frame, 3 s", function()
                     begin()
                     return tenASecond(3, function(n) return 1434 + floor((n - 1) / 15) end, function(n) return (n - 1) % 15 end)
                 end, 400, function(f) return f > 123 and R.stats.taken == 30 end)
                 assert(R.stats.new == 7200 and R.Count() == 7200, "test setup: the 30 messages' pieces")
                 -- the same pieces again from other senders: every piece gets its second code
-                results[#results + 1] = measure("10 W of 240 steps in a frame, the pieces known", function()
+                results[#results + 1] = measure("10 W x 240, the pieces known", function()
                     begin()
                     for n = 1, 10 do
                         for x = 0, 239 do R.Put(1434, key(x, n, 5), 900, 100, true, today, false) end
@@ -2057,14 +2059,14 @@ return function(part, env)
                 end, 200, function() return R.stats.taken == 10 end)
                 -- 3. a full zone (8,000 pieces with one code): ten messages of 240 new pieces - the order of the pieces to
                 -- push out is made in bites, 2,400 pieces are pushed out
-                results[#results + 1] = measure("10 W of 240 steps into a full zone", function()
+                results[#results + 1] = measure("10 W x 240 into a full zone", function()
                     begin()
                     for i = 0, 7999 do R.Put(1436, key(i % 200, floor(i / 200), 5), 900, 100, true, today - 1 - i % 40, false) end
                     return tenASecond(1, function() return 1436 end, function(n) return 40 + n end)
                 end, 1500, function() return R.stats.taken == 10 end, 9)
                 assert(R.stats.evicted == 2400 and db.waysForeign[1436].n == 8000, "test setup: pushed out " .. R.stats.evicted)
                 -- 4. the look through a store of 30,000 pieces, half of them expired - and ten messages coming meanwhile
-                results[#results + 1] = measure("the look through 30,000 pieces, 10 W coming", function()
+                results[#results + 1] = measure("look through 30,000, 10 W coming", function()
                     begin()
                     for z = 0, 3 do
                         for i = 0, 7499 do
@@ -2076,7 +2078,7 @@ return function(part, env)
                 assert(R.stats.expired == 15000, "test setup: expired " .. R.stats.expired)
                 -- 5. a flood in one frame: 40 W from the public channel (10 take a place, 30 are dropped as busy), 10 P,
                 -- 10 W from another channel - the messages alone are what the frame costs
-                results[#results + 1] = measure("a frame with 60 messages (10 W taken, 30 busy, 10 P, 10 from another channel)", function()
+                results[#results + 1] = measure("60 messages in a frame", function()
                     begin()
                     local list = {}
                     for i = 1, 40 do
@@ -2097,7 +2099,7 @@ return function(part, env)
                 fire("PLAYER_LOGIN")
                 frameT = frameT + 400
                 local sent0
-                results[#results + 1] = measure("the sender making and sending (500 in rest), 10 W of 240 steps coming", function()
+                results[#results + 1] = measure("sender at work too, 10 W x 240", function()
                     begin()
                     local e, rest = {}, {}
                     for y = 5, 6 do
@@ -2123,12 +2125,12 @@ return function(part, env)
                 -- 7. (noted, not held to the limit: the game hands the messages out before the frames' own work) the ten
                 -- messages after the work frame of their frame
                 late = true
-                local r = measure("(noted) 10 W of 240 steps after the work frame of their frame", function()
+                local r = measure("(noted) 10 W after the work frame", function()
                     begin()
                     return tenASecond(1, function() return 1434 end, function(n) return n end)
                 end, 200, function() return R.stats.taken == 10 end)
                 late = false
-                note("MEASURE S4a-3 frame: (noted) the messages after the work frame", ("the most in one frame %.3f ms CPU"):format(r.cpu))
+                assert(r.cpu < 1, "the messages after the work frame: " .. r.cpu)
             else
                 -- the limit stock with the collector: 200,000 pieces (4 zones of 50,000) with 8 codes each
                 db.waysCollector = true
@@ -2163,18 +2165,18 @@ return function(part, env)
                     end
                 end
                 size(db.waysForeign, 1)
-                note("MEASURE S4a-3 stock: 200,000 pieces with 8 codes each", ("saved data about %.1f MB in %d lines, memory %.1f MB"):format(
+                note("MEASURE S4a-3 stock: 200,000 pieces x 8 codes:", ("saved data about %.1f MB in %d lines, memory %.1f MB"):format(
                     bytes / 1048576, lines, kb / 1024))
                 -- the look through it (every piece; none expires), frame by frame
                 frameT = frameT + 120
                 today = today + 1
-                local r = measure("the look through 200,000 pieces", function() return nil end, 60000, function() return R.Usable() end, 1)
+                local r = measure("look through 200,000", function() return nil end, 60000, function() return R.Usable() end, 1)
                 results[#results + 1] = r
                 -- ten messages of 240 new pieces into the full store: the orders of the pieces to push out are made (every
                 -- zone's, 200,000 pieces looked at) - no piece has one code only, so the new pieces are dropped
                 frameT = frameT + 120
                 local incoming = tenASecond(1, function() return 1438 end, function(n) return n end)
-                results[#results + 1] = measure("10 W of 240 steps into the full store", function() return incoming end, 60000,
+                results[#results + 1] = measure("10 W x 240 into the full store", function() return incoming end, 60000,
                     function() return R.stats.taken == 10 end, 1)
                 assert(R.stats.full == 2400 and R.Count() == 200000, "test setup: the full store took a piece")
                 -- the same with 3,000 pieces of one code among them: 2,400 of them are pushed out, the oldest first
@@ -2189,13 +2191,13 @@ return function(part, env)
                 assert(R.Count() == 200000, "test setup: the limit stock with pieces of one code")
                 frameT = frameT + 120
                 incoming = tenASecond(1, function() return 1438 end, function(n) return 20 + n end)
-                results[#results + 1] = measure("10 W of 240 steps into the full store, 2,400 pieces pushed out", function() return incoming end, 120000,
+                results[#results + 1] = measure("10 W x 240, 2,400 pushed out", function() return incoming end, 120000,
                     function() return R.stats.taken == 10 end, 1)
                 assert(R.stats.evicted == 2400 and R.stats.full == 0 and R.Count() == 200000 and R.Total() == 200000,
                     ("test setup: %d pushed out, %d not stored"):format(R.stats.evicted, R.stats.full))
                 check()
-                note("MEASURE S4a-3 stock: the most work in one frame (ms CPU)", ("the look through %.3f, messages into the full store %.3f, with pieces pushed out %.3f"):format(
-                    results[1].cpu, results[2].cpu, results[3].cpu))
+                note("MEASURE S4a-3 stock: frames needed:", ("look through %d, 10 W into the full store %d, with 2,400 pushed out %d"):format(
+                    results[1].frames, results[2].frames, results[3].frames))
             end
         end)
         collectgarbage("restart")

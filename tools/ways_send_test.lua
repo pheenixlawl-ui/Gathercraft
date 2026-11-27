@@ -1430,6 +1430,10 @@ return function(part, env)
                 S.Reset()
                 for _ = 1, 3 do S.Work(64) end -- (the sorting under way)
             end
+            -- (0.2.5 a6, S4a-3: what a message that came or the coordinator cost earlier at this same time of the mock is
+            -- not this test's - a frame clears it; and the receiver, which takes turns with the sender in the frame, has
+            -- seen this test's state by then and has nothing to do: its turns read no clock)
+            S.Frame()
             fresh()
             local now = GetTime()
             step = 0.15
