@@ -134,7 +134,7 @@ Prices come from your own scan, so they're as fresh as your last visit. Some tra
 
 **"What does sharing send?"**
 
-Node positions (object, zone, coordinates), a short question for a zone's nodes when you arrive, and the Gathercraft version you run. In the public channel also the ways you rode on earlier days, with a pseudonymous sender code (Options › Sharing › Share ridden ways). Nothing else about you or your character. Off with one click.
+Node positions (object, zone, coordinates), a short question for a zone's nodes when you arrive, and the Gathercraft version you run – in the public channel also the ways you rode on earlier days (Options › Sharing › Share ridden ways). Players who receive it can see which character sends it, in the public channel as in your guild. Their Gathercraft keeps up to four reporter names with a spot and a pseudonymous sender code with the reported ways. Nothing else about you or your character. Off with one click.
 
 **"Does Gathercraft record where I ride?"**
 

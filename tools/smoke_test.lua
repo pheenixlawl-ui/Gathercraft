@@ -19666,7 +19666,8 @@ step("What's new: 0.2.4 after an update, in this language and all translations; 
         and readme:find(("a stranger's node needs confirmations from %d different players before it counts"):format(ns.SYNC_CONFIRMATIONS), 1, true),
         "README: the confirmations")
     -- (0.2.5 a10, Codex' check of the merge, M1) with the ways' sync: the ways too, in the public channel
-    assert(readme:find("Node positions (object, zone, coordinates), a short question for a zone's nodes when you arrive, and the Gathercraft version you run. In the public channel also the ways you rode on earlier days, with a pseudonymous sender code (Options › Sharing › Share ridden ways). Nothing else about you or your character. Off with one click.", 1, true),
+    -- (0.2.5 a10, Codex' check of a10, M2) who sees the sender: the character, in the channel as in the guild
+    assert(readme:find("Node positions (object, zone, coordinates), a short question for a zone's nodes when you arrive, and the Gathercraft version you run – in the public channel also the ways you rode on earlier days (Options › Sharing › Share ridden ways). Players who receive it can see which character sends it, in the public channel as in your guild. Their Gathercraft keeps up to four reporter names with a spot and a pseudonymous sender code with the reported ways. Nothing else about you or your character. Off with one click.", 1, true),
         "README, FAQ: what sharing sends")
     assert(readme:find('\n**"Does Gathercraft record where I ride?"**\n\nYes. It notes the ways you ride as rough 25-yard steps, so your routes can follow real paths instead of cutting across cliffs. With sharing in the public channel on, the ways of earlier days also go to other Gathercraft players – turn off Options › Sharing › Share ridden ways to keep them on your computer. If you want to help, `/gcr shareways` shows your ways as text you can send through a short form – only the ways, no names, no times.\n', 1, true),
         "README, FAQ: no question on the ways you ride")
@@ -41207,7 +41208,10 @@ step("Sharing 0.2.5 a10: no text says the ridden ways stay on this computer - th
     local PATHS = "Paths: recording is %s. %d path pieces in %d zones (at most %d), about %d KB in the saved data."
     local NOTE = "New: Gathercraft notes which ways you ride, as small pieces per map square. Later routes can go around obstacles with it. Switch: Options, %s. What it holds: /gcr paths"
     local OLD = { "Only on this computer, nothing is sent. Helps routes later.", "Only node spots are shared. Minimap spots follow once you harvest them.", "Paths: recording is %s. %d path pieces in %d zones (at most %d), about %d KB in the saved data. Only on this computer.", "New: Gathercraft notes which ways you ride, as small pieces per map square - only on this computer, nothing is sent. Later routes can go around obstacles with it. Switch: Options, %s. What it holds: /gcr paths" }
-    local SEND = "Node positions (object, zone, coordinates), a short question for a zone's nodes when you arrive, and the Gathercraft version you run. In the public channel also the ways you rode on earlier days, with a pseudonymous sender code (Options › Sharing › Share ridden ways). Nothing else about you or your character. Off with one click."
+    local SEND = "Node positions (object, zone, coordinates), a short question for a zone's nodes when you arrive, and the Gathercraft version you run – in the public channel also the ways you rode on earlier days (Options › Sharing › Share ridden ways). Players who receive it can see which character sends it, in the public channel as in your guild. Their Gathercraft keeps up to four reporter names with a spot and a pseudonymous sender code with the reported ways. Nothing else about you or your character. Off with one click."
+    -- (Codex' check of a10, M2) the answer before: it said a code is sent, and "nothing else" - the players get the
+    -- character that sends, their Gathercraft keeps reporter names and makes the code itself
+    local SEND_BEFORE = "Node positions (object, zone, coordinates), a short question for a zone's nodes when you arrive, and the Gathercraft version you run. In the public channel also the ways you rode on earlier days, with a pseudonymous sender code (Options › Sharing › Share ridden ways). Nothing else about you or your character. Off with one click."
     local RIDE = "Yes. It notes the ways you ride as rough 25-yard steps, so your routes can follow real paths instead of cutting across cliffs. With sharing in the public channel on, the ways of earlier days also go to other Gathercraft players – turn off Options › Sharing › Share ridden ways to keep them on your computer. If you want to help, `/gcr shareways` shows your ways as text you can send through a short form – only the ways, no names, no times."
     -- what no shown text and no line of the README may say any more
     local SAID = { "nothing is sent", "Nothing is sent automatically", "Only on this computer", "only on this computer", "on your own computer only", "Only node spots" }
@@ -41303,6 +41307,12 @@ step("Sharing 0.2.5 a10: no text says the ridden ways stay on this computer - th
         local readme = Read("README.md")
         for _, s in ipairs(SAID) do assert(not readme:find(s, 1, true), "README says: " .. s) end
         assert(readme:find("\n" .. SEND .. "\n", 1, true), "README: the answer to what sharing sends")
+        assert(not readme:find(SEND_BEFORE, 1, true) and not readme:find("with a pseudonymous sender code (", 1, true),
+            "README: the answer of before - as if only a code went")
+        -- the switch's tooltip and the note before the first send say the same: the character is seen in the channel
+        assert(Read("Options.lua"):find("A pseudonymous sender code is stored with them, and players in the channel can see which character sends.", 1, true),
+            "the tooltip of Share ridden ways no longer says who is seen")
+        assert(Read("WaysSend.lua"):find("Your character is visible in the channel while it sends.", 1, true), "the note before the first send no longer says who is seen")
         assert(readme:find('\n**"Does Gathercraft record where I ride?"**\n\n' .. RIDE .. "\n", 1, true), "README: the answer about the ways you ride")
     end)
     ns.db.waysShareOff, ns.db.sync.enabled, ns.db.sync.public = keep.off, keep.enabled, keep.public
