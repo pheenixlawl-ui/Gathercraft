@@ -203,6 +203,13 @@ return function(part, env)
             takes0 = takes
             advance(20)
             assert(#sends(m, WAY) == 0 and takes == takes0, ("the public channel off: %d W, the sender asked %d times"):format(#sends(m, WAY), takes - takes0))
+            -- (the switch itself holds the W back, not only the missing number: the client still names a number for
+            -- GathercraftSync - left by the switch, the game not done with it yet - and no W goes, the sender is not asked)
+            number = 7
+            advance(20)
+            assert(#sends(m, WAY) == 0 and takes == takes0, ("the public channel off, a number still named: %d W, the sender asked %d times"):format(#sends(m, WAY), takes - takes0))
+            assert(#sends(m, nil, "CHANNEL") == 0, "the public channel off, a number still named: a message went to the channel")
+            number = 0
             advance(45)
             assert(ping() == L["Ways ping not sent: the public channel is off."], "the public channel off: the ping said " .. tostring(said[#said]))
             number = 6

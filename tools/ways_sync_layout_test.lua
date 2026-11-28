@@ -90,5 +90,16 @@ return function(ns, frames)
     ub:SetChecked(was) ub.__scripts.OnClick(ub)
     assert(now==not was and ns.WaysSync.State().use==was,"Use shared ways does not switch where it stands")
     ns.db.waysShareOff,ns.db.waysUseOff=keep.share,keep.use
+    -- the nodes' switch on this page tells the ways' sync at once (0.2.5 S4a-1, kept in the merge): what waits for
+    -- the ways belongs to the state before - the ways' generation moves with the click, not a frame later
+    local nodes=assert(findOn(pages.sync,"Share nodes with other players","FontString"),"the nodes' switch is not on Sharing")
+    local nb=box(nodes)
+    local on=ns.db.sync.enabled==true
+    ns.WaysSync.State()
+    local gen=ns.WaysSync.Generation()
+    nb:SetChecked(not on) nb.__scripts.OnClick(nb)
+    local moved=ns.WaysSync.Generation()~=gen
+    nb:SetChecked(on) nb.__scripts.OnClick(nb)
+    assert(moved and (ns.db.sync.enabled==true)==on,"the nodes' switch on Sharing does not tell the ways' sync at once")
     ns.ShowOptionsSection("general")
 end
