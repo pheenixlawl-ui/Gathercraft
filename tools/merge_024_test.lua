@@ -61,7 +61,12 @@ return function(part, env)
     local function Share(x)
         local node = { id = "o1619", name = "Earthroot", type = "herb", x = x, y = 0.62, count = 1, last = time(), item = 2449 }
         table.insert(db.nodes[1412], node)
+        -- (with many node messages heard shortly before - the steps before this one - Sync.lua lets only a share of
+        -- the harvests out, by chance: not here)
+        local random = math.random
+        math.random = function() return 0 end
         ns.SyncShare(1412, node)
+        math.random = random
         made[#made + 1] = node
         return (",%d,"):format(math.floor(x * 10000 + 0.5))
     end
@@ -69,6 +74,25 @@ return function(part, env)
         for _, n in ipairs(made) do
             for i, x in ipairs(db.nodes[1412]) do if x == n then table.remove(db.nodes[1412], i) break end end
         end
+    end
+    -- ticks until cond() holds, `limit` seconds at the most; returns whether it does
+    local function wait(cond, limit)
+        local s = 0
+        while not cond() and s < limit do
+            advance(TICK)
+            s = s + TICK
+        end
+        return cond()
+    end
+    -- the node messages since `from` that carry one of the marks, in the order they went
+    local function marked(from, chan, marks)
+        local t = {}
+        for _, o in ipairs(sends(from, NODE, chan)) do
+            for i, mark in ipairs(marks) do
+                if o.msg:find(mark, 1, true) then t[#t + 1] = { i = i, o = o } end
+            end
+        end
+        return t
     end
     local function ping()
         local n = #said
@@ -86,7 +110,10 @@ return function(part, env)
             sync.enabled, sync.public = true, true
             slash("sync on") -- (joined: the number kept is 5)
             ns.WaysSync.Refresh()
-            advance(70) -- (the node queue empty, the last ping long ago)
+            advance(70) -- (the last ping long ago)
+            -- (what earlier steps left in the send queue goes out first: this test's node messages are the only ones)
+            assert(wait(function() return ns.SyncQueued() == 0 end, 240), "test setup: the send queue does not run empty")
+            advance(QUIET + TICK)
             -- 1. in the channel, nothing else to send: a W a tick, to the number of now
             local m = #out
             ready = true
@@ -103,14 +130,15 @@ return function(part, env)
             m = #out
             local takes0 = takes
             local marks = { Share(0.4011), Share(0.4122), Share(0.4233) }
-            advance(8)
+            wait(function() return #marked(m, "GUILD", marks) >= 3 end, 30)
+            advance(4 * TICK)
             assert(#sends(m, nil, "CHANNEL") == 0, ("the channel lost: %d messages went to a channel"):format(#sends(m, nil, "CHANNEL")))
             for i, mark in ipairs(marks) do
                 assert(#sends(m, NODE, "GUILD", mark) == 1, ("the channel lost: the guild's message of node %d went out %d times"):format(i, #sends(m, NODE, "GUILD", mark)))
             end
             assert(#sends(m, WAY) == 0 and takes == takes0, ("the channel lost: %d W, the sender asked %d times"):format(#sends(m, WAY), takes - takes0))
             assert(ping() == L["Ways ping not sent: you are not in the public Sync channel."] and #sends(m, WAY) == 0, "the channel lost: the ping")
-            assert(ns.SyncQueued() == 3, ("the channel lost: %d node messages wait (the three for the channel)"):format(ns.SyncQueued()))
+            assert(ns.SyncQueued() >= 3, ("the channel lost: %d node messages wait (the three for the channel at the least)"):format(ns.SyncQueued()))
 
             -- 3. the channel back, renumbered to 7: the three node messages first - each once, to 7, in their order -,
             -- no W and no ping while one of them waits, and the first W not before 5 s after the last of them; to 7
@@ -120,16 +148,20 @@ return function(part, env)
             advance(TICK)
             assert(ping() == L["Ways ping: busy, try again later."], "the channel back, node messages waiting: the ping was not busy")
             advance(30)
-            local nodes = sends(m, NODE, "CHANNEL")
-            assert(#nodes == 3, ("the channel back: %d node messages to the channel (the three that waited)"):format(#nodes))
-            for i, mark in ipairs(marks) do
-                assert(nodes[i].msg:find(mark, 1, true) and nodes[i].target == 7, ("the channel back: node message %d is not the %d. made, or went to %s"):format(i, i, tostring(nodes[i].target)))
+            local nodes = marked(m, "CHANNEL", marks)
+            assert(#nodes == 3, ("the channel back: %d of this test's node messages to the channel (the three that waited)"):format(#nodes))
+            for i = 1, 3 do
+                assert(nodes[i].i == i and nodes[i].o.target == 7, ("the channel back: node message %d is the %d. made, and went to %s"):format(i, nodes[i].i, tostring(nodes[i].o.target)))
             end
-            assert(#sends(m, NODE, "GUILD") == 0, "the channel back: a guild message went again")
+            assert(#marked(m, "GUILD", marks) == 0, "the channel back: a guild message went again")
             w = sends(m, WAY)
             assert(#w >= 3, "the channel back: no W after the node messages")
-            assert(w[1].t >= nodes[3].t + QUIET - 0.001 and w[1].t <= nodes[3].t + QUIET + 2 * TICK,
-                ("the channel back: the first W %.2f s after the last node message (wanted %d s, and no more than two ticks later)"):format(w[1].t - nodes[3].t, QUIET))
+            -- (the last node message of any kind before the first W: the W keep 5 s from it)
+            local lastNode
+            for _, o in ipairs(sends(m, NODE)) do if o.t <= w[1].t then lastNode = o end end
+            assert(lastNode and lastNode.t >= nodes[3].o.t, "the channel back: a W went before the node messages that waited")
+            assert(w[1].t >= lastNode.t + QUIET - 0.001 and w[1].t <= lastNode.t + QUIET + 2 * TICK,
+                ("the channel back: the first W %.2f s after the last node message (wanted %d s, and no more than two ticks later)"):format(w[1].t - lastNode.t, QUIET))
             for _, o in ipairs(w) do
                 assert(o.target == 7 and o.chan == "CHANNEL" and o.msg:byte(1) == 87, "the channel back: a ways message to " .. tostring(o.target))
             end
@@ -137,6 +169,7 @@ return function(part, env)
             -- 4. a ping first: it takes its tick - a node message made right after it goes a tick later, the next W too
             advance(61) -- (the minute between two pings)
             ready = false
+            assert(wait(function() return ns.SyncQueued() == 0 end, 120), "test setup: the send queue does not run empty before the ping")
             advance(QUIET + TICK) -- (nothing went for 5 s)
             m = #out
             assert(ping() == L["Ways ping sent. Another character with this build in the public Sync channel sees it in /gcr ways (pings seen)."], "the ping: " .. tostring(said[#said]))
@@ -146,7 +179,7 @@ return function(part, env)
             ready = true
             advance(12)
             local first = sends(m, NODE)[1]
-            assert(first and first.msg:find(mark, 1, true) and first.t >= p[1].t + TICK - 0.001,
+            assert(first and first.t >= p[1].t + TICK - 0.001 and #sends(m, NODE, nil, mark) >= 1,
                 ("a node message after the ping: %.2f s after it (a tick is %.1f s)"):format(first and first.t - p[1].t or -1, TICK))
             local after = sends(m, WAY)
             assert(#after >= 2 and after[2].msg:byte(1) == 87, "no W after the ping and the node message")
@@ -158,6 +191,7 @@ return function(part, env)
             -- the old channel messages are let go (a13), the guild's goes out once; no W and no ping while it is off;
             -- after the join the W go to the new number only
             ready = false
+            assert(wait(function() return ns.SyncQueued() == 0 end, 120), "test setup: the send queue does not run empty before the off")
             number = 0
             advance(QUIET + TICK)
             m = #out
