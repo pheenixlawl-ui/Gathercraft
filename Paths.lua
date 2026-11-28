@@ -620,7 +620,7 @@ local function Status()
     local p = DB()
     if not p then return end
     local total, zones = Count()
-    ns.Print((L["Paths: recording is %s. %d path pieces in %d zones (at most %d), about %d KB in the saved data. Only on this computer."]):format(
+    ns.Print((L["Paths: recording is %s. %d path pieces in %d zones (at most %d), about %d KB in the saved data."]):format(
         p.off and L["|cffff0000OFF|r"] or L["|cff00ff00ON|r"], total, zones, MAX_TOTAL, floor(total * BYTES_PER_PIECE / 1024 + 0.5)))
     local list = {}
     for mapID, z in pairs(p.zones) do list[#list + 1] = { mapID = mapID, n = z.n } end
@@ -676,7 +676,7 @@ frame:SetScript("OnEvent", function(_, event)
             C_Timer.After(12, function()
                 local now = DB()
                 if now and not now.off then
-                    ns.Print((L["New: Gathercraft notes which ways you ride, as small pieces per map square - only on this computer, nothing is sent. Later routes can go around obstacles with it. Switch: Options, %s. What it holds: /gcr paths"]):format(L["Sharing"]))
+                    ns.Print((L["New: Gathercraft notes which ways you ride, as small pieces per map square. Later routes can go around obstacles with it. Switch: Options, %s. What it holds: /gcr paths"]):format(L["Sharing"]))
                 end
             end)
         end

@@ -134,11 +134,11 @@ Prices come from your own scan, so they're as fresh as your last visit. Some tra
 
 **"What does sharing send?"**
 
-Node positions (object, zone, coordinates), a short question for a zone's nodes when you arrive, and the Gathercraft version you run. Nothing else about you or your character. Off with one click.
+Node positions (object, zone, coordinates), a short question for a zone's nodes when you arrive, and the Gathercraft version you run. In the public channel also the ways you rode on earlier days, with a pseudonymous sender code (Options › Sharing › Share ridden ways). Nothing else about you or your character. Off with one click.
 
 **"Does Gathercraft record where I ride?"**
 
-Yes – on your own computer only. It notes the ways you ride as rough 25-yard steps, so your routes can follow real paths instead of cutting across cliffs. Nothing is sent automatically. If you want to help, `/gcr shareways` shows your ways as text you can send through a short form – only the ways, no names, no times.
+Yes. It notes the ways you ride as rough 25-yard steps, so your routes can follow real paths instead of cutting across cliffs. With sharing in the public channel on, the ways of earlier days also go to other Gathercraft players – turn off Options › Sharing › Share ridden ways to keep them on your computer. If you want to help, `/gcr shareways` shows your ways as text you can send through a short form – only the ways, no names, no times.
 
 **"What does it cost?"**
 

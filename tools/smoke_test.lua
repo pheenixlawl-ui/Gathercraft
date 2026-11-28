@@ -14674,7 +14674,7 @@ step("Paths: on by default with a switch in the options, a note once, /gcr paths
         for i = from + 1, #log do if log[i]:find(text, 1, true) then return true end end
         return false
     end
-    local NOTE = (L["New: Gathercraft notes which ways you ride, as small pieces per map square - only on this computer, nothing is sent. Later routes can go around obstacles with it. Switch: Options, %s. What it holds: /gcr paths"]):format(L["Sharing"])
+    local NOTE = (L["New: Gathercraft notes which ways you ride, as small pieces per map square. Later routes can go around obstacles with it. Switch: Options, %s. What it holds: /gcr paths"]):format(L["Sharing"])
     local ok, err = pcall(function()
         -- the note: once, some seconds after the first login with this version
         advance(30) -- (the note of the session's own login is said and over)
@@ -14708,7 +14708,7 @@ step("Paths: on by default with a switch in the options, a note once, /gcr paths
         end
         local label = Find(L["Record the paths I ride"])
         assert(label, "no switch \"Record the paths I ride\" in the options")
-        assert(Find(L["Paths"]) and Find(L["Only on this computer, nothing is sent. Helps routes later."]), "the switch has no header or no hint")
+        assert(Find(L["Paths"]) and Find(L["Your ridden paths make the route line follow real ways."]), "the switch has no header or no hint")
         local box = (label.__pts.TOPLEFT and label.__pts.TOPLEFT[1]) or (label.__pts.LEFT and label.__pts.LEFT[1])
         assert(box and box.__kind == "CheckButton" and box.get and box.__scripts.OnClick, "test setup: the switch")
         local page = label.__parent
@@ -14736,7 +14736,7 @@ step("Paths: on by default with a switch in the options, a note once, /gcr paths
         mark = #log
         slash("paths")
         local _, _, _, bytes = ns.PathsLimits()
-        assert(Said(mark, (L["Paths: recording is %s. %d path pieces in %d zones (at most %d), about %d KB in the saved data. Only on this computer."]):format(L["|cff00ff00ON|r"], 0, 0, 30000, 0)), "/gcr paths with nothing recorded")
+        assert(Said(mark, (L["Paths: recording is %s. %d path pieces in %d zones (at most %d), about %d KB in the saved data."]):format(L["|cff00ff00ON|r"], 0, 0, 30000, 0)), "/gcr paths with nothing recorded")
         W.Start(100, 124)
         W.Go(1, 0, 110)
         player.map = 1411
@@ -14745,7 +14745,7 @@ step("Paths: on by default with a switch in the options, a note once, /gcr paths
         player.map = 1412
         mark = #log
         slash("paths")
-        assert(Said(mark, (L["Paths: recording is %s. %d path pieces in %d zones (at most %d), about %d KB in the saved data. Only on this computer."]):format(L["|cff00ff00ON|r"], 6, 2, 30000, math.floor(6 * bytes / 1024 + 0.5))), "/gcr paths after two rides")
+        assert(Said(mark, (L["Paths: recording is %s. %d path pieces in %d zones (at most %d), about %d KB in the saved data."]):format(L["|cff00ff00ON|r"], 6, 2, 30000, math.floor(6 * bytes / 1024 + 0.5))), "/gcr paths after two rides")
         assert(Said(mark, ("  %s: %d"):format(ns.GetZoneName(1412), 4)) and Said(mark, ("  %s: %d"):format(ns.GetZoneName(1411), 2)), "/gcr paths does not list the zones with their pieces")
         assert(bytes >= 25 and bytes <= 29, "a piece is said to take " .. tostring(bytes) .. " bytes; the saved file has 26.7")
         -- /gcr paths off and on do what the switch does
@@ -14786,7 +14786,7 @@ step("Paths: on by default with a switch in the options, a note once, /gcr paths
         assert(Said(mark, L["  /gcr paths        - the ways you ride, noted on this computer"]), "/gcr help does not name /gcr paths")
         -- every text in this language
         if LOCALE ~= "enUS" then
-            for _, key in ipairs({ "Paths", "Record the paths I ride", "Only on this computer, nothing is sent. Helps routes later.", "  ... and %d more zones",
+            for _, key in ipairs({ "Paths", "Record the paths I ride", "Your ridden paths make the route line follow real ways.", "  ... and %d more zones",
                 "No paths recorded yet.", "  /gcr paths        - the ways you ride, noted on this computer" }) do
                 assert(L[key] ~= key, "not translated: " .. key)
             end
@@ -15107,7 +15107,7 @@ step("/gcr paths: in every language the number of pieces stands with the pieces 
     -- as zones, the code hands the pieces first. A check with the same
     -- placeholders cannot see that; this one uses different numbers and the
     -- words of each language.
-    local KEY = "Paths: recording is %s. %d path pieces in %d zones (at most %d), about %d KB in the saved data. Only on this computer."
+    local KEY = "Paths: recording is %s. %d path pieces in %d zones (at most %d), about %d KB in the saved data."
     local words = {
         enUS = { "path pieces", "zones" }, deDE = { "Wegstücke", "Zonen" }, esES = { "tramos", "zonas" }, frFR = { "tronçons", "zones" },
         itIT = { "tratti", "zone" }, koKR = { "길 조각", "구역", true }, ptBR = { "trechos", "zonas" }, ruRU = { "Отрезков пути", "зон", true },
@@ -19665,9 +19665,10 @@ step("What's new: 0.2.4 after an update, in this language and all translations; 
     assert(not readme:find("fake nodes go nowhere", 1, true)
         and readme:find(("a stranger's node needs confirmations from %d different players before it counts"):format(ns.SYNC_CONFIRMATIONS), 1, true),
         "README: the confirmations")
-    assert(readme:find("Node positions (object, zone, coordinates), a short question for a zone's nodes when you arrive, and the Gathercraft version you run. Nothing else about you or your character. Off with one click.", 1, true),
+    -- (0.2.5 a10, Codex' check of the merge, M1) with the ways' sync: the ways too, in the public channel
+    assert(readme:find("Node positions (object, zone, coordinates), a short question for a zone's nodes when you arrive, and the Gathercraft version you run. In the public channel also the ways you rode on earlier days, with a pseudonymous sender code (Options › Sharing › Share ridden ways). Nothing else about you or your character. Off with one click.", 1, true),
         "README, FAQ: what sharing sends")
-    assert(readme:find('\n**"Does Gathercraft record where I ride?"**\n\nYes – on your own computer only. It notes the ways you ride as rough 25-yard steps, so your routes can follow real paths instead of cutting across cliffs. Nothing is sent automatically. If you want to help, `/gcr shareways` shows your ways as text you can send through a short form – only the ways, no names, no times.\n', 1, true),
+    assert(readme:find('\n**"Does Gathercraft record where I ride?"**\n\nYes. It notes the ways you ride as rough 25-yard steps, so your routes can follow real paths instead of cutting across cliffs. With sharing in the public channel on, the ways of earlier days also go to other Gathercraft players – turn off Options › Sharing › Share ridden ways to keep them on your computer. If you want to help, `/gcr shareways` shows your ways as text you can send through a short form – only the ways, no names, no times.\n', 1, true),
         "README, FAQ: no question on the ways you ride")
     assert(not readme:find("roadmap.jpg", 1, true) and not io.open(ROOT .. "/docs/roadmap.jpg"), "README: the roadmap picture is back")
     -- the changelog: 0.2.4 only, with the date of the release
@@ -41186,6 +41187,123 @@ step("Options 0.2.4 a16: the donation is on Sharing under Paths, Fishing has non
     ns.db.language = keep.lang ns.ApplyLanguage()
     slash("sync on") -- (joined again at the mock's number)
     advance(3)
+    ns.ShowOptionsSection(keep.section or "map")
+    GathercraftOptions:Refresh()
+    if not ok then error(err, 0) end
+end)
+-- (0.2.5 a10, Codex' check of the merge of 0.2.4 into the ways' sync, M1) With the ways' sync, the ways ridden on
+-- earlier days can go to other players (the public channel, "Share ridden ways" on unless turned off). No text says any
+-- more that they stay on this computer or that nothing is sent: the line under "Record the paths I ride" says what
+-- they are for - whether they go is the switch "Share ridden ways" and its tooltip's. The same for the line under the
+-- nodes' switch ("only node spots"), /gcr paths, the note after the first login and the README's two answers. The
+-- craft and skinning logs, the run summary's best runs and the prices ("never shared") stay as they are: not sent.
+-- (The "What's new" of 0.1.22 and 0.2.3 stay too: only the entry of the version you run is ever shown.)
+step("Sharing 0.2.5 a10: no text says the ridden ways stay on this computer - the line under Record the paths I ride says what they are for (the ways' sharing on and off, one line, every language); the nodes' line, /gcr paths, the note after the first login and the README", function()
+    local HINT = "Your ridden paths make the route line follow real ways."
+    local NODES = "Node spots are shared, minimap spots once you harvest them."
+    local PATHS = "Paths: recording is %s. %d path pieces in %d zones (at most %d), about %d KB in the saved data."
+    local NOTE = "New: Gathercraft notes which ways you ride, as small pieces per map square. Later routes can go around obstacles with it. Switch: Options, %s. What it holds: /gcr paths"
+    local OLD = { "Only on this computer, nothing is sent. Helps routes later.", "Only node spots are shared. Minimap spots follow once you harvest them.", "Paths: recording is %s. %d path pieces in %d zones (at most %d), about %d KB in the saved data. Only on this computer.", "New: Gathercraft notes which ways you ride, as small pieces per map square - only on this computer, nothing is sent. Later routes can go around obstacles with it. Switch: Options, %s. What it holds: /gcr paths" }
+    local SEND = "Node positions (object, zone, coordinates), a short question for a zone's nodes when you arrive, and the Gathercraft version you run. In the public channel also the ways you rode on earlier days, with a pseudonymous sender code (Options › Sharing › Share ridden ways). Nothing else about you or your character. Off with one click."
+    local RIDE = "Yes. It notes the ways you ride as rough 25-yard steps, so your routes can follow real paths instead of cutting across cliffs. With sharing in the public channel on, the ways of earlier days also go to other Gathercraft players – turn off Options › Sharing › Share ridden ways to keep them on your computer. If you want to help, `/gcr shareways` shows your ways as text you can send through a short form – only the ways, no names, no times."
+    -- what no shown text and no line of the README may say any more
+    local SAID = { "nothing is sent", "Nothing is sent automatically", "Only on this computer", "only on this computer", "on your own computer only", "Only node spots" }
+    local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
+    local keep = { lang = ns.db.language, off = ns.db.waysShareOff, section = ns.db.optionsSection, enabled = ns.db.sync.enabled, public = ns.db.sync.public }
+    local ok, err = pcall(function()
+        -- 1. the files of the shown texts: the new texts, none of the old; no text in quotes says it (the comments may)
+        for _, name in ipairs({ "Options.lua", "Paths.lua", "Ways.lua", "WaysSharing.lua", "WaysSend.lua", "WaysReceive.lua", "WaysIdentity.lua",
+            "WaysWire.lua", "WaysDonation.lua", "WaysDonationUI.lua", "Sync.lua", "Core.lua", "UI.lua", "Main.lua", "Route.lua" }) do
+            local src = Read(name)
+            for _, old in ipairs(OLD) do assert(not src:find(old, 1, true), name .. " still has the text: " .. old) end
+            for text in src:gmatch('"([^"\n]*)"') do
+                for _, s in ipairs(SAID) do assert(not text:find(s, 1, true), ("%s: the text %q says %q"):format(name, text, s)) end
+            end
+        end
+        assert(Read("Options.lua"):find('AddHint("' .. HINT .. '")', 1, true) and Read("Options.lua"):find('AddHint("' .. NODES .. '")', 1, true),
+            "Options.lua: the two new lines")
+        assert(Read("Paths.lua"):find('L["' .. PATHS .. '"]', 1, true) and Read("Paths.lua"):find('L["' .. NOTE .. '"]', 1, true), "Paths.lua: the two new texts")
+        -- 2. every language: the four new texts with the numbers in the same order, none of the old ones
+        local function Marks(s) local m = {} for x in s:gmatch("%%[ds]") do m[#m + 1] = x end return table.concat(m, " ") end
+        local langs = 0
+        for lang, d in pairs(ns.Locales) do
+            langs = langs + 1
+            for _, key in ipairs({ HINT, NODES, PATHS, NOTE }) do
+                local tr = d[key]
+                assert(type(tr) == "string" and tr ~= "" and tr ~= key, lang .. ": not translated - " .. key)
+                assert(Marks(tr) == Marks(key), lang .. ": other numbers than the English text - " .. tr)
+                assert(not tr:find("/1", 1, true) and not tr:find("\\", 1, true), lang .. ": a sign that does not belong in it - " .. tr)
+            end
+            for _, old in ipairs(OLD) do assert(d[old] == nil, lang .. ": the old text is still there - " .. old) end
+        end
+        assert(langs >= 9, "test setup: the nine translations, found " .. langs)
+        -- 3. on Sharing: the line right under "Record the paths I ride" is the new one, with the ways' sharing on and
+        --    off (it says the same either way: whether they go is the switch's own), one line in every language
+        local function Page(key)
+            local p
+            for _, f in ipairs(allFrames) do if f.__kind == "Frame" and f.key == key and f.__parent == GathercraftOptions.__content then p = f end end
+            if not p then for _, f in ipairs(allFrames) do if f.__kind == "Frame" and f.key == key then p = f end end end
+            return p
+        end
+        local function Px(text)
+            local px = 0
+            for ch in (text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gmatch("[%z\1-\127\194-\244][\128-\191]*") do px = px + (#ch >= 3 and 11 or 6) end
+            return px
+        end
+        local function Y(f) return f.__pts.TOPLEFT and f.__pts.TOPLEFT[2] end
+        ns.db.sync.enabled, ns.db.sync.public = true, true
+        local seen = 0
+        for _, off in ipairs({ false, true }) do
+            ns.db.waysShareOff = off or nil
+            for _, lang in ipairs(ns.LANGUAGES) do
+                if lang.code ~= "auto" then
+                    seen = seen + 1
+                    ns.db.language = lang.code ns.ApplyLanguage()
+                    ns.ShowOptionsSection("general") ns.ShowOptionsSection("sync") GathercraftOptions:Refresh()
+                    local L = ns.L
+                    local sync = Page("sync")
+                    assert(sync and sync:IsShown(), "test setup: the page Sharing")
+                    local rec, share, lines = nil, nil, {}
+                    for _, f in ipairs(allFrames) do
+                        if f.__parent == sync and f.__kind == "FontString" and type(f.__text) == "string" then
+                            local left = f.__pts.LEFT
+                            if left and left[1] and left[1].__kind == "CheckButton" then
+                                if f.__text == L["Record the paths I ride"] then rec = left[1] end
+                                if f.__text == L["Share ridden ways"] then share = left[1] end
+                            elseif f.__pts.RIGHT and f.__pts.TOPLEFT and f.__pts.TOPLEFT[1] == 30 then
+                                lines[#lines + 1] = f
+                            end
+                            for _, old in ipairs(OLD) do assert(f.__text ~= L[old] and f.__text ~= old, lang.code .. ": an old line on Sharing - " .. f.__text) end
+                            if lang.code == "enUS" then
+                                for _, s in ipairs(SAID) do assert(not f.__text:find(s, 1, true), "enUS: a line on Sharing says " .. s .. ": " .. f.__text) end
+                            end
+                        end
+                    end
+                    assert(rec and share, lang.code .. ": test setup - the switches Record the paths I ride and Share ridden ways")
+                    assert(share:GetChecked() == not off, lang.code .. ": the switch Share ridden ways does not show " .. tostring(not off))
+                    -- the line right under the switch: the first line below its box
+                    local under
+                    for _, f in ipairs(lines) do
+                        if Y(f) < Y(rec) and (not under or Y(f) > Y(under)) then under = f end
+                    end
+                    assert(under and under.__text == L[HINT], ("%s (sharing %s): the line under Record the paths I ride is %q"):format(lang.code,
+                        off and "off" or "on", tostring(under and under.__text)))
+                    assert(Px(under.__text) <= 510 - 30, ("%s: the line needs %d px, one line has %d"):format(lang.code, Px(under.__text), 510 - 30))
+                    local nodes
+                    for _, f in ipairs(lines) do if f.__text == L[NODES] then nodes = f end end
+                    assert(nodes and Px(nodes.__text) <= 510 - 30, lang.code .. ": the line under the nodes' switch is not the new one or not one line")
+                end
+            end
+        end
+        assert(seen == 20, "ten languages of text, sharing on and off: " .. seen)
+        -- 4. the README: what sharing sends - the ways too, in the public channel; where your ways go
+        local readme = Read("README.md")
+        for _, s in ipairs(SAID) do assert(not readme:find(s, 1, true), "README says: " .. s) end
+        assert(readme:find("\n" .. SEND .. "\n", 1, true), "README: the answer to what sharing sends")
+        assert(readme:find('\n**"Does Gathercraft record where I ride?"**\n\n' .. RIDE .. "\n", 1, true), "README: the answer about the ways you ride")
+    end)
+    ns.db.waysShareOff, ns.db.sync.enabled, ns.db.sync.public = keep.off, keep.enabled, keep.public
+    ns.db.language = keep.lang ns.ApplyLanguage()
     ns.ShowOptionsSection(keep.section or "map")
     GathercraftOptions:Refresh()
     if not ok then error(err, 0) end

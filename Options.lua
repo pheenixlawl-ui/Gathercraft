@@ -1195,7 +1195,8 @@ local function Build()
         function() return ns.db.sync and ns.db.sync.enabled end,
         function(on) ns.SyncCommand(on and "on" or "off"); ns.WaysSync.Refresh() end)
     -- (0.2.4 a16: one line in every language - this page has fixed rows; the old text ran over the next row)
-    AddHint("Only node spots are shared. Minimap spots follow once you harvest them.")
+    -- (0.2.5 a10: not "only" - with the ways' sync your ridden ways can be shared too)
+    AddHint("Node spots are shared, minimap spots once you harvest them.")
     AddCheck("Public channel (off = guild and friends only)",
         function() return ns.db.sync and ns.db.sync.public end,
         function(on)
@@ -1213,7 +1214,9 @@ local function Build()
     AddCheck("Record the paths I ride",
         function() return ns.PathsEnabled ~= nil and ns.PathsEnabled() end,
         function(on) if ns.PathsSetEnabled then ns.PathsSetEnabled(on) end end)
-    AddHint("Only on this computer, nothing is sent. Helps routes later.")
+    -- (0.2.5 a10, Codex' check of the merge, M1) what the paths are for; whether they go to other players is the
+    -- switch "Share ridden ways" and its tooltip's
+    AddHint("Your ridden paths make the route line follow real ways.")
     -- (0.2.4 S1) The route line's head and the arrow follow the paths you rode
     -- (Ways.lua). On unless turned off (Sven, 22.11.2026); saved as
     -- routeWaysOff = true when off - that name stays when the switch moves.
