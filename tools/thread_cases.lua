@@ -11,8 +11,14 @@
 --     threads.txt  per way:  way <id> <state> <reason> <booked> <limit> <repairs>
 --                            p <x> <y> <anchor 0/1> <slot>        the thread's points
 --                            e <slot> <kind> <s> <r> <x> <y>       the events (kind 0 corner,
---                                                                  1 side across x, 2 across y, 3 anchor)
+--                                                                  1 side across x, 2 across y, 3 anchor);
+--                                                                  (0.2.4 a9 R1) x, y and s of the finished
+--                                                                  drawing (in an arc its crossing)
 --                            d <k> <k> ...                         the points drawn
+--                            f <x> <y> <s>                         (0.2.4 a9) the finished drawing with its arcs,
+--                                                                  one line a point, s its yards along it
+--                            a <arcs> <sharp> <tries>              arcs drawn, corners left sharp by the check,
+--                                                                  corners to round (tried)
 --                            end
 -- Only Ways.lua's core is used (ns.WaysCore); the rest of the addon is not loaded.
 local ROOT, IN, OUT = arg[1], arg[2], arg[3]
@@ -83,6 +89,12 @@ while line do
             local d = {}
             for k = 1, t.dn do d[k] = tostring(t.dk[k]) end
             out:write("d " .. table.concat(d, " ") .. "\n")
+            -- (0.2.4 a9) the finished drawing with its arcs: its points, and the arcs drawn / corners left sharp
+            local F = T.f
+            if F and F.n > 0 then
+                for k = 1, F.n do out:write(("f %s %s %s\n"):format(g(F.x[k]), g(F.y[k]), g(F.raw[k]))) end
+                out:write(("a %d %d %d\n"):format(T.arcs or 0, T.sharp or 0, T.tries or 0))
+            end
         end
         out:write("end\n")
         count = count + 1

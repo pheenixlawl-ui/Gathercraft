@@ -15,14 +15,15 @@ local BUTTON_NAME = "GathercraftFishButton"
 local BINDING = "CLICK " .. BUTTON_NAME .. ":LeftButton"
 local FISHING_SPELLS = { 131474, 7620, 7731, 7732, 18248 } -- newest first
 local POLE_CLASS, POLE_SUBCLASS = 2, 20 -- Weapon / Fishing Pole
--- Lures, best first: item ID -> bonus
+-- Lures, best first: item ID -> bonus; (0.2.4 a19) skill = the Fishing skill it needs - the own rank, without the
+-- pole's or a lure's bonus: the game asks that one
 local LURES = {
-    { id = 6533, bonus = 100 }, -- Aquadynamic Fish Attractor
-    { id = 6811, bonus = 50 },  -- Aquadynamic Fish Lens
-    { id = 7307, bonus = 75 },  -- Flesh Eating Worm
-    { id = 6532, bonus = 75 },  -- Bright Baubles
-    { id = 6530, bonus = 50 },  -- Nightcrawlers
-    { id = 6529, bonus = 25 },  -- Shiny Bauble
+    { id = 6533, bonus = 100, skill = 100 }, -- Aquadynamic Fish Attractor
+    { id = 6811, bonus = 50, skill = 50 },   -- Aquadynamic Fish Lens
+    { id = 7307, bonus = 75, skill = 100 },  -- Flesh Eating Worm
+    { id = 6532, bonus = 75, skill = 100 },  -- Bright Baubles
+    { id = 6530, bonus = 50, skill = 50 },   -- Nightcrawlers
+    { id = 6529, bonus = 25, skill = 0 },    -- Shiny Bauble
 }
 
 local button = CreateFrame("Button", BUTTON_NAME, UIParent, "SecureActionButtonTemplate")
@@ -79,10 +80,63 @@ local function PoleInBags()
     end
 end
 
+---------------------------------------------------------------------------
+-- (0.2.4 a19; a player on Discord: Fishing 41, Nightcrawlers in the bags -
+-- every press tried to put them on, the game said "You can't use that
+-- item.", the key never came to the cast) A lure is taken only when the
+-- Fishing skill is high enough for it; one too high is passed over - the next
+-- one that can be used, else a cast without a lure - and said once a session
+-- (only at a press). The skill not readable: no lure is passed over for it.
+-- And whatever the table does not know (another value on Forever, any other
+-- failure): when two presses in a row tried to put the same lure on and the
+-- pole still has none at the next press, (0.2.4 a20, Codex' check of a19,
+-- M1) that press is a cast - no other lure is looked for - and the lure step
+-- pauses for all lures: two failed tries without a known reason are seldom
+-- the one lure's, and the key costs two failed tries at the most. One line a
+-- session, at that press. A skill-up lifts the pause (a higher Fishing rank;
+-- when it cannot be read, a skill-up line), as do a /reload and a login. No
+-- error text is read: only counted. One thing a press, as before.
+---------------------------------------------------------------------------
+local paused = false              -- (a20) the lure step paused for all lures (two presses did not put one on)
+local pausedRank                  -- the Fishing rank when it paused (nil: not readable)
+local tried = { id = nil, n = 0 } -- the lure the last presses in a row tried to put on, and how many presses
+local told = {}                   -- lure id (or "pause") -> true: its line was said this session
+-- (the tests: a new session - what a /reload leaves of it: nothing)
+ns.FishKeyReset = function()
+    paused, pausedRank, tried.id, tried.n = false, nil, nil, 0
+    for k in pairs(told) do told[k] = nil end
+end
+
+-- the own Fishing rank (without bonuses), nil when it cannot be read
+local function FishingRank()
+    if not ns.GetSkill then return end
+    local ok, rank = pcall(ns.GetSkill, "fish")
+    if ok and type(rank) == "number" and not ns.AnySecret("fishing rank", rank) then return rank end
+end
+
+local function LureName(id)
+    local name = C_Item and C_Item.GetItemNameByID and ns.Readable(C_Item.GetItemNameByID(id), "lure name")
+    if not name and GetItemInfo then name = ns.Readable((GetItemInfo(id)), "lure name") end
+    return name or ("item " .. id)
+end
+
+local function Tell(id, text, ...)
+    if told[id] then return end
+    told[id] = true
+    ns.Print((L[text]):format(...))
+end
+
+-- the best lure in the bags that the Fishing skill is high enough for (not readable: any); and, when there is none,
+-- the first lure in the bags the skill is too low for
 local function BestLure()
+    local rank, tooLow = FishingRank(), nil
     for _, lure in ipairs(LURES) do
-        if ItemCount(lure.id) > 0 then return lure.id end
+        if ItemCount(lure.id) > 0 then
+            if not rank or rank >= lure.skill then return lure.id end
+            tooLow = tooLow or lure
+        end
     end
+    return nil, tooLow
 end
 
 local function HasLure()
@@ -90,10 +144,13 @@ local function HasLure()
     return hasMainHand
 end
 
--- Picks what the next key press does (out of combat only)
-local function Prepare()
+-- Picks what the next key press does (out of combat only); `pressed`: at the press itself (PreClick), not at an event
+local function Prepare(pressed)
     if InCombatLockdown() then return end
     local mainHand = GetInventoryItemID("player", 16)
+    -- (0.2.4 a20, Codex' check of a19, M2) a lure on the pole - seen at any look, an event's too - ends the row of
+    -- tries: the one tried did take; when it runs out it is taken again as any other
+    if IsPole(mainHand) and HasLure() then tried.id, tried.n = nil, 0 end
     if not IsPole(mainHand) then
         local pole = PoleInBags()
         if pole then
@@ -102,13 +159,24 @@ local function Prepare()
             button.next = "equip pole"
             return
         end
-    elseif ns.db.fishLure ~= false and not HasLure() then
-        local lure = BestLure()
-        if lure then
-            button:SetAttribute("type", "macro")
-            button:SetAttribute("macrotext", "/use item:" .. lure .. "\n/use 16")
-            button.next = "apply lure"
-            return
+    elseif ns.db.fishLure ~= false and not HasLure() and not paused then
+        if pressed and tried.id and tried.n >= 2 then
+            -- (0.2.4 a20, M1) two presses in a row tried this lure and the pole still has none: this press casts, and
+            -- the lure step pauses for all lures
+            paused, pausedRank = true, FishingRank()
+            Tell("pause", "Couldn't apply %s - casting without lures until your Fishing skill goes up or you /reload.", LureName(tried.id))
+            tried.id, tried.n = nil, 0
+        else
+            local lure, tooLow = BestLure()
+            if lure then
+                button:SetAttribute("type", "macro")
+                button:SetAttribute("macrotext", "/use item:" .. lure .. "\n/use 16")
+                button.next, button.lure = "apply lure", lure
+                return
+            end
+            if pressed and tooLow then
+                Tell(tooLow.id, "Fishing %d needed for %s - casting without that lure.", tooLow.skill, LureName(tooLow.id))
+            end
         end
     end
     local spell = FishingSpell()
@@ -122,9 +190,43 @@ local function Prepare()
     end
 end
 
-button:SetScript("PreClick", function()
-    if not InCombatLockdown() then Prepare() end
-    if not button.next and not InCombatLockdown() then
+-- (0.2.4 a20, Codex' check of a19, M3) Whether this flank of a press runs the action. The button is registered for the
+-- key-down and the key-up, and PreClick comes at both; the secure action button runs a bound key's action on one of
+-- them (Forever's SecureTemplates.lua, SecureActionButton_OnClick): on the key-down when the button's "useOnKeyDown"
+-- says so - without it, when ActionButtonUseKeyDown is on - or when it has a "pressAndHoldAction"; else on the key-up.
+-- A click without a flank (no `down`): it runs once.
+local function RunsAction(down)
+    if down == nil then return true end
+    local onDown = button:GetAttribute("useOnKeyDown")
+    if onDown == nil then
+        if GetCVarBool then
+            local ok, v = pcall(GetCVarBool, "ActionButtonUseKeyDown")
+            onDown = ok and v and true or false
+        elseif GetCVar then
+            local ok, v = pcall(GetCVar, "ActionButtonUseKeyDown")
+            onDown = ok and v == "1"
+        end
+    end
+    if button:GetAttribute("pressAndHoldAction") then onDown = true end
+    if down then return onDown and true or false end
+    return not onDown
+end
+
+button:SetScript("PreClick", function(_, _, down)
+    -- (a20) both flanks prepare the attributes; only the one that runs the action decides, counts and says something
+    local runs = RunsAction(down)
+    if not InCombatLockdown() then
+        Prepare(runs)
+        -- (0.2.4 a19) the presses in a row that try to put the same lure on; anything else begins anew
+        if runs then
+            if button.next == "apply lure" then
+                if tried.id == button.lure then tried.n = tried.n + 1 else tried.id, tried.n = button.lure, 1 end
+            else
+                tried.id, tried.n = nil, 0
+            end
+        end
+    end
+    if runs and not button.next and not InCombatLockdown() then
         ns.Print(L["You don't know Fishing yet. Visit a fishing trainer first."])
     end
 end)
@@ -492,6 +594,8 @@ events:RegisterEvent("PLAYER_LOGOUT")
 events:RegisterEvent("PLAYER_REGEN_ENABLED")
 events:RegisterEvent("UPDATE_BINDINGS")
 events:RegisterEvent("BAG_UPDATE_DELAYED")
+events:RegisterEvent("CHAT_MSG_SKILL")      -- (0.2.4 a19) a skill-up lifts the pause of the lure step (a20)
+events:RegisterEvent("SKILL_LINES_CHANGED")
 events:RegisterUnitEvent("UNIT_INVENTORY_CHANGED", "player")
 events:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_START", "player")
 events:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_STOP", "player")
@@ -544,6 +648,16 @@ events:SetScript("OnEvent", function(_, event, _, _, spellID)
         Prepare()
         -- a run or the questing mode going on: the gathering help again
         C_Timer.After(1, function() UpdateGatherHelp("login") end)
+    elseif event == "CHAT_MSG_SKILL" or event == "SKILL_LINES_CHANGED" then
+        -- (0.2.4 a19) a skill-up lifts what two presses paused (a20: the lure step): the Fishing rank higher than
+        -- then - or, when it cannot be read (now or then), a skill-up line. No text of the line is read.
+        if paused then
+            local rank = FishingRank()
+            if (rank and pausedRank and rank > pausedRank) or ((not rank or not pausedRank) and event == "CHAT_MSG_SKILL") then
+                paused, pausedRank = false, nil
+            end
+        end
+        Prepare()
     else
         Prepare()
     end

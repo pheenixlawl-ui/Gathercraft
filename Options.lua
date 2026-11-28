@@ -260,8 +260,9 @@ local function ControlHolder()
     return holder
 end
 
--- get() returns the current state, set(on) changes it
-local function AddCheck(label, get, set)
+-- get() returns the current state, set(on) changes it; tip (0.2.4 a16): the
+-- keys of the lines of its tooltip, under the label (nil: no tooltip)
+local function AddCheck(label, get, set, tip)
     local cb = CreateFrame("CheckButton", nil, page, "UICheckButtonTemplate")
     cb:SetSize(24, 24)
     cb:SetPoint("TOPLEFT", colX, nextY)
@@ -280,6 +281,15 @@ local function AddCheck(label, get, set)
         set(self:GetChecked() and true or false)
         options:Refresh()
     end)
+    if tip then
+        cb:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:AddLine(L[label], 1, 0.82, 0)
+            for _, key in ipairs(tip) do GameTooltip:AddLine(L[key], 1, 1, 1, true) end
+            GameTooltip:Show()
+        end)
+        cb:SetScript("OnLeave", GameTooltip_Hide)
+    end
     cb.get = get
     controls[#controls + 1] = cb
     nextY = nextY - 26
@@ -1049,7 +1059,7 @@ UpdateSyncStatus = function()
         (L["Waiting for confirmation by %d different players: %d"]):format(ns.SYNC_CONFIRMATIONS or 3, waiting),
     }
     if ns.db.sync.public and not joined then
-        lines[#lines + 1] = "|cffff8040" .. L["Not in the sharing channel yet (it is joined a few seconds after login)."] .. "|r"
+        lines[#lines + 1] = "|cffff8040" .. L["Not in the sharing channel yet (it is joined up to 30 seconds after login)."] .. "|r"
     end
     syncStatus:SetText(table.concat(lines, "\n"))
 end
@@ -1184,7 +1194,8 @@ local function Build()
     AddCheck("Share nodes with other players",
         function() return ns.db.sync and ns.db.sync.enabled end,
         function(on) ns.SyncCommand(on and "on" or "off"); ns.WaysSync.Refresh() end)
-    AddHint("Only node spots are shared. Spots learned from the minimap follow once you harvest them.")
+    -- (0.2.4 a16: one line in every language - this page has fixed rows; the old text ran over the next row)
+    AddHint("Only node spots are shared. Minimap spots follow once you harvest them.")
     AddCheck("Public channel (off = guild and friends only)",
         function() return ns.db.sync and ns.db.sync.public end,
         function(on)
@@ -1210,16 +1221,38 @@ local function Build()
     -- the last row (436 of 440 px); with the new pages of 0.3 it goes there.
     -- Off, the way shown is gone in the same frame (Ways.lua) and the line
     -- is drawn as before.
+    -- (0.2.4 a16, Sven 27.11.) One short line under it - its three lines lay
+    -- over each other on this page of fixed rows; they are its tooltip now,
+    -- the height warning with them.
     AddCheck("Route line and arrow follow your ridden paths",
         function() return not ns.db.routeWaysOff end,
         function(on)
             ns.db.routeWaysOff = not on or nil
             if ns.WaysOptionChanged then ns.WaysOptionChanged() end
-        end)
-    AddHint("Uses the ways you have ridden yourself. Gaps between them are guessed.")
-    AddHint("The run window shows the guessed share, without the first and last yards (always straight).")
-    AddHint("Without height, a way may cross under a bridge or into a cave.")
-    -- Both short labels fit on one row; the explanations are in their tooltips.
+        end,
+        { "Uses the ways you have ridden yourself. Gaps between them are guessed.",
+          "The run window shows the guessed share, without the first and last yards (always straight).",
+          "Without height, a way may cross under a bridge or into a cave." })
+    AddHint("Gaps are guessed. The run window shows the guessed share.")
+    -- (0.2.4 a16, Sven 27.11.) The donation of the ways (0.2.3) is back here,
+    -- under the paths it gives: on Fishing (a6) it was in the way. With the
+    -- one line above, this page goes down to 432 of 440 px.
+    local donationY = nextY
+    AddCheck("Donation hint in chat",
+        function() return not ns.db.waysDonationHintOff end,
+        function(on) ns.WaysDonationHintSet(on) end)
+    local share = CreateFrame("Button", nil, page, "UIPanelButtonTemplate")
+    share:SetSize(240, 24)
+    share:SetPoint("TOPLEFT", colX + 6, nextY)
+    ns.LText(share, "Share my ways...")
+    share:SetScript("OnClick", function() ns.OpenWaysDonation() end)
+    share:SetShown(ns.WaysDonationLink() ~= nil)
+    page:HookScript("OnShow", function() share:SetShown(ns.WaysDonationLink() ~= nil) end)
+    nextY = nextY - 28
+    -- (0.2.5 S4a-1; the merge of the release 0.2.4, 28.11.2026) The two switches of the ways' sharing stand to the
+    -- right of the donation's two rows - a second column at 264 px (the button ends at 246, the longest label of the switch at 250): the page has no row
+    -- left for them (432 of 440 px, see above), and the release's rows stay where they are. Their explanations
+    -- are in their tooltips.
     local function WaysCheck(label, detail, field)
         local cb = AddCheck(label, function() return ns.WaysSync.State()[field] end,
             function(on) ns.WaysSync.Set(field, on) end)
@@ -1230,10 +1263,11 @@ local function Build()
         end)
         cb:SetScript("OnLeave", function() GameTooltip:Hide() end)
     end
+    local afterDonation = nextY
+    nextY, colX = donationY, 264
     WaysCheck("Share ridden ways", "Shares the ways you rode on earlier days with other Gathercraft players. A pseudonymous sender code is stored with them, and players in the channel can see which character sends. Turn off to stop sharing.", "share")
-    nextY, colX = nextY + 26, 235
     WaysCheck("Use shared ways", "Use ways reported by at least two other characters. Reports can be wrong. Your own ways take priority.", "use")
-    colX = 0
+    nextY, colX = afterDonation, 0
     -- what sharing did so far, kept up to date while the section is open
     nextY = nextY - 10
     AddHeader("Right now")
@@ -1307,20 +1341,7 @@ local function Build()
         function() return ns.db.fishLoudSplash end,
         function(on) ns.db.fishLoudSplash = on or nil end)
     AddHint("Sound effects at full volume, music and ambience quiet, while your line is out. Afterwards your volumes are back.")
-
-    AddHeader("Ways")
-    AddCheck("Donation hint in chat",
-        function() return not ns.db.waysDonationHintOff end,
-        function(on) ns.WaysDonationHintSet(on) end)
-    local share = CreateFrame("Button", nil, page, "UIPanelButtonTemplate")
-    share:SetSize(240, 24)
-    share:SetPoint("TOPLEFT", colX + 6, nextY)
-    ns.LText(share, "Share my ways...")
-    share:SetScript("OnClick", function() ns.OpenWaysDonation() end)
-    share:SetShown(ns.WaysDonationLink() ~= nil)
-    page:HookScript("OnShow", function() share:SetShown(ns.WaysDonationLink() ~= nil) end)
-    page.rows[#page.rows + 1] = { holder = share, x = colX + 6, h = 28 }
-    nextY = nextY - 28
+    -- (the donation of the ways stood here from 0.2.4 a6 to a15: it is on Sharing again, Sven 27.11.2026)
 
     Section("general")
     AddHeader("Language")

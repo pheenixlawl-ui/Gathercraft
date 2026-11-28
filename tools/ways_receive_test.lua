@@ -853,15 +853,39 @@ return function(part, env)
                 local s = assert(text:find(head, 1, true), head .. " not found")
                 return text:sub(s, (assert(text:find("\nend\n", s, true))))
             end
-            for _, head in ipairs({ "local function Origin(", "local function AllOff(", "local function Keep(" }) do
+            for _, head in ipairs({ "local function AllOff(", "local function Keep(" }) do
                 local f = fn(send, head)
                 for _, w in ipairs(LEARNS) do assert(not f:find(w, 1, true), w .. " in " .. head) end
             end
+            local syncLua = source("Sync.lua")
+            -- (the merge of the release 0.2.4, 28.11.2026) There is one function that says where a message came from:
+            -- Sync.lua's, asked by the node receiving (0.2.4 a12) and - as ns.SyncOrigin - by WaysSend.lua. WaysSend.lua
+            -- has no copy of it and no other reading of the channel fields: the one call stands in the handler (the
+            -- event's entry), the look in the work frame asks nothing about the origin again.
+            local code = send:gsub("%-%-[^\n]*", "")
+            assert(S.Origin == ns.SyncOrigin and type(ns.SyncOrigin) == "function", "WaysSend's Origin is not Sync.lua's one function")
+            local _, lines = code:gsub("\nlocal Origin = ns%.SyncOrigin\n", "")
+            assert(lines == 1 and not code:find("function Origin", 1, true) and not code:find("function S.Origin", 1, true),
+                "WaysSend.lua does not take Sync.lua's Origin in one line, or has a copy of its own")
+            local _, asked = code:gsub("[^%w_%.]Origin%(", "")
+            assert(asked == 1 and body:find("local from = Origin(channel, localID, name)", 1, true), "the origin is not asked once, in the handler")
+            assert(not lookBody:find("Origin", 1, true) and not lookBody:find("localID ==", 1, true), "the look asks where a message came from again")
+            assert(not code:find('"gathercraftsync"', 1, true), "WaysSend.lua compares a channel's name itself")
+            local _, defs = syncLua:gsub("\nlocal function Origin%(", "")
+            local _, exports = syncLua:gsub("\nns%.SyncOrigin = Origin\n", "")
+            assert(defs == 1 and exports == 1, ("Sync.lua has %d Origin functions and gives it out %d times"):format(defs, exports))
+            local origin = fn(syncLua, "local function Origin(")
+            for _, w in ipairs(LEARNS) do assert(not origin:find(w, 1, true), w .. " in Sync.lua's Origin") end
+            -- (the other questions both receivings ask exist once as well)
+            for _, head in ipairs({ "\nns.SyncSenderBlocked = function", "\nlocal function WayChannel(", "\nlocal function SendOK(" }) do
+                local _, n = syncLua:gsub(head:gsub("[%(%.]", "%%%0"), "")
+                assert(n == 1, ("%d times in Sync.lua: %s"):format(n, head:sub(2)))
+            end
+            assert(not syncLua:find("WayOK", 1, true), "Sync.lua has a second question whether the game took a message")
             for _, file in ipairs({ "WaysReceive.lua", "WaysIdentity.lua" }) do
                 local text = source(file)
                 for _, w in ipairs(LEARNS) do assert(not text:find(w, 1, true), w .. " in " .. file) end
             end
-            local syncLua = source("Sync.lua")
             local blocked = fn(syncLua, "ns.SyncSenderBlocked = function(sender)")
             assert(blocked:find("return DB().blocked[ShortName(sender)] == true", 1, true), "the blocked list's question is not the plain one")
             for _, w in ipairs(LEARNS) do assert(not blocked:find(w, 1, true), w .. " in the blocked list's question") end

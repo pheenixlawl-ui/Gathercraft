@@ -909,26 +909,9 @@ local heard = { ways = 0, pings = 0, echo = 0, misaddressed = 0, other = 0, unkn
 -- its name): "sync" when they say GathercraftSync as it is now - its number, or its name (also as
 -- "7. GathercraftSync", then with its number) - and none names another channel; "other" when one does;
 -- "unknown" when neither can be read. Only "sync" counts; the others are counted apart, never as a hit.
--- (a7, R1-M1: asked for every P and W when it comes - the answer to the last question is kept: the messages of a
--- channel all ask the same)
-local lastChannel, lastID, lastName, lastFrom
-local function Origin(channel, localID, name)
-    if ns.AnySecret("ways heard origin", localID, name) then return "unknown" end
-    if lastFrom and channel == lastChannel and localID == lastID and name == lastName then return lastFrom end
-    lastChannel, lastID, lastName, lastFrom = channel, localID, name, nil
-    local byNumber, byName
-    if type(localID) == "number" and localID > 0 then byNumber = localID == channel end
-    if type(name) == "string" and name ~= "" then
-        local n, base = name:match("^(%d+)%.%s*(.+)$")
-        if base then
-            byName = base:lower() == "gathercraftsync" and tonumber(n) == channel
-        else
-            byName = name:lower() == "gathercraftsync"
-        end
-    end
-    lastFrom = ((byNumber == false or byName == false) and "other") or ((byNumber or byName) and "sync") or "unknown"
-    return lastFrom
-end
+-- (the merge of the release 0.2.4, 28.11.2026: there is one such function - Sync.lua's, which the node receiving asks
+-- too since 0.2.4 a12; Sync.lua is loaded before this file. It keeps the answer to its last question, a7 R1-M1.)
+local Origin = ns.SyncOrigin
 S.Origin = Origin
 S.heard = heard
 local registered = false

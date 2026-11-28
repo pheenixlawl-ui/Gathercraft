@@ -20,10 +20,17 @@ local NOW = 1000
 GetTime = function() return NOW end
 time = function() return 1792400000 + math.floor(NOW) end
 print = function(...) note("PRINT", ...) end
+-- (0.2.4 a15) also the global form hooksecurefunc(name, fn), as the game has it; how often a name was hooked
+local hooksDone = {}
 hooksecurefunc = function(t, name, fn)
+    if type(t) == "string" then t, name, fn = _G, t, name end
+    hooksDone[name] = (hooksDone[name] or 0) + 1
     local orig = t[name]
     t[name] = function(...) local r = { orig(...) } fn(...) return unpack(r) end
 end
+-- (0.2.4 a15) the game's jump (the key's binding calls it): here it does nothing but count; Paths hooks it
+local jumpsDone = 0
+JumpOrAscendStart = function() jumpsDone = jumpsDone + 1 return "jumped" end
 GetBuildInfo = function() return "1.60.1", "70450", "Oct", 16001 end
 InCombatLockdown = function() return false end
 IsShiftKeyDown = function() return false end
@@ -5753,7 +5760,7 @@ step("Places: your faction cannot be read - only a trainer or vendor friendly to
     fire("ZONE_CHANGED_NEW_AREA")
     if not ok then error(err, 0) end
 end)
-step("Skill plan 2.0: texts in every language, the release 0.2.0 - its what's new stays, the TOC and the changelog are 0.2.3's (v0.2 A7)", function()
+step("Skill plan 2.0: texts in every language, the release 0.2.0 - its what's new stays, the TOC and the changelog are 0.2.4's (v0.2 A7)", function()
     -- 0.2 was built block by block under internal marks (b1 ... b3) and was
     -- published as one release: the TOC said 0.2.0, "What's new" has its
     -- entry and the changelog had its section with the date.
@@ -5761,7 +5768,7 @@ step("Skill plan 2.0: texts in every language, the release 0.2.0 - its what's ne
     -- 0.2.1: the TOC says 0.2.1; what follows checks the What's new of 0.2.0,
     -- which stays for players who skip a version. The changelog holds the
     -- current version only: the 0.2.0 section is in the history (tag v0.2.0).
-    -- the changelog is 0.2.3's (0.2.2's is in the history, tag v0.2.2); the TOC says the build's version
+    -- the changelog is 0.2.4's (0.2.3's is in the history, tag v0.2.3); the TOC says the build's version
     assert(version == "0.2.5-a8", "TOC version: " .. tostring(version))
     version = "0.2.0"
     -- the two files of building block 2 load last: they read the data files only after login
@@ -5777,12 +5784,13 @@ step("Skill plan 2.0: texts in every language, the release 0.2.0 - its what's ne
     assert(entry, "What's new has no entry for 0.2.0")
     assert(not welcome:find('%["0%.2%.0%-'), "What's new has an entry for an internal build")
     -- "Coming next" names what comes after 0.2.0 (Sven, 20.11.2026), not what 0.2.0 ships; since the
-    -- release 0.2.3 the three points of the README's "Next up" that lead it (the roadmap of 24.11.2026)
-    assert(welcome:find('local COMING_NEXT = "Routes that follow the ways you ride · More spawn points for the new Forever zones · Disenchant values"', 1, true),
+    -- release 0.2.3 the three points of the README's "Next up" that lead it (the roadmap of 24.11.2026; 0.2.4:
+    -- the roadmap of 28.11.2026)
+    assert(welcome:find('local COMING_NEXT = "Ways shared between players automatically · Skip a whole group of nearby spots at once · Lower memory use"', 1, true),
         "Coming next is not the three points of Next up")
     assert(not welcome:find("Shopping list on the map", 1, true), "Coming next still names what 0.2.0 ships")
     local heading = changelog:match("^(## v[^\r\n]*)")
-    assert(heading == "## v0.2.3 – 2026-11-26", "CHANGELOG heading: " .. tostring(heading))
+    assert(heading == "## v0.2.4 – 2026-11-28", "CHANGELOG heading: " .. tostring(heading))
     -- the release shows "what's new" at the first login after 0.1.23, with the text of 0.2.0
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
     C_AddOns.GetAddOnMetadata = function() return version end
@@ -9339,8 +9347,11 @@ step("README says what the addon does, no more (v0.1.18 S8)", function()
     assert(text:find("An optional louder splash helps in busy spots.", 1, true), "README: the louder splash")
     local nextUp = text:match("Next up.-\n\n(.-)\n\n")
     -- (0.2.0: the rebuilt skill plan is published - it stands under "Live now", see the release step;
-    -- 0.2.3: the roadmap of 24.11.2026 - routes that follow your ways lead "Next up")
-    assert(nextUp and not nextUp:find("Skill plan rebuilt", 1, true) and nextUp:find("Routes that follow the ways you ride", 1, true)
+    -- 0.2.3: the roadmap of 24.11.2026 - routes that follow your ways lead "Next up"; 0.2.4, 28.11.2026: they are
+    -- live, the ways shared, the group skip and less memory lead it)
+    assert(nextUp and not nextUp:find("Skill plan rebuilt", 1, true) and not nextUp:find("Routes that follow the ways you ride", 1, true)
+        and nextUp:find("Ways shared between players automatically", 1, true) and nextUp:find("Skip a whole group of nearby spots at once", 1, true)
+        and nextUp:find("Lower memory use", 1, true)
         and nextUp:find("Disenchant values", 1, true) and nextUp:find("new Forever zones", 1, true), "README: Next up")
 end)
 step("README: the price text says what Prices.lua does (v0.1.18 F3)", function()
@@ -13524,6 +13535,171 @@ local function PathsWorld()
     return W
 end
 
+-- (0.2.4 a15) The paths diagnosis line, read back in the client's language: nil, or its numbers and words
+local function PathsDiag(text)
+    local L = ns.L
+    local fmt = L["Gathercraft paths diag: in the air %d looks, %.2f s seen from the second look (%.2f s before the first), a look every %.2f s - %s; %d frames up there, %d touches of the ground seen, %d jumps pressed, %.1f yd sideways, jump hook %s"]
+    local function Esc(s) return (s:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0")) end
+    local pos, pat = 1, "^"
+    while true do
+        local a, b, sp = fmt:find("(%%[%.%d]*[dfs])", pos)
+        if not a then break end
+        pat = pat .. Esc(fmt:sub(pos, a - 1))
+        local k = sp:sub(-1)
+        pat = pat .. (k == "d" and "(%-?%d+)" or k == "f" and "(%-?%d+%.%d+)" or "(.-)")
+        pos = b + 1
+    end
+    pat = pat .. Esc(fmt:sub(pos)) .. "(.*)$"
+    local v = { text:match(pat) }
+    if #v == 0 then return nil end
+    -- (the last word, the hook's yes or no, and what may follow it: the reason it was stopped)
+    local last = v[10] .. v[11]
+    local hook, tail
+    for _, word in ipairs({ L["yes"], L["no"] }) do
+        if not hook and last:sub(1, #word) == word then hook, tail = word, last:sub(#word + 1) end
+    end
+    local stopped = tail and tail:match("^" .. Esc((L[" - stopped without a landing: %s"]):gsub("%%s", "\1")):gsub("\1", "(.+)") .. "$")
+    return { looks = tonumber(v[1]), seen = v[2], before = v[3], every = v[4], result = v[5], frames = tonumber(v[6]), touches = tonumber(v[7]),
+        presses = tonumber(v[8]), yards = tonumber(v[9]), hook = hook, tail = tail, stopped = stopped }
+end
+-- the diagnosis lines printed since the log's line `mark`
+local function PathsDiagLines(mark)
+    local t = {}
+    for i = mark + 1, #log do
+        local text = log[i]:match("^PRINT (.*)$")
+        local d = text and PathsDiag(text)
+        if d then t[#t + 1] = d end
+    end
+    return t
+end
+
+-- (0.2.4 a15, the fall fix) A ride for times in the air, frame by frame. The looks' ticker is caught: the looks come at
+-- times the ride sets (on a grid of exactly 0.5 s, or a list), the frames at a set rate (each frame a timer: the mock
+-- calls the frames' OnUpdate after every timer), IsFalling() gives what was true at the start of the frame going on
+-- (windows {from, to, pressed}, both ends in; pressed: the jump key at its start), you ride east at 7 yd/s. As
+-- tools/model.py of the diagnosis: frames at k / fps, the looks at the phase + 0.5 k - here the times in the air are
+-- moved by the phase instead, so that the looks stay on their exact grid (two of their intervals are 1.0 to the bit).
+local function FallWorld()
+    local W = PathsWorld()
+    local F = { W = W, n = 0 }
+    local keepNT, keepFall = C_Timer.NewTicker, IsFalling
+    local look
+    -- (catch the ticker of a recording started in `fn`)
+    function F.Catch(fn)
+        look = nil
+        C_Timer.NewTicker = function(sec, f, n)
+            if sec == 0.5 and not look then
+                look = f
+                return { Cancel = function() if look == f then look = nil end end }
+            end
+            return keepNT(sec, f, n)
+        end
+        local ok, err = pcall(fn)
+        C_Timer.NewTicker = keepNT
+        if not ok then error(err, 0) end
+        assert(look, "test setup: the looks' ticker was not caught")
+    end
+    F.Catch(function() ns.PathsSetEnabled(false) ns.PathsSetEnabled(true) end)
+    local state = { base = nil, fps = 60, windows = {}, shift = 0, falling = nil }
+    IsFalling = function()
+        if state.falling ~= nil then return state.falling end
+        if not state.base then return false end
+        local t = math.floor((GetTime() - state.base) * state.fps + 1e-6) / state.fps
+        for _, w in ipairs(state.windows) do
+            if t >= w[1] - state.shift - 1e-6 and t <= w[2] - state.shift + 1e-6 then return true end
+        end
+        return false
+    end
+    F.state = state
+    function F.Look() if look then look() end end
+    -- a timer at exactly `at`
+    local function At(at, fn) timers[#timers + 1] = { at = at, fn = fn } end
+    F.At = At
+    -- One ride along a fresh row. o: fps (60), phase (0: the looks at 0, 0.5, 1, ...; with it the times in the air
+    -- earlier by it), looks (a list of times instead of the grid), windows, presses (more times the key is pressed),
+    -- seconds (how long: 6), x0 (yards into the ride's first square at the time 0: 19.5 - its edge at 0.79 s), at
+    -- (functions at times: {t, fn}).
+    -- Two looks on the ground before the time 0 (-1.0, -0.5). Returns the pieces of the row (count and falls of
+    -- the six first crossings east), the sum of their falls, the diagnosis lines.
+    function F.Ride(o)
+        -- (each ride on squares of its own: rows 2 to 98, then 20 squares further east - pieces from nothing)
+        local row, tx0 = 2 + 2 * (F.n % 49), 20 * math.floor(F.n / 49)
+        F.n = F.n + 1
+        assert(tx0 <= 180, "test setup: more rides than the zone has room for")
+        local fps = o.fps or 60
+        local phase = o.phase or 0
+        local x0 = o.x0 or 19.5
+        local seconds = o.seconds or 6
+        advance(1.0) -- (whatever was due)
+        local base = math.ceil(NOW) + 2
+        W.At(tx0 * 25 + x0 - 7 * 1.5, row * 25 + 12.5)
+        advance(base - 1.5 - NOW)
+        state.base, state.fps, state.windows, state.shift, state.falling = base, fps, o.windows or {}, phase, nil
+        local mark = #log
+        -- the frames: the position at each (7 yd/s east)
+        local frames = {}
+        local n0 = math.floor(-1.5 * fps)
+        for k = n0, math.floor(seconds * fps) do
+            local t = base + k / fps
+            At(t, function() W.At(tx0 * 25 + x0 + 7 * (GetTime() - base), row * 25 + 12.5) end)
+        end
+        -- the looks
+        local looks = o.looks
+        if not looks then
+            looks = {}
+            for k = -2, math.floor(seconds / 0.5) do looks[#looks + 1] = k * 0.5 end
+        else
+            local l = { -1.0, -0.5 }
+            for _, t in ipairs(looks) do l[#l + 1] = t end
+            looks = l
+        end
+        for _, t in ipairs(looks) do At(base + t, F.Look) end
+        -- the jump key: at the start of each window marked, and at the times asked
+        for _, w in ipairs(state.windows) do if w[3] then At(base + w[1] - phase, function() JumpOrAscendStart() end) end end
+        for _, t in ipairs(o.presses or {}) do At(base + t - phase, function() JumpOrAscendStart() end) end
+        for _, a in ipairs(o.at or {}) do At(base + a[1], a[2]) end
+        advance(base + seconds + 0.01 - NOW)
+        state.base = nil
+        local pieces, falls = {}, 0
+        for tx = tx0, tx0 + 5 do
+            local c, _, f = W.Piece(tx, row, 1, 0)
+            pieces[#pieces + 1] = { c or 0, f or 0 }
+            falls = falls + (f or 0)
+        end
+        return pieces, falls, PathsDiagLines(mark), row
+    end
+    -- at which of the ten places between the looks (0.00 .. 0.45 s) a ride's pieces got a fall: "0010000000"
+    function F.Places(o)
+        local t = {}
+        for i = 0, 9 do
+            local c = {}
+            for k, v in pairs(o) do c[k] = v end
+            c.phase = i * 0.05
+            local _, falls = F.Ride(c)
+            t[#t + 1] = falls > 0 and "1" or "0"
+        end
+        return table.concat(t)
+    end
+    -- jumps one after the other: n times `up` seconds in the air, `ground` between, from 0.1 s on (as model.py)
+    function F.Hops(up, ground, n, pressed)
+        local list, t = {}, 0.1
+        for i = 1, n do
+            list[i] = { t, t + up, pressed }
+            t = t + up + ground
+        end
+        return list
+    end
+    function F.Done()
+        state.base, state.falling = nil, nil
+        IsFalling = keepFall
+        -- (the recording with the game's ticker again)
+        ns.PathsSetEnabled(false)
+        ns.PathsSetEnabled(true)
+        W.Done()
+    end
+    return F
+end
+
 step("Paths: crossing from one 25-yard square into the next is counted, with a cost that does not depend on your speed (v0.1.22 W1, W2)", function()
     -- Sven, 12.11.2026: "wir brauchen die Routen". Collected only: every
     -- crossing between neighbouring squares with how often, its cost (the way
@@ -13751,13 +13927,8 @@ step("Paths: /gcr paths diag on - one line in chat for every time in the air, at
     -- counted as a fall): first the cause, then a change - a line for Sven to measure with.
     local W = PathsWorld()
     local ok, err = pcall(function()
-        local function Lines(mark)
-            local t = {}
-            for i = mark + 1, #log do
-                if log[i]:find("^PRINT") and log[i]:find("paths diag: in the air", 1, true) then t[#t + 1] = log[i] end
-            end
-            return t
-        end
+        -- (0.2.4 a15: the line is in the client's language - read back by PathsDiag)
+        local Lines = PathsDiagLines
         W.Start(100, 200)
         -- off by default: a time in the air gives no line
         local mark = #log
@@ -13771,15 +13942,16 @@ step("Paths: /gcr paths diag on - one line in chat for every time in the air, at
         mark = #log
         W.falling = true W.Step(3.5, 0) W.Step(3.5, 0) W.falling = false W.Step(3.5, 0)
         local l = Lines(mark)
-        assert(#l == 1 and l[1]:find("in the air 2 looks, 0.50 s seen", 1, true) and l[1]:find("a look every 0.50 s - no fall", 1, true),
-            "a jump: " .. table.concat(l, " / "))
+        assert(#l == 1 and l[1].looks == 2 and l[1].seen == "0.50" and l[1].every == "0.50" and l[1].result == ns.L["no fall"],
+            "a jump: " .. (#l == 1 and ("%s looks, %s s seen, every %s s, %s"):format(l[1].looks, l[1].seen, l[1].every, l[1].result) or (#l .. " lines")))
         -- a fall seen at four looks: 1.50 s seen, a fall
         mark = #log
         W.falling = true
         for _ = 1, 4 do W.Step(3.5, 0) end
         W.falling = false W.Step(3.5, 0)
         l = Lines(mark)
-        assert(#l == 1 and l[1]:find("in the air 4 looks, 1.50 s seen", 1, true) and l[1]:find("- a fall", 1, true), "a fall: " .. table.concat(l, " / "))
+        assert(#l == 1 and l[1].looks == 4 and l[1].seen == "1.50" and l[1].result == ns.L["a fall"],
+            "a fall: " .. (#l == 1 and ("%s looks, %s s seen, %s"):format(l[1].looks, l[1].seen, l[1].result) or (#l .. " lines")))
         -- off again: no line; the switch is not in the saved data
         ns.PathsCommand("diag off")
         mark = #log
@@ -13790,6 +13962,412 @@ step("Paths: /gcr paths diag on - one line in chat for every time in the air, at
     end)
     ns.PathsCommand("diag off")
     W.Done()
+    if not ok then error(err, 0) end
+end)
+-- (0.2.4 a15, order 2026-11-26_claude_auftrag_0.2.4-sturz-fix Fassung 3) Jumps one after the other are no fall: the
+-- watcher sees the frame on the ground between two of them (F1), a key pressed starts the time up there anew (J).
+-- Codex' 180: 2, 3 and 5 jumps with the key, 0.05, 0.10 and 0.20 s on the ground between, at ten places between the
+-- looks, at 20 and 60 frames a second - no fall (pieces and chat). Three jumps with 0.02 s on the ground at 20 frames a
+-- second: the watcher sees no frame down there - without the key (F1 alone) 10 of 10 places a fall, with it 0.
+step("Paths 0.2.4 a15 F1+J: jumps one after the other are no fall - 2, 3, 5 jumps with the key, 0.05 to 0.20 s on the ground, ten places, 20 and 60 fps: none; 0.02 s on the ground at 20 fps: F1 alone 10 of 10, with the key 0", function()
+    local F = FallWorld()
+    local ok, err = pcall(function()
+        ns.PathsCommand("diag on")
+        local rides = 0
+        for _, fps in ipairs({ 20, 60 }) do
+            for _, n in ipairs({ 2, 3, 5 }) do
+                for _, ground in ipairs({ 0.05, 0.10, 0.20 }) do
+                    for i = 0, 9 do
+                        local pieces, falls, lines = F.Ride({ fps = fps, phase = i * 0.05, windows = F.Hops(0.8, ground, n, true), seconds = 6.5 })
+                        rides = rides + 1
+                        local said = 0
+                        for _, d in ipairs(lines) do if d.result == ns.L["a fall"] then said = said + 1 end end
+                        assert(falls == 0 and said == 0, ("%d jumps with the key, %.2f s on the ground, %d fps, %.2f s after a look: %d falls on the pieces, %d said in chat"):format(n, ground, fps, i * 0.05, falls, said))
+                    end
+                end
+            end
+        end
+        assert(rides == 180, "test setup: " .. rides .. " rides")
+        -- without the key at 60 fps: the watcher alone (F1) sees the frame on the ground between two hops
+        for _, n in ipairs({ 2, 3, 5 }) do
+            for _, ground in ipairs({ 0.05, 0.10, 0.20 }) do
+                local got = F.Places({ fps = 60, windows = F.Hops(0.8, ground, n, false), seconds = 6.5 })
+                assert(got == "0000000000", ("%d hops without the key, %.2f s on the ground, 60 fps (F1 alone): falls at the ten places %s (want none)"):format(n, ground, got))
+            end
+        end
+        -- 0.02 s on the ground at 20 fps: no frame down there
+        local alone = F.Places({ fps = 20, windows = F.Hops(0.8, 0.02, 3, false), seconds = 6 })
+        assert(alone == "1111111111", "three jumps without the key, 0.02 s on the ground, 20 fps (F1 alone): falls at the ten places " .. alone .. " (want 1111111111 - the frames see no ground)")
+        local both = F.Places({ fps = 20, windows = F.Hops(0.8, 0.02, 3, true), seconds = 6 })
+        assert(both == "0000000000", "three jumps with the key, 0.02 s on the ground, 20 fps (F1+J): falls at the ten places " .. both .. " (want none)")
+    end)
+    ns.PathsCommand("diag off")
+    F.Done()
+    if not ok then error(err, 0) end
+end)
+
+-- Real falls without another key as before: from an edge 1.0 s - 1 of the 10 places (only where it starts at a look),
+-- 1.2 s 5, 1.5 and 2.5 s all 10; a jump off an edge of 2 s with the key only at the take-off: all 10. And the published
+-- limit: ten hops without the key, 0.45 s up and 0.05 s down, at 20 fps stay a false alarm at all ten places (the
+-- frames see none of the touches) - expected; there is no rule for "ten hops" as such.
+step("Paths 0.2.4 a15: real falls are seen as before - 1.0 s at 1 of 10 places, 1.2 s at 5, 1.5 and 2.5 s at all; a 2 s jump off an edge with the key at the take-off at all; ten hops without the key, 0.05 s down at 20 fps, a false alarm as published", function()
+    local F = FallWorld()
+    local ok, err = pcall(function()
+        ns.PathsCommand("diag on")
+        local function Fall(d, pressed) return { { 0.1, 0.1 + d, pressed } } end
+        local function Places(o)
+            local t = {}
+            for i = 0, 9 do
+                local c = {}
+                for k, v in pairs(o) do c[k] = v end
+                c.phase = i * 0.05
+                local _, falls, lines = F.Ride(c)
+                local said = 0
+                for _, d in ipairs(lines) do if d.result == ns.L["a fall"] then said = said + 1 end end
+                assert((falls > 0) == (said > 0), ("%.2f s after a look: %d falls on the pieces, %d said in chat"):format(i * 0.05, falls, said))
+                t[#t + 1] = falls > 0 and "1" or "0"
+            end
+            return table.concat(t)
+        end
+        for _, fps in ipairs({ 60, 20 }) do
+            local got = Places({ fps = fps, windows = Fall(1.0) })
+            assert(got == "0010000000", ("a fall of 1.0 s, %d fps: %s (want 0010000000)"):format(fps, got))
+            got = Places({ fps = fps, windows = Fall(1.2) })
+            assert(got == "0011111000", ("a fall of 1.2 s, %d fps: %s (want 0011111000)"):format(fps, got))
+            for _, d in ipairs({ 1.5, 2.5 }) do
+                got = Places({ fps = fps, windows = Fall(d) })
+                assert(got == "1111111111", ("a fall of %.1f s, %d fps: %s (want all ten)"):format(d, fps, got))
+            end
+            got = Places({ fps = fps, windows = Fall(2.0, true) })
+            assert(got == "1111111111", ("a 2 s jump off an edge, the key at the take-off, %d fps: %s (want all ten)"):format(fps, got))
+        end
+        local hops = Places({ fps = 20, windows = F.Hops(0.45, 0.05, 10, false), seconds = 7 })
+        assert(hops == "1111111111", "ten hops without the key, 0.45 s up, 0.05 s down, 20 fps: " .. hops .. " (published: a false alarm at all ten)")
+    end)
+    ns.PathsCommand("diag off")
+    F.Done()
+    if not ok then error(err, 0) end
+end)
+
+-- M1: a key pressed in the time up there. Before the fall is known it starts that time anew at the press - Bewusster
+-- Sollwert: a real fall from 0.10 to 1.60 s with a press at 0.90 s loses its mark at all ten places (expected, the
+-- price of J). After the fall is known a press changes nothing: the square keeps its fall, no crossing gets a second
+-- one. A press from standing does not start a later time up there anew. And Codex' case for the crossings that wait:
+-- the first look up there at 0.50 s, at 1.00 s the crossing A -> B (booked, it waits for the fall), the key at 1.10 s,
+-- looks up there at 1.50, 2.00, 2.50 s - A -> B stays 1 ride and 0 falls, the new time up there is a fall at 2.50 s
+-- (its square's next crossing gets it).
+step("Paths 0.2.4 a15 M1: a press before the fall is known starts the time up there anew (the price: a fall pressed in at 0.9 s is lost), after it nothing changes; a press from standing counts for nothing; Codex' case - the crossing that waited is let go, the new time is a fall at 2.50 s", function()
+    local F = FallWorld()
+    local ok, err = pcall(function()
+        ns.PathsCommand("diag on")
+        local function Places(o)
+            local t = {}
+            for i = 0, 9 do
+                local c = {}
+                for k, v in pairs(o) do c[k] = v end
+                c.phase = i * 0.05
+                local _, falls = F.Ride(c)
+                t[#t + 1] = falls > 0 and "1" or "0"
+            end
+            return table.concat(t)
+        end
+        -- an ordinary jump off an edge, the key at the take-off: as without the key
+        local plain = Places({ windows = { { 0.1, 2.1, false } } })
+        local edge = Places({ windows = { { 0.1, 2.1, true } } })
+        assert(plain == "1111111111" and edge == plain, "a jump off an edge: " .. edge .. " with the key at the take-off, " .. plain .. " without")
+        -- the price (expected): a real fall from 0.10 to 1.60 s, the key pressed at 0.90 s - its mark is lost
+        local lost = Places({ windows = { { 0.1, 1.6, false } }, presses = { 0.9 } })
+        local kept = Places({ windows = { { 0.1, 1.6, false } } })
+        assert(kept ~= "0000000000" and lost == "0000000000", "the price of J (expected): a fall from 0.10 to 1.60 s - " .. kept .. " without a press, " .. lost .. " with the key at 0.90 s (want none)")
+        -- after the fall is known (the third look up there at 1.50 s at the latest), a press at 2.10 s: the same falls,
+        -- and no piece with more falls than crossings
+        for i = 0, 9 do
+            local a = { F.Ride({ phase = i * 0.05, windows = { { 0.1, 2.6, false } } }) }
+            local b = { F.Ride({ phase = i * 0.05, windows = { { 0.1, 2.6, false } }, presses = { 2.1 } }) }
+            for k = 1, 6 do
+                assert(a[1][k][1] == b[1][k][1] and a[1][k][2] == b[1][k][2], ("a press after the fall is known (%.2f s after a look): piece %d %d/%d, without the press %d/%d"):format(i * 0.05, 99 + k, b[1][k][1], b[1][k][2], a[1][k][1], a[1][k][2]))
+                assert(b[1][k][2] <= b[1][k][1], ("a press after the fall is known: piece %d has %d falls in %d crossings"):format(99 + k, b[1][k][2], b[1][k][1]))
+            end
+            assert(b[2] >= 1, ("a press after the fall is known (%.2f s after a look): the fall was lost"):format(i * 0.05))
+        end
+        -- a press from standing (between the looks at -0.5 and 0.0 s) does not start the next time up there anew
+        local standing = Places({ windows = { { 0.1, 2.1, false } }, presses = { -0.3 } })
+        assert(standing == "1111111111", "a press from standing before a fall of 2 s: " .. standing .. " (want all ten)")
+        -- ... nor makes a later time up there longer: a press from standing, then 0.99 s in the air - never a fall
+        local short = Places({ windows = { { 0.1, 1.09, false } }, presses = { -0.3 } })
+        assert(short == "0000000000", "a press from standing, then 0.99 s in the air: " .. short .. " (want none)")
+        -- Codex' case: looks at 0.50 (the first up there), 1.00 (A -> B crossed), the key at 1.10, 1.50, 2.00, 2.50
+        -- (2.0 s in the air, landing at 2.80 s; A -> B at about 0.79 s, B -> C at about 4.36 s)
+        local pieces, falls, lines = F.Ride({ looks = { 0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0 }, windows = { { 0.45, 2.8, false } }, presses = { 1.1 }, seconds = 5.2 })
+        local ab, bc = pieces[1], pieces[2]
+        assert(ab[1] == 1 and ab[2] == 0, ("Codex' case: A -> B %d rides / %d falls (want 1 / 0: the crossing that waited is let go at the new start)"):format(ab[1], ab[2]))
+        assert(bc[1] == 1 and bc[2] == 1, ("Codex' case: B -> C %d rides / %d falls (want 1 / 1: the new time up there is a fall)"):format(bc[1], bc[2]))
+        local d = lines[#lines]
+        assert(#lines == 1 and d.result == ns.L["a fall"] and d.seen == "1.40" and d.presses == 1, ("Codex' case: the chat - %d lines, %s, %s s seen, %s pressed (want one, a fall, 1.40 s, 1)"):format(#lines,
+            tostring(d and d.result), tostring(d and d.seen), tostring(d and d.presses)))
+    end)
+    ns.PathsCommand("diag off")
+    F.Done()
+    if not ok then error(err, 0) end
+end)
+
+-- M2 (Codex' probes): the fall is decided at the looks only, the watcher only ends a time up there earlier. The first
+-- look up there at 0.50 s, the next at 1.04 s, the ground at 1.60 s: 2 looks, 0.54 s, no fall, the crossing 1 / 0. A
+-- landing at 1.55 s: no fall from a frame at 1.50 s. A crossing before the fall is known and the next one after the
+-- landing: both 1 / 1; a short jump for control: 1 / 0 and 1 / 0. A look and a frame that see the same landing: closed
+-- once (one line).
+step("Paths 0.2.4 a15 M2: the fall is booked at the looks only - 0.50/1.04 s up there, ground at 1.60: 2 looks, 0.54 s, no fall, 1/0; landed at 1.55: no fall from a frame at 1.50; a fall's crossings before and after the landing 1/1, a short jump's 1/0; one landing closed once", function()
+    local F = FallWorld()
+    local ok, err = pcall(function()
+        ns.PathsCommand("diag on")
+        -- 1. looks at 0.50 and 1.04 up there, the ground at 1.60 (the next look at 1.64)
+        local pieces, falls, lines = F.Ride({ looks = { 0.0, 0.5, 1.04, 1.64, 2.14, 2.64, 3.14 }, windows = { { 0.45, 1.6 - 1e-3, false } }, seconds = 3.3 })
+        local d = lines[1]
+        assert(#lines == 1 and d.looks == 2 and d.seen == "0.54" and d.result == ns.L["no fall"], ("0.50/1.04 up there, ground at 1.60: %d lines, %s looks, %s s, %s"):format(#lines, tostring(d and d.looks), tostring(d and d.seen), tostring(d and d.result)))
+        assert(falls == 0 and pieces[1][1] == 1 and pieces[1][2] == 0, ("0.50/1.04 up there: the crossing %d / %d (want 1 / 0), falls %d"):format(pieces[1][1], pieces[1][2], falls))
+        -- 2. landed at 1.55 (looks 0.50, 1.04, 1.58): the frame at 1.50 is 1.0 s after the first look up there - no fall
+        pieces, falls, lines = F.Ride({ looks = { 0.0, 0.5, 1.04, 1.58, 2.08, 2.58, 3.08 }, windows = { { 0.45, 1.55 - 1e-3, false } }, seconds = 3.3 })
+        assert(falls == 0 and #lines == 1 and lines[1].result == ns.L["no fall"], ("landed at 1.55: falls %d, chat %s"):format(falls, tostring(lines[1] and lines[1].result)))
+        -- 3. a fall (looks up there 0.5 .. 2.0, the fall known at 1.5, landing at 2.30): A -> B crossed before it is known,
+        -- B -> C after the landing - both 1 / 1; a short jump (0.8 s) over the same edges: 1 / 0 and 1 / 0
+        pieces = F.Ride({ windows = { { 0.45, 2.3, false } } })
+        assert(pieces[1][1] == 1 and pieces[1][2] == 1 and pieces[2][1] == 1 and pieces[2][2] == 1, ("a fall: A -> B %d/%d, B -> C %d/%d (want 1/1 and 1/1)"):format(pieces[1][1], pieces[1][2], pieces[2][1], pieces[2][2]))
+        pieces = F.Ride({ windows = { { 0.45, 1.25, true } } })
+        assert(pieces[1][1] == 1 and pieces[1][2] == 0 and pieces[2][1] == 1 and pieces[2][2] == 0, ("a short jump: A -> B %d/%d, B -> C %d/%d (want 1/0 and 1/0)"):format(pieces[1][1], pieces[1][2], pieces[2][1], pieces[2][2]))
+        -- 3b. landed before the fall is known, and a real fall right after it: the crossing of the time before keeps no
+        -- fall (it was let go at the landing)
+        pieces = F.Ride({ looks = { 0.0, 0.5, 1.04, 1.64, 2.14, 2.64, 3.14, 3.64, 4.14, 4.64, 5.14, 5.64 }, windows = { { 0.45, 1.6 - 1e-3, false }, { 1.7, 3.8, false } }, seconds = 5.8 })
+        assert(pieces[1][1] == 1 and pieces[1][2] == 0, ("landed, then a fall: A -> B of the time before %d/%d (want 1/0)"):format(pieces[1][1], pieces[1][2]))
+        -- 4. a landing a look and a frame see at the same time (the ground from 1.50 on, a look at 1.50): one line
+        pieces, falls, lines = F.Ride({ windows = { { 0.45, 1.5 - 1e-3, false } }, seconds = 3 })
+        assert(#lines == 1, ("a landing seen by a look and a frame at once: %d lines (want one)"):format(#lines))
+        -- and the other way round: the frame first (ground at 1.20), the look at 1.50 finds it over
+        pieces, falls, lines = F.Ride({ windows = { { 0.45, 1.2, false } }, seconds = 3 })
+        assert(#lines == 1 and lines[1].touches == 1, ("a landing seen by a frame first: %d lines, %s touches (want one, 1)"):format(#lines, tostring(lines[1] and lines[1].touches)))
+    end)
+    ns.PathsCommand("diag off")
+    F.Done()
+    if not ok then error(err, 0) end
+end)
+
+-- M3: one abort for the watcher, called on every way the recording stops or skips a look - off, a clear, the loading
+-- screen (leaving and entering the world), a new zone, and every invalid look: a gap of more than 2 s, a taxi,
+-- flying, dead, a vehicle, an instance, no position, values the game hides, a continent's map, no size of the zone;
+-- and a fall value the watcher cannot read. In the air from 0.1 s on to the end: the first look up there (0.5 s)
+-- starts the watcher, the look at 1.0 s books A -> B (it waits for the fall). The cause at 1.2 s; it acts at once or
+-- at the look at 1.5 s. Then: no OnUpdate is set, no frame asks, A -> B never gets the fall, the chat says why. A
+-- cause that stays (taken back at 2.4 s): no watcher while it is there; afterwards the first look is a new start and
+-- the second (3.0 s) starts one. A cause that is over at once (a clear, a loading screen, a new zone): the look at
+-- 1.5 s is a new start, the one at 2.0 s starts it. A gap (no look from 1.5 to 3.5 s): the look at 4.0 s ends it.
+step("Paths 0.2.4 a15 M3: every abort - off, clear, loading screen, a new zone, a gap, taxi, flying, dead, a vehicle, an instance, no position, hidden values, a continent, no size, an unreadable fall value - leaves no OnUpdate and no frame asking, books nothing later; the next valid look up there starts one watcher", function()
+    local F = FallWorld()
+    local watcherFrame = ns.PathsWatch()
+    local SECRET = newproxy(true)
+    local keepSecret = issecretvalue
+    local W = F.W
+    local keep = { taxi = UnitOnTaxi, fly = IsFlying, dead = UnitIsDeadOrGhost, vehicle = UnitInVehicle, inst = IsInInstance, pos = C_Map.GetPlayerMapPosition,
+        speed = GetUnitSpeed, map = player.map }
+    local ok, err = pcall(function()
+        ns.PathsCommand("diag on")
+        local L = ns.L
+        local function Watching() return (select(5, ns.PathsWatch())) end
+        local function Frames() return (select(3, ns.PathsWatch())) end
+        -- kind: "stays" (taken back at 2.4 s), "over" (over at once) or "gap"
+        local function Case(name, reason, kind, cause, undo)
+            local seen = {}
+            local look = F.Look
+            if kind == "gap" then
+                F.Look = function()
+                    local t = GetTime() - (F.state.base or 0)
+                    if not (t > 1.2 and t < 3.7) then look() end
+                end
+            end
+            local after = kind == "gap" and 4.05 or 1.55
+            local last = kind == "gap" and 4.45 or kind == "over" and 1.95 or 2.35
+            -- (down again at 5.2 s: the ride ends on the ground)
+            local o = { windows = { { 0.1, 5.2, false } }, seconds = 5.5, at = {
+                { 1.05, function() seen.before = Watching() end },
+                { 1.2, cause },
+                { after, function() seen.after, seen.script, seen.frames0 = Watching(), watcherFrame:GetScript("OnUpdate"), Frames() end },
+                { last, function() seen.frames1, seen.still = Frames(), Watching() end },
+                { 2.4, undo },
+                { 2.05, function() seen.at205 = Watching() end },
+                { 2.55, function() seen.at255 = Watching() end },
+                { 3.05, function() seen.at305 = Watching() end },
+                { 4.55, function() seen.at455 = Watching() end },
+                { 5.05, function() seen.at505 = Watching() end },
+            } }
+            local ok2, pieces, _, lines = pcall(F.Ride, o)
+            F.Look = look
+            if not ok2 then error(pieces, 0) end
+            assert(seen.before, name .. ": test setup - no watcher before the cause")
+            assert(seen.after == false and seen.script == nil, name .. ": after the abort the watcher still runs or its OnUpdate is set")
+            assert(seen.frames1 == seen.frames0, ("%s: %d frames asked after the abort"):format(name, (seen.frames1 or 0) - (seen.frames0 or 0)))
+            assert(seen.still == false, name .. ": a watcher started again before it was time")
+            -- A -> B: crossed at 0.79 s, booked at 1.0 s, waiting for the fall - never gets it from the time aborted
+            -- (a clear deletes it)
+            assert(pieces[1][2] == 0, ("%s: A -> B %d/%d - the fall came after the abort"):format(name, pieces[1][1], pieces[1][2]))
+            local why
+            for _, d in ipairs(lines) do if d.stopped and not why then why = d.stopped end end
+            assert(why == reason, ("%s: the chat says it stopped for '%s' (want '%s')"):format(name, tostring(why), reason))
+            -- again: only the look after the new start
+            if kind == "stays" then
+                assert(seen.at255 == false and seen.at305 == true, ("%s: after it was taken back - a watcher at 2.55 s %s, at 3.05 s %s (want no, yes)"):format(name, tostring(seen.at255), tostring(seen.at305)))
+            elseif kind == "over" then
+                assert(seen.at205 == true, ("%s: the look at 2.0 s started no watcher"):format(name))
+            else
+                assert(seen.at455 == false and seen.at505 == true, ("%s: after the gap - a watcher at 4.55 s %s, at 5.05 s %s (want no, yes)"):format(name, tostring(seen.at455), tostring(seen.at505)))
+            end
+        end
+        local ELSE = L["a taxi, flying, dead, a vehicle or an instance"]
+        Case("off", L["recording off"], "stays", function() ns.PathsCommand("off") end, function() F.Catch(function() ns.PathsCommand("on") end) end)
+        Case("clear", L["paths cleared"], "over", function() ns.PathsCommand("clear yes") end, function() end)
+        Case("leaving the world", L["a loading screen"], "over", function() fire("PLAYER_LEAVING_WORLD") end, function() end)
+        Case("entering the world", L["a loading screen"], "over", function() fire("PLAYER_ENTERING_WORLD") end, function() end)
+        Case("a new zone", L["another zone"], "over", function() player.map = 1411 end, function() player.map = keep.map end)
+        Case("an unreadable fall value", L["the fall value cannot be read"], "stays", function() F.state.falling = SECRET issecretvalue = function(v) return v == SECRET end end,
+            function() F.state.falling = nil issecretvalue = keepSecret end)
+        Case("a taxi", ELSE, "stays", function() UnitOnTaxi = function() return true end end, function() UnitOnTaxi = keep.taxi end)
+        Case("flying", ELSE, "stays", function() IsFlying = function() return true end end, function() IsFlying = keep.fly end)
+        Case("dead", ELSE, "stays", function() UnitIsDeadOrGhost = function() return true end end, function() UnitIsDeadOrGhost = keep.dead end)
+        Case("a vehicle", ELSE, "stays", function() UnitInVehicle = function() return true end end, function() UnitInVehicle = keep.vehicle end)
+        Case("an instance", ELSE, "stays", function() IsInInstance = function() return true, "party" end end, function() IsInInstance = keep.inst end)
+        Case("no position", L["no position"], "stays", function() C_Map.GetPlayerMapPosition = function() return nil end end, function() C_Map.GetPlayerMapPosition = keep.pos end)
+        Case("hidden values", L["values the game hides"], "stays", function() GetUnitSpeed = function() return SECRET end issecretvalue = function(v) return v == SECRET end end,
+            function() GetUnitSpeed = keep.speed issecretvalue = keepSecret end)
+        Case("no size of the zone", L["no size of the zone"], "stays", function() W.noSize = true end, function() W.noSize = nil end)
+        Case("a continent's map", L["a continent's map"], "stays", function() player.map = 1414 assert((ns.GetPlayerPos()) == 1414, "test setup: not on 1414") end,
+            function() player.map = keep.map end)
+        Case("a gap of more than 2 s", L["a gap between two looks"], "gap", function() end, function() end)
+    end)
+    UnitOnTaxi, IsFlying, UnitIsDeadOrGhost, UnitInVehicle, IsInInstance = keep.taxi, keep.fly, keep.dead, keep.vehicle, keep.inst
+    C_Map.GetPlayerMapPosition, GetUnitSpeed, player.map, W.noSize = keep.pos, keep.speed, keep.map, nil
+    issecretvalue = keepSecret
+    ns.PathsCommand("diag off")
+    F.Done()
+    if not ok then error(err, 0) end
+end)
+
+-- The hook and the costs. The post-hook on the game's jump, triggered by a call of the original: the original is
+-- called, its returns are kept, the press is seen; hooked once, also after the recording was switched off and on again.
+-- On the ground no frame asks; one jump with the key (0.8 s, 60 fps): the looks, the frames and the hook's calls counted
+-- apart. Without the hook API (no hooksecurefunc) a second Paths in a sandbox of its own runs F1 alone, without an
+-- error, and says so in its line.
+step("Paths 0.2.4 a15: the jump hook - the original called, its returns kept, hooked once after off and on; no frame asks on the ground, a jump's looks, frames and presses counted apart; without the hook API F1 alone and no error", function()
+    local F = FallWorld()
+    local ok, err = pcall(function()
+        ns.PathsCommand("diag on")
+        local _, looks0, frames0, hooks0, _, hooked = ns.PathsWatch()
+        assert(hooked, "the hook is not in (JumpOrAscendStart and hooksecurefunc are there)")
+        local done0 = jumpsDone
+        local r = JumpOrAscendStart()
+        assert(r == "jumped" and jumpsDone == done0 + 1, "the original jump was not called or its return lost: " .. tostring(r))
+        assert(select(4, ns.PathsWatch()) == hooks0 + 1, "the hook did not see the press")
+        for _ = 1, 3 do
+            ns.PathsCommand("off")
+            F.Catch(function() ns.PathsCommand("on") end)
+        end
+        assert(hooksDone["JumpOrAscendStart"] == 1, ("JumpOrAscendStart hooked %d times (once a session)"):format(hooksDone["JumpOrAscendStart"] or 0))
+        -- on the ground: no frame asks
+        local _, l1, f1 = ns.PathsWatch()
+        F.Ride({ windows = {}, seconds = 4 })
+        local _, l2, f2 = ns.PathsWatch()
+        assert(f2 == f1 and l2 > l1, ("on the ground: %d frames asked in %d looks"):format(f2 - f1, l2 - l1))
+        -- one jump with the key: 0.8 s at 60 fps
+        local _, l3, f3, h3 = ns.PathsWatch()
+        local _, _, lines = F.Ride({ windows = { { 0.1, 0.9, true } }, seconds = 3 })
+        local _, l4, f4, h4 = ns.PathsWatch()
+        note("MEASURE a15 one jump", ("0.8 s with the key at 60 fps: %d looks, %d frames asked, %d hook calls"):format(l4 - l3, f4 - f3, h4 - h3))
+        assert(h4 - h3 == 1 and f4 - f3 >= 20 and f4 - f3 <= 60, ("one jump: %d hook calls, %d frames asked (want 1, about 25)"):format(h4 - h3, f4 - f3))
+        assert(#lines == 1 and lines[1].presses == 1 and lines[1].hook == ns.L["yes"] and lines[1].touches == 1, ("one jump: the chat %s"):format(#lines == 1 and
+            ("%d pressed, hook %s, %d touches"):format(lines[1].presses, tostring(lines[1].hook), lines[1].touches) or (#lines .. " lines")))
+        -- without the hook API: a Paths of its own in a sandbox (no hooksecurefunc), on the same mock world
+        local env = setmetatable({ hooksecurefunc = false }, { __index = _G })
+        local made = {}
+        env.CreateFrame = function(...) local f = CreateFrame(...) made[#made + 1] = f return f end
+        local chunk = assert(loadfile(ROOT .. "/Paths.lua"))
+        setfenv(chunk, env)
+        local db = { paths = { zones = {}, total = 0, hinted = true } }
+        local own = { L = ns.L, AnySecret = ns.AnySecret, GetPlayerPos = ns.GetPlayerPos, GetZoneName = ns.GetZoneName, Print = function() end, PlayerMap = ns.PlayerMap, db = db }
+        local ok2, err2 = pcall(chunk, "Gathercraft", own)
+        assert(ok2, "the sandboxed Paths does not load: " .. tostring(err2))
+        local look
+        local keepNT = C_Timer.NewTicker
+        C_Timer.NewTicker = function(sec, f, n) if sec == 0.5 and not look then look = f return { Cancel = function() look = nil end } end return keepNT(sec, f, n) end
+        own.PathsSetEnabled(true)
+        C_Timer.NewTicker = keepNT
+        assert(look, "test setup: the sandboxed Paths has no ticker")
+        local hookedOwn = select(6, own.PathsWatch())
+        assert(not hookedOwn, "the sandboxed Paths has a hook without hooksecurefunc")
+        own.PathsCommand("diag on")
+        -- its looks with ours: three jumps with the key, 0.05 s on the ground, 60 fps (F1 sees the ground: no fall);
+        -- the same with 0.02 s at 20 fps (no frame sees it, no hook: a fall - F1 alone)
+        local ours = F.Look
+        F.Look = function() ours() if look then look() end end
+        local errs0 = #errors
+        -- (its lines are the ones that say the hook is not in)
+        local function Own(mark)
+            local t = {}
+            for _, d in ipairs(PathsDiagLines(mark)) do if d.hook == ns.L["no"] then t[#t + 1] = d end end
+            return t
+        end
+        local function Falls(list) local n = 0 for _, d in ipairs(list) do if d.result == ns.L["a fall"] then n = n + 1 end end return n end
+        local mark = #log
+        F.Ride({ fps = 60, windows = F.Hops(0.8, 0.05, 3, true), seconds = 5 })
+        local at60 = Own(mark)
+        mark = #log
+        F.Ride({ fps = 20, windows = F.Hops(0.8, 0.02, 3, true), seconds = 5 })
+        local at20 = Own(mark)
+        F.Look = ours
+        own.PathsCommand("diag off")
+        own.PathsSetEnabled(false)
+        for _, f in ipairs(made) do if f.UnregisterAllEvents then f:UnregisterAllEvents() end f:SetScript("OnUpdate", nil) f:SetScript("OnEvent", nil) end
+        assert(#errors == errs0, "the sandboxed Paths made an error: " .. tostring(errors[#errors]))
+        assert(#at60 >= 3 and Falls(at60) == 0, ("without the hook API, 0.05 s on the ground at 60 fps: %d lines, %d falls (F1 sees the ground: none)"):format(#at60, Falls(at60)))
+        assert(#at20 >= 1 and Falls(at20) == 1, ("without the hook API, 0.02 s on the ground at 20 fps: %d lines, %d falls (F1 alone: one)"):format(#at20, Falls(at20)))
+    end)
+    ns.PathsCommand("diag off")
+    F.Done()
+    if not ok then error(err, 0) end
+end)
+
+-- The diagnosis line in all ten languages: its texts in each translation, with the same placeholders; read back here
+-- in the client's language. A time up there with a landing: frames up there, touches seen, jumps pressed, yards
+-- sideways (7 yd/s for the time between the first look up there and the last), the hook - "yes".
+step("Paths 0.2.4 a15: the diagnosis line in all ten languages - frames up there, touches of the ground, jumps pressed, yards sideways, the hook and why it stopped; the same placeholders in every translation", function()
+    local keys = {
+        "Gathercraft paths diag: in the air %d looks, %.2f s seen from the second look (%.2f s before the first), a look every %.2f s - %s; %d frames up there, %d touches of the ground seen, %d jumps pressed, %.1f yd sideways, jump hook %s",
+        "a fall", "no fall", "yes", "no", " - stopped without a landing: %s", "the fall value cannot be read", "a gap between two looks",
+        "a taxi, flying, dead, a vehicle or an instance", "values the game hides", "no position", "a continent's map", "no size of the zone",
+        "another zone", "recording off", "paths cleared", "a loading screen",
+    }
+    local n = 0
+    for lang, dict in pairs(ns.Locales) do
+        n = n + 1
+        for _, key in ipairs(keys) do
+            local v = dict[key]
+            assert(type(v) == "string" and v ~= "", lang .. ": missing " .. key)
+            local a, b = {}, {}
+            for sp in key:gmatch("%%[%.%d]*[dfs]") do a[#a + 1] = sp end
+            for sp in v:gmatch("%%[%.%d]*[dfs]") do b[#b + 1] = sp end
+            assert(table.concat(a, " ") == table.concat(b, " "), lang .. ": the placeholders of " .. key)
+        end
+    end
+    assert(n == 9, "test setup: " .. n .. " translations")
+    local F = FallWorld()
+    local ok, err = pcall(function()
+        ns.PathsCommand("diag on")
+        -- a jump with the key: up from 0.1 to 1.3 s (the looks up there at 0.5 and 1.0 s), down at 1.30 s
+        local _, _, lines = F.Ride({ windows = { { 0.1, 1.3, true } }, seconds = 3 })
+        local d = lines[1]
+        assert(#lines == 1 and d.looks == 2 and d.seen == "0.50" and d.result == ns.L["no fall"], "a jump: " .. (d and (d.looks .. " looks " .. d.seen) or (#lines .. " lines")))
+        -- (49 frames up there from 0.5 to 1.3 s; the mock calls OnUpdate after every timer of its own too: a few more)
+        assert(d.frames >= 48 and d.frames <= 75 and d.touches == 1 and d.presses == 1 and d.hook == ns.L["yes"] and d.stopped == nil,
+            ("a jump: %d frames up there, %d touches, %d pressed, hook %s, stopped %s"):format(d.frames, d.touches, d.presses, tostring(d.hook), tostring(d.stopped)))
+        assert(math.abs(d.yards - 3.5) < 0.25, ("a jump: %.1f yd sideways (want 3.5: 7 yd/s for the half second between the two looks up there)"):format(d.yards))
+    end)
+    ns.PathsCommand("diag off")
+    F.Done()
     if not ok then error(err, 0) end
 end)
 step("Paths: nothing is learned where you are carried, dead, in an instance, teleported or where the client hides values (v0.1.22 W3)", function()
@@ -13939,7 +14517,8 @@ step("Paths: at most 30,000 pieces, 8,000 a zone - the longest unused go first; 
         local maxTotal, maxZone, tile = ns.PathsLimits()
         assert(maxTotal == 30000 and maxZone == 8000 and tile == 25, ("limits %s / %s, squares of %s"):format(tostring(maxTotal), tostring(maxZone), tostring(tile)))
         -- four zones with a size, a calendar and a clock of our own
-        HBD.GetZoneSize = function(_, mapID) if mapID >= 1411 and mapID <= 1414 then return W.w, W.h end return 0, 0 end
+        -- (0.2.4 a10: the fourth zone is 1416 - the map used before is Kalimdor, a continent, where nothing is learned)
+        HBD.GetZoneSize = function(_, mapID) if (mapID >= 1411 and mapID <= 1413) or mapID == 1416 then return W.w, W.h end return 0, 0 end
         local day = 0
         time = function() return (20454 + 100 + day) * 86400 + 4000 end
         local clock = GetTime()
@@ -14018,18 +14597,18 @@ step("Paths: at most 30,000 pieces, 8,000 a zone - the longest unused go first; 
         -- all zones together: three more zones, 30,000 in all, the oldest a small zone of its own
         ns.db.paths = nil
         day = 1
-        Fill(1414, 0, 40)
+        Fill(1416, 0, 40)
         day = 2
         Fill(1411, 0, 7960)
         Fill(1412, 0, 8000)
         day = 3
         Fill(1413, 0, 8000)
         Fill(1411, 60, 40) -- (rows the zone has not seen yet)
-        local row14 = Fill(1414, 10, 5960)
+        local row14 = Fill(1416, 10, 5960)
         local total, zones = ns.PathsCount()
         assert(total == 30000 and zones == 4, ("test setup: %d pieces in %d zones"):format(total, zones))
         local t0 = os.clock()
-        Fill(1414, row14, 1)
+        Fill(1416, row14, 1)
         local took = (os.clock() - t0) * 1000
         total, zones = ns.PathsCount()
         assert(total == 27001, "after the 30,001st piece " .. total .. " are kept, want 27,001 (a tenth gone)")
@@ -14050,23 +14629,23 @@ step("Paths: at most 30,000 pieces, 8,000 a zone - the longest unused go first; 
         -- a zone whose pieces all went is gone itself
         ns.db.paths = nil
         day = 1
-        Fill(1414, 0, 30)
+        Fill(1416, 0, 30)
         day = 2
         Fill(1412, 0, 8000) Fill(1411, 0, 8000) Fill(1413, 0, 8000)
-        player.map = 1414
+        player.map = 1416
         day = 3
         local need = 30000 - ns.PathsCount()
         assert(need == 5970, "test setup: " .. need .. " pieces to the limit")
         -- fill up with pieces of day 3 in a zone that has room, then one more
-        HBD.GetZoneSize = function(_, mapID) if mapID >= 1411 and mapID <= 1415 then return W.w, W.h end return 0, 0 end
+        HBD.GetZoneSize = function(_, mapID) if mapID >= 1411 and mapID <= 1416 then return W.w, W.h end return 0, 0 end
         Fill(1415, 0, 5971)
         total, zones = ns.PathsCount()
-        assert(total == 27001 and zones == 4 and ns.db.paths.zones[1414] == nil, ("%d pieces in %d zones; the emptied zone is %s"):format(total, zones, ns.db.paths.zones[1414] and "still there" or "gone"))
+        assert(total == 27001 and zones == 4 and ns.db.paths.zones[1416] == nil, ("%d pieces in %d zones; the emptied zone is %s"):format(total, zones, ns.db.paths.zones[1416] and "still there" or "gone"))
 
         -- the saved data at the limit, written the way the game writes it
         ns.db.paths = nil
         day = 1
-        Fill(1411, 0, 8000) Fill(1412, 0, 8000) Fill(1413, 0, 8000) Fill(1414, 0, 6000)
+        Fill(1411, 0, 8000) Fill(1412, 0, 8000) Fill(1413, 0, 8000) Fill(1416, 0, 6000)
         assert(ns.PathsCount() == 30000, "test setup: the limit")
         local bytes = 0
         for mapID, z in pairs(ns.db.paths.zones) do
@@ -17496,6 +18075,247 @@ step("Fishing: equip, lure, cast, reel", function()
     assert(_G.GathercraftPanel:IsShown(), "fishing panel not shown")
     _G.GathercraftPanel.__scripts.OnUpdate = _G.GathercraftPanel.__scripts.OnUpdate
 end)
+-- (0.2.4 a19, order 2026-11-28_claude_auftrag_0.2.4-a19 part 1; a player on Discord: Fishing 41, Nightcrawlers in the
+-- bags - every press said "You can't use that item.") The fish key takes only a lure the Fishing skill (the own rank,
+-- without the pole's or a lure's bonus) is high enough for: Nightcrawlers and the Aquadynamic Fish Lens need 50, Bright
+-- Baubles, the Flesh Eating Worm and the Aquadynamic Fish Attractor 100, the Shiny Bauble nothing. A lure too high is
+-- passed over - the next one that can be used, else a cast without a lure - and said once a session. And whatever the
+-- table does not know: a lure that two presses in a row tried to put on, the pole still without one, is passed over
+-- for the session (a line says it once); a skill-up lifts that. One thing a press, as before.
+step("Fishing 0.2.4 a19: the fish key never sticks on a lure - one the Fishing skill is too low for is passed over (said once), one that two presses in a row did not put on is passed over for the session, a skill-up tries it again", function()
+    local b = _G.GathercraftFishButton
+    local keep = { inv = GetInventoryItemID, enchant = GetWeaponEnchantInfo, count = C_Item.GetItemCount, profs = GetProfessions,
+        info = GetProfessionInfo, print = ns.Print, lure = ns.db.fishLure, name = C_Item.GetItemNameByID }
+    local NAMES = { [6533] = "Aquadynamic Fish Attractor", [6811] = "Aquadynamic Fish Lens", [7307] = "Flesh Eating Worm",
+        [6532] = "Bright Baubles", [6530] = "Nightcrawlers", [6529] = "Shiny Bauble" }
+    local bags, rank, lured, said = {}, 41, false, {}
+    local ok, err = pcall(function()
+        ns.db.fishLure = nil
+        GetInventoryItemID = function(_, slot) if slot == 16 then return 6256 end end -- (the pole in hand)
+        GetWeaponEnchantInfo = function() return lured end
+        C_Item.GetItemCount = function(id) return bags[id] or 0 end
+        C_Item.GetItemNameByID = function(id) return NAMES[id] or keep.name(id) end
+        GetProfessions = function() if rank then return 1, 2, nil, 4, nil, nil end end
+        GetProfessionInfo = function(i)
+            if i == 4 then return "Fishing", 0, rank, 300, 0, 0, 356, 25 end -- (a pole's +25 beside the rank)
+            return keep.info(i)
+        end
+        ns.Print = function(t) said[#said + 1] = t end
+        local function Press()
+            b.__scripts.PreClick(b)
+            local macro = b:GetAttribute("macrotext") or ""
+            return b.next, b.next == "apply lure" and tonumber(macro:match("item:(%d+)")) or nil
+        end
+        local function Said(text) local n = 0 for _, t in ipairs(said) do if t == text then n = n + 1 end end return n end
+        local TOO_LOW = ns.L["Fishing %d needed for %s - casting without that lure."]
+        local FAILED = ns.L["Couldn't apply %s - casting without lures until your Fishing skill goes up or you /reload."]
+        -- 1. Fishing 41, Nightcrawlers and a Shiny Bauble: the Shiny Bauble
+        bags = { [6530] = 5, [6529] = 3 }
+        local what, lure = Press()
+        assert(what == "apply lure" and lure == 6529, ("Fishing 41, Nightcrawlers and a Shiny Bauble: %s %s"):format(tostring(what), tostring(lure)))
+        -- 2. Fishing 41, only Nightcrawlers: a cast, and the line once - also at the presses after
+        bags = { [6530] = 5 }
+        said = {}
+        for i = 1, 3 do
+            what = Press()
+            assert(what == "cast", ("Fishing 41, only Nightcrawlers, press %d: %s"):format(i, tostring(what)))
+        end
+        local line = TOO_LOW:format(50, "Nightcrawlers")
+        assert(Said(line) == 1 and #said == 1, "the line about the Nightcrawlers: " .. table.concat(said, " / "))
+        -- 3. Fishing 50: the Nightcrawlers are put on
+        rank = 50
+        what, lure = Press()
+        assert(what == "apply lure" and lure == 6530, ("Fishing 50, Nightcrawlers: %s %s"):format(tostring(what), tostring(lure)))
+        lured = true
+        assert(Press() == "cast", "the lure on the pole: a cast")
+        lured = false
+        -- 4. Fishing 120: the order of the lures as before
+        rank = 120
+        bags = { [6533] = 1, [6811] = 1, [7307] = 1, [6532] = 1, [6530] = 1, [6529] = 1 }
+        for _, id in ipairs({ 6533, 6811, 7307, 6532, 6530, 6529 }) do
+            what, lure = Press()
+            assert(what == "apply lure" and lure == id, ("Fishing 120: %s %s, wanted %d"):format(tostring(what), tostring(lure), id))
+            bags[id] = nil
+        end
+        -- 5. a lure that takes at the first try: nothing passed over, nothing said
+        said = {}
+        bags = { [6532] = 2 }
+        what, lure = Press()
+        lured = true
+        assert(what == "apply lure" and lure == 6532 and Press() == "cast", "a lure that takes")
+        lured = false
+        what, lure = Press()
+        assert(what == "apply lure" and lure == 6532 and #said == 0, ("the same lure again after it ran out: %s %s, said %s"):format(
+            tostring(what), tostring(lure), table.concat(said, " / ")))
+        -- 6. the skill not readable, a lure that never takes: presses 1 and 2 try it, the 3rd casts - and the line once
+        rank = nil
+        said = {}
+        bags = { [7307] = 4 }
+        local tried = {}
+        for i = 1, 4 do tried[i] = Press() end
+        assert(tried[1] == "apply lure" and tried[2] == "apply lure" and tried[3] == "cast" and tried[4] == "cast",
+            "the skill not readable, a lure that does not take: " .. table.concat(tried, ", "))
+        assert(Said(FAILED:format("Flesh Eating Worm")) == 1 and #said == 1, "the line about a lure that did not take: " .. table.concat(said, " / "))
+        -- a skill-up: tried again
+        fire("CHAT_MSG_SKILL", "Your skill in Fishing has increased to 42.")
+        assert(Press() == "apply lure", "after a skill-up the lure is tried again")
+        -- not two presses in a row: a cast between them counts anew
+        lured = false
+        -- 7. no lure in the bags: a cast, nothing said
+        said = {}
+        bags = {}
+        assert(Press() == "cast" and #said == 0, "no lure: a cast")
+        -- the texts in every language, with the same placeholders
+        for lang, d in pairs(ns.Locales) do
+            for _, key in ipairs({ "Fishing %d needed for %s - casting without that lure.", "Couldn't apply %s - casting without lures until your Fishing skill goes up or you /reload." }) do
+                local tr = d[key]
+                assert(type(tr) == "string" and tr ~= "" and tr ~= key, lang .. ": not translated - " .. key)
+                local _, a = key:gsub("%%[ds]", "") local _, c = tr:gsub("%%[ds]", "")
+                assert(a == c and (key:find("%%d") == nil) == (tr:find("%%d") == nil), lang .. ": placeholders - " .. tr)
+            end
+        end
+    end)
+    GetInventoryItemID, GetWeaponEnchantInfo, C_Item.GetItemCount, GetProfessions = keep.inv, keep.enchant, keep.count, keep.profs
+    GetProfessionInfo, ns.Print, ns.db.fishLure, C_Item.GetItemNameByID = keep.info, keep.print, keep.lure, keep.name
+    fire("CHAT_MSG_SKILL", "") -- (nothing passed over for the steps after)
+    b.__scripts.PreClick(b)
+    if not ok then error(err, 0) end
+end)
+-- (0.2.4 a20, order 2026-11-28_claude_auftrag_0.2.4-a20, Codex' check of a19) The safety counts right and casts at the
+-- third press for sure:
+--   M1 when it takes hold, that press is a cast - no other lure is looked for - and the lure step pauses for all lures
+--      until the Fishing skill goes up (as in a19) or a /reload; one line a session, at that press. A limit known
+--      beforehand (the table) still takes the cheaper lure at once.
+--   M2 a lure seen on the pole - at any look at the key, an event too - ends the row of tries: after it ran out it is
+--      taken as any other.
+--   M3 only the flank that runs the action counts: a bound key runs it on the key-down with ActionButtonUseKeyDown on,
+--      on the key-up with it off (Forever's SecureTemplates.lua); a click without a flank counts once.
+--   N1 the Fishing skill (and Herbalism's, Mining's): when the professions' list throws, the old skill list is read.
+step("Fishing 0.2.4 a20: the safety casts at the third press and pauses every lure until a skill-up; a lure seen on the pole ends the row of tries; only the flank that runs the action counts; the old skill list when the professions' list throws", function()
+    local b = _G.GathercraftFishButton
+    local keep = { inv = GetInventoryItemID, enchant = GetWeaponEnchantInfo, count = C_Item.GetItemCount, profs = GetProfessions,
+        info = GetProfessionInfo, print = ns.Print, lure = ns.db.fishLure, name = C_Item.GetItemNameByID, cvar = GetCVarBool,
+        lines = GetNumSkillLines, line = GetSkillLineInfo }
+    local NAMES = { [6533] = "Aquadynamic Fish Attractor", [6811] = "Aquadynamic Fish Lens", [7307] = "Flesh Eating Worm",
+        [6532] = "Bright Baubles", [6530] = "Nightcrawlers", [6529] = "Shiny Bauble" }
+    local bags, rank, lured, said, useDown = {}, nil, false, {}, nil
+    local ok, err = pcall(function()
+        ns.db.fishLure = nil
+        GetInventoryItemID = function(_, slot) if slot == 16 then return 6256 end end
+        GetWeaponEnchantInfo = function() return lured end
+        C_Item.GetItemCount = function(id) return bags[id] or 0 end
+        C_Item.GetItemNameByID = function(id) return NAMES[id] or keep.name(id) end
+        GetProfessions = function() if rank then return 1, 2, nil, 4, nil, nil end end
+        GetProfessionInfo = function(i)
+            if i == 4 then return "Fishing", 0, rank, 300, 0, 0, 356, 25 end
+            return keep.info(i)
+        end
+        if ns.FishKeyReset then ns.FishKeyReset() end -- (a new session: what the a19 step paused and said is gone)
+        GetCVarBool = function(name) if name == "ActionButtonUseKeyDown" then return useDown end end
+        ns.Print = function(t) said[#said + 1] = t end
+        -- a press: one PreClick without a flank (a click), or both flanks of a bound key - what the flank that runs the
+        -- action prepared (ActionButtonUseKeyDown on: the key-down; off: the key-up)
+        local function Press(flanks)
+            if not flanks then b.__scripts.PreClick(b, "LeftButton")
+            else
+                local runs
+                for _, down in ipairs({ true, false }) do
+                    b.__scripts.PreClick(b, "LeftButton", down)
+                    if down == (useDown == true) then runs = { b.next, b:GetAttribute("macrotext") or "" } end
+                end
+                local macro = runs[2]
+                return runs[1], runs[1] == "apply lure" and tonumber(macro:match("item:(%d+)")) or nil
+            end
+            local macro = b:GetAttribute("macrotext") or ""
+            return b.next, b.next == "apply lure" and tonumber(macro:match("item:(%d+)")) or nil
+        end
+        local function Seq(n, flanks)
+            local out = {}
+            for i = 1, n do
+                local what, lure = Press(flanks)
+                out[i] = what == "apply lure" and tostring(lure) or what
+            end
+            return table.concat(out, " ")
+        end
+        local FAILED = ns.L["Couldn't apply %s - casting without lures until your Fishing skill goes up or you /reload."]
+        local function Lift() fire("CHAT_MSG_SKILL", "Your skill in Fishing has increased.") end
+        -- M1: the skill not readable, Nightcrawlers and a Shiny Bauble, always refused: 6530, 6530, a cast with the line,
+        -- casts after it - no other lure is tried
+        Lift()
+        rank, bags, said = nil, { [6530] = 3, [6529] = 3 }, {}
+        local first = Seq(2)
+        assert(first == "6530 6530" and #said == 0, ("M1, presses 1-2: %s, said %s"):format(first, table.concat(said, " / ")))
+        local third = Seq(1)
+        assert(third == "cast" and #said == 1 and said[1] == FAILED:format("Nightcrawlers"),
+            ("M1, press 3: %s, said %s"):format(third, table.concat(said, " / ")))
+        local after = Seq(2)
+        assert(after == "cast cast" and #said == 1, ("M1, presses 4-5: %s, said %s"):format(after, table.concat(said, " / ")))
+        -- with all six: the same, the cast at the third press (the line said once a session)
+        Lift()
+        bags = { [6533] = 1, [6811] = 1, [7307] = 1, [6532] = 1, [6530] = 1, [6529] = 1 }
+        local six = Seq(5)
+        assert(six == "6533 6533 cast cast cast" and #said == 1, ("M1, all six lures: %s, said %d"):format(six, #said))
+        -- a skill-up: the lure step runs again
+        Lift()
+        assert(Seq(1) == "6533", "M1, after a skill-up the lure step runs again")
+        -- a limit known beforehand: Fishing 41, Nightcrawlers and a Shiny Bauble that takes - the bauble, nothing said
+        Lift()
+        rank, bags, said = 41, { [6530] = 3, [6529] = 3 }, {}
+        assert(Seq(1) == "6529" and #said == 0, "M1, Fishing 41: the Shiny Bauble at once")
+        lured = true
+        assert(Seq(1) == "cast" and #said == 0, "M1, the bauble took: a cast, nothing said")
+        lured = false
+        -- the line in every language, with the same placeholder
+        for lang, d in pairs(ns.Locales) do
+            local key = "Couldn't apply %s - casting without lures until your Fishing skill goes up or you /reload."
+            local tr = d[key]
+            assert(type(tr) == "string" and tr ~= "" and tr ~= key and select(2, tr:gsub("%%s", "")) == 1 and not tr:find("%%d"),
+                lang .. ": not translated or another placeholder - " .. tostring(tr))
+        end
+        -- M2 (Codex' probe): Fishing 50, only Nightcrawlers; the 1st try fails, the 2nd takes - an event says it - then the
+        -- lure runs out with no press: the next press puts the Nightcrawlers on again, nothing paused, nothing said
+        Lift()
+        rank, bags, said = 50, { [6530] = 3 }, {}
+        assert(Seq(2) == "6530 6530", "M2, two tries")
+        lured = true
+        fire("UNIT_INVENTORY_CHANGED", "player")
+        lured = false
+        fire("UNIT_INVENTORY_CHANGED", "player")
+        local again = Seq(2)
+        assert(again == "6530 6530" and #said == 0, ("M2, after the lure took and ran out: %s, said %s"):format(again, table.concat(said, " / ")))
+        lured = true
+        assert(Seq(1) == "cast", "M2, the lure on: a cast")
+        lured = false
+        -- M3: both flanks a press, a lure that never takes, the skill not readable - after exactly two tries that ran, the
+        -- third press casts; ActionButtonUseKeyDown on and off
+        for _, setting in ipairs({ true, false }) do
+            Lift()
+            useDown, rank, bags = setting, nil, { [7307] = 2 }
+            local flanks = Seq(4, true)
+            assert(flanks == "7307 7307 cast cast", ("M3, ActionButtonUseKeyDown %s: %s"):format(tostring(setting), flanks))
+        end
+        useDown = nil
+        -- N1 (Codex' probe): the professions' list throws, the old skill list gives Fishing 41: Nightcrawlers and a Shiny
+        -- Bauble - the bauble; and Herbalism by the same way
+        Lift()
+        GetProfessions = function() error("the professions' list is not there") end
+        GetNumSkillLines = function() return 2 end
+        GetSkillLineInfo = function(i)
+            if i == 1 then return "Fishing", false, nil, 41, nil, 0, 300 end
+            if i == 2 then return "Herbalism", false, nil, 60, nil, 0, 150 end
+        end
+        bags, said = { [6530] = 3, [6529] = 3 }, {}
+        assert(Seq(1) == "6529", "N1, the professions' list throws: the old skill list - the Shiny Bauble")
+        local herb = ns.GetSkill and ns.GetSkill("herb")
+        assert(herb == 60, "N1, Herbalism by the old skill list: " .. tostring(herb))
+    end)
+    GetInventoryItemID, GetWeaponEnchantInfo, C_Item.GetItemCount, GetProfessions = keep.inv, keep.enchant, keep.count, keep.profs
+    GetProfessionInfo, ns.Print, ns.db.fishLure, C_Item.GetItemNameByID = keep.info, keep.print, keep.lure, keep.name
+    GetCVarBool, GetNumSkillLines, GetSkillLineInfo = keep.cvar, keep.lines, keep.line
+    fire("CHAT_MSG_SKILL", "") -- (nothing paused for the steps after)
+    b.__scripts.PreClick(b)
+    if not ok then error(err, 0) end
+end)
 step("Fishing: a catch counts once (loot events twice, late, autoloot on and off)", function()
     -- seen on the live server (05.11.): one fish, the panel went from 12 to 14
     local prices = ns.db.prices[next(ns.db.prices)]
@@ -18772,45 +19592,57 @@ step("Welcome, what's new and the run summary (v0.1.13)", function()
     ns.db.summaryOff = nil
     SendChatMessage = nil
 end)
-step("What's new: 0.2.3 after an update, in this language and all translations; the README and the changelog of 0.2.3", function()
+step("What's new: 0.2.4 after an update, in this language and all translations; the README and the changelog of 0.2.4", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
-    -- the release 0.2.3 (Sven, 25.11.2026); a 0.2.5 test build: the TOC says its mark, the window checked is 0.2.3's
+    -- the release 0.2.4 (Sven, 28.11.2026); a 0.2.5 test build: the TOC says its mark, the window checked is 0.2.4's
     assert(version == "0.2.5-a8", "TOC version: " .. tostring(version))
-    version = "0.2.3"
+    version = "0.2.4"
     assert(toc:match("## Interface: (%d+)") == "16001", "TOC interface changed")
     local f = assert(io.open(ROOT .. "/Welcome.lua"))
     local src = f:read("*a") f:close()
-    local key = src:match('%["0%.2%.3"%] = "([^"]+)"')
-    -- the donation first, with its command; then the smoother runs, the best runs, the search range ring
-    assert(key and key:find("Share your ridden ways: /gcr shareways turns them into text you can send through a short form", 1, true)
-        and key:find("nothing is sent by itself", 1, true)
-        and key:find("Also new: smoother farm runs, your best runs per zone in the run summary", 1, true)
-        and key:find("a light-blue ring when the next node of a run is within search range", 1, true),
-        "no entry for 0.2.3 in Welcome.lua")
-    assert(not src:find('%["0%.2%.3%-'), "What's new has an entry for an internal build")
-    -- said as it is: nothing goes out by itself, no promise - no frame rates, no "no lag"
-    for _, word in ipairs({ "cheapest", "fastest", "guarantee", "fps", "no lag", "lag-free", "%", "every node", "correct", "forever", "for ever", "park", "always", "automatic" }) do
-        assert(not key:lower():find(word, 1, true), "what's new 0.2.3 says \"" .. word .. "\"")
+    local key = src:match('%["0%.2%.4"%] = "([^"]+)"')
+    assert(key, "no entry for 0.2.4 in Welcome.lua")
+    -- in this order: the route line along your ways, smooth, with its switch; the fishing key; the sync channel -
+    -- no place promised for it (Codex' check of a21, N1)
+    local a = key:find("The route line and the arrow of a farm run follow the ways you have ridden, as a smooth line (switch: Options, Sharing, Paths).", 1, true)
+    local b = key:find("The fishing key no longer gets stuck on a lure you can't use yet.", 1, true)
+    local c = key:find("After login, the sync channel waits for General or another zone channel before it joins.", 1, true)
+    assert(a and b and c and a < b and b < c, "what's new 0.2.4: not the three points in their order: " .. key)
+    -- (Codex' release check of 0.2.4, N1 of a21) no place promised for the channel: the code waits, it keeps no number
+    -- free - with General late or not there GathercraftSync may get /1
+    for _, said in ipairs({ "/1", "behind General", "before General", "grabs", "takes /", "its usual place", "no longer takes", "no longer grabs" }) do
+        assert(not key:find(said, 1, true), "what's new 0.2.4 promises the channel a place: \"" .. said .. "\"")
     end
-    -- no longer than the longest entry before (0.1.22, 404 characters; the
-    -- height of the window in this language is a step of its own)
-    assert(#key <= 404, "what's new 0.2.3 is long: " .. #key .. " characters")
+    assert(not src:find('%["0%.2%.4%-'), "What's new has an entry for an internal build")
+    -- said as it is: no promise - no frame rates, no "no lag"
+    for _, word in ipairs({ "cheapest", "fastest", "guarantee", "fps", "no lag", "lag-free", "%", "every node", "correct", "forever", "for ever", "park", "always", "automatic" }) do
+        assert(not key:lower():find(word, 1, true), "what's new 0.2.4 says \"" .. word .. "\"")
+    end
+    -- no longer than the longest entry before (0.1.22, 404 characters; the height of the window in this language is a
+    -- step of its own)
+    assert(#key <= 404, "what's new 0.2.4 is long: " .. #key .. " characters")
     -- the entries before stay for players who skip a version
-    assert(src:match('%["0%.2%.1"%] = "([^"]+)"') and src:match('%["0%.2%.2"%] = "([^"]+)"'), "the 0.2.1 or 0.2.2 entry is gone")
-    -- every translation: the command as it is typed, no sign that does not belong into the text
+    assert(src:match('%["0%.2%.2"%] = "([^"]+)"') and src:match('%["0%.2%.3"%] = "([^"]+)"'), "the 0.2.2 or 0.2.3 entry is gone")
+    -- every translation: no channel number, the switch's place by the names the addon shows in that language (the
+    -- first tab is "Options" in every language), no sign that does not belong into the text
     for _, code in ipairs({ "deDE", "esES", "frFR", "itIT", "koKR", "ptBR", "ruRU", "zhCN", "zhTW" }) do
         local loc = ns.Locales[code]
-        local t = loc and loc[key]
-        assert(type(t) == "string" and t ~= "" and t ~= key, "no translation in " .. code)
-        assert(t:find("/gcr shareways", 1, true), code .. ": the command is not named")
-        assert(not t:find('"', 1, true) and not t:find("\\", 1, true) and not t:find("%", 1, true), code .. ": a sign that does not belong into the text")
+        local tr = loc and loc[key]
+        assert(type(tr) == "string" and tr ~= "" and tr ~= key, "no translation in " .. code)
+        assert(not tr:find("/1", 1, true) and not tr:find("/%d") , code .. ": a channel's number: " .. tr)
+        assert(tr:find("Options", 1, true) and tr:find(loc["Sharing"], 1, true) and tr:find(loc["Paths"], 1, true),
+            code .. ": the switch's place not by the names the addon shows: " .. tr)
+        assert(not tr:find('"', 1, true) and not tr:find("\\", 1, true) and not tr:find("%", 1, true), code .. ": a sign that does not belong into the text")
     end
-    -- README (the roadmap of 24.11.2026 with Sven's changes of 25.11.2026): the line on top, Live now,
-    -- Next up, the FAQ on the ways you ride, no roadmap picture
+    -- README (the roadmap of 28.11.2026): the line on top, Live now, Next up, Codex' notes of the 0.2.3 release check,
+    -- the FAQ on the ways you ride, no roadmap picture
     local rf = assert(io.open(ROOT .. "/README.md"))
     local readme = rf:read("*a") rf:close()
-    assert(readme:find("\n**New in 0.2.3:** share your ridden paths (`/gcr shareways`) · smoother farm runs · your best runs per zone · search range ring. Coming soon: routes that follow the ways you ride.\n", 1, true),
-        "README: no line New in 0.2.3 under the banner")
+    assert(readme:find("\n**New in 0.2.4:** the route line follows the ways you ride · fishing key fix · sync channel waits for General after login. Coming soon: ways shared between players.\n", 1, true),
+        "README: no line New in 0.2.4 under the banner")
+    for _, said in ipairs({ "grabs /1", "takes /1", "not on /1", "no longer grabs", "no longer takes", "behind General", "before General" }) do
+        assert(not readme:find(said, 1, true), "README promises the channel a place: \"" .. said .. "\"")
+    end
     assert(readme:find("Questing mode – gather along the way", 1, true) and readme:find("`/gcr quest`", 1, true), "README: no questing mode")
     assert(readme:find("Gathercraft is **actively developed** – expect **updates every week**.", 1, true) and not readme:find("almost every day", 1, true),
         "README: not \"updates every week\"")
@@ -18818,89 +19650,73 @@ step("What's new: 0.2.3 after an update, in this language and all translations; 
     assert(live, "README: no list \"Live now\"")
     for _, said in ipairs({ "- **Skill plan 2.0** – ", "- **Farm for plan** – ", "- **Item tooltips** for herbs, ores and reagents", "- **Trainers and recipe vendors on your map** – ",
         "- **Smoother farm runs** – ", "- **Your best runs per zone** and a **search range ring** around your target", "- **Skill plan counts what's in your bags** at its market value",
-        "- **Share your ridden paths** – `/gcr shareways` turns your recorded ways into text you can send through a short form, to help build a path network for everyone" }) do
+        "- **Share your ridden paths** – `/gcr shareways` turns your recorded ways into text you can send through a short form, to help build a path network for everyone",
+        "- **Routes that follow the ways you ride** – the route line and arrow lead along paths you have actually ridden instead of straight across cliffs" }) do
         assert(live:find(said, 1, true), "README, Live now: no line " .. said)
     end
     local nextUp = readme:match("Next up.-\n\n(.-)\n\n")
-    assert(nextUp and nextUp:find("- **Routes that follow the ways you ride** – ", 1, true) and nextUp:find("- **Ways shared between players automatically**", 1, true)
-        and not nextUp:find("Share your ridden paths", 1, true) and not nextUp:find("Smoother farm runs", 1, true) and not nextUp:find("Best time", 1, true),
+    assert(nextUp and nextUp:find("- **Ways shared between players automatically**", 1, true) and nextUp:find("- **Skip a whole group of nearby spots at once**", 1, true)
+        and nextUp:find("- **Lower memory use**", 1, true) and not nextUp:find("Routes that follow", 1, true) and not nextUp:find("Share your ridden paths", 1, true),
         "README: Next up")
+    -- Codex' notes of the 0.2.3 release check (README lines 47, 83, 137): a short route, not the shortest through every
+    -- node; what confirmations do, no promise about fakes; what sharing sends - the zone's question and the version too
+    assert(not readme:find("shortest path", 1, true) and readme:find("Gathercraft plans a short route through the nodes you selected on your continent", 1, true),
+        "README: the shortest path through every node")
+    assert(not readme:find("fake nodes go nowhere", 1, true)
+        and readme:find(("a stranger's node needs confirmations from %d different players before it counts"):format(ns.SYNC_CONFIRMATIONS), 1, true),
+        "README: the confirmations")
+    assert(readme:find("Node positions (object, zone, coordinates), a short question for a zone's nodes when you arrive, and the Gathercraft version you run. Nothing else about you or your character. Off with one click.", 1, true),
+        "README, FAQ: what sharing sends")
     assert(readme:find('\n**"Does Gathercraft record where I ride?"**\n\nYes – on your own computer only. It notes the ways you ride as rough 25-yard steps, so your routes can follow real paths instead of cutting across cliffs. Nothing is sent automatically. If you want to help, `/gcr shareways` shows your ways as text you can send through a short form – only the ways, no names, no times.\n', 1, true),
         "README, FAQ: no question on the ways you ride")
-    assert(not readme:find("roadmap.jpg", 1, true) and not io.open(ROOT .. "/docs/roadmap.jpg"), "README: the roadmap picture is still there")
-    -- the changelog: 0.2.3 only, with the date of the release
+    assert(not readme:find("roadmap.jpg", 1, true) and not io.open(ROOT .. "/docs/roadmap.jpg"), "README: the roadmap picture is back")
+    -- the changelog: 0.2.4 only, with the date of the release
     local cf = assert(io.open(ROOT .. "/CHANGELOG.md"))
     local changelog = cf:read("*a") cf:close()
-    assert(changelog:find("^## v0%.2%.3") and not changelog:find("## v0.2.2", 1, true), "CHANGELOG: not 0.2.3 only")
-    local heading = changelog:match("^(## v0%.2%.3[^\r\n]*)")
-    assert(heading == "## v0.2.3 – 2026-11-26", "CHANGELOG heading: " .. tostring(heading))
-    -- two groups, in this order: "Fixed" holds what was seen broken and seen mended in the game - nothing
-    -- of 0.2.3 (the jump of the path recording is not confirmed in the game: not named, Sven 25.11.2026)
-    local added, changed, fixed = changelog:find("\n### Added\n", 1, true), changelog:find("\n### Changed\n", 1, true), changelog:find("### Fixed", 1, true)
-    assert(added and changed and not fixed and added < changed, "CHANGELOG: not the groups Added, Changed")
-    assert(not changelog:lower():find("jump", 1, true), "CHANGELOG names the jump of the path recording")
+    assert(changelog:find("^## v0%.2%.4") and not changelog:find("## v0.2.3", 1, true), "CHANGELOG: not 0.2.4 only")
+    local heading = changelog:match("^(## v0%.2%.4[^\r\n]*)")
+    assert(heading == "## v0.2.4 – 2026-11-28", "CHANGELOG heading: " .. tostring(heading))
+    -- three groups, in this order; "Fixed" holds what Sven saw broken and saw mended in the game (live test of
+    -- 28.11.2026): the four of his list, no more
+    local added, changed, fixed = changelog:find("\n### Added\n", 1, true), changelog:find("\n### Changed\n", 1, true), changelog:find("\n### Fixed\n", 1, true)
+    assert(added and changed and fixed and added < changed and changed < fixed, "CHANGELOG: not the groups Added, Changed, Fixed")
+    local function Points(part) local n = 0 for _ in ("\n" .. part):gmatch("\n%- %*%*") do n = n + 1 end return n end
+    assert(Points(changelog:sub(added, changed - 1)) == 3 and Points(changelog:sub(changed, fixed - 1)) == 2 and Points(changelog:sub(fixed)) == 4,
+        "CHANGELOG: not three Added, two Changed and four Fixed")
+    -- what stays out (in the code, not seen broken and mended in the game; Sven 28.11.2026), and no place promised
+    for _, said in ipairs({ "Shared spots stay in GathercraftSync", "continent's map", "Your own spots in the guild", "paths diag", "vorgemerkt",
+        "joins behind General", "not on /1", "grabs /1", "takes /1", "no longer grabs", "no longer takes", "behind General", "before General" }) do
+        assert(not changelog:find(said, 1, true), "CHANGELOG names \"" .. said .. "\"")
+    end
     for _, said in ipairs({
-        -- the donation (a14): the command, the button, nothing sent, what the text holds
-        "**Share your ridden ways:**", "`/gcr shareways`", "\"Share my ways...\" in Options › Sharing", "Copy each part with Ctrl+C and send it through a short form",
-        "the window shows the form's link for you to copy", "Nothing is sent by itself, and no browser opens",
-        "rough 25-yard steps, how hard each was to ride and where you fell", "a random code for this submission: no names, no times, no prices",
-        -- the hint
-        "**A hint, once:**", "when you have recorded 2,000 path steps", "once per character, a minute after login and not in combat",
-        "\"Donation hint in chat\" (Options › Sharing)",
-        -- P3
-        "**Your best runs per zone:**", "your best of the last 20 runs in a zone", "nodes per hour and gold per hour, each on its own",
-        "a new personal best", "A run counts from 10 minutes of riding", "per character, filter and route goal, on this computer only",
-        -- P4
-        "**Search range:**", "150 yards unless you change \"Search range\" in Options › Rares & prices", "its gold pin gets a light-blue ring",
-        "\"In search range - no yellow dot? Press Skip.\"", "\"Show the search range on the minimap during farm runs\", off by default", "Nothing is skipped by itself",
-        -- mapdiag
-        "**`/gcr mapdiag`:** switches for testing map performance",
-        -- lauf-last, the skill plan, perf
-        "**Smoother farm runs:**", "less work and less memory while you ride", "a run keeps its points from plan to plan",
-        "**The skill plan counts your stock:**", "count at their market value",
-        "When two recipes cost the same per skill point, the plan prefers the one that uses less of your stock's value.",
-        "**`/gcr perf on`**", "how much garbage each part of the addon makes",
-        -- the starter spots (Sven 26.11.2026; the number and the zones are the data's: the starter data's changelog step)
-        "- **More starter spots:** 284 new gathering spots in three zones, from a player's saved gathers and confirmed shared spots.\n" }) do
+        -- S1 and S1.1
+        "**The route line follows your ridden ways:**", "the head of the route line and the arrow follow the ways you have ridden yourself",
+        "gaps between your ways are guessed", "\"Path: your ridden ways\" (with the guessed share, without the first and last yards) or \"Path: straight line\"",
+        "On unless you turn it off: \"Route line and arrow follow your ridden paths\" (Options › Sharing › Paths)",
+        "Without height, a way may cross under a bridge or into a cave.",
+        "**A smooth line along your ways:**", "with rounded corners", "Until it is ready, the line stays straight, as with the switch off.",
+        -- the starter spots (Sven 28.11.2026; the number and the zones are the data's: the starter data's changelog step)
+        "\n- **More starter spots:** 185 new gathering spots in the new zones Mount Hyjal, Zephras Isle and Riverglades.\n",
+        -- Changed
+        "**No hitch after a harvest:** a farm run gathers its points again only in the zones that changed, and the Smart plan improves the route in small bites, a little each frame.",
+        "**Sharing your ways:** the window now tells you to paste each part into its own field of the form (Part 1, Part 2, …) and to submit once at the end.",
+        -- Fixed
+        "**Auction prices for gear:** weapons and armour now get their cheapest buyout, shown as \"lowest offer\" in the tooltip.",
+        "Trade goods keep their market price.",
+        "\n- **GathercraftSync waits for General after login:** the sharing channel now waits up to 30 seconds for General or another zone channel before it joins, so General can take its usual place first. If your sync channel is still on /1 from an older version, Gathercraft tells you once how to fix it (type /leave GathercraftSync and log out once).\n",
+        "**Jumping is no fall:** jumping several times in a row no longer marks your recorded path as a fall. Real falls are still noted.",
+        "**The fishing key no longer gets stuck on a lure you can't use yet:** it picks one you can use, or casts without a lure." }) do
         assert(changelog:find(said, 1, true), "CHANGELOG: nothing about \"" .. said .. "\"")
     end
-    -- (Codex, release check 26.11.2026, M1) the 14eef34 notes said the step that uses your stock comes
-    -- first - the plan does the opposite. Not that again, and what the notes say of a tie is what the plan
-    -- does: two recipes, one point each, one material of 8c each, the material of one in the bags and the
-    -- other's bought - the plan takes the one that uses less of your stock's value (PlanCore's Prefer)
-    assert(not changelog:find("uses your stock comes first", 1, true) and not changelog:find("of two steps that cost the same", 1, true),
-        "CHANGELOG: the skill plan's tie the wrong way round")
-    do
-        local core = ns.PlanCore
-        local function Known(copper) return { status = "known", copper = copper } end
-        local function Tie(inBags) -- the material in the bags: 11 (A's) or 21 (B's); the other one is bought
-            local recipes = {}
-            for _, r in ipairs({ { "A", 10, 11 }, { "B", 20, 21 } }) do
-                recipes[#recipes + 1] = { prof = "Testing", key = r[1], name = r[1], product = r[2], made = 1, req = 1, yellow = 2, grey = 2,
-                    reagents = { { id = r[3], n = 1 } }, learn = "known" }
-            end
-            local plan = core.Compute({ prof = "Testing", skill = 1, target = 2, recipes = { Testing = recipes }, stock = { [inBags] = 5 },
-                prices = { [11] = Known(8), [21] = Known(8) }, values = { [inBags] = Known(8) }, professions = {}, recipeItemPrices = {}, caps = {} })
-            local okB, whyB = core.CheckBalance(plan)
-            assert(okB, "the books do not balance: " .. tostring(whyB))
-            local keys = {}
-            for _, s in ipairs(plan.steps) do keys[#keys + 1] = s.recipe.key end
-            return table.concat(keys, ",") .. " " .. tostring(plan.total)
-        end
-        local says = Tie(11)
-        assert(says == "B 8", "a tie, A's material in the bags: the plan takes " .. says .. ", the notes say B (less of your stock's value)")
-        says = Tie(21)
-        assert(says == "A 8", "a tie, B's material in the bags: the plan takes " .. says .. ", the notes say A (less of your stock's value)")
-    end
-    -- what the changelog must not promise: no frame rates (Codex), no "no lag"
-    for _, said in ipairs({ "cheapest", "fastest", "FPS", "fps", "frames per second", "no lag", "lag-free", "always", "the best", "all nodes", "forever", "for ever", "automatically" }) do
+    -- what the changelog must not promise: no frame rates (Codex), no "no lag" ("cheapest buyout" is a price's name)
+    for _, said in ipairs({ "fastest", "FPS", "fps", "frames per second", "no lag", "lag-free", "always", "the best", "all nodes", "forever", "for ever", "automatically" }) do
         assert(not changelog:find(said, 1, true), "CHANGELOG says \"" .. said .. "\"")
     end
-    -- the numbers it gives are the code's
-    assert(ns.RUN_HISTORY_KEEP == 20 and ns.RUN_HISTORY_MIN_ACTIVE == 600, "test setup: the run history keeps 20 runs, from 10 minutes")
-    -- the texts the changelog quotes are the ones the addon shows
-    for _, name in ipairs({ "Share my ways...", "Sharing", "Donation hint in chat", "Search range", "Rares & prices",
-        "In search range - no yellow dot? Press Skip.", "Show the search range on the minimap during farm runs" }) do
+    -- the numbers it gives are the code's: 30 s at the latest; the texts it quotes are the ones the addon shows
+    local sf = assert(io.open(ROOT .. "/Sync.lua"))
+    local sync = sf:read("*a") sf:close()
+    assert(sync:find("\nlocal JOIN_LATEST = 30 ", 1, true), "test setup: the login join waits 30 s at the latest")
+    for _, name in ipairs({ "Path: your ridden ways", "Path: straight line", "Route line and arrow follow your ridden paths", "Sharing", "Paths", "lowest offer", "Smart" }) do
         assert(ns.Locales.deDE[name], "the changelog quotes \"" .. name .. "\", which the addon does not show")
     end
     local keepMeta, keepVersion, keepFresh = C_AddOns.GetAddOnMetadata, ns.db.lastVersion, ns.freshInstall
@@ -18912,7 +19728,7 @@ step("What's new: 0.2.3 after an update, in this language and all translations; 
         -- the login after the update shows it once, in this language
         local win = _G.GathercraftWhatsNew
         if win then win:Hide() end
-        ns.db.lastVersion = "0.2.2"
+        ns.db.lastVersion = "0.2.3"
         ns.WelcomeOnLogin()
         win = _G.GathercraftWhatsNew
         assert(win and win:IsShown() and win.body:GetText() == text and win.title:GetText():find(version, 1, true),
@@ -18933,7 +19749,7 @@ end)
 step("What's new: a window with a box \"Coming next\", once per update, /gcr news (v0.1.19 Q5)", function()
     local L = ns.L
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall, height = methods.GetStringHeight }
-    local version = "0.2.3" -- the release: its text is the one that has to fit the window
+    local version = "0.2.4" -- the release: its text is the one that has to fit the window
     local ok, err = pcall(function()
         C_AddOns.GetAddOnMetadata = function() return version end
         ns.freshInstall = false
@@ -18945,8 +19761,8 @@ step("What's new: a window with a box \"Coming next\", once per update, /gcr new
         assert(coming and feedback, "no COMING_NEXT / FEEDBACK key in Welcome.lua")
         assert(not coming:find("%d%d%d%d") and not coming:lower():find("soon", 1, true), "Coming next: " .. coming)
         -- what comes after 0.2.0: the three points the README keeps under "Next up", nothing 0.2.0 ships
-        for _, shipped in ipairs({ "Skill plan", "Item tooltips", "Shopping list", "Farm for plan" }) do
-            assert(not coming:find(shipped, 1, true), "Coming next names what 0.2.0 ships: " .. coming)
+        for _, shipped in ipairs({ "Skill plan", "Item tooltips", "Shopping list", "Farm for plan", "Routes that follow" }) do
+            assert(not coming:find(shipped, 1, true), "Coming next names what is live already: " .. coming)
         end
         local rf = assert(io.open(ROOT .. "/README.md"))
         local readme = rf:read("*a") rf:close()
@@ -18960,11 +19776,13 @@ step("What's new: a window with a box \"Coming next\", once per update, /gcr new
         assert(points == 3, "Coming next: " .. points .. " points")
         local oldKey = "Skill plan 2.0 · Item tooltips · Shopping list on the map"
         local oldKey2 = "Smoother Loop routes · More spawn points for the new Forever zones · Disenchant values" -- (0.2.0 to 0.2.2)
+        local oldKey3 = "Routes that follow the ways you ride · More spawn points for the new Forever zones · Disenchant values" -- (0.2.3)
         for _, code in ipairs({ "deDE", "esES", "frFR", "itIT", "koKR", "ptBR", "ruRU", "zhCN", "zhTW" }) do
-            assert(ns.Locales[code] and ns.Locales[code][oldKey] == nil and ns.Locales[code][oldKey2] == nil, code .. " still has an old Coming next line")
+            assert(ns.Locales[code] and ns.Locales[code][oldKey] == nil and ns.Locales[code][oldKey2] == nil and ns.Locales[code][oldKey3] == nil,
+                code .. " still has an old Coming next line")
             local tr = ns.Locales[code][coming]
             local _, dots = tostring(tr):gsub(" · ", "")
-            assert(dots == 2 and tr:find("Forever", 1, true), ("%s: Coming next has to name three points and Forever: %s"):format(code, tostring(tr)))
+            assert(dots == 2, ("%s: Coming next has to name three points: %s"):format(code, tostring(tr)))
         end
         for _, key in ipairs({ coming, feedback, "Coming next", "What's new in %s" }) do
             for _, code in ipairs({ "deDE", "esES", "frFR", "itIT", "koKR", "ptBR", "ruRU", "zhCN", "zhTW" }) do
@@ -19307,8 +20125,9 @@ step("Starter data: the new Forever kinds are pins with names, and are never sha
     -- the beta data loaded at login: Poor Copper, Wilted Peacebloom, Stunted Silverleaf
     local data = GathercraftStarterData
     -- (0.2.0 data, 20.11.2026: the spots of the new Forever zones joined the
-    -- beta data; 0.2.2 P1 point 5, 21.11.2026, and the 0.2.3 release, 25.11.2026: refreshed from Sven's saved data)
-    assert(data and data.version == "forever-2026-11-25", "starter data version " .. tostring(data and data.version))
+    -- beta data; 0.2.2 P1 point 5, 21.11.2026, the 0.2.3 release, 25.11.2026, and the 0.2.4 release, 28.11.2026:
+    -- refreshed from Sven's saved data)
+    assert(data and data.version == "forever-2026-11-28", "starter data version " .. tostring(data and data.version))
     local want = { o562111 = "Poor Copper Vein", o656160 = "Wilted Peacebloom", o656161 = "Stunted Silverleaf" }
     local shipped = {}
     for _, list in pairs(data.nodes) do
@@ -19975,6 +20794,901 @@ step("Sync: a refused or failing send is dropped, the queue goes on", function()
     C_ChatInfo.SendAddonMessage = real
     ns.db.debug = wasDebug
     assert(ok, err)
+end)
+-- (0.2.4 a10, order 2026-11-26_claude_auftrag_0.2.4-node-kanal-fix, Codex' H1 of S4a-2 for the node messages) The game
+-- can give GathercraftSync another number while it runs, without a new join: the number kept at the join may be
+-- another channel's by then.
+-- (0.2.4 a13) The step's body, with the time between "public off" and "public on" at its end; a13 adds a message made
+-- just before the off: its guild message goes out once, its channel message never.
+local function A10Channel(gap)
+    slash("sync on")
+    local keep = { send = C_ChatInfo.SendAddonMessage, chan = GetChannelName, public = ns.db.sync.public }
+    local number = 5
+    local sends = {}
+    GetChannelName = function(name)
+        if name == "GathercraftSync" then return number, name end
+        return 0
+    end
+    C_ChatInfo.SendAddonMessage = function(prefix, msg, chan, target)
+        sends[#sends + 1] = { prefix = prefix, msg = msg, chan = chan, target = target }
+        return 0
+    end
+    local function Share(x)
+        local node = { id = "o1619", name = "Earthroot", type = "herb", x = x, y = 0.62, count = 1, last = time(), item = 2449 }
+        table.insert(ns.db.nodes[1412], node)
+        ns.SyncShare(1412, node)
+        return node, (",%d,"):format(math.floor(x * 10000 + 0.5))
+    end
+    local function Of(mark, chan)
+        local t = {}
+        for _, s in ipairs(sends) do
+            if s.prefix == "Gathercraft" and s.chan == chan and s.msg:find(mark, 1, true) then t[#t + 1] = s end
+        end
+        return t
+    end
+    local made = {}
+    local ok, err = pcall(function()
+        ns.db.sync.public = true
+        slash("sync on") -- (joined: the number kept is 5)
+        advance(15)
+        -- renumbered 5 -> 7: the node message goes to 7, none to 5
+        number = 7
+        sends = {}
+        local n, mark = Share(0.4011)
+        made[#made + 1] = n
+        advance(6)
+        local ch = Of(mark, "CHANNEL")
+        assert(#ch == 1 and ch[1].target == 7, ("renumbered 5 -> 7: %d channel sends, to %s (want one, to 7)"):format(#ch, tostring(ch[1] and ch[1].target)))
+        -- no number known: nothing goes to the channel, the message waits; the guild's goes on
+        number = 0
+        sends = {}
+        n, mark = Share(0.4122)
+        made[#made + 1] = n
+        advance(8)
+        assert(#Of(mark, "CHANNEL") == 0, "no number known: a node message went to the channel")
+        assert(#Of(mark, "GUILD") == 1, "no number known: the guild's message did not go out")
+        -- the number back (7): the waiting message goes out, once, to 7
+        number = 7
+        advance(6)
+        ch = Of(mark, "CHANNEL")
+        assert(#ch == 1 and ch[1].target == 7, ("the number back: %d channel sends of the waiting message, to %s (want one, to 7)"):format(#ch, tostring(ch[1] and ch[1].target)))
+        advance(6)
+        assert(#Of(mark, "CHANNEL") == 1, "the number back: the waiting message went out twice")
+        -- left on purpose (public off): a message that waits is let go, it does not go out after the next join
+        number = 0
+        sends = {}
+        n, mark = Share(0.4233)
+        made[#made + 1] = n
+        advance(3)
+        -- (0.2.4 a13) and one made just before the off: its channel message and its guild message both wait in the queue
+        local n2, mark2 = Share(0.4344)
+        made[#made + 1] = n2
+        slash("sync public") -- (off)
+        if gap > 0 then advance(gap) end
+        number = 7
+        slash("sync public") -- (on again: joined at 7)
+        advance(10)
+        assert(#Of(mark, "CHANNEL") == 0, ("left on purpose (%s s off): the message that waited went out after the next join"):format(gap))
+        assert(#Of(mark2, "CHANNEL") == 0, ("left on purpose (%s s off): the message made just before the off went out after the next join"):format(gap))
+        assert(#Of(mark2, "GUILD") == 1, ("left on purpose (%s s off): the guild's message made just before the off went out %d times (once)"):format(gap, #Of(mark2, "GUILD")))
+    end)
+    GetChannelName, C_ChatInfo.SendAddonMessage = keep.chan, keep.send
+    ns.db.sync.public = keep.public
+    for _, n in ipairs(made) do
+        for i, x in ipairs(ns.db.nodes[1412]) do if x == n then table.remove(ns.db.nodes[1412], i) break end end
+    end
+    slash("sync on") -- (joined again at the mock's number)
+    advance(10)
+    if not ok then error(err, 0) end
+end
+step("Sync 0.2.4 a10: node messages go to the number GathercraftSync has right now - renumbered 5 -> 7 they go to 7; no number known, nothing goes to the channel and the message waits while the guild's go on; the number back, it goes out once; left on purpose, nothing waits", function()
+    A10Channel(6)
+end)
+-- (0.2.4 a13, order 2026-11-27_claude_auftrag_0.2.4-a10-a11-nachbesserung part 1, Codex' check of a10 M1) Left on purpose
+-- and joined again before the queue's next turn: the old public messages are let go all the same (a channel message
+-- belongs to the join it was made in); the guild's are kept. Codex' case: the a10 step with 0 and 0.1 s between
+-- "public off" and "public on" instead of 6. And /gcr sync shows the number GathercraftSync has now, not the one of the
+-- join (none known: "?").
+step("Sync 0.2.4 a13: left on purpose and joined again before the next send (0 and 0.1 s) - an old public message is let go, the guild's goes out once; /gcr sync shows the channel's number of now", function()
+    A10Channel(0)
+    A10Channel(0.1)
+    local keep = GetChannelName
+    local number = 5
+    GetChannelName = function(name)
+        if name == "GathercraftSync" then return number, name end
+        return 0
+    end
+    local function Shown()
+        local at = #log
+        slash("sync")
+        for i = at + 1, #log do
+            -- (the line's number after its "#": some translations put it in full-width brackets)
+            local nr = log[i]:match("^PRINT .-#(%d+)") or (log[i]:match("^PRINT .-#%?") and "?")
+            if nr then return nr end
+        end
+    end
+    local ok, err = pcall(function()
+        slash("sync on") -- (joined at 5)
+        advance(2)
+        assert(Shown() == "5", "test setup: joined at 5, /gcr sync shows #" .. tostring((Shown())))
+        number = 7
+        assert(Shown() == "7", "renumbered 5 -> 7: /gcr sync shows #" .. tostring((Shown())) .. " (want #7)")
+        number = 0
+        assert(Shown() == "?", "no number known: /gcr sync shows #" .. tostring((Shown())) .. " (want #?)")
+    end)
+    GetChannelName = keep
+    slash("sync on")
+    advance(10)
+    if not ok then error(err, 0) end
+end)
+-- (0.2.4 a12, as WaysSend's P and W in 0.2.5 a5, R2-M1) Where a node message came from and whether its sender is
+-- blocked are asked before anything that learns who oneself is: a node message from another channel, one the event
+-- does not say where from, or one from a blocked player moments after the own one with the same text never makes its
+-- sender oneself. Codex' case through the real handler: the own short name "Test"; the own node message on
+-- GathercraftSync (7), at once the same text from "Test Fern-Forever" on Trade (5) - refused and counted, nothing
+-- learned; 12 s later a node message of the same player on 7 - heard as somebody else's, not as the own echo. The
+-- control "Test Elm-Forever" on 7: heard. The same with no channel fields (unknown origin) and for a blocked player
+-- within the 10 s, and for an event that names only the channel. The own echo of a two-part name on GathercraftSync and
+-- in the guild: learned, as before. And the code: no call that learns before where the message came from is known.
+step("Sync 0.2.4 a12: where a node message came from is asked before anything that learns who oneself is - from another channel, of unknown origin or from a blocked player right after the own one it never makes its sender oneself", function()
+    local keep = { chan = GetChannelName, name = UnitName, debug = ns.db.debug, public = ns.db.sync.public, enabled = ns.db.sync.enabled }
+    local made = {}
+    local ASH = "Test Ash"
+    local ASHKEY = Ambiguate(ASH .. "-Forever", "none") -- (the key the block list has)
+    local ok, err = pcall(function()
+        GetChannelName = function(name)
+            if name == "GathercraftSync" then return 7, name end
+            return 0
+        end
+        UnitName = function(u) if u == "player" then return "Test" end return keep.name(u) end
+        ns.db.debug = true
+        ns.db.sync.enabled, ns.db.sync.public = true, true
+        slash("sync on") -- (joined: the number kept is 7)
+        advance(15)
+        local function Perf()
+            local mark = #log
+            slash("perf")
+            local line
+            for i = mark + 1, #log do if log[i]:find("^PRINT") and log[i]:find("perf (", 1, true) then line = log[i] end end
+            assert(line, "/gcr perf printed no line")
+            return line
+        end
+        local function Number(line, pattern)
+            local v = line:match(pattern)
+            assert(v, "not in the line (" .. pattern .. "): " .. line)
+            return tonumber(v)
+        end
+        local function Heard(who)
+            local c = 0
+            for _, l in ipairs(log) do
+                if l:find("recv [CHANNEL] " .. who .. "-", 1, true) or l:find("recv [GUILD] " .. who .. "-", 1, true) then c = c + 1 end
+            end
+            return c
+        end
+        -- what a message did: refused for another channel, refused for an unknown origin, heard back as the own,
+        -- heard as somebody else's
+        local function Did(fn, who)
+            local line = Perf()
+            local o, u, b, h = Number(line, "(%d+) from another channel"), Number(line, "(%d+) of unknown origin"), Number(line, "own messages heard back (%d+)"), Heard(who)
+            fn()
+            line = Perf()
+            return ("other %+d unknown %+d own %+d heard %+d"):format(Number(line, "(%d+) from another channel") - o, Number(line, "(%d+) of unknown origin") - u,
+                Number(line, "own messages heard back (%d+)") - b, Heard(who) - h)
+        end
+        local function expect(got, want, what) assert(got == want, ("%s: %s (wanted %s)"):format(what, got, want)) end
+        local function Channel(text, who, localID, name)
+            return function() fire("CHAT_MSG_ADDON", "Gathercraft", text, "CHANNEL", who .. "-Forever", nil, nil, localID, name) end
+        end
+        -- the own node message as it went to the channel (a harvest shared): its text
+        local function Own(x)
+            local node = { id = "o1619", name = "Earthroot", type = "herb", x = x, y = 0.63, count = 1, last = time(), item = 2449 }
+            table.insert(ns.db.nodes[1412], node)
+            made[#made + 1] = node
+            local n0 = #sentMessages
+            ns.SyncShare(1412, node)
+            advance(3)
+            assert(#sentMessages > n0, "test setup: the own node message did not go out")
+            return sentMessages[#sentMessages]
+        end
+        local ASK = "Q:1412:999" -- (a node question nobody can add to: nothing answered)
+        -- 1./2. Codex' case: the own message on 7, at once the same text from Test Fern on Trade (5)
+        local text = Own(0.3111)
+        expect(Did(Channel(text, "Test Fern", 5, "Trade"), "Test Fern"), "other +1 unknown +0 own +0 heard +0", "the own node message's text from Test Fern on Trade right after it")
+        -- 3. 12 s later a node message of the same player on GathercraftSync: somebody else's, not the own echo
+        advance(12)
+        expect(Did(Channel(ASK, "Test Fern", 7, "GathercraftSync"), "Test Fern"), "other +0 unknown +0 own +0 heard +1", "a node message of Test Fern on GathercraftSync 12 s later")
+        -- 4. the control: Test Elm on 7
+        expect(Did(Channel(ASK, "Test Elm", 7, "GathercraftSync"), "Test Elm"), "other +0 unknown +0 own +0 heard +1", "the control: Test Elm on GathercraftSync")
+        --    (an event that names only the channel: its name decides - Trade is another channel)
+        text = Own(0.3166)
+        expect(Did(Channel(text, "Test Moss", nil, "Trade"), "Test Moss"), "other +1 unknown +0 own +0 heard +0", "the own node message's text from Test Moss on Trade (only the name given) right after it")
+        -- 5. an unknown origin right after the own message (no channel fields): the same
+        text = Own(0.3222)
+        expect(Did(Channel(text, "Test Oak"), "Test Oak"), "other +0 unknown +1 own +0 heard +0", "the own node message's text from Test Oak, no channel fields, right after it")
+        advance(12)
+        expect(Did(Channel(ASK, "Test Oak", 7, "GathercraftSync"), "Test Oak"), "other +0 unknown +0 own +0 heard +1", "a node message of Test Oak on GathercraftSync 12 s later")
+        --    (a message of unknown origin that is no own echo is heard, as before)
+        expect(Did(Channel(ASK, "Test Birch"), "Test Birch"), "other +0 unknown +0 own +0 heard +1", "a node question of Test Birch, no channel fields")
+        -- 6. a blocked player within the 10 s on GathercraftSync: nothing learned (refused as blocked, as before)
+        text = Own(0.3333)
+        ns.db.sync.blocked[ASHKEY] = true
+        expect(Did(Channel(text, ASH, 7, "GathercraftSync"), ASH), "other +0 unknown +0 own +0 heard +1", "the own node message's text from the blocked Test Ash right after it")
+        ns.db.sync.blocked[ASHKEY] = nil
+        advance(12)
+        expect(Did(Channel(ASK, ASH, 7, "GathercraftSync"), ASH), "other +0 unknown +0 own +0 heard +1", "a node message of Test Ash, no longer blocked, 12 s later")
+        -- 7. the own echo of a two-part name: learned on GathercraftSync, and in the guild, as before
+        text = Own(0.3444)
+        expect(Did(Channel(text, "Test Own", 7, "GathercraftSync"), "Test Own"), "other +0 unknown +0 own +1 heard +0", "the own message back under a two-part name on GathercraftSync")
+        expect(Did(Channel(ASK, "Test Own", 7, "GathercraftSync"), "Test Own"), "other +0 unknown +0 own +1 heard +0", "a later message of the learned own two-part name")
+        text = Own(0.3555)
+        expect(Did(function() fire("CHAT_MSG_ADDON", "Gathercraft", text, "GUILD", "Test Kin-Forever") end, "Test Kin"), "other +0 unknown +0 own +1 heard +0", "the own message back under a two-part name in the guild")
+        -- the code: in the node receiving no call that learns before where the message came from is decided
+        local src = assert(io.open(ROOT .. "/Sync.lua", "r")):read("*a")
+        local a = src:find("local function Receive(", 1, true)
+        local b = a and src:find("\nend\n", a, true)
+        assert(a and b, "Sync.lua: Receive not found")
+        local body = src:sub(a, b)
+        local learn = body:find("LearnSelf(", 1, true)
+        local from = body:find("From(", 1, true)
+        assert(from and learn and from < learn, ("Sync.lua Receive: LearnSelf at %s, the origin (From) at %s - the origin first"):format(tostring(learn), tostring(from)))
+        assert(not body:find("LearnSelf(", learn + 1, true), "Sync.lua Receive: LearnSelf twice")
+    end)
+    GetChannelName, UnitName = keep.chan, keep.name
+    ns.db.debug = keep.debug
+    ns.db.sync.blocked[ASHKEY] = nil
+    ns.db.sync.enabled, ns.db.sync.public = keep.enabled, keep.public
+    for _, n in ipairs(made) do
+        for i, x in ipairs(ns.db.nodes[1412]) do if x == n then table.remove(ns.db.nodes[1412], i) break end end
+    end
+    slash("sync on") -- (joined again at the mock's number)
+    advance(10)
+    if not ok then error(err, 0) end
+end)
+-- (0.2.4 a14, order 2026-11-27_claude_auftrag_0.2.4-gildenecho, Codex' check of a12, M1) A text that went to the guild
+-- is the proof for its echo in the guild: with the public channel off, the own node message goes to the guild only, and
+-- its echo under a two-part name teaches the name - as the echo of a message sent to the channel does. Codex' case
+-- through the real handler: in a guild, sync on, the public channel off, the own short name "Test"; a harvest shared
+-- (SyncShare): 1 message to the guild, none to the channel; the text sent comes back in the guild from "Test Gild" -
+-- the own echo, not somebody else's; 12 s later another guild message of the same name - the own still. No new way to
+-- learn: the same text whispered or in the party right after it from another two-part name teaches nothing.
+step("Sync 0.2.4 a14: a text sent only to the guild is the proof for its echo there - the public channel off, the own echo under a two-part name in the guild is learned; a whisper or the party with the same text teaches nothing", function()
+    local keep = { chan = GetChannelName, name = UnitName, debug = ns.db.debug, public = ns.db.sync.public, enabled = ns.db.sync.enabled,
+        send = C_ChatInfo.SendAddonMessage }
+    local made = {}
+    local sends = {}
+    local ok, err = pcall(function()
+        GetChannelName = function(name)
+            if name == "GathercraftSync" then return 7, name end
+            return 0
+        end
+        UnitName = function(u) if u == "player" then return "Test" end return keep.name(u) end
+        C_ChatInfo.SendAddonMessage = function(prefix, msg, chan, target)
+            sends[#sends + 1] = { prefix = prefix, msg = msg, chan = chan, target = target }
+            return keep.send(prefix, msg, chan, target)
+        end
+        ns.db.debug = true
+        ns.db.sync.enabled, ns.db.sync.public = true, true
+        slash("sync on")
+        advance(15)
+        slash("sync public") -- (off: guild and friends only)
+        assert(ns.db.sync.public == false, "test setup: the public channel is not off")
+        advance(10)
+        local function Perf()
+            local mark = #log
+            slash("perf")
+            local line
+            for i = mark + 1, #log do if log[i]:find("^PRINT") and log[i]:find("perf (", 1, true) then line = log[i] end end
+            assert(line, "/gcr perf printed no line")
+            return line
+        end
+        local function Number(line, pattern)
+            local v = line:match(pattern)
+            assert(v, "not in the line (" .. pattern .. "): " .. line)
+            return tonumber(v)
+        end
+        local function Heard(who)
+            local c = 0
+            for _, l in ipairs(log) do
+                if l:find("recv [", 1, true) and l:find("] " .. who .. "-", 1, true) then c = c + 1 end
+            end
+            return c
+        end
+        -- what a message did: heard back as the own, heard as somebody else's
+        local function Did(fn, who)
+            local b, h = Number(Perf(), "own messages heard back (%d+)"), Heard(who)
+            fn()
+            return ("own %+d heard %+d"):format(Number(Perf(), "own messages heard back (%d+)") - b, Heard(who) - h)
+        end
+        local function expect(got, want, what) assert(got == want, ("%s: %s (wanted %s)"):format(what, got, want)) end
+        local function From(dist, text, who) return function() fire("CHAT_MSG_ADDON", "Gathercraft", text, dist, who .. "-Forever") end end
+        -- the own node message, the public channel off: what went out, to which target
+        local function Own(x)
+            local node = { id = "o1619", name = "Earthroot", type = "herb", x = x, y = 0.64, count = 1, last = time(), item = 2449 }
+            table.insert(ns.db.nodes[1412], node)
+            made[#made + 1] = node
+            local mark = (",%d,"):format(math.floor(x * 10000 + 0.5))
+            local s0 = #sends
+            ns.SyncShare(1412, node)
+            advance(3)
+            local guild, channel, text = 0, 0, nil
+            for i = s0 + 1, #sends do
+                local s = sends[i]
+                if s.prefix == "Gathercraft" and s.msg:find(mark, 1, true) then
+                    if s.chan == "GUILD" then guild, text = guild + 1, s.msg elseif s.chan == "CHANNEL" then channel = channel + 1 end
+                end
+            end
+            return guild, channel, text
+        end
+        local ASK = "Q:1412:998" -- (a node question nobody can add to)
+        -- Codex' case: 1 to the guild, 0 to the channel
+        local guild, channel, text = Own(0.3611)
+        assert(guild == 1 and channel == 0, ("the public channel off: the own node message went %d times to the guild and %d times to the channel (once, never)"):format(guild, channel))
+        -- the text sent comes back in the guild under a two-part name: the own echo
+        expect(Did(From("GUILD", text, "Test Gild"), "Test Gild"), "own +1 heard +0", "the guild-only text back in the guild under a two-part name")
+        -- 12 s later another guild message of the same name: the own still (the name was learned)
+        advance(12)
+        expect(Did(From("GUILD", ASK, "Test Gild"), "Test Gild"), "own +1 heard +0", "a guild message of Test Gild 12 s later")
+        -- no new way to learn: the same text right after it whispered by Test Wisp, in the party from Test Band
+        guild, channel, text = Own(0.3722)
+        assert(guild == 1 and channel == 0, "test setup: the second own node message")
+        expect(Did(From("WHISPER", text, "Test Wisp"), "Test Wisp"), "own +0 heard +1", "the guild-only text whispered by Test Wisp right after it")
+        expect(Did(From("PARTY", text, "Test Band"), "Test Band"), "own +0 heard +1", "the guild-only text in the party from Test Band right after it")
+        advance(12)
+        expect(Did(From("GUILD", ASK, "Test Wisp"), "Test Wisp"), "own +0 heard +1", "a guild message of Test Wisp 12 s later (nothing was learned)")
+        expect(Did(From("GUILD", ASK, "Test Band"), "Test Band"), "own +0 heard +1", "a guild message of Test Band 12 s later (nothing was learned)")
+    end)
+    GetChannelName, UnitName, C_ChatInfo.SendAddonMessage = keep.chan, keep.name, keep.send
+    ns.db.debug = keep.debug
+    ns.db.sync.enabled, ns.db.sync.public = keep.enabled, keep.public
+    for _, n in ipairs(made) do
+        for i, x in ipairs(ns.db.nodes[1412]) do if x == n then table.remove(ns.db.nodes[1412], i) break end end
+    end
+    slash("sync on") -- (joined again at the mock's number)
+    advance(10)
+    if not ok then error(err, 0) end
+end)
+-- (0.2.4 a16, order 2026-11-27_claude_auftrag_0.2.4-a16 part 1, Codex' check of a14, the middle finding) The proof for
+-- the echo in the guild is a send the game took: the result's success value (the game's Enum) or true (an older
+-- client). A send the game refused (a result code such as 3, the limit per prefix) or one that threw (caught in Send)
+-- is no proof - its text coming back in the guild from a two-part name is somebody else's, and nothing is learned, also
+-- not for that name's next message 12 s later. Each case with a fresh text and a name not known before; the public
+-- channel off, so the own node message goes to the guild only (as in a14).
+step("Sync 0.2.4 a16: the guild echo is learned only from a send the game took - success (0) or true learns the two-part name, a refused send (3, false) or one that threw learns nothing, also not 12 s later", function()
+    local keep = { chan = GetChannelName, name = UnitName, debug = ns.db.debug, public = ns.db.sync.public, enabled = ns.db.sync.enabled,
+        send = C_ChatInfo.SendAddonMessage }
+    local made = {}
+    local sends = {}
+    local answer -- what the mock's SendAddonMessage does: a value to return, or "throw"
+    local ok, err = pcall(function()
+        GetChannelName = function(name)
+            if name == "GathercraftSync" then return 7, name end
+            return 0
+        end
+        UnitName = function(u) if u == "player" then return "Test" end return keep.name(u) end
+        C_ChatInfo.SendAddonMessage = function(prefix, msg, chan, target)
+            sends[#sends + 1] = { prefix = prefix, msg = msg, chan = chan, target = target }
+            keep.send(prefix, msg, chan, target)
+            if answer == "throw" then error("refused by the client") end
+            return answer
+        end
+        ns.db.debug = true
+        ns.db.sync.enabled, ns.db.sync.public = true, true
+        slash("sync on")
+        advance(15)
+        slash("sync public") -- (off: guild and friends only)
+        assert(ns.db.sync.public == false, "test setup: the public channel is not off")
+        advance(10)
+        local function Perf()
+            local mark = #log
+            slash("perf")
+            local line
+            for i = mark + 1, #log do if log[i]:find("^PRINT") and log[i]:find("perf (", 1, true) then line = log[i] end end
+            assert(line, "/gcr perf printed no line")
+            return line
+        end
+        local function Number(line, pattern)
+            local v = line:match(pattern)
+            assert(v, "not in the line (" .. pattern .. "): " .. line)
+            return tonumber(v)
+        end
+        local function Heard(who)
+            local c = 0
+            for _, l in ipairs(log) do
+                if l:find("recv [", 1, true) and l:find("] " .. who .. "-", 1, true) then c = c + 1 end
+            end
+            return c
+        end
+        local function Did(fn, who)
+            local b, h = Number(Perf(), "own messages heard back (%d+)"), Heard(who)
+            fn()
+            return ("own %+d heard %+d"):format(Number(Perf(), "own messages heard back (%d+)") - b, Heard(who) - h)
+        end
+        local function expect(got, want, what) assert(got == want, ("%s: %s (wanted %s)"):format(what, got, want)) end
+        local function From(dist, text, who) return function() fire("CHAT_MSG_ADDON", "Gathercraft", text, dist, who .. "-Forever") end end
+        -- the own node message with the public channel off: one try to the guild, none to the channel; its text
+        local function Own(x)
+            local node = { id = "o1619", name = "Earthroot", type = "herb", x = x, y = 0.64, count = 1, last = time(), item = 2449 }
+            table.insert(ns.db.nodes[1412], node)
+            made[#made + 1] = node
+            local mark = (",%d,"):format(math.floor(x * 10000 + 0.5))
+            local s0 = #sends
+            ns.SyncShare(1412, node)
+            advance(3)
+            local guild, channel, text = 0, 0, nil
+            for i = s0 + 1, #sends do
+                local s = sends[i]
+                if s.prefix == "Gathercraft" and s.msg:find(mark, 1, true) then
+                    if s.chan == "GUILD" then guild, text = guild + 1, s.msg elseif s.chan == "CHANNEL" then channel = channel + 1 end
+                end
+            end
+            assert(guild == 1 and channel == 0, ("the public channel off: the own node message was tried %d times in the guild and %d times in the channel (once, never)"):format(guild, channel))
+            return text
+        end
+        local ASK = "Q:1412:998" -- (a node question nobody can add to)
+        local SUCCESS = Enum.SendAddonMessageResult.Success
+        assert(SUCCESS == 0 and Enum.SendAddonMessageResult.AddonMessageThrottle == 3, "test setup: the mock's result codes")
+        -- { what the game says, the name, own echo learned? } - each case its own text and a name never seen before
+        local CASES = {
+            { SUCCESS, "Test Erfolg", true, "a guild send the game took (success, 0)" },
+            { 3, "Test Abweis", false, "a guild send the game refused (3, the limit per prefix)" },
+            { "throw", "Test Fehler", false, "a guild send that threw (caught in Send)" },
+            { true, "Test Alt", true, "a guild send an older client took (true)" },
+            { false, "Test Nein", false, "a guild send an older client refused (false)" },
+        }
+        for i, c in ipairs(CASES) do
+            answer = c[1]
+            local text = Own(0.4100 + i * 0.0111)
+            answer = SUCCESS -- (what comes after goes out as it should)
+            local first = Did(From("GUILD", text, c[2]), c[2])
+            expect(first, c[3] and "own +1 heard +0" or "own +0 heard +1", c[4] .. ": its text back in the guild from " .. c[2])
+            advance(12)
+            expect(Did(From("GUILD", ASK, c[2]), c[2]), c[3] and "own +1 heard +0" or "own +0 heard +1",
+                c[4] .. ": a guild message of " .. c[2] .. " 12 s later")
+        end
+    end)
+    GetChannelName, UnitName, C_ChatInfo.SendAddonMessage = keep.chan, keep.name, keep.send
+    ns.db.debug = keep.debug
+    ns.db.sync.enabled, ns.db.sync.public = keep.enabled, keep.public
+    for _, n in ipairs(made) do
+        for i, x in ipairs(ns.db.nodes[1412]) do if x == n then table.remove(ns.db.nodes[1412], i) break end end
+    end
+    slash("sync on") -- (joined again at the mock's number)
+    advance(10)
+    if not ok then error(err, 0) end
+end)
+-- (0.2.4 a16, order 2026-11-27_claude_auftrag_0.2.4-a16 part 2; a player on Discord: GathercraftSync landed on /1) A
+-- slow client had not joined General yet when the fixed 8 s after the login were over. Now the join waits for General
+-- (or another zone channel) in the channel list, 8 s at the earliest, 30 s at the latest (an instance, no General).
+-- What tells: (a18) a name of the game's server channels in GetChannelList, looked at at 8 s and at each channel notice
+-- (CHAT_MSG_CHANNEL_NOTICE) or list's update (CHANNEL_UI_UPDATE) after that; a notice itself counts not (a16/a17 did).
+-- Driven by events and two one-shot timers, no ticker; one join, no other channel left or moved; with the public channel
+-- off never a join. The login of the Sync module alone (its frame), the mock's clock in steps of 0.25 s.
+step("Sync 0.2.4 a16: GathercraftSync is joined behind General - at 8 s when a zone channel is listed already, right after it when one comes into the list between 8 and 30 s (looked at at a channel notice or the list's update), at 30 s without one; public off never; once, no ticker, no other channel touched; (a17) a zone channel left again before the join counts no more, another one still there does; (a18) a notice alone not", function()
+    local keep = { chan = GetChannelName, join = JoinTemporaryChannel, leave = LeaveChannelByName, list = GetChannelList,
+        server = EnumerateServerChannels, ticker = C_Timer.NewTicker, debug = ns.db.debug, public = ns.db.sync.public,
+        enabled = ns.db.sync.enabled }
+    local sync
+    for f in pairs(eventFrames.PLAYER_LOGIN or {}) do
+        if eventFrames.CHAT_MSG_ADDON and eventFrames.CHAT_MSG_ADDON[f] and eventFrames.ZONE_CHANGED_NEW_AREA and eventFrames.ZONE_CHANGED_NEW_AREA[f] then
+            assert(not sync, "test setup: two frames look like the Sync module's")
+            sync = f
+        end
+    end
+    assert(sync, "test setup: the Sync module's frame")
+    local listed, inSync, joins, leaves, tickers = {}, false, {}, 0, 0
+    local ok, err = pcall(function()
+        GetChannelList = function()
+            local t = {}
+            for i, name in ipairs(listed) do t[#t + 1], t[#t + 2], t[#t + 3] = i, name, false end
+            if inSync then t[#t + 1], t[#t + 2], t[#t + 3] = #listed + 1, "GathercraftSync", false end
+            return unpack(t)
+        end
+        EnumerateServerChannels = function() return "General", "Trade", "LocalDefense", "LookingForGroup" end
+        GetChannelName = function(name)
+            if name == "GathercraftSync" then return inSync and 9 or 0, name end
+            return 0
+        end
+        JoinTemporaryChannel = function(name) joins[#joins + 1] = { name = name, at = NOW } inSync = true end
+        LeaveChannelByName = function() leaves = leaves + 1 end
+        C_Timer.NewTicker = function(...) tickers = tickers + 1 return keep.ticker(...) end
+        ns.db.debug = true
+        -- one login: what to do at which second (0.25 s steps), until 60 s; the second GathercraftSync was there
+        local function Login(public, plan)
+            slash("sync off") -- (out of the channel: the next join is the login's)
+            advance(1)
+            ns.db.sync.enabled, ns.db.sync.public = true, public
+            for k in pairs(joins) do joins[k] = nil end
+            leaves, tickers = 0, 0
+            local t0 = NOW
+            sync.__scripts.OnEvent(sync, "PLAYER_LOGIN")
+            local at
+            for i = 1, 240 do
+                advance(0.25)
+                local s = i * 0.25 -- (= NOW - t0: what is planned for this second happens now)
+                if plan[s] then plan[s]() end
+                if not at and select(4, ns.SyncSummary()) then at = NOW - t0 end
+            end
+            return at
+        end
+        -- General joined: "both" in the list, its notice and the list's update; "notice" its notice alone (not in the
+        -- list); "list" in the list and its update, no notice; (a18) "list, notice" in the list, its notice, no update
+        local function General(how)
+            return function()
+                if how ~= "notice" then listed[#listed + 1] = "General" end
+                if how ~= "list" then fire("CHAT_MSG_CHANNEL_NOTICE", "YOU_CHANGED", "", "", "1. General - Durotar", "", "", 1, 1, "General") end
+                if how == "both" or how == "list" then fire("CHANNEL_UI_UPDATE") end
+            end
+        end
+        -- (a18) every case runs, what went wrong is told at the end; the debug line "login join: <why> (<s> s after the
+        -- login)" comes once per login and says when - and why, where a case names it
+        local fails = {}
+        local function Case(what, public, plan, want, joined, why)
+            local function check(cond, text) if not cond then fails[#fails + 1] = what .. ": " .. text end end
+            local mark = #log
+            local at = Login(public, plan)
+            if want then
+                check(at and math.abs(at - want) < 0.01, ("in the channel at %s s (wanted %s)"):format(tostring(at), want))
+            else
+                check(not at, ("in the channel at %s s (wanted never)"):format(tostring(at)))
+            end
+            check(#joins == joined, ("%d joins (wanted %d)"):format(#joins, joined))
+            for _, j in ipairs(joins) do check(j.name == "GathercraftSync", "joined " .. tostring(j.name)) end
+            check(leaves == 0 and tickers == 0, ("%d channels left, %d tickers made"):format(leaves, tickers))
+            check(not (eventFrames.CHANNEL_UI_UPDATE or {})[sync] and not (eventFrames.CHAT_MSG_CHANNEL_NOTICE or {})[sync],
+                "the channel events are still listened to after the login join")
+            local lines = {}
+            for i = mark + 1, #log do if log[i]:find("login join: ", 1, true) then lines[#lines + 1] = log[i] end end
+            check(#lines == 1, ("%d debug lines \"login join: ...\" (wanted 1)"):format(#lines))
+            local line = lines[1] or ""
+            if want then
+                local s = ("(%.1f s after the login)"):format(want)
+                check(line:find(s, 1, true), ("the debug line %q does not say %s"):format(line, s))
+            end
+            if why then check(line:find("login join: " .. why, 1, true), ("the debug line %q does not say why: %s"):format(line, why)) end
+        end
+        -- General after 3 s: the join at 8 s
+        listed, inSync = {}, false
+        Case("General after 3 s", true, { [3] = General("both") }, 8, 1, "a zone channel in the list at 8 s")
+        -- General after 20 s: right after it - (a18) in the list, looked at at its notice alone, at the list's update alone
+        listed, inSync = {}, false
+        Case("General after 20 s, in the list, its notice alone", true, { [20] = General("list, notice") }, 20, 1,
+            "a zone channel in the list at a channel notice")
+        listed, inSync = {}, false
+        Case("General after 20 s, the list's update alone", true, { [20] = General("list") }, 20, 1,
+            "a zone channel in the list at the list's update")
+        -- never General (an instance): at 30 s; a channel of the player's own is no zone channel
+        listed, inSync = {}, false
+        Case("never General", true, {}, 30, 1, "30 s, no zone channel seen in the list")
+        listed, inSync = {}, false
+        Case("only a channel of the player's own", true, { [3] = function()
+            listed[#listed + 1] = "MyGuildFriends"
+            fire("CHAT_MSG_CHANNEL_NOTICE", "YOU_JOINED", "", "", "1. MyGuildFriends", "", "", 0, 1, "MyGuildFriends")
+            fire("CHANNEL_UI_UPDATE")
+        end }, 30, 1)
+        -- the public channel off: never a join, General or not
+        listed, inSync = {}, false
+        Case("public off", false, { [3] = General("both"), [20] = General("both") }, nil, 0, "sync or the public channel off")
+        -- a /reload: GathercraftSync is in the list already - nothing to order, taken at 8 s without a join
+        listed, inSync = {}, true
+        Case("after a /reload, already in GathercraftSync", true, {}, 8, 0, "in GathercraftSync already")
+        -- (0.2.4 a17, order 2026-11-27_claude_auftrag_0.2.4-a17 part 1, Codex' check of a16, M1) a zone channel the
+        -- client left again before the join does not count any more; another zone channel still there counts on - (a18)
+        -- by the list alone, see below
+        local function Zone(name, id, index)
+            return function()
+                listed[#listed + 1] = name
+                fire("CHAT_MSG_CHANNEL_NOTICE", "YOU_CHANGED", "", "", index .. ". " .. name .. " - Durotar", "", "", id, index, name)
+                fire("CHANNEL_UI_UPDATE")
+            end
+        end
+        local function Left(name, id, index)
+            return function()
+                for i = #listed, 1, -1 do if listed[i] == name then table.remove(listed, i) end end
+                fire("CHAT_MSG_CHANNEL_NOTICE", "YOU_LEFT", "", "", index .. ". " .. name .. " - Durotar", "", "", id, index, name)
+                fire("CHANNEL_UI_UPDATE")
+            end
+        end
+        listed, inSync = {}, false
+        Case("General at 3 s, left at 6 s, no zone channel again", true, { [3] = Zone("General", 1, 1), [6] = Left("General", 1, 1) }, 30, 1)
+        listed, inSync = {}, false
+        Case("General at 3 s, left at 6 s, back at 20 s", true,
+            { [3] = Zone("General", 1, 1), [6] = Left("General", 1, 1), [20] = Zone("General", 1, 1) }, 20, 1)
+        listed, inSync = {}, false
+        Case("General and LocalDefense at 3 s, General left at 6 s", true,
+            { [3] = function() Zone("General", 1, 1)() Zone("LocalDefense", 22, 2)() end, [6] = Left("General", 1, 1) }, 8, 1)
+        listed, inSync = {}, false
+        Case("General at 3 s, left at 6 s with a notice without its id (the base name)", true,
+            { [3] = Zone("General", 1, 1), [6] = Left("General", 0, 1) }, 30, 1)
+        -- (0.2.4 a18, order 2026-11-27_claude_auftrag_0.2.4-a18, Codex' check of a17) what counts is the channel list
+        -- alone: a notice is only the cue to look at it, nothing of it is kept. A notice alone with the list empty: 30 s
+        -- (before a18: 8 s) - also by the notices of two zone channels, also with an empty list's update in between
+        listed, inSync = {}, false
+        Case("General's notice alone at 3 s, the list stays empty", true, { [3] = General("notice") }, 30, 1,
+            "30 s, no zone channel seen in the list")
+        listed, inSync = {}, false
+        Case("General's notice at 3 s, the list empty at 6 s, no YOU_LEFT", true,
+            { [3] = General("notice"), [6] = function() fire("CHANNEL_UI_UPDATE") end }, 30, 1)
+        listed, inSync = {}, false
+        Case("General's notice alone at 20 s, not in the list", true, { [20] = General("notice") }, 30, 1)
+        -- (0.2.4 a19, Codex' check of a18, low) the 30 s line says what was seen, not what the list holds at 30 s: General
+        -- in the list from 29 s on without an event - the join at 30 s says "no zone channel seen in the list"
+        listed, inSync = {}, false
+        Case("General in the list from 29 s on, no event", true, { [29] = function() listed[#listed + 1] = "General" end }, 30, 1,
+            "30 s, no zone channel seen in the list")
+        listed, inSync = {}, false
+        Case("General and LocalDefense at 3 s by their notices alone, General left at 6 s", true,
+            { [3] = function()
+                fire("CHAT_MSG_CHANNEL_NOTICE", "YOU_CHANGED", "", "", "1. General - Durotar", "", "", 1, 1, "General")
+                fire("CHAT_MSG_CHANNEL_NOTICE", "YOU_CHANGED", "", "", "2. LocalDefense - Durotar", "", "", 22, 2, "LocalDefense")
+            end, [6] = function() fire("CHAT_MSG_CHANNEL_NOTICE", "YOU_LEFT", "", "", "1. General - Durotar", "", "", 1, 1, "General") end }, 30, 1)
+        -- the list lags behind: General's notice at 3 s, in the list only from 12 s on - the join with that update
+        listed, inSync = {}, false
+        Case("General's notice at 3 s, in the list at 12 s", true,
+            { [3] = General("notice"), [12] = function() listed[#listed + 1] = "General" fire("CHANNEL_UI_UPDATE") end }, 12, 1,
+            "a zone channel in the list at the list's update")
+        -- Codex' case: one General told by a notice with zone channel id 0 and its base name and one with id 1 (both
+        -- orders), in the list from 2 s; at 6 s left by a notice with its id alone, the list empty: 30 s - or 20 s when
+        -- General comes back then
+        for _, ids in ipairs({ { 0, 1 }, { 1, 0 } }) do
+            for _, back in ipairs({ false, true }) do
+                local plan = {
+                    [2] = function()
+                        listed[#listed + 1] = "General"
+                        fire("CHAT_MSG_CHANNEL_NOTICE", "YOU_JOINED", "", "", "1. General", "", "", ids[1], 1, "General")
+                        fire("CHANNEL_UI_UPDATE")
+                    end,
+                    [3] = function() fire("CHAT_MSG_CHANNEL_NOTICE", "YOU_CHANGED", "", "", "1. General - Durotar", "", "", ids[2], 1, "General") end,
+                    [6] = function()
+                        for i = #listed, 1, -1 do if listed[i] == "General" then table.remove(listed, i) end end
+                        fire("CHAT_MSG_CHANNEL_NOTICE", "YOU_LEFT", "", "", "1. General - Durotar", "", "", 1, 1, "")
+                        fire("CHANNEL_UI_UPDATE")
+                    end,
+                }
+                if back then plan[20] = Zone("General", 1, 1) end
+                listed, inSync = {}, false
+                Case(("General told with zone channel id %d, then %d, left at 6 s by its id alone, the list empty%s"):format(
+                    ids[1], ids[2], back and ", back at 20 s" or ""), true, plan, back and 20 or 30, 1,
+                    back and "a zone channel in the list at " or "30 s, no zone channel seen in the list")
+            end
+        end
+        assert(#fails == 0, #fails .. " login case(s) wrong:\n" .. table.concat(fails, "\n"))
+        -- nothing in Sync.lua moves or leaves another channel, or touches the player's settings
+        local src = io.open(ROOT .. "/Sync.lua"):read("*a"):gsub("%-%-[^\n]*", "")
+        for _, call in ipairs({ "Swap", "JoinPermanentChannel", "JoinChannelByName", "SetCVar", "ChatFrame_AddChannel", "SetChannel" }) do
+            assert(not src:find(call, 1, true), "Sync.lua calls " .. call)
+        end
+    end)
+    GetChannelName, JoinTemporaryChannel, LeaveChannelByName = keep.chan, keep.join, keep.leave
+    GetChannelList, EnumerateServerChannels, C_Timer.NewTicker = keep.list, keep.server, keep.ticker
+    ns.db.debug = keep.debug
+    ns.db.sync.enabled, ns.db.sync.public = keep.enabled, keep.public
+    slash("sync on") -- (joined again at the mock's number)
+    advance(10)
+    if not ok then error(err, 0) end
+end)
+-- (0.2.4 a21, order 2026-11-28_claude_auftrag_0.2.4-a21; Sven's live test with a20, 28.11.) GathercraftSync on /1 from
+-- an older version: the game keeps a channel of one's own over the logout and joins it at the login itself, before
+-- General; Gathercraft sees "in it already" and joins nothing (a18). Now that is seen - once a zone channel is in the
+-- list, looked at where the login join looks (8 s, a channel notice, the list's update - also when the join is done
+-- already), at 30 s at the latest - and said once a session in the chat, and in /gcr sync while it is so: the
+-- number of GathercraftSync below the lowest number of a zone channel. Nothing is joined, left or moved for it; sync
+-- or the public channel off: nothing said. The login of the Sync module alone (its frame), the mock's clock in steps
+-- of 0.25 s; the list with the channels' numbers.
+step("Sync 0.2.4 a21: GathercraftSync on /1 before General from an older version - seen once a zone channel is in the list (8 s, a notice, the list's update, 30 s at the latest), said once a session in the chat and in /gcr sync while it is so; against the lowest numbered zone channel; nothing joined, left or moved; sync or public off nothing; (R1) GathercraftSync known by its name, its line late in the list: on until the list has it, 30 s at the latest", function()
+    local keep = { chan = GetChannelName, join = JoinTemporaryChannel, leave = LeaveChannelByName, list = GetChannelList,
+        server = EnumerateServerChannels, debug = ns.db.debug, public = ns.db.sync.public, enabled = ns.db.sync.enabled,
+        say = ns.Print, print = print, byName = JoinChannelByName, swap = C_ChatInfo.SwapChatChannelsByChannelIndex }
+    local sync
+    for f in pairs(eventFrames.PLAYER_LOGIN or {}) do
+        if eventFrames.CHAT_MSG_ADDON and eventFrames.CHAT_MSG_ADDON[f] and eventFrames.ZONE_CHANGED_NEW_AREA and eventFrames.ZONE_CHANGED_NEW_AREA[f] then
+            assert(not sync, "test setup: two frames look like the Sync module's")
+            sync = f
+        end
+    end
+    assert(sync, "test setup: the Sync module's frame")
+    local chans, joins, leaves, swaps, byName, said, t0, member = {}, 0, 0, 0, 0, {}, 0, nil
+    local ok, err = pcall(function()
+        -- the client's list: number, name, disabled - by number
+        GetChannelList = function()
+            local sorted, t = {}, {}
+            for _, c in ipairs(chans) do sorted[#sorted + 1] = c end
+            table.sort(sorted, function(a, b) return a[1] < b[1] end)
+            for _, c in ipairs(sorted) do t[#t + 1], t[#t + 2], t[#t + 3] = c[1], c[2], false end
+            return unpack(t)
+        end
+        EnumerateServerChannels = function() return "General", "Trade", "LocalDefense", "LookingForGroup" end
+        local function SyncNumber()
+            for _, c in ipairs(chans) do if c[2] == "GathercraftSync" then return c[1] end end
+            return 0
+        end
+        -- (R1, Codex' check of a21, M1) what the client says by the channel's name: apart from the list when a case
+        -- sets <member> - the list may not have the channel's line yet
+        GetChannelName = function(name)
+            if name == "GathercraftSync" then
+                local id = member or SyncNumber()
+                return id, id > 0 and name or nil
+            end
+            return 0
+        end
+        -- a join: the lowest free number, as the game gives it
+        JoinTemporaryChannel = function(name)
+            joins = joins + 1
+            local used, n = {}, 1
+            for _, c in ipairs(chans) do used[c[1]] = true end
+            while used[n] do n = n + 1 end
+            chans[#chans + 1] = { n, name }
+        end
+        LeaveChannelByName = function() leaves = leaves + 1 end
+        JoinChannelByName = function() byName = byName + 1 end
+        C_ChatInfo.SwapChatChannelsByChannelIndex = function() swaps = swaps + 1 end
+        ns.Print = function(text) said[#said + 1] = { text = tostring(text), at = NOW - t0 } end
+        ns.db.debug = false
+        local HINT = ns.L["your sync channel is on /%d, before %s. To fix it: type /leave GathercraftSync and log out once, then check with /chatlist."]
+        local function Hints()
+            local out = {}
+            for _, s in ipairs(said) do if s.text:find("/leave GathercraftSync", 1, true) then out[#out + 1] = s end end
+            return out
+        end
+        -- /gcr sync: its lines (the first by ns.Print, the others by print)
+        local function SyncLines()
+            local lines, mark = {}, #said
+            print = function(...) local t = {} for i = 1, select("#", ...) do t[#t + 1] = tostring(select(i, ...)) end lines[#lines + 1] = table.concat(t, " ") end
+            slash("sync")
+            print = keep.print
+            for i = mark + 1, #said do lines[#lines + 1] = said[i].text end
+            for i = #said, mark + 1, -1 do table.remove(said, i) end
+            local text = table.concat(lines, "\n")
+            return text
+        end
+        -- a zone channel joined: in the list, its notice and the list's update
+        local function Zone(name, id)
+            return function()
+                chans[#chans + 1] = { id, name }
+                fire("CHAT_MSG_CHANNEL_NOTICE", "YOU_CHANGED", "", "", id .. ". " .. name, "", "", 1, id, name)
+                fire("CHANNEL_UI_UPDATE")
+            end
+        end
+        -- one login: the list at the login, what comes at which second, until <upto> s; a new session unless <same>
+        local function Login(start, plan, opts)
+            opts = opts or {}
+            slash("sync off") -- (out of the channel: what follows is the login's)
+            advance(1)
+            for k in pairs(chans) do chans[k] = nil end
+            for _, c in ipairs(start) do chans[#chans + 1] = { c[1], c[2] } end
+            ns.db.sync.enabled, ns.db.sync.public = opts.enabled ~= false, opts.public ~= false
+            member = opts.member
+            joins, leaves, swaps, byName = 0, 0, 0, 0
+            for k in pairs(said) do said[k] = nil end
+            if not opts.same and ns.SyncOrderToldReset then ns.SyncOrderToldReset() end
+            t0 = NOW
+            sync.__scripts.OnEvent(sync, "PLAYER_LOGIN")
+            for i = 1, (opts.upto or 40) * 4 do
+                advance(0.25)
+                local s = i * 0.25
+                if plan and plan[s] then plan[s]() end
+            end
+        end
+        local fails = {}
+        local function check(cond, text) if not cond then fails[#fails + 1] = text end end
+        -- (what earlier logins of the test run looked at is done: told twice while it waits, the first one's look
+        -- stays - in the game a second login comes only with a /reload, a new session)
+        advance(31)
+        local function Nothing(what)
+            check(leaves == 0 and swaps == 0 and byName == 0,
+                ("%s: %d left, %d swapped, %d JoinChannelByName"):format(what, leaves, swaps, byName))
+        end
+        -- 1) Sven's case: GathercraftSync 1 at the login (the client's own), General 2 and LocalDefense 4 at 3 s - the
+        -- line once at 8 s with /1 and General; nothing joined, left or moved; /gcr sync says it as long as it is so
+        Login({ { 1, "GathercraftSync" } }, { [3] = function() Zone("General", 2)() Zone("LocalDefense", 4)() end })
+        local h = Hints()
+        check(#h == 1 and h[1].text == HINT:format(1, "General") and math.abs(h[1].at - 8) < 0.01,
+            ("Sven's case: %d lines (wanted 1 at 8 s with /1 and General): %s at %s s"):format(#h, h[1] and h[1].text or "-", h[1] and h[1].at or "-"))
+        check(joins == 0, ("Sven's case: %d joins (wanted none)"):format(joins))
+        Nothing("Sven's case")
+        local lines = SyncLines()
+        check(lines:find(HINT:format(1, "General"), 1, true), "Sven's case: /gcr sync does not say it:\n" .. lines)
+        -- ... and no more once it is right (/leave, relog: GathercraftSync behind)
+        chans[1][1] = 6
+        lines = SyncLines()
+        check(not lines:find("/leave GathercraftSync", 1, true), "Sven's case put right: /gcr sync still says it:\n" .. lines)
+        -- 1b) General only at 20 s, the login join done at 8 s ("in GathercraftSync already"): the line at 20 s
+        Login({ { 1, "GathercraftSync" } }, { [20] = Zone("General", 2) })
+        h = Hints()
+        check(#h == 1 and h[1].text == HINT:format(1, "General") and math.abs(h[1].at - 20) < 0.01,
+            ("General at 20 s: %d lines (wanted 1 at 20 s): %s at %s s"):format(#h, h[1] and h[1].text or "-", h[1] and h[1].at or "-"))
+        check(joins == 0, ("General at 20 s: %d joins (wanted none)"):format(joins))
+        Nothing("General at 20 s")
+        -- 1c) the zone channel's name as the client gives it
+        Login({ { 1, "GathercraftSync" }, { 2, "General - Zephras Isle" } })
+        h = Hints()
+        check(#h == 1 and h[1].text == HINT:format(1, "General - Zephras Isle"),
+            ("the name as the client gives it: %d lines: %s"):format(#h, h[1] and h[1].text or "-"))
+        -- 2) the right order: General 1, LocalDefense 3, GathercraftSync 6 - nothing said, nothing in /gcr sync
+        Login({ { 1, "General" }, { 3, "LocalDefense" }, { 6, "GathercraftSync" } })
+        check(#Hints() == 0, ("the right order: %d lines (wanted none)"):format(#Hints()))
+        check(not SyncLines():find("/leave GathercraftSync", 1, true), "the right order: /gcr sync says it")
+        Nothing("the right order")
+        -- 3) a new join (a18): never in the channel, General at 3 s - joined at 8 s behind it, nothing said
+        Login({}, { [3] = Zone("General", 1) })
+        check(joins == 1 and SyncNumber() == 2, ("a new join: %d joins, GathercraftSync on /%d (wanted 1, /2)"):format(joins, SyncNumber()))
+        check(#Hints() == 0, ("a new join: %d lines (wanted none)"):format(#Hints()))
+        Nothing("a new join")
+        -- 4) one zone channel only, behind it: GathercraftSync 1, LocalDefense 2 (no General) - the line names LocalDefense
+        Login({ { 1, "GathercraftSync" }, { 2, "LocalDefense" } })
+        h = Hints()
+        check(#h == 1 and h[1].text == HINT:format(1, "LocalDefense"),
+            ("LocalDefense only: %d lines (wanted 1 with LocalDefense): %s"):format(#h, h[1] and h[1].text or "-"))
+        -- the lowest numbered zone channel counts, not General: LocalDefense 2, GathercraftSync 3, General 5 - behind
+        -- a zone channel, nothing said
+        Login({ { 2, "LocalDefense" }, { 3, "GathercraftSync" }, { 5, "General" } })
+        h = Hints()
+        check(#h == 0, ("behind LocalDefense, before General: %d lines (wanted none): %s"):format(#h, h[1] and h[1].text or "-"))
+        -- 5) no zone channel until 30 s: GathercraftSync 1 alone - nothing to compare, nothing said, also not when
+        -- General comes at 35 s (looked at until 30 s)
+        Login({ { 1, "GathercraftSync" } }, { [35] = Zone("General", 2) })
+        check(#Hints() == 0, ("no zone channel until 30 s: %d lines (wanted none)"):format(#Hints()))
+        Nothing("no zone channel until 30 s")
+        -- 6) sync off, the public channel off: nothing said, also not in /gcr sync
+        Login({ { 1, "GathercraftSync" }, { 2, "General" } }, nil, { enabled = false })
+        check(#Hints() == 0, ("sync off: %d lines (wanted none)"):format(#Hints()))
+        check(not SyncLines():find("/leave GathercraftSync", 1, true), "sync off: /gcr sync says it")
+        Login({ { 1, "GathercraftSync" }, { 2, "General" } }, nil, { public = false })
+        check(#Hints() == 0, ("public off: %d lines (wanted none)"):format(#Hints()))
+        check(not SyncLines():find("/leave GathercraftSync", 1, true), "public off: /gcr sync says it")
+        -- 7) a second login in the same session (the game tells of it twice; a /reload is a new Lua session, see the
+        -- report): once
+        Login({ { 1, "GathercraftSync" }, { 2, "General" } })
+        local first = #Hints()
+        Login({ { 1, "GathercraftSync" }, { 2, "General" } }, nil, { same = true })
+        check(first == 1 and #Hints() == 0, ("two logins in one session: %d, then %d lines (wanted 1, then none)"):format(first, #Hints()))
+        -- (R1, Codex' check of a21, M1) in GathercraftSync by its name from the login on (GetChannelName 1), its line
+        -- not yet in the list: the look stays open until the list has it (its next update), 30 s at the latest, then
+        -- it ends quietly - one line at 12 s in both orders of arrival; nothing joined, left or moved
+        Login({ { 2, "General" } }, { [12] = function() chans[#chans + 1] = { 1, "GathercraftSync" } fire("CHANNEL_UI_UPDATE") end },
+            { member = 1 })
+        h = Hints()
+        check(#h == 1 and h[1].text == HINT:format(1, "General") and math.abs(h[1].at - 12) < 0.01,
+            ("R1, General in the list at 8 s, GathercraftSync's line at 12 s: %d lines (wanted 1 at 12 s): %s at %s s"):format(#h,
+                h[1] and h[1].text or "-", h[1] and h[1].at or "-"))
+        check(joins == 0, ("R1, General first: %d joins (wanted none)"):format(joins))
+        Nothing("R1, General first")
+        Login({ { 1, "GathercraftSync" } }, { [12] = function() chans[#chans + 1] = { 2, "General" } fire("CHANNEL_UI_UPDATE") end },
+            { member = 1 })
+        h = Hints()
+        check(#h == 1 and h[1].text == HINT:format(1, "General") and math.abs(h[1].at - 12) < 0.01,
+            ("R1, GathercraftSync's line at 8 s, General at 12 s: %d lines (wanted 1 at 12 s): %s at %s s"):format(#h,
+                h[1] and h[1].text or "-", h[1] and h[1].at or "-"))
+        check(joins == 0, ("R1, GathercraftSync first: %d joins (wanted none)"):format(joins))
+        Nothing("R1, GathercraftSync first")
+        -- its line not in the list until 30 s: nothing said - and the look is over (its line at 35 s: still nothing)
+        Login({ { 2, "General" } }, { [35] = function() chans[#chans + 1] = { 1, "GathercraftSync" } fire("CHANNEL_UI_UPDATE") end },
+            { member = 1 })
+        check(#Hints() == 0, ("R1, GathercraftSync's line not in the list until 30 s: %d lines (wanted none)"):format(#Hints()))
+        check(joins == 0, ("R1, its line late: %d joins (wanted none)"):format(joins))
+        Nothing("R1, its line late")
+        -- the line in every language: the same placeholders in the same order, /leave GathercraftSync and /chatlist as
+        -- they are (N1: it promises no place, it says what to do and how to look)
+        local key = "your sync channel is on /%d, before %s. To fix it: type /leave GathercraftSync and log out once, then check with /chatlist."
+        for lang, d in pairs(ns.Locales) do
+            local tr = d[key]
+            local marks = {}
+            for m in tostring(tr):gmatch("%%[ds]") do marks[#marks + 1] = m end
+            check(type(tr) == "string" and tr ~= key and table.concat(marks, " ") == "%d %s" and tr:find("/leave GathercraftSync", 1, true)
+                and tr:find("/chatlist", 1, true),
+                lang .. ": not translated, other placeholders or not /leave GathercraftSync and /chatlist - " .. tostring(tr))
+        end
+        assert(#fails == 0, #fails .. " case(s) wrong:\n" .. table.concat(fails, "\n"))
+    end)
+    print = keep.print
+    GetChannelName, JoinTemporaryChannel, LeaveChannelByName = keep.chan, keep.join, keep.leave
+    GetChannelList, EnumerateServerChannels = keep.list, keep.server
+    JoinChannelByName, C_ChatInfo.SwapChatChannelsByChannelIndex = keep.byName, keep.swap
+    ns.Print, ns.db.debug = keep.say, keep.debug
+    ns.db.sync.enabled, ns.db.sync.public = keep.enabled, keep.public
+    if ns.SyncOrderToldReset then ns.SyncOrderToldReset() end
+    slash("sync on") -- (joined again at the mock's number)
+    advance(40)
+    if not ok then error(err, 0) end
 end)
 step("Crafting: /gcr crafttest marks unknown costs like the list (v0.1.14)", function()
     -- every reagent without a price for a moment: the diagnosis says ?, not 0c
@@ -26326,7 +28040,7 @@ step("Farm for plan: every text in nine languages with the same placeholders, th
     -- The order's part 6; concept test 10 (long names in all 11 language
     -- codes). Since the release 0.2.0 the changelog and "What's new" name it.
     local toc = assert(io.open(ROOT .. "/Gathercraft.toc")):read("*a")
-    assert(toc:match("## Version: ([%w%.%-]+)") == "0.2.5-a8", "TOC version: " .. tostring(toc:match("## Version: ([%w%.%-]+)"))) -- (0.2.2, 0.2.3)
+    assert(toc:match("## Version: ([%w%.%-]+)") == "0.2.5-a8", "TOC version: " .. tostring(toc:match("## Version: ([%w%.%-]+)"))) -- (0.2.2, 0.2.3, 0.2.4)
     local function Read(name) return assert(io.open(ROOT .. "/" .. name)):read("*a") end
     local farm = Read("PlanFarm.lua")
     -- ---- the texts: every L["..."] of PlanFarm.lua, the reasons it looks up, and the three in Route.lua and UI.lua
@@ -28634,14 +30348,15 @@ end
 -- ores, no quest objects); a shipped spot other players confirmed live
 -- counts 1 + their number as its reporters. No player names. Shen'dralas
 -- stays out (10 spots).
-step("Starter data 0.2.3: every spot shipped before stays; new spots in Riverglades, Mount Hyjal and Zephras Isle; confirmed spots count their reporters; kind names only (0.2.2 P1 point 5, 0.2.3 release)", function()
+step("Starter data 0.2.4: every spot shipped before stays; new spots in Riverglades, Mount Hyjal and Zephras Isle; confirmed spots count their reporters; kind names only (0.2.2 P1 point 5, 0.2.3 and 0.2.4 release)", function()
     -- 0.2.3 release: refreshed from the saved data of 25.11.2026 (tools/export_starter.py --refresh,
-    -- 04-Sicherungen/2026-11-25_vor-0.2.3-a-6b6782d): 897 -> 1181 rows, none lost
+    -- 04-Sicherungen/2026-11-25_vor-0.2.3-a-6b6782d): 897 -> 1181 rows, none lost; the 0.2.4 release again, from
+    -- the saved data of 28.11.2026 (04-Sicherungen/2026-11-28_vor-0.2.4-a20): 1181 -> 1366 rows, none lost
     local data = GathercraftStarterData
-    assert(data and data.version == "forever-2026-11-25", "starter data version " .. tostring(data and data.version))
+    assert(data and data.version == "forever-2026-11-28", "starter data version " .. tostring(data and data.version))
     -- rows per zone and type
-    local want = { [1411] = { o = 1 }, [1412] = { h = 24, o = 30 }, [2482] = { h = 127, o = 130 }, [2521] = { h = 337, o = 176, c = 4 },
-        [2548] = { h = 193, o = 159 } }
+    local want = { [1411] = { o = 1 }, [1412] = { h = 24, o = 30 }, [2482] = { h = 186, o = 145 }, [2521] = { h = 361, o = 186, c = 4 },
+        [2548] = { h = 260, o = 169 } }
     for z, list in pairs(data.nodes) do
         assert(want[z], "a zone that should not be in the starter data: " .. tostring(z))
         local got = {}
@@ -28665,12 +30380,12 @@ step("Starter data 0.2.3: every spot shipped before stays; new spots in Rivergla
             if not have[line] then lost[#lost + 1] = line end
         end
     end
-    assert(rows >= 1181 and #lost == 0, ("%d of the %d rows ever shipped are missing, e.g. %s"):format(#lost, rows, tostring(lost[1])))
+    assert(rows >= 1366 and #lost == 0, ("%d of the %d rows ever shipped are missing, e.g. %s"):format(#lost, rows, tostring(lost[1])))
     -- the zones of the beta data (only their counts changed), and the whole file as built (fingerprints)
     local h, n = StarterHash({ [1411] = true, [1412] = true })
-    assert(h == 560572667 and n == 55, ("Durotar and Mulgore changed: %d (%d rows)"):format(h, n))
+    assert(h == 1568923037 and n == 55, ("Durotar and Mulgore changed: %d (%d rows)"):format(h, n))
     h, n = StarterHash()
-    assert(h == 923827983 and n == 1181, ("the starter data are not the ones built: %d (%d rows)"):format(h, n))
+    assert(h == 960321632 and n == 1366, ("the starter data are not the ones built: %d (%d rows)"):format(h, n))
     -- every row: a game object, its type, a place on the map, a count of 1 or
     -- more (1 + the players who confirmed it), and the name of its kind
     local kinds, counted = GathercraftQuestieData.kinds, 0
@@ -28687,7 +30402,7 @@ step("Starter data 0.2.3: every spot shipped before stays; new spots in Rivergla
             assert(t ~= "c" or z == 2521, ("zone %d: a chest (only herbs and ores come in)"):format(z))
         end
     end
-    assert(counted == 55, ("%d rows count more than one reporter, 55 were confirmed live"):format(counted))
+    assert(counted == 60, ("%d rows count more than one reporter, 60 were confirmed live"):format(counted))
 end)
 step("Starter data 0.2.0: a fresh profile gets every spot of the new zones; an old profile only what it lacks, once; pins and routes use them; never shared (0.2.0 data)", function()
     local data = GathercraftStarterData
@@ -28772,24 +30487,24 @@ end)
 -- import, also in zones never visited (the first spots on 11 December), and
 -- it is gone (A1). It does not say starter spots are parked: the sync
 -- self-healing parks spots that came by sync only, never a starter spot.
-step("Starter data: the changelog gives the new spots and their zones as the data have them, makes no promise of completeness and says nothing of parking (0.2.2, 0.2.3)", function()
-    -- 0.2.2 P1 point 5: the starter data refreshed from the saved data of 21.11.2026, 797 -> 897 rows;
-    -- the 0.2.3 release again, from 25.11.2026, 897 -> 1181 rows, none lost (tools/starter_shipped.txt).
-    -- What 0.2.2 said of it is in the history (tag v0.2.2); the changelog of 0.2.3 has Sven's line of
-    -- 26.11.2026 (after Codex' release check): how many new spots, in how many zones, from where.
+step("Starter data: the changelog gives the new spots and their zones as the data have them (against 0.2.3's: gathering spots in the new Forever zones, none lost), under Added; no promise of completeness, nothing of parking (0.2.2, 0.2.3, 0.2.4)", function()
+    -- 0.2.2 P1 point 5: the starter data refreshed from the saved data of 21.11.2026, 797 -> 897 rows; the 0.2.3
+    -- release again, from 25.11.2026, 897 -> 1181 rows; the 0.2.4 release, from 28.11.2026, 1181 -> 1366 rows, none
+    -- lost (tools/starter_shipped.txt). What 0.2.2 and 0.2.3 said of it is in the history (tags v0.2.2, v0.2.3); the
+    -- changelog of 0.2.4 has Sven's list of 28.11.2026 and, by his word of the same day, a line on the starter spots under
+    -- Added, as 0.2.3 had one: their number and their zones are the data's.
     local f = assert(io.open(ROOT .. "/CHANGELOG.md"))
     local changelog = f:read("*a") f:close()
-    assert(GathercraftStarterData and GathercraftStarterData.version >= "forever-2026-11-21", "test setup: the starter data are older than 21.11.2026")
-    -- the line's number and zones are the data's: the rows of 0.2.2 (897, per zone and type) against the
-    -- rows now; new rows only herbs and ores (gathering spots), only in the new Forever zones, none lost
-    assert(GathercraftStarterData.version == "forever-2026-11-25", "the starter data changed since the line was written: count again")
-    local before = { [1411] = { o = 1 }, [1412] = { h = 24, o = 30 }, [2482] = { h = 81, o = 59 }, [2521] = { h = 285, o = 151, c = 4 },
-        [2548] = { h = 125, o = 137 } }
+    assert(GathercraftStarterData and GathercraftStarterData.version == "forever-2026-11-28", "test setup: the starter data are not those of 28.11.2026")
+    -- the rows of 0.2.3 (1181, per zone and type) against the rows now: new rows only herbs and ores (gathering spots),
+    -- only in the new Forever zones, none lost
+    local before = { [1411] = { o = 1 }, [1412] = { h = 24, o = 30 }, [2482] = { h = 127, o = 130 }, [2521] = { h = 337, o = 176, c = 4 },
+        [2548] = { h = 193, o = 159 } }
     local new, zones, count = 0, {}, 0
     for z, list in pairs(GathercraftStarterData.nodes) do
         local got = {}
         for _, e in ipairs(list) do got[e[2]] = (got[e[2]] or 0) + 1 end
-        for t, was in pairs(before[z] or {}) do assert((got[t] or 0) >= was, ("zone %d type %s: fewer rows than 0.2.2"):format(z, t)) end
+        for t, was in pairs(before[z] or {}) do assert((got[t] or 0) >= was, ("zone %d type %s: fewer rows than 0.2.3"):format(z, t)) end
         for t, n in pairs(got) do
             local was = before[z] and before[z][t] or 0
             if n > was then
@@ -28800,13 +30515,24 @@ step("Starter data: the changelog gives the new spots and their zones as the dat
         end
     end
     for z in pairs(zones) do assert(FOREVER_ZONES[z], ("new starter spots in zone %d, not a new Forever zone"):format(z)) end
+    assert(new == 185 and count == 3, ("test setup: %d new spots in %d zones, the data commit e6fa1af has 185 in 3"):format(new, count))
     local line = changelog:match("\n%- %*%*More starter spots:%*%* ([^\n]*)")
     assert(line, "CHANGELOG: no line on the starter spots")
-    local n, w = line:match("^(%d+) new gathering spots in (%a+) zones, from a player's saved gathers and confirmed shared spots%.$")
-    local words = { "one", "two", "three", "four", "five" }
-    assert(n and tonumber(n) == new and w == words[count],
-        ("CHANGELOG: \"%s\" - the data have %d new spots in %d zones"):format(line, new, count))
-    assert(new == 284 and count == 3, ("test setup: %d new spots in %d zones, the data commit 16634c0 has 284 in 3"):format(new, count))
+    -- the number, and the zones by name: every zone with new spots, no other (all of them are new Forever zones)
+    local n = tonumber(line:match("^(%d+) new gathering spots in the new zones "))
+    assert(n == new, ("CHANGELOG: \"%s\" - the data have %d new spots"):format(line, new))
+    local names, said = {}, line:match("in the new zones (.-)%.$")
+    for z in pairs(zones) do names[#names + 1] = FOREVER_ZONES[z] end
+    table.sort(names)
+    local listed = {}
+    for name in ((said or ""):gsub(" and ", ", ") .. ", "):gmatch("(.-), ") do listed[#listed + 1] = name end
+    table.sort(listed)
+    assert(table.concat(listed, "|") == table.concat(names, "|"), ("CHANGELOG: the zones \"%s\", the data have new spots in %s"):format(tostring(said), table.concat(names, ", ")))
+    assert(not line:find("mostly", 1, true), "CHANGELOG: \"mostly\" - every new spot is in these zones")
+    -- under Added (the release of 28.11.2026)
+    local added, changed = changelog:find("\n### Added\n", 1, true), changelog:find("\n### Changed\n", 1, true)
+    local at = changelog:find("\n- **More starter spots:**", 1, true)
+    assert(added and changed and at and added < at and at < changed, "CHANGELOG: the starter spots are not under Added")
     -- no promise of completeness, not parked: no word of it, nor of the self-healing
     local low = changelog:lower()
     for _, said in ipairs({ "complete", "all spots", "every spot in", "park", "self-heal", "self heal", "selfheal" }) do
@@ -29222,7 +30948,7 @@ step("Version 0.2.1: the TOC says it, /gcr shows it, the What's new window of 0.
     assert(entry, "Welcome.lua has no What's new entry for 0.2.1")
     assert(not welcome:find('["0.2.1-a1"]', 1, true), "Welcome.lua has a What's new entry for the test build")
     -- the changelog is the next release's: 0.2.1's section is in the history (tag v0.2.1)
-    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.3 – 2026-11-26", "the changelog is not 0.2.3's")
+    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.4 – 2026-11-28", "the changelog is not 0.2.4's")
     -- /gcr: the main window shows the TOC version ("v" and it)
     assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
@@ -30585,7 +32311,7 @@ step("Version 0.2.2: the TOC says it, /gcr shows it, the What's new window of 0.
         assert(not welcome:find('["' .. mark .. '"]', 1, true), "Welcome.lua has a What's new entry for the test build " .. mark)
     end
     -- the changelog is the next release's: 0.2.2's section is in the history (tag v0.2.2)
-    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.3 – 2026-11-26", "the changelog is not 0.2.3's")
+    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.4 – 2026-11-28", "the changelog is not 0.2.4's")
     -- /gcr: the main window shows the TOC version ("v" and it)
     assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
@@ -30628,7 +32354,7 @@ step("Version 0.2.3: the TOC says it, /gcr shows it, the What's new window of 0.
     end
     assert(welcome:find('["0.2.2"]', 1, true), "the What's new of 0.2.2 is gone")
     -- the changelog has its section, with the date
-    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.3 – 2026-11-26", "the changelog has no section for 0.2.3")
+    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.4 – 2026-11-28", "the changelog is not 0.2.4's")
     -- /gcr: the main window shows the TOC version ("v" and it)
     assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
@@ -30659,7 +32385,70 @@ end)
 -- 0.2.4-a4 for the fixes after Codex round 1 (S1-M1, S1-N1, H-M1, H-N1) and the jump diagnosis,
 -- 0.2.4-a5 for the fixes after Codex' review of a4 (H-M1: the bites' work in pieces; the rest of H-N1),
 -- 0.2.4-a6 for the release 0.2.3 merged in (the donation's controls on Fishing) and gear's cheapest buyout,
--- 0.2.4-a7 for S1.1 (the way's line pulled tight through its squares: the centre line, then the thread);
+-- 0.2.4-a7 for S1.1 (the way's line pulled tight through its squares: the centre line, then the thread),
+-- 0.2.4-a8 for the fixes after Codex' check of a6/a7 (M1 the look ahead only proposes, M2 the guard on a guessed
+-- edge as a whole, M3 a late change of what is shown by a bounded search, N1, N2, the Fishing layout test),
+-- 0.2.4-a9 for S1.1 a9 (concept F4.6: never the centre line shown, GREV smoothed, the sides cut by 6 yd, arcs at
+-- the corners checked by 4 yd, the pairs from the finished drawing, the budget 16 times the passages),
+-- 0.2.4-a10 for the node messages to the number GathercraftSync has right now (Codex' H1 of S4a-2) and nothing
+-- learned on a continent's map (Sven 26.11.),
+-- 0.2.4-a11 for the fixes after Codex' check of a9 (M1 32 pieces a call, M2 the step's work per stage and the lists
+-- kept from run to run, M3 a way counted once, N2 the events' points from the drawing, N3 the proof),
+-- 0.2.4-a12 for the node receiving that asks where a message came from before it learns who oneself is (as S4a-2
+-- R2-M1 in the ways sync), 0.2.4-a13 for the a10 and a11 follow-ups (a channel message belongs to its join, only a map
+-- type read is kept, a stage's first step at half of its setting, the measure step's causes), 0.2.4-a14 for the own
+-- echo in the guild with the public channel off (a text sent to the guild is its proof), 0.2.4-a15 for the fall fix
+-- (jumps one after the other are no fall: the landing seen at the frame, a jump key pressed), 0.2.4-a16 for the guild
+-- echo only from a send the game took, GathercraftSync joined behind General, and the ways' donation on Sharing again,
+-- 0.2.4-a17 for the login join that counts a zone channel left again no more and the channel note's 30 s, 0.2.4-a18
+-- for the login join by the channel list alone (a channel notice only the cue to look) and the shorter Spanish note,
+-- 0.2.4-a19 for the fish key that never sticks on a lure (one the Fishing skill is too low for, one that does not
+-- take) and the login join's 30 s line, 0.2.4-a20 for the fish key's safety (a cast at the third press, a pause of
+-- the lure step, a lure seen on the pole ends the tries, only the flank that runs counts) and the second way of
+-- reading a skill, 0.2.4-a21 for GathercraftSync on /1 before General from an older version (seen, said once).
+-- No What's new window for them. The release (Sven, 28.11.2026) says 0.2.4, has its What's new and the changelog
+-- with the date: the first login after any of them shows the window of 0.2.4, once.
+step("Version 0.2.4: the TOC says it, /gcr shows it, the What's new window of 0.2.4 once after 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.4)", function()
+    local version = toc:match("## Version: ([%w%.%-]+)")
+    -- a 0.2.5 test build: the TOC says its mark (own step); the window checked is 0.2.4's
+    assert(version == "0.2.5-a8", "TOC version: " .. tostring(version))
+    version = "0.2.4"
+    local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
+    -- "What's new" has the entry of 0.2.4, none for a test build; 0.2.3's and 0.2.2's stay
+    local welcome = Read("Welcome.lua")
+    local entry = welcome:match('%["0%.2%.4"%] = "([^"]+)"')
+    assert(entry, "Welcome.lua has no What's new entry for 0.2.4")
+    for _, mark in ipairs({ "0.2.3-a1", "0.2.3-a2", "0.2.3-a3", "0.2.3-a4", "0.2.3-a5", "0.2.3-a6", "0.2.3-a7", "0.2.3-a8", "0.2.3-a9", "0.2.3-a10", "0.2.3-a11", "0.2.3-a12", "0.2.3-a13", "0.2.3-a14", "0.2.4-a1", "0.2.4-a2", "0.2.4-a3", "0.2.4-a4", "0.2.4-a5", "0.2.4-a6", "0.2.4-a7", "0.2.4-a8", "0.2.4-a9", "0.2.4-a10", "0.2.4-a11", "0.2.4-a12", "0.2.4-a13", "0.2.4-a14", "0.2.4-a15", "0.2.4-a16", "0.2.4-a17", "0.2.4-a18", "0.2.4-a19", "0.2.4-a20", "0.2.4-a21" }) do
+        assert(not welcome:find('["' .. mark .. '"]', 1, true), "Welcome.lua has a What's new entry for the test build " .. mark)
+    end
+    assert(welcome:find('["0.2.3"]', 1, true) and welcome:find('["0.2.2"]', 1, true), "the What's new of 0.2.3 or 0.2.2 is gone")
+    -- the changelog has its section, with the date
+    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.4 – 2026-11-28", "the changelog has no section for 0.2.4")
+    -- /gcr: the main window shows the TOC version ("v" and it)
+    assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
+    local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
+    local ok, err = pcall(function()
+        C_AddOns.GetAddOnMetadata = function(_, field) if field == "Version" then return version end end
+        ns.freshInstall = false
+        for _, before in ipairs({ "0.2.4-a21", "0.2.4-a20", "0.2.4-a19", "0.2.4-a18", "0.2.4-a17", "0.2.4-a16", "0.2.4-a15", "0.2.4-a14", "0.2.4-a13", "0.2.4-a12", "0.2.4-a11", "0.2.4-a10", "0.2.4-a9", "0.2.4-a8", "0.2.4-a7", "0.2.4-a6", "0.2.4-a5", "0.2.4-a4", "0.2.4-a3", "0.2.4-a2", "0.2.4-a1", "0.2.3", "0.2.3-a14", "0.2.3-a13", "0.2.3-a12", "0.2.3-a11", "0.2.3-a10", "0.2.3-a9", "0.2.3-a8", "0.2.3-a7", "0.2.3-a6", "0.2.3-a5", "0.2.3-a4", "0.2.3-a3", "0.2.3-a2", "0.2.3-a1", "0.2.2", "0.2.2-a8", "0.2.2-a7", "0.2.2-a6", "0.2.2-a5", "0.2.2-a4", "0.2.2-a3", "0.2.2-a2", "0.2.2-a1", "0.2.1", "0.2.1-a1", "0.2.0", "0.1.23" }) do
+            local win = _G.GathercraftWhatsNew
+            if win then win:Hide() end
+            ns.db.lastVersion = before
+            ns.WelcomeOnLogin()
+            win = _G.GathercraftWhatsNew
+            assert(win and win:IsShown() and win.body:GetText() == ns.L[entry], "no What's new window of 0.2.4 after " .. before)
+            assert(ns.db.lastVersion == "0.2.4", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
+            win:Hide()
+            ns.WelcomeOnLogin()
+            assert(not win:IsShown(), "the What's new window again at the next login after " .. before)
+        end
+    end)
+    local win = _G.GathercraftWhatsNew
+    if win then win:Hide() end
+    C_AddOns.GetAddOnMetadata, ns.db.lastVersion, ns.freshInstall = keep.meta, keep.last, keep.fresh
+    if not ok then error(err, 0) end
+end)
+-- 0.2.5: test builds on top of the release 0.2.4 (released on 28.11.2026, merged in) -
 -- 0.2.5-a1 and 0.2.5-a2 for the ways' sharing S4a-1 on 0.2.4-a3, with 0.2.4-a7 merged in (0.2.5 a2);
 -- 0.2.5-a3 for S4a-2, sending the ways under their own prefix (0.2.5 a3),
 -- 0.2.5-a4 for the fixes after Codex' check of S4a-2 (H1 the channel's number at the send, M1 where a ping came
@@ -30673,28 +32462,31 @@ end)
 -- counted when a W comes; R1-M2: the work frame works 0.3 ms a frame, not 0.4),
 -- 0.2.5-a8 for Codex' check of S4a-3 round 2 (R2-M1: a burst - the P/W after the first 60 in a frame only counted; R2-N1:
 -- where a message came from before the own name; R2-N2: /gcr ways heard says what it shows).
--- No What's new window for them: 0.2.4, its changelog and its What's new come with its release commit.
-step("Version 0.2.5-a8: the TOC says it, /gcr shows it, no What's new window after 0.2.5-a7, 0.2.5-a6, 0.2.5-a5, 0.2.5-a4, 0.2.5-a3, 0.2.5-a2, 0.2.5-a1, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.5 a8)", function()
+-- No What's new window for them - not after the release 0.2.4 either (its window is not shown again), and not after
+-- 0.2.3 (a test build has no What's new of its own): 0.2.5, its changelog and its What's new come with its release commit.
+step("Version 0.2.5-a8: the TOC says it, /gcr shows it, no What's new window after 0.2.5-a7, 0.2.5-a6, 0.2.5-a5, 0.2.5-a4, 0.2.5-a3, 0.2.5-a2, 0.2.5-a1, 0.2.4, 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0, 0.1.23", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     assert(version == "0.2.5-a8", "TOC version: " .. tostring(version))
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
-    -- "What's new" has no entry for it, nor for 0.2.4 yet: the build is not a release; 0.2.3's and 0.2.2's stay
+    -- "What's new" has no entry for it, nor for 0.2.5 yet: the build is not a release; 0.2.4's, 0.2.3's and 0.2.2's stay
     local welcome = Read("Welcome.lua")
-    for _, mark in ipairs({ "0.2.3-a1", "0.2.3-a2", "0.2.3-a3", "0.2.3-a4", "0.2.3-a5", "0.2.3-a6", "0.2.3-a7", "0.2.3-a8", "0.2.3-a9", "0.2.3-a10", "0.2.3-a11", "0.2.3-a12", "0.2.3-a13", "0.2.3-a14", "0.2.4-a1", "0.2.4-a2", "0.2.4-a3", "0.2.4-a4", "0.2.4-a5", "0.2.4-a6", "0.2.4-a7", "0.2.4", "0.2.5-a1", "0.2.5-a2", "0.2.5-a3", "0.2.5-a4", "0.2.5-a5", "0.2.5-a6", "0.2.5-a7", "0.2.5-a8", "0.2.5" }) do
+    for _, mark in ipairs({ "0.2.3-a1", "0.2.3-a2", "0.2.3-a3", "0.2.3-a4", "0.2.3-a5", "0.2.3-a6", "0.2.3-a7", "0.2.3-a8", "0.2.3-a9", "0.2.3-a10", "0.2.3-a11", "0.2.3-a12", "0.2.3-a13", "0.2.3-a14", "0.2.4-a1", "0.2.4-a2", "0.2.4-a3", "0.2.4-a4", "0.2.4-a5", "0.2.4-a6", "0.2.4-a7", "0.2.4-a8", "0.2.4-a9", "0.2.4-a10", "0.2.4-a11", "0.2.4-a12", "0.2.4-a13", "0.2.4-a14", "0.2.4-a15", "0.2.4-a16", "0.2.4-a17", "0.2.4-a18", "0.2.4-a19", "0.2.4-a20", "0.2.4-a21", "0.2.5-a1", "0.2.5-a2", "0.2.5-a3", "0.2.5-a4", "0.2.5-a5", "0.2.5-a6", "0.2.5-a7", "0.2.5-a8", "0.2.5" }) do
         assert(not welcome:find('["' .. mark .. '"]', 1, true), "Welcome.lua has a What's new entry for " .. mark)
     end
-    assert(welcome:find('["0.2.3"]', 1, true) and welcome:find('["0.2.2"]', 1, true), "the What's new of 0.2.3 or 0.2.2 is gone")
-    -- the changelog is 0.2.3's (the release merged in)
+    assert(welcome:find('["0.2.4"]', 1, true) and welcome:find('["0.2.3"]', 1, true) and welcome:find('["0.2.2"]', 1, true),
+        "the What's new of 0.2.4, 0.2.3 or 0.2.2 is gone")
+    -- the changelog and the README are the release 0.2.4's (merged in): no word of 0.2.5 yet
     local changelog = Read("CHANGELOG.md")
-    assert(changelog:match("^(## v[^\r\n]*)") == "## v0.2.3 – 2026-11-26" and not changelog:find("0.2.4", 1, true),
-        "the changelog is not 0.2.3's, or has a 0.2.4 section")
+    assert(changelog:match("^(## v[^\r\n]*)") == "## v0.2.4 – 2026-11-28" and not changelog:find("0.2.5", 1, true),
+        "the changelog is not 0.2.4's, or has a 0.2.5 section")
+    assert(not Read("README.md"):find("0.2.5", 1, true), "the README names 0.2.5")
     -- /gcr: the main window shows the TOC version ("v" and it)
     assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
     local ok, err = pcall(function()
         C_AddOns.GetAddOnMetadata = function(_, field) if field == "Version" then return version end end
         ns.freshInstall = false
-        for _, before in ipairs({ "0.2.5-a7", "0.2.5-a6", "0.2.5-a5", "0.2.5-a4", "0.2.5-a3", "0.2.5-a2", "0.2.5-a1", "0.2.4-a7", "0.2.4-a6", "0.2.4-a5", "0.2.4-a4", "0.2.4-a3", "0.2.4-a2", "0.2.4-a1", "0.2.3", "0.2.3-a14", "0.2.3-a13", "0.2.3-a12", "0.2.3-a11", "0.2.3-a10", "0.2.3-a9", "0.2.3-a8", "0.2.3-a7", "0.2.3-a6", "0.2.3-a5", "0.2.3-a4", "0.2.3-a3", "0.2.3-a2", "0.2.3-a1", "0.2.2", "0.2.2-a8", "0.2.2-a7", "0.2.2-a6", "0.2.2-a5", "0.2.2-a4", "0.2.2-a3", "0.2.2-a2", "0.2.2-a1", "0.2.1", "0.2.1-a1", "0.2.0", "0.1.23" }) do
+        for _, before in ipairs({ "0.2.5-a7", "0.2.5-a6", "0.2.5-a5", "0.2.5-a4", "0.2.5-a3", "0.2.5-a2", "0.2.5-a1", "0.2.4", "0.2.4-a21", "0.2.4-a20", "0.2.4-a19", "0.2.4-a18", "0.2.4-a17", "0.2.4-a16", "0.2.4-a15", "0.2.4-a14", "0.2.4-a13", "0.2.4-a12", "0.2.4-a11", "0.2.4-a10", "0.2.4-a9", "0.2.4-a8", "0.2.4-a7", "0.2.4-a6", "0.2.4-a5", "0.2.4-a4", "0.2.4-a3", "0.2.4-a2", "0.2.4-a1", "0.2.3", "0.2.3-a14", "0.2.3-a13", "0.2.3-a12", "0.2.3-a11", "0.2.3-a10", "0.2.3-a9", "0.2.3-a8", "0.2.3-a7", "0.2.3-a6", "0.2.3-a5", "0.2.3-a4", "0.2.3-a3", "0.2.3-a2", "0.2.3-a1", "0.2.2", "0.2.2-a8", "0.2.2-a7", "0.2.2-a6", "0.2.2-a5", "0.2.2-a4", "0.2.2-a3", "0.2.2-a2", "0.2.2-a1", "0.2.1", "0.2.1-a1", "0.2.0", "0.1.23" }) do
             local win = _G.GathercraftWhatsNew
             if win then win:Hide() end
             ns.db.lastVersion = before
@@ -32854,6 +34646,111 @@ do
     end
 end
 
+-- (0.2.4 a10, Sven 26.11.2026, proposal A of 2026-11-26_claude-code_spenden-zonengroessen-1415.md) Where the game
+-- knows no zone, your map is the continent (mapType 2): a donor's ride up a mountain out of Dun Morogh came in on
+-- 1415. Such pieces never join a zone's net, and a continent is wider than the 1024 squares of a row.
+step("Paths 0.2.4 a10: nothing is learned on a continent's map (mapType 2) - a ride where the game knows no zone gives no piece and no zone entry; the same ride on a zone's map gives its pieces", function()
+    local W = PathsWorld()
+    local HBD = LibStub("HereBeDragons-2.0")
+    local keepSize, keepMap = HBD.GetZoneSize, player.map
+    HBD.GetZoneSize = function(_, mapID)
+        if mapID == 1412 or mapID == 1414 then return W.w, W.h end
+        return 0, 0
+    end
+    local ok, err = pcall(function()
+        -- a zone's map: its pieces (the control)
+        player.map = 1412
+        W.Start(100, 50)
+        W.Go(1, 0, 150)
+        local zone = W.Total()
+        for tx = 100, 104 do
+            assert(W.Piece(tx, 50, 1, 0) == 1, ("test setup: the ride on the zone's map has no piece %d -> %d"):format(tx, tx + 1))
+        end
+        -- the continent's map (no zone there: the game gives the continent as your map)
+        player.map = 1414
+        assert(C_Map.GetMapInfo(1414).mapType == 2 and (ns.GetPlayerPos()) == 1414, "test setup: the player is on the continent 1414")
+        W.Start(100, 60)
+        W.Go(1, 0, 150)
+        for tx = 100, 104 do
+            assert(ns.PathsPiece(1414, tx, 60, 1, 0) == nil, ("on the continent: a piece %d -> %d was learned"):format(tx, tx + 1))
+        end
+        assert(W.Total() == zone and ns.db.paths.zones[1414] == nil, ("on the continent: %d pieces instead of %d, a zone entry %s"):format(W.Total(), zone, tostring(ns.db.paths.zones[1414] ~= nil)))
+        -- back on the zone's map: learned again, the first crossing after the continent is a new start (no piece across)
+        player.map = 1412
+        W.Start(100, 70)
+        W.Go(1, 0, 60)
+        assert(W.Piece(100, 70, 1, 0) == 1, "back on the zone's map: nothing learned")
+    end)
+    HBD.GetZoneSize, player.map = keepSize, keepMap
+    W.Done()
+    if not ok then error(err, 0) end
+end)
+-- (0.2.4 a13, order 2026-11-27_claude_auftrag_0.2.4-a10-a11-nachbesserung part 2, Codex' check of a10, M2) Only a map
+-- type read is kept: a look whose map gives no information or no type yet is left out, and the type is asked again at
+-- the next look. Codex' cases on maps the session has not seen (Paths keeps a type per map): the continent whose first
+-- information is not there yet - type 2 from the second time Paths asks - gives no piece; a map whose information has
+-- no type gives none; a zone's map whose type comes late is learned once it is known (from the next square on), not
+-- before. Only Paths' own calls are answered late; the rest of the addon reads the map as it is.
+step("Paths 0.2.4 a13: only a map type read is kept - the continent's information there late, an information without a type: no piece; a zone's type there late: learned once it is known, not before (Codex' M2 of a10)", function()
+    local W = PathsWorld()
+    local HBD = LibStub("HereBeDragons-2.0")
+    local keepSize, keepMap, keepInfo, keepAt = HBD.GetZoneSize, player.map, C_Map.GetMapInfo, C_Map.GetMapInfoAtPosition
+    local LATE_CONTINENT, NO_TYPE, LATE_ZONE = 1520, 1521, 1522
+    local asked = { [LATE_CONTINENT] = 0, [NO_TYPE] = 0, [LATE_ZONE] = 0 }
+    local late = { [LATE_CONTINENT] = 1, [LATE_ZONE] = 10 } -- (Paths' first calls without an answer)
+    HBD.GetZoneSize = function(_, mapID)
+        if mapID == 1412 or asked[mapID] then return W.w, W.h end
+        return 0, 0
+    end
+    C_Map.GetMapInfo = function(id)
+        if asked[id] then
+            local d = debug.getinfo(2, "S")
+            local paths = d and d.source:match("[/\\]Paths%.lua$")
+            if paths then asked[id] = asked[id] + 1 end
+            if id == NO_TYPE then return {} end
+            if paths and asked[id] <= late[id] then return nil end
+            return { mapID = id, name = "Map" .. id, mapType = id == LATE_ZONE and 3 or 2, parentMapID = 947 }
+        end
+        return keepInfo(id)
+    end
+    C_Map.GetMapInfoAtPosition = function(map, x, y)
+        if asked[map] then return nil end -- (no zone under these maps)
+        return keepAt and keepAt(map, x, y)
+    end
+    local ok, err = pcall(function()
+        local function Ride(mapID, ty)
+            player.map = mapID
+            assert((ns.GetPlayerPos()) == mapID, "test setup: the player is on map " .. mapID)
+            W.Start(100, ty)
+            W.Go(1, 0, 150)
+        end
+        local before = W.Total()
+        -- the continent, its information there late
+        Ride(LATE_CONTINENT, 60)
+        for tx = 100, 104 do
+            assert(ns.PathsPiece(LATE_CONTINENT, tx, 60, 1, 0) == nil, ("the continent, its information there late: a piece %d -> %d was learned"):format(tx, tx + 1))
+        end
+        assert(ns.db.paths.zones[LATE_CONTINENT] == nil, "the continent, its information there late: a zone entry")
+        assert(asked[LATE_CONTINENT] == 2, ("the continent, its information there late: its type asked %d times (again after the look without it, then kept)"):format(asked[LATE_CONTINENT]))
+        -- an information without a type: asked again at every look, nothing learned
+        Ride(NO_TYPE, 62)
+        for tx = 100, 104 do
+            assert(ns.PathsPiece(NO_TYPE, tx, 62, 1, 0) == nil, ("an information without a type: a piece %d -> %d was learned"):format(tx, tx + 1))
+        end
+        assert(asked[NO_TYPE] >= 10, ("an information without a type: its type asked %d times (again at every look)"):format(asked[NO_TYPE]))
+        assert(W.Total() == before and ns.db.paths.zones[NO_TYPE] == nil, ("on the two maps: %d pieces learned"):format(W.Total() - before))
+        -- a zone's map, its type there late (ten looks): nothing before, from the next square after it on
+        Ride(LATE_ZONE, 64)
+        assert(ns.PathsPiece(LATE_ZONE, 100, 64, 1, 0) == nil, "the zone's type there late: the crossing 100 -> 101 was learned before the type was known")
+        for tx = 101, 104 do
+            assert(ns.PathsPiece(LATE_ZONE, tx, 64, 1, 0) == 1, ("the zone's type there late: no piece %d -> %d after it was known"):format(tx, tx + 1))
+        end
+        assert(asked[LATE_ZONE] == late[LATE_ZONE] + 1, ("the zone's type there late: asked %d times (%d without an answer, then kept)"):format(asked[LATE_ZONE], late[LATE_ZONE]))
+    end)
+    HBD.GetZoneSize, player.map, C_Map.GetMapInfo, C_Map.GetMapInfoAtPosition = keepSize, keepMap, keepInfo, keepAt
+    W.Done()
+    if not ok then error(err, 0) end
+end)
 step("Ways 0.2.4: the net - an edge for every piece you rode and its way back; a fall seen once has a guessed way back, a sure fall none; the counts read as saved; the diagonal; a cost under 1 (S1 W1)", function()
     local Core = ns.WaysCore
     local Piece, Ride, Edge, Near, Build = WAYS.Piece, WAYS.Ride, WAYS.Edge, WAYS.Near, WAYS.Build
@@ -33874,6 +35771,7 @@ end
 step("Ways 0.2.4: a farm run asks for its way at one place and shows it only for the run, the node, the node's place, the zone and the net it was found in - a late or stale result is dropped; off the way by more than 25 yd it is taken back and asked anew; what cannot be read is never worked with (S1 W3)", function()
     -- (0.2.4 a7, S1.1 B5: the thread's job gives up at once here - this step is about S1's work on the line shown, the centre line whenever no thread is done; the thread shown is the S1.1 steps' part)
     ns.WaysCore.threadFactor = 0
+    ns.WaysCore.displayCentreTest = true -- (0.2.4 a9: the dots along the centre line, as these steps were written; the game shows the straight line)
     local held, heldErr = pcall(function()
         local Core, Near = ns.WaysCore, WAYS.Near
         local W = WAYS.World(WAYS.U())
@@ -34088,6 +35986,7 @@ step("Ways 0.2.4: a farm run asks for its way at one place and shows it only for
         if not ok then error(err, 0) end
     end)
     ns.WaysCore.threadFactor = nil
+    ns.WaysCore.displayCentreTest = nil
     if not held then error(heldErr, 0) end
 end)
 
@@ -34510,6 +36409,7 @@ end
 step("Ways 0.2.4: the line's head follows the way - its own dots at fixed places along it, 150 a map at the most, 32 segments ahead on the minimap and 48 on the world map, on the world map only while it is open; riding hides the dots behind you and places nothing; the straight head is gone meanwhile (S1 W4)", function()
     -- (0.2.4 a7, S1.1 B5: the thread's job gives up at once here - this step is about S1's work on the line shown, the centre line whenever no thread is done; the thread shown is the S1.1 steps' part)
     ns.WaysCore.threadFactor = 0
+    ns.WaysCore.displayCentreTest = true -- (0.2.4 a9: the dots along the centre line, as these steps were written; the game shows the straight line)
     local held, heldErr = pcall(function()
         local Near = WAYS.Near
         local W = WAYS.World(WAYS.U())
@@ -34692,6 +36592,7 @@ step("Ways 0.2.4: the line's head follows the way - its own dots at fixed places
         if not ok then error(err, 0) end
     end)
     ns.WaysCore.threadFactor = nil
+    ns.WaysCore.displayCentreTest = nil
     if not held then error(heldErr, 0) end
 end)
 
@@ -34754,6 +36655,7 @@ end)
 step("Ways 0.2.4: a way that is taken back is unseen in the same frame, on both maps, however full the frame was (1.0 ms for all of S1, 0.25 ms of it kept back for this); a map opened later shows nothing of it; its dots come off the maps in later frames; a new way is drawn from you outwards (S1 W4, Codex R3-M1 and R4-N2)", function()
     -- (0.2.4 a7, S1.1 B5: the thread's job gives up at once here - this step is about S1's work on the line shown, the centre line whenever no thread is done; the thread shown is the S1.1 steps' part)
     ns.WaysCore.threadFactor = 0
+    ns.WaysCore.displayCentreTest = true -- (0.2.4 a9: the dots along the centre line, as these steps were written; the game shows the straight line)
     local held, heldErr = pcall(function()
         local Near = WAYS.Near
         local e, squares = {}, {}
@@ -34914,12 +36816,14 @@ step("Ways 0.2.4: a way that is taken back is unseen in the same frame, on both 
         if not ok then error(err, 0) end
     end)
     ns.WaysCore.threadFactor = nil
+    ns.WaysCore.displayCentreTest = nil
     if not held then error(heldErr, 0) end
 end)
 
 step("Ways 0.2.4: the run window's line may be the first to take a way back - its hiding counts for the frame once, not missing and not twice, also when taking it back tells the run window again (0.2.4 r1, Codex S1-N1)", function()
     -- (0.2.4 a7, S1.1 B5: the thread's job gives up at once here - this step is about S1's work on the line shown, the centre line whenever no thread is done; the thread shown is the S1.1 steps' part)
     ns.WaysCore.threadFactor = 0
+    ns.WaysCore.displayCentreTest = true -- (0.2.4 a9: the dots along the centre line, as these steps were written; the game shows the straight line)
     local held, heldErr = pcall(function()
         local Near = WAYS.Near
         local e, squares = {}, {}
@@ -34997,11 +36901,13 @@ step("Ways 0.2.4: the run window's line may be the first to take a way back - it
         if not ok then error(err, 0) end
     end)
     ns.WaysCore.threadFactor = nil
+    ns.WaysCore.displayCentreTest = nil
     if not held then error(heldErr, 0) end
 end)
 step("Ways 0.2.4: only the arrow's angle follows the way - it turns to the point 30 yd ahead along it; the distance, the name and Here! stay with the node; at a hairpin it does not jump ahead; near the node, without a way and with the option off it points at the node as before; the game's waypoint is untouched (S1 W5)", function()
     -- (0.2.4 a7, S1.1 B5: the thread's job gives up at once here - this step is about S1's work on the line shown, the centre line whenever no thread is done; the thread shown is the S1.1 steps' part)
     ns.WaysCore.threadFactor = 0
+    ns.WaysCore.displayCentreTest = true -- (0.2.4 a9: the dots along the centre line, as these steps were written; the game shows the straight line)
     local held, heldErr = pcall(function()
         local Near = WAYS.Near
         -- a hairpin: east from (10,10) to (20,10), one square south, back west to (10,11) - and on south to
@@ -35165,6 +37071,7 @@ step("Ways 0.2.4: only the arrow's angle follows the way - it turns to the point
         if not ok then error(err, 0) end
     end)
     ns.WaysCore.threadFactor = nil
+    ns.WaysCore.displayCentreTest = nil
     if not held then error(heldErr, 0) end
 end)
 
@@ -35174,6 +37081,7 @@ step("Ways 0.2.4: the run window says what the line follows - your ridden ways, 
     local HINTS = { "Uses the ways you have ridden yourself. Gaps between them are guessed.",
         "The run window shows the guessed share, without the first and last yards (always straight).",
         "Without height, a way may cross under a bridge or into a cave." }
+    local SHORT = "Gaps are guessed. The run window shows the guessed share." -- (0.2.4 a16: the one line; HINTS its tooltip)
     local LINES = { "Path: your ridden ways", "Path: your ridden ways (%d%% guessed)", "Path: straight line" }
     -- two rides side by side (a connector between them: guessed) and a third far off
     local e = {}
@@ -35240,10 +37148,14 @@ step("Ways 0.2.4: the run window says what the line follows - your ridden ways, 
         local page = label.__parent
         while page and not page.key do page = page.__parent end
         assert(page, "the switch is on no page")
+        -- (0.2.4 a16) one short line under the switch on its page; the three lines are its tooltip (see the a16 step)
+        local short
+        for _, f in ipairs(allFrames) do if f.__kind == "FontString" and f.__text == ns.L[SHORT] and f.__parent == page then short = f end end
+        assert(short, "the switch's line is not on its page")
         for i, hint in ipairs(HINTS) do
-            local fs
-            for _, f in ipairs(allFrames) do if f.__kind == "FontString" and f.__text == ns.L[hint] and f.__parent == page then fs = f end end
-            assert(fs, "hint " .. i .. " is not on the switch's page")
+            for _, f in ipairs(allFrames) do
+                assert(not (f.__kind == "FontString" and f.__text == ns.L[hint] and f.__parent == page), "hint " .. i .. " is still a line on the switch's page")
+            end
         end
         local used = ns.OptionsUsedHeight()
         assert(used[page.key] <= 640 - 112 - 18 - 4 - 66, ("Options %s: %d px, too long"):format(page.key, used[page.key]))
@@ -35271,7 +37183,7 @@ step("Ways 0.2.4: the run window says what the line follows - your ridden ways, 
         local n = 0
         for lang, d in pairs(ns.Locales) do
             n = n + 1
-            for _, key in ipairs({ LABEL, HINTS[1], HINTS[2], HINTS[3], LINES[1], LINES[2], LINES[3] }) do
+            for _, key in ipairs({ LABEL, HINTS[1], HINTS[2], HINTS[3], SHORT, LINES[1], LINES[2], LINES[3] }) do
                 assert(type(d[key]) == "string" and d[key] ~= "" and d[key] ~= key, lang .. ": not translated - " .. key)
             end
             local text = d[LINES[2]]
@@ -35306,14 +37218,20 @@ step("Ways 0.2.4: /gcr perf on has a part 'Ways' and, at the end of its line, th
             local peak, limit, step, requests, given, late, dropped, builds, over, back = line:match(
                 "; ways: largest frame ([%d%.]+) ms %(limit ([%d%.]+)%), longest step ([%d%.]+) ms, (%d+) requests %((%d+) given up, (%d+) late, (%d+) dropped%), (%d+) builds %((%d+) over the limits%), (%d+) taken back at once; ")
             assert(peak, "the line does not end with the ways' numbers: " .. line:sub(-320))
-            -- (0.2.4 a7, S1.1 B5) and the threads': done (repaired), on the centre line (by the counter, the guard, another error), booked
-            local threads, repaired, fell, count, guard, other, booked = line:match(
-                "; (%d+) threads %((%d+) repaired%), (%d+) on the centre line %((%d+) counter, (%d+) guard, (%d+) other%), (%d+) booked$")
-            assert(threads, "the line does not end with the threads' numbers: " .. line:sub(-160))
+            -- (0.2.4 a7, S1.1 B5) and the threads': done (repaired), on the centre line (by the counter, the guard, another error), booked;
+            -- (0.2.4 a8, Codex M3) and the most distances a change of what is shown read
+            -- (0.2.4 a9: given up, the straight line stays; then the ways shown as a thread, the corners, the quotas)
+            local threads, repaired, fell, count, guard, other, booked, reads = line:match(
+                "; (%d+) threads %((%d+) repaired%), (%d+) on the straight line %((%d+) counter, (%d+) guard, (%d+) other%), (%d+) booked; a change of what is shown read (%d+) distances at the most; ")
+            assert(threads, "the line does not hold the threads' numbers: " .. line:sub(-400))
+            local shown, ways, arcs, sharp, arcWays, roundWays = line:match(
+                "; (%d+) of (%d+) ways shown as a thread; corners: (%d+) drawn round, (%d+) left sharp by the check; (%d+) of (%d+) ways with a corner to round have an arc$")
+            assert(shown, "the line does not end with the a9 numbers: " .. line:sub(-200))
             return { peak = tonumber(peak), limit = tonumber(limit), step = tonumber(step), requests = tonumber(requests), given = tonumber(given),
                 late = tonumber(late), dropped = tonumber(dropped), builds = tonumber(builds), over = tonumber(over), back = tonumber(back),
                 threads = tonumber(threads), repaired = tonumber(repaired), fell = tonumber(fell), count = tonumber(count), guard = tonumber(guard),
-                other = tonumber(other), booked = tonumber(booked) }
+                other = tonumber(other), booked = tonumber(booked), reads = tonumber(reads),
+                shown = tonumber(shown), ways = tonumber(ways), arcs = tonumber(arcs), sharp = tonumber(sharp), arcWays = tonumber(arcWays), roundWays = tonumber(roundWays) }
         end
         slash("perf off")
         -- a run on the U, measured: one build, one request, the way shown
@@ -35344,7 +37262,11 @@ step("Ways 0.2.4: /gcr perf on has a part 'Ways' and, at the end of its line, th
         assert(w.given == 0 and w.late == 0 and w.dropped == 0 and w.over == 0, "nothing given up, late, dropped or over the limits")
         -- (S1.1) a thread for every way shown, none given up, the work they booked
         assert(w.threads >= 1 and w.threads <= w.requests and w.fell == w.count + w.guard + w.other and w.fell == 0 and w.booked > 0,
-            ("the threads: %d done, %d on the centre line, %d booked"):format(w.threads, w.fell, w.booked))
+            ("the threads: %d done, %d on the straight line, %d booked"):format(w.threads, w.fell, w.booked))
+        -- (0.2.4 a9, part 7) every way of the net published shown as its thread; the U's corners drawn round, none left
+        -- sharp; every way with a corner to round has an arc
+        assert(w.ways >= 1 and w.shown == w.ways and w.arcs > 0 and w.sharp == 0 and w.roundWays >= 1 and w.arcWays == w.roundWays,
+            ("a9: %d of %d ways shown as a thread, %d corners round, %d sharp, %d of %d ways with an arc"):format(w.shown, w.ways, w.arcs, w.sharp, w.arcWays, w.roundWays))
         -- the next minute starts from nothing; a zone above the limits and a search given up are counted
         ns.StopRun(true)
         W.Pieces(WAYS.Snake({}, 40, 40, 100, 81))
@@ -35762,6 +37684,7 @@ end)
 step("Ways 0.2.4 S1.1 B1: the maps and the arrow show the centre line of the way - every square's middle - while the navigation reads the a5 buffer as before; the display has its own place (from the yards you have come), its own revision at every change of what is shown, and its world places only where they are read (0.2.4 a7, F4 §A/§B, F4.1 §B/§C, F4.2)", function()
     -- (0.2.4 a7, S1.1 B5: the thread's job gives up at once here - this step is about the centre line, shown until a thread is done and whenever none is)
     ns.WaysCore.threadFactor = 0
+    ns.WaysCore.displayCentreTest = true -- (0.2.4 a9: the dots along the centre line, as these steps were written; the game shows the straight line)
     local held, heldErr = pcall(function()
         local Near = WAYS.Near
         local Core = ns.WaysCore
@@ -35947,6 +37870,7 @@ step("Ways 0.2.4 S1.1 B1: the maps and the arrow show the centre line of the way
         end
     end)
     ns.WaysCore.threadFactor = nil
+    ns.WaysCore.displayCentreTest = nil
     if not held then error(heldErr, 0) end
 end)
 step("Ways 0.2.4 S1.1 B2: the thread - the line pulled tight through the passages of the way in order, anchored at the end middles, guessed edges and diagonal corners; no U cut short, no square skipped; events checked over the stretches' borders, repaired with protective anchors; one counter of 4 times the passages (0.2.4 a7, F3 §3, F4 §C/§F)", function()
@@ -36002,22 +37926,25 @@ step("Ways 0.2.4 S1.1 B2: the thread - the line pulled tight through the passage
     local function Event(slot)
         for e = 1, T.en do if T.eu[e] == slot then return T.es[e], T.er[e], T.ek[e] end end
     end
-    -- 1. Codex' L of 100 yd (R2/R3): the corner square is cut at its corner (allowed: two sides at right
-    -- angles), the passages at 13.1762 and 39.5285 yd along the thread (at 12.5 and 37.5 along the way)
+    -- 1. Codex' L of 100 yd (R2/R3): the corner square is cut round its corner - (0.2.4 a9, F4.6 §2) 6 yd off it
+    -- on both sides (the sides cut by the construction margin); the passages at 12.6864 and 38.0592 yd along the
+    -- thread (at 12.5 and 37.5 along the way), the side after the corner 8.4853 yd on (no longer at one point)
     do
         local sq = { { 0, 0 }, { 1, 0 }, { 2, 0 }, { 2, 1 }, { 2, 2 } }
         local state, reason = Thread(sq)
         assert(state == "done", "the L: " .. tostring(reason))
-        assert(Points() == "12.5,12.5 12.5,12.5 50,25 62.5,62.5 62.5,62.5", "the L's thread: " .. Points())
+        assert(Points() == "12.5,12.5 12.5,12.5 50,19 56,25 62.5,62.5 62.5,62.5", "the L's thread: " .. Points())
         local s1, r1 = Event(5)
         local s2, r2 = Event(7)
         local s3, r3, k3 = Event(9)
-        assert(Tol(s1, 13.1762) and Near(r1, 12.5) and Tol(s2, 39.5285) and Near(r2, 37.5), ("the L's passages: %.4f / %.4f at %.1f / %.1f"):format(s1, s2, r1, r2))
-        assert(Near(s3, s2) and Near(r3, 62.5) and k3 == 2, "the L: the two sides at the corner at one point")
+        -- (0.2.4 a9, F4.6 §4: the pairs on the finished drawing with its two arcs - the side x = 50 crossed by the
+        -- first arc at 38.2541, the side y = 25 by the second at 45.8545; the a9 part 5a step checks every pair)
+        assert(Tol(s1, 12.6864) and Near(r1, 12.5) and Tol(s2, 38.2541) and Near(r2, 37.5), ("the L's passages: %.4f / %.4f at %.1f / %.1f"):format(s1, s2, r1, r2))
+        assert(Tol(s3, 45.8545) and Near(r3, 62.5) and k3 == 2, "the L: the side after the corner on the second arc")
         assert(T.repairs == 0 and T.used <= T.limit, "the L: no repair")
         -- both ways round
         state = Thread({ { 2, 2 }, { 2, 1 }, { 2, 0 }, { 1, 0 }, { 0, 0 } })
-        assert(state == "done" and Points() == "62.5,62.5 62.5,62.5 50,25 12.5,12.5 12.5,12.5", "the L the other way: " .. Points())
+        assert(state == "done" and Points() == "62.5,62.5 62.5,62.5 56,25 50,19 12.5,12.5 12.5,12.5", "the L the other way: " .. Points())
     end
     -- 2. a stair of one ride (Codex' 80 steps): a few straight stretches, every diagonal's corner on it
     do
@@ -36059,21 +37986,24 @@ step("Ways 0.2.4 S1.1 B2: the thread - the line pulled tight through the passage
         local state = Thread({ { 0, 0 }, { 1, 1 }, { 2, 2 }, { 3, 2 } })
         assert(state == "done" and Points() == "12.5,12.5 12.5,12.5 25,25 50,50 87.5,62.5 87.5,62.5", "two diagonals: " .. Points())
     end
-    -- 5. Codex' U (R1): no way round the corner at (25, 25) - the middles of (1,0) and (1,1) are anchors
+    -- 5. Codex' U (R1): round the corner at (25, 25) - (0.2.4 a9, F4.6 §2) the three sides cut by 6 yd share no
+    -- point any more: the thread goes round 6 yd off the corner through the squares (1,0) and (1,1), no anchor
+    -- (a8: the middles of (1,0) and (1,1) anchors, the corner itself three passages at one point)
     do
         local sq = { { -2, 0 }, { -1, 0 }, { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 }, { -2, 1 } }
         local state, reason = Thread(sq)
         assert(state == "done", "the U: " .. tostring(reason))
-        assert(Points() == "-37.5,12.5 -37.5,12.5 37.5,12.5 37.5,37.5 -37.5,37.5 -37.5,37.5", "the U is cut short: " .. Points())
-        assert(Core.ThreadAnchor(T, 5) and Core.ThreadAnchor(T, 6) and T.repairs == 0, "the U: its protective anchors were looked ahead for")
+        assert(Points() == "-37.5,12.5 -37.5,12.5 25,19 31,25 25,31 -37.5,37.5 -37.5,37.5", "the U: " .. Points())
+        assert(not Core.ThreadAnchor(T, 5) and not Core.ThreadAnchor(T, 6) and T.repairs == 0, "the U: no protective anchor needed")
     end
-    -- 6. a diagonal's corner and a side back over it (a turn back): the square between is an anchor
+    -- 6. a diagonal's corner and a side back over it (a turn back): (0.2.4 a9) the side cut by 6 yd - from the
+    -- corner along the side to its cut end, no anchor (a8: the square between an anchor)
     do
         local state = Thread({ { -1, 0 }, { 0, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 } })
-        assert(state == "done" and Points() == "-12.5,12.5 -12.5,12.5 25,25 37.5,37.5 -12.5,37.5 -12.5,37.5", "a diagonal and a side back: " .. Points())
+        assert(state == "done" and Points() == "-12.5,12.5 -12.5,12.5 25,25 25,31 -12.5,37.5 -12.5,37.5", "a diagonal and a side back: " .. Points())
         -- and a side, then a diagonal back over its end
         state = Thread({ { -1, 0 }, { 0, 0 }, { 1, 0 }, { 0, 1 }, { -1, 1 } })
-        assert(state == "done" and Points() == "-12.5,12.5 -12.5,12.5 37.5,12.5 25,25 -12.5,37.5 -12.5,37.5", "a side and a diagonal back: " .. Points())
+        assert(state == "done" and Points() == "-12.5,12.5 -12.5,12.5 25,19 25,25 -12.5,37.5 -12.5,37.5", "a side and a diagonal back: " .. Points())
     end
     -- 7. the same side passed back (A -> B -> A): the middle of B
     do
@@ -36087,9 +38017,11 @@ step("Ways 0.2.4 S1.1 B2: the thread - the line pulled tight through the passage
         assert(Points() == "-12.5,12.5 -12.5,12.5 25,25 37.5,37.5 25,25 -12.5,12.5 -12.5,12.5", "the diagonal back: " .. Points())
         local a, b = Event(7), Event(9)
         assert(a and b and b - a > 30 and T.repairs == 0, "the diagonal back: the corner twice, apart along the thread")
-        -- (with the counter of 4 times the passages: the centre line)
-        state, reason = Thread({ { -1, 0 }, { 0, 0 }, { 1, 1 }, { 0, 0 }, { -1, 0 } })
+        -- (with a counter of 4 times the passages - a7/a8's: the centre line; a9's 16 times: done, part 2)
+        state, reason = Thread({ { -1, 0 }, { 0, 0 }, { 1, 1 }, { 0, 0 }, { -1, 0 } }, nil, nil, nil, 4 * 4)
         assert(state == "failed" and reason == "count", "the diagonal back with the counter: " .. tostring(reason))
+        state, reason = Thread({ { -1, 0 }, { 0, 0 }, { 1, 1 }, { 0, 0 }, { -1, 0 } })
+        assert(state == "done", "the diagonal back with 16 times the passages: " .. tostring(reason))
     end
     -- 9. the way comes back beside a square it passed (self-touch): no short cut to the later one
     do
@@ -36134,28 +38066,31 @@ step("Ways 0.2.4 S1.1 B2: the thread - the line pulled tight through the passage
         local CON, GREV = Core.CON, Core.GREV
         local state = Thread({ { 0, 0 }, { 1, 0 }, { 2, 0 }, { 3, 1 }, { 4, 1 }, { 5, 1 } }, { 1, 1, CON, 1, 1 }, nil, nil, 100)
         assert(state == "done" and Points():find("62.5,12.5 75,25 87.5,37.5", 1, true), "a connector: " .. Points())
+        -- (0.2.4 a9, F4.5 §2: a GREV edge is smoothed - its middles are no points of the thread)
         state = Thread({ { 0, 0 }, { 1, 0 }, { 2, 0 }, { 3, 0 }, { 4, 0 }, { 5, 1 }, { 6, 1 } }, { 1, GREV, 1, 1, 1, 1 }, nil, nil, 100)
-        assert(state == "done" and Points():find("37.5,12.5 62.5,12.5", 1, true), "the guessed way back: " .. Points())
+        assert(state == "done" and Points() == "12.5,12.5 12.5,12.5 100,19 125,25 162.5,37.5 162.5,37.5", "the guessed way back, smoothed: " .. Points())
         state = Thread({ { 0, 0 }, { 1, 0 }, { 2, 1 }, { 3, 1 }, { 4, 2 }, { 5, 2 } }, { 1, CON, GREV, 1, 1 }, nil, nil, 100)
-        assert(state == "done" and Points():find("37.5,12.5 50,25 62.5,37.5 87.5,37.5", 1, true), "two guessed in a row: " .. Points())
+        -- (0.2.4 a9: the CON stays from middle to middle over its corner, the GREV after it is smoothed)
+        assert(state == "done" and Points() == "12.5,12.5 12.5,12.5 37.5,12.5 50,25 62.5,37.5 100,50 137.5,62.5 137.5,62.5", "two guessed in a row: " .. Points())
     end
-    -- 14. the events find what the look ahead would have: with it off, the U is found (three passages at
-    -- one point), repaired with the same anchors, and the thread is the same; the check goes over the
-    -- border of two stretches (a diagonal's corner ends one, the side back over it begins the next)
+    -- 14. the events find what the look ahead would have: with it off the U and the turn back over a corner are
+    -- the same threads - (0.2.4 a9, F4.6 §2) no repair any more, the sides cut by 6 yd share no point; a way round
+    -- a corner point and out over it again (part 4) is repaired by the events - the passage the funnel missed:
+    -- the squares at the corner protective anchors; a repair that would add no anchor: given up
     do
         Core.threadAhead = false
         local ok, err = pcall(function()
             local state = Thread({ { -2, 0 }, { -1, 0 }, { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 }, { -2, 1 } }, nil, nil, nil, 100)
-            assert(state == "done" and T.repairs == 1 and Points() == "-37.5,12.5 -37.5,12.5 37.5,12.5 37.5,37.5 -37.5,37.5 -37.5,37.5", "the U repaired: " .. Points() .. ", " .. T.repairs)
+            assert(state == "done" and T.repairs == 0 and Points() == "-37.5,12.5 -37.5,12.5 25,19 31,25 25,31 -37.5,37.5 -37.5,37.5", "the U, the events alone: " .. Points() .. ", " .. T.repairs)
             state = Thread({ { -1, 0 }, { 0, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 } }, nil, nil, nil, 100)
-            assert(state == "done" and T.repairs == 1 and Points() == "-12.5,12.5 -12.5,12.5 25,25 37.5,37.5 -12.5,37.5 -12.5,37.5", "over the border: " .. Points())
-            -- with the counter of 4 times the passages the repair of the U is too much: the centre line
+            assert(state == "done" and T.repairs == 0 and Points() == "-12.5,12.5 -12.5,12.5 25,25 25,31 -12.5,37.5 -12.5,37.5", "over the border: " .. Points())
+            local round = { { 0, 0 }, { -1, 1 }, { 0, 2 }, { 1, 1 }, { 1, 2 }, { 0, 1 }, { -1, 0 }, { -2, 1 }, { -3, 0 } }
             local reason
-            state, reason = Thread({ { -2, 0 }, { -1, 0 }, { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 }, { -2, 1 } })
-            assert(state == "failed" and reason == "count", "the U repaired within the counter: " .. tostring(reason))
+            state, reason = Thread(round, nil, { 1.5, 23.5 }, { -59.5, 11.5 })
+            assert(state == "done" and T.repairs >= 1 and Points():find("37.5,37.5 37.5,62.5", 1, true), "round a corner, the events alone: " .. tostring(reason) .. " " .. Points())
             -- a repair that would add no anchor (all squares between taken for anchors): the centre line at once
             Core.threadAnchorTest = function() return true end
-            state, reason = Thread({ { -2, 0 }, { -1, 0 }, { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 }, { -2, 1 } }, nil, nil, nil, 100)
+            state, reason = Thread(round, nil, { 1.5, 23.5 }, { -59.5, 11.5 }, 100)
             assert(state == "failed" and reason == "repair", "a repair with no new anchor: " .. tostring(reason))
         end)
         Core.threadAhead, Core.threadAnchorTest = nil, nil
@@ -36170,14 +38105,16 @@ step("Ways 0.2.4 S1.1 B2: the thread - the line pulled tight through the passage
         assert(state == "failed" and reason == "short", "one square: " .. tostring(reason))
         -- the pieces of work: as many in pieces of 1 as in one go, and the same thread
         Thread(sq)
-        local whole, used = Points(), T.used
+        local whole, used, free = Points(), T.used, T.free
         Core.ThreadStart(T, Centre(sq), 1)
         local steps = 0
         while T.state == "work" do
             assert(Core.ThreadStep(T, 1) == 1, "a piece of 1 did more")
             steps = steps + 1
         end
-        assert(Points() == whole and T.used == used and steps == used, ("in pieces of 1: %d steps, %d booked, %d in one go"):format(steps, T.used, used))
+        -- (0.2.4 a9 R1, Codex M1: the arcs' pairs, points and checks are pieces of their own that book no unit, T.free)
+        assert(Points() == whole and T.used == used and T.free == free and steps == used + free,
+            ("in pieces of 1: %d steps, %d booked and %d free, %d and %d in one go"):format(steps, T.used, T.free, used, free))
     end
 end)
 step("Ways 0.2.4 S1.1 B3: the display on the thread - d mapped through the pairs (r, s), never falling, still at an L's corner; its own segment by the forward rule; the arrow 30 yd ahead on it; the navigation the same (0.2.4 a7, F3 §4, F4 §A/§F/§G, F4.1 §C)", function()
@@ -36191,7 +38128,8 @@ step("Ways 0.2.4 S1.1 B3: the display on the thread - d mapped through the pairs
     local function Nav() return (ns.WaysState()) end
     local function Shown() return ns.WaysRead(ns.run) end
     -- 1. Codex' 75/70 (R2, R3): the L of 100 yd, you on the middle (37.5 | 12.5): the navigation 25 / 75 / 0,
-    -- the display on the thread at 26.3523 yd (on the centre line: 25)
+    -- the display on the thread at 25.3728 yd (on the centre line: 25) - (0.2.4 a9, F4.6 §2: the corner cut 6 yd
+    -- off it, the pairs at 12.6864 / 38.0592 / 46.5445 for 12.5 / 37.5 / 62.5)
     do
         local W = World({ { 0, 0 }, { 1, 0 }, { 2, 0 }, { 2, 1 }, { 2, 2 } })
         local ok, err = pcall(function()
@@ -36205,23 +38143,34 @@ step("Ways 0.2.4 S1.1 B3: the display on the thread - d mapped through the pairs
             local core, r, disp = Nav().core, Shown(), ns.WaysDisplay()
             assert(Tol(core.pos, 25, 0.005) and Tol(core.rest, 75, 0.005) and Tol(math.sqrt(core.offD), 0, 0.005) and core.on,
                 ("the navigation with the thread shown: %.4f / %.4f / %.4f"):format(core.pos, core.rest, math.sqrt(core.offD)))
-            assert(disp.kind == "thread" and r.points == ns.WaysThread().t.view and Tol(r.pos, 26.3523),
-                ("the display on the thread: %s at %.4f, want 26.3523"):format(disp.kind, r.pos))
-            -- its own segment: the thread drawn is (12.5|12.5) (50|25) (62.5|62.5); 26.35 yd is on the first
+            -- (0.2.4 a9, F4.6 §4: the finished drawing with its arcs is shown, the place found by its pairs)
+            assert(disp.kind == "thread" and r.points == ns.WaysThread().f.view and Tol(r.pos, 25.4702),
+                ("the display on the thread: %s at %.4f, want 25.4702"):format(disp.kind, r.pos))
+            -- its own segment: the thread drawn is (12.5|12.5) (50|19) (56|25) (62.5|62.5); 25.37 yd is on the first
             assert(r.seg == 1 and disp.seg == 1, "the display's segment: " .. r.seg)
-            -- the arrow: 30 yd ahead on the thread, from 26.3523: 16.8238 yd into the second stretch
+            -- the arrow: 30 yd ahead on the drawing, from 25.4702 (on its last stretch, after the second arc)
             local ax, ay = ns.WaysArrow(ns.run, W.World(37.5, 12.5))
-            local u = (26.3523 + 30 - 39.5285) / math.sqrt(12.5 ^ 2 + 37.5 ^ 2)
-            assert(ax and Tol(ax - (W.Z - 1400) * 6000, 50 + 12.5 * u, 0.002) and Tol(ay, 25 + 37.5 * u, 0.002),
+            local F = ns.WaysThread().f
+            local at, wx, wy = 25.4702 + 30, nil, nil
+            for k = 1, F.n - 1 do
+                if not wx and F.raw[k + 1] >= at then
+                    local u = (at - F.raw[k]) / (F.raw[k + 1] - F.raw[k])
+                    wx, wy = F.x[k] + u * (F.x[k + 1] - F.x[k]), F.y[k] + u * (F.y[k + 1] - F.y[k])
+                end
+            end
+            assert(ax and Tol(ax - (W.Z - 1400) * 6000, wx, 0.002) and Tol(ay, wy, 0.002),
                 ("the arrow on the thread: %.4f, %.4f"):format((ax or 0) - (W.Z - 1400) * 6000, ay or 0))
-            -- the same place with the centre line shown: the place is d itself; and the thread again
+            -- (0.2.4 a9, F4.3 §1) the straight line shown instead: no points of the way read, the arrow to the node,
+            -- the navigation the same; and the thread again
             ns.WaysPublishDisplay()
-            assert(ns.WaysDisplay().kind == "centre" and Tol(Shown().pos, 25, 0.005), ("on the centre line: %.4f, want 25"):format(Shown().pos))
-            assert(ns.WaysThreadNow() == "done" and Tol(Shown().pos, 26.3523), ("the thread again: %.4f"):format(Shown().pos))
-            -- the corner of the L: d from 37.5 to 62.5 (two passages at one point) - the place stands still
+            assert(ns.WaysDisplay().kind == "straight" and Shown().straight and ns.WaysArrow(ns.run, W.World(37.5, 12.5)) == nil and Tol(Nav().core.pos, 25, 0.005),
+                "the straight line shown: the navigation at " .. Nav().core.pos)
+            assert(ns.WaysThreadNow() == "done" and Tol(Shown().pos, 25.4702), ("the thread again: %.4f"):format(Shown().pos))
+            -- the corner of the L: d from 37.5 to 62.5 - (0.2.4 a9) the corner cut 6 yd off, the two sides 8.4853 yd
+            -- apart along the thread: the place goes along the cut, half way at d = 50
             W.At(2, 0)
             advance(0.2)
-            assert(Tol(Shown().pos, 39.5285), ("at the L's corner: %.4f, want 39.5285"):format(Shown().pos))
+            assert(Tol(Shown().pos, 42.0543), ("at the L's corner: %.4f, want 42.0543 (a9: between the arcs' pairs)"):format(Shown().pos))
         end)
         W.Done()
         if not ok then error(err, 0) end
@@ -36290,17 +38239,18 @@ step("Ways 0.2.4 S1.1 B3: the display on the thread - d mapped through the pairs
             assert(ns.WaysThreadNow() == "done", "test setup: the L's thread")
             local r = Shown()
             local b = r.points
-            -- (the points drawn: you, the corner, the node; you on the first middle - no bit drawn for it)
-            assert(b.n == 3 and Near(b.cum[2], 39.5284707521) and r.seg == 1, ("the L drawn: %d points, segment %d"):format(b.n, r.seg))
-            -- the corner itself: d = 37.5 maps to 39.5285 = the border of segments 1 and 2 -> segment 2
+            -- (the points drawn: you, the two arcs of five points each, the node; you on the first middle - no bit
+            -- drawn for it; 0.2.4 a9: the corner cut 6 yd off it, both bends drawn round)
+            assert(b.n == 12 and r.seg == 1, ("the L drawn: %d points, segment %d"):format(b.n, r.seg))
+            -- the passage into the corner square: d = 37.5 maps to 38.2541, on the first arc's third chord (segment 4)
             W.At(1, 0, 12.5, 0) -- (50 | 12.5): on the way at d = 37.5
             advance(0.2)
             r = Shown()
-            assert(Tol(r.pos, b.cum[2], 1e-6) and r.seg == 2, ("on the border: %.6f, segment %d"):format(r.pos, r.seg))
+            assert(Tol(r.pos, 38.2541) and r.seg == 4 and b.cum[4] <= r.pos and r.pos < b.cum[5], ("on the first arc: %.6f, segment %d"):format(r.pos, r.seg))
             W.At(2, 2)
             advance(0.2)
             r = Shown()
-            assert(Tol(r.pos, b.len, 1e-6) and r.seg == 2, ("at the end: %.6f of %.6f, segment %d"):format(r.pos, b.len, r.seg))
+            assert(Tol(r.pos, b.len, 1e-6) and r.seg == 11, ("at the end: %.6f of %.6f, segment %d"):format(r.pos, b.len, r.seg))
             -- the arrow: the point 30 yd ahead is on the last bit (here of no length): the node
             assert(ns.WaysArrow(ns.run, W.World(62.5, 62.5)) == nil, "the arrow at the end turns to a point, not the node")
         end)
@@ -36373,10 +38323,25 @@ step("Ways 0.2.4 S1.1 B4: keeping the rest of the way in two moments - T1 at the
             Core.Build(ctx, Line4(v[1]))
             local k = Core.KeepStart(ctx, nav)
             Core.KeepStep(ctx, 3)
-            assert(k.duty and not k.done and k.guess == 25 and k.percent == nil, v[1] .. ": after the first call the change is known, the result not")
+            -- (0.2.4 a9, F4.6 §1: REV -> GREV changes no anchor duty any more - both are smoothed)
+            assert(not k.duty and not k.done and k.guess == 25 and k.percent == nil, v[1] .. ": after the first call the guessed yards are known, the result not; REV -> GREV no change of the duty")
             while not k.done do Core.KeepStep(ctx, 3) end
             assert(k.ok == v[2] and (not v[2] or k.percent == v[3]), ("%s: kept %s, %s %%"):format(v[1], tostring(k.ok), tostring(k.percent)))
             assert(nav.cf.kind[3] == Core.GREV, v[1] .. ": the centre line has the new kind")
+        end
+        -- (0.2.4 a9, F4.6 §1) REV -> CON (the rides split, a connector guessed over the gap): the duty changes
+        do
+            local ctx = Core.New()
+            Core.Build(ctx, Line4())
+            local nav = Core.NewNav()
+            assert(Core.Query(ctx, nav, Centre(50), Centre(50), Centre(53), Centre(50)) == "net", "test setup: the way of 75 yd")
+            local e = {}
+            Ride(e, { { 53, 50 }, { 52, 50 } })
+            Ride(e, { { 51, 50 }, { 50, 50 } })
+            Core.Build(ctx, e)
+            local k = Core.KeepStart(ctx, nav)
+            while not k.done do Core.KeepStep(ctx, 3) end
+            assert(k.duty and nav.cf.kind[4] == Core.CON, "REV -> CON: the duty changes (" .. tostring(nav.cf.kind[4]) .. ")")
         end
         -- no change of the anchor duty (REV -> OBS): no T1
         local ctx = Core.New()
@@ -36412,7 +38377,10 @@ step("Ways 0.2.4 S1.1 B4: keeping the rest of the way in two moments - T1 at the
         end
         return e
     end
-    for _, v in ipairs({ { "one", 8 }, { "two", 17 }, { "gone" } }) do
+    -- (0.2.4 a9, F4.6 §1) REV -> GREV is no change of the anchor duty any more (both smoothed): no T1, the thread
+    -- stays shown through the check; T2 sets percent and source (GREV still counts as guessed). The T1 of a change
+    -- to or from CON: the a9 part 3 step (CON -> REV)
+    for _, v in ipairs({ { "one", 8, true }, { "two", 17, true }, { "gone" } }) do
         local e = Pieces()
         local W = WAYS.World(e)
         local ok, err = pcall(function()
@@ -36434,7 +38402,10 @@ step("Ways 0.2.4 S1.1 B4: keeping the rest of the way in two moments - T1 at the
                 return keepStep(c, 16)
             end
             W.keepStep = keepStep
-            for kk, vv in pairs(Pieces(v[1])) do if e[kk] ~= vv then e[kk] = vv end end
+            local new = Pieces(v[1])
+            for kk, vv in pairs(new) do if e[kk] ~= vv then e[kk] = vv end end
+            -- (0.2.4 a9: the CON variants leave gaps - a piece the new set has not goes from the saved ones)
+            for kk in pairs(e) do if new[kk] == nil then e[kk] = nil end end
             local rev = net.rev
             for i = 1, 50 do
                 Piece(e, 200 + 2 * i, 200, 1, 0)
@@ -36462,22 +38433,16 @@ step("Ways 0.2.4 S1.1 B4: keeping the rest of the way in two moments - T1 at the
                 frames = frames + 1
             end
             local k = ctx.keepJob
-            assert(early and frames >= 1, "test setup: the check went over frames (" .. frames .. ")")
-            assert(early.kind == "centre" and early.pub == pub + 1 and not early.done, "T1: the centre line in the frame of the change, the check still open")
-            assert(early.percent == 0 and early.source == source, "T1: percent and source as before: " .. tostring(early.source))
             local after = { core.pos, core.rest, core.offD, core.on, core.seg, core.state, core.front, core.have, core.gen }
             local _, want = ns.WaysThread()
-            if v[2] then
-                for i = 1, #before do assert(before[i] == after[i], "T1/T2 changed the navigation (" .. i .. ")") end
+            assert(frames >= 1 and not early, "REV -> GREV: no T1 (" .. frames .. " frames)")
+            if v[3] then
+                -- (0.2.4 a9) REV -> GREV: no change of the anchor duty - no T1, the thread stays shown through the
+                -- check; T2: percent and source of the new net, no new thread wanted
+                for i = 1, #before do assert(before[i] == after[i], "the check changed the navigation (" .. i .. ")") end
                 r = W.Read()
-                assert(k.done and k.ok and r.state == "net" and r.percent == v[2] and ns.WaysSource(run):find(v[2] .. "%", 1, true),
-                    ("T2: percent and source of the new net: %s, %s"):format(tostring(r.percent), tostring(ns.WaysSource(run))))
-                assert(ns.WaysDisplay().kind == "centre" and want == gen and core.gen == gen, "T2: the centre line until the thread for the new kinds")
-                -- the thread for the new kinds: the guessed first edge stays the straight stretch between its middles
-                assert(ns.WaysThreadNow() == "done", "the thread for the new kinds")
-                local th = ns.WaysThread().t
-                assert(th.x[2] == Centre(50) and th.y[2] == Centre(50) and th.x[3] == Centre(50) and th.y[3] == Centre(51),
-                    ("the guessed edge is pulled: (%g, %g) after the first middle"):format(th.x[3], th.y[3]))
+                assert(k.done and k.ok and r.percent == v[2] and ns.WaysSource(run):find(v[2] .. "%", 1, true) and ns.WaysDisplay().kind == "thread"
+                    and r.pub == pub and want == nil, ("REV -> GREV: the thread stays, %s %%, %s"):format(tostring(r.percent), ns.WaysDisplay().kind))
             else
                 -- not kept: as a5, the way is taken back
                 assert(k.done and not k.ok and W.Read().state == "line" and want == nil, "not kept: taken back as a5, no thread wanted")
@@ -36540,8 +38505,9 @@ step("Ways 0.2.4 S1.1 B5: the thread's own job - after the way is published (the
                 seen.used = T.used
                 if r.state == "net" and not published then
                     published = { pub = r.pub, gen = nav.core.gen, kind = disp.kind, frames = f }
-                    assert(disp.kind == "centre" and r.points == nav.core.cf.view, "the first frame of the way: its centre line")
-                    assert(ns.WaysArrow(ns.run, W.World(262.5, 262.5)) ~= nil, "the first frame of the way: the arrow's point")
+                    -- (0.2.4 a9, F4.3 §1: the straight line as with the option off, the arrow to the node)
+                    assert(disp.kind == "straight" and r.straight, "the first frame of the way: the straight line")
+                    assert(ns.WaysArrow(ns.run, W.World(262.5, 262.5)) == nil, "the first frame of the way: the arrow turns to the node")
                 end
                 if disp.kind == "thread" then
                     shown = { pub = r.pub, gen = nav.core.gen, frames = f, tgen = T.gen }
@@ -36595,7 +38561,7 @@ step("Ways 0.2.4 S1.1 B5: the thread's own job - after the way is published (the
                 ("the new way's thread: generation %d, the thread's %d"):format(nav.core.gen, T.gen))
             -- the place on it: from the new way's d (you stand on its first middle: 0), its first segment
             local r = ns.WaysRead(ns.run)
-            assert(r.points == T.t.view and Near(nav.core.front.yards - nav.core.rest, 0) and r.pos < 1e-6 and r.seg == 1, ("the new thread's place: %.4f, segment %d"):format(r.pos, r.seg))
+            assert(r.points == T.f.view and Near(nav.core.front.yards - nav.core.rest, 0) and r.pos < 1e-6 and r.seg == 1, ("the new thread's place: %.4f, segment %d"):format(r.pos, r.seg))
         end)
         if undo then undo() end
         W.Done()
@@ -36611,18 +38577,21 @@ step("Ways 0.2.4 S1.1 B5: the thread's own job - after the way is published (the
             Core.threadBendTest = function(T)
                 local t = T.t
                 if t.n ~= 3 then return end
-                t.x[4], t.y[4], T.vu[4], T.va[4] = t.x[3], t.y[3], T.vu[3], T.va[3]
-                t.x[3], t.y[3], T.vu[3], T.va[3] = 287.5, 248, 5, 0 -- (in square (11,9): 2 yd off (11,10))
-                for k = 3, 4 do
+                -- (0.2.4 a9: two points, so that both sides are still crossed inside their cut parts - the bend
+                -- 2 yd off (11,10) in square (11,9), then back to the side's middle height before x = 300)
+                t.x[5], t.y[5], T.vu[5], T.va[5] = t.x[3], t.y[3], T.vu[3], T.va[3]
+                t.x[3], t.y[3], T.vu[3], T.va[3] = 295, 248, 5, 0
+                t.x[4], t.y[4], T.vu[4], T.va[4] = 299, 262.5, 5, 0
+                for k = 3, 5 do
                     local dx, dy = t.x[k] - t.x[k - 1], t.y[k] - t.y[k - 1]
                     t.raw[k] = t.raw[k - 1] + math.sqrt(dx * dx + dy * dy)
                 end
-                t.n = 4
+                t.n = 5
                 Core.threadBendTest = nil
             end
             W.At(10, 10)
             W.Run({ W.Node(13, 10) }, 2)
-            assert(Shown().state == "net" and ns.WaysDisplay().kind == "centre" and d.fellGuard == guard + 1, "the bend off its square: the guard gives the thread up")
+            assert(Shown().state == "net" and ns.WaysDisplay().kind == "straight" and d.fellGuard == guard + 1, "the bend off its square: the guard gives the thread up, the straight line stays")
             assert(ns.WaysPerf():find("1 guard", 1, true), "/gcr perf: " .. ns.WaysPerf())
             Core.threadBendTest = nil
             assert(ns.WaysThreadNow() == "done", "the same way without the bend: its thread")
@@ -36642,8 +38611,8 @@ step("Ways 0.2.4 S1.1 B5: the thread's own job - after the way is published (the
             W.Run({ W.Node(40, 20) }, 2)
             Core.threadFactor = nil
             local r = Shown()
-            assert(r.state == "net" and ns.WaysDisplay().kind == "centre" and d.fellCount == fell + 1, "the counter spent: the centre line")
-            assert(r.points == select(1, ns.WaysState()).core.cf.view and ns.WaysArrow(ns.run, W.World(262.5, 262.5)) ~= nil, "the centre line stays readable")
+            assert(r.state == "net" and ns.WaysDisplay().kind == "straight" and r.straight and d.fellCount == fell + 1, "the counter spent: the straight line")
+            assert(ns.WaysArrow(ns.run, W.World(262.5, 262.5)) == nil, "the counter spent: the arrow turns to the node")
         end)
         Core.threadFactor = nil
         W.Done()
@@ -36782,19 +38751,21 @@ step("Ways 0.2.4 S1.1 B5: the thread's own job - after the way is published (the
             Core.threadBendTest = function(T)
                 local t = T.t
                 if t.n ~= 3 then return end
-                t.x[4], t.y[4], T.vu[4], T.va[4] = t.x[3], t.y[3], T.vu[3], T.va[3]
-                t.x[3], t.y[3], T.vu[3], T.va[3] = 287.5, 250 - case[1], 5, 0 -- (below the side y = 250 of (11,10))
-                for k = 3, 4 do
+                -- (0.2.4 a9: two points - both sides crossed inside their cut parts, the bend below y = 250 between)
+                t.x[5], t.y[5], T.vu[5], T.va[5] = t.x[3], t.y[3], T.vu[3], T.va[3]
+                t.x[3], t.y[3], T.vu[3], T.va[3] = 295, 250 - case[1], 5, 0 -- (below the side y = 250 of (11,10))
+                t.x[4], t.y[4], T.vu[4], T.va[4] = 299, 262.5, 5, 0
+                for k = 3, 5 do
                     local dx, dy = t.x[k] - t.x[k - 1], t.y[k] - t.y[k - 1]
                     t.raw[k] = t.raw[k - 1] + math.sqrt(dx * dx + dy * dy)
                 end
-                t.n = 4
+                t.n = 5
                 Core.threadBendTest = nil
             end
             W.At(10, 10)
             W.Run({ W.Node(13, 10) }, 2)
             local kind = ns.WaysDisplay().kind
-            assert(kind == (case[2] and "thread" or "centre") and d.fellGuard == guard + (case[2] and 0 or 1),
+            assert(kind == (case[2] and "thread" or "straight") and d.fellGuard == guard + (case[2] and 0 or 1),
                 ("a bend %.3f yd off its square: %s, the guard %d"):format(case[1], kind, d.fellGuard - guard))
         end)
         Core.threadBendTest = nil
@@ -36808,13 +38779,2262 @@ step("Ways 0.2.4 S1.1 B5: the thread's own job - after the way is published (the
             W.At(10, 10)
             W.Run({ W.Node(40, 20) }, 2)
             local r = Shown()
-            assert(r.state == "net" and ns.WaysDisplay().kind == "thread" and r.points == ns.WaysThread().t.view, "only the arrow: the thread is made and shown to it")
+            assert(r.state == "net" and ns.WaysDisplay().kind == "thread" and r.points == ns.WaysThread().f.view, "only the arrow: the thread is made and shown to it")
             assert(ns.WaysArrow(ns.run, W.World(262.5, 262.5)) ~= nil, "only the arrow: it turns along the thread")
         end)
         ns.db.routeLineHidden, ns.db.routeLineMiniHidden = nil, nil
         W.Done()
         if not ok then error(err, 0) end
     end
+end)
+-- (0.2.4 a8, Codex' check of a6/a7, M1) The look ahead set protective anchors from the pattern of the steps
+-- alone: an L and a third side at the same corner (a U in the pattern) - but the thread can cross the three
+-- sides at different points, along the line, and break no rule. F4 §C: a protective anchor only where the
+-- events of the thread really break the rules. The look ahead is a proposal now: a place to find the thread
+-- anew from, should the events (which run along with the funnel now) find a broken group there.
+step("Ways 0.2.4 S1.1 R1 M1: the look ahead only proposes - protective anchors only where the thread's events really break the rules; Codex' nine squares 135.3553 yd; the thread the one found without a look ahead, found anew from the proposal (0.2.4 a8, F4 §C, Codex M1)", function()
+    local Core = ns.WaysCore
+    local Near = WAYS.Near
+    -- a centre line made by hand: you, the squares' middles, the node; kinds of the edges into the squares 2..
+    local function Centre(squares, kinds, player, node)
+        local c = Core.NewCentre()
+        local pts = { player or { (squares[1][1] + 0.5) * 25, (squares[1][2] + 0.5) * 25 } }
+        for _, q in ipairs(squares) do pts[#pts + 1] = { (q[1] + 0.5) * 25, (q[2] + 0.5) * 25 } end
+        pts[#pts + 1] = node or { pts[#pts][1], pts[#pts][2] }
+        local raw = 0
+        for i, p in ipairs(pts) do
+            c.x[i], c.y[i] = p[1], p[2]
+            c.kind[i] = (i <= 2 or i == #pts) and -1 or (kinds and kinds[i - 2] or Core.OBS)
+            if i > 1 then
+                local dx, dy = p[1] - pts[i - 1][1], p[2] - pts[i - 1][2]
+                raw = raw + math.sqrt(dx * dx + dy * dy)
+            end
+            c.raw[i] = raw
+        end
+        c.n, c.len = #pts, raw
+        c.head, c.tail = c.raw[2], raw - c.raw[#pts - 1]
+        return c
+    end
+    local T = Core.NewThread()
+    -- the thread of the squares; ahead false: no look ahead; factor: the counter at factor times the passages
+    local function Thread(squares, ahead, factor, kinds, player, node)
+        if ahead == false then Core.threadAhead = false else Core.threadAhead = nil end
+        local ok, state, reason = pcall(function()
+            local c = Centre(squares, kinds, player, node)
+            Core.ThreadStart(T, c, 1)
+            if factor and T.state == "work" then T.limit = factor * (c.n - 3) end
+            while T.state == "work" do Core.ThreadStep(T, 7) end
+            return T.state, T.reason
+        end)
+        Core.threadAhead = nil
+        if not ok then error(state, 0) end
+        return state, reason
+    end
+    local function Points()
+        local t, out = T.t, {}
+        for k = 1, t.n do out[k] = ("%g,%g"):format(t.x[k], t.y[k]) end
+        return table.concat(out, " ")
+    end
+    -- the thread and its events as text, to compare two of them
+    local function Whole()
+        local t, out = T.t, {}
+        for k = 1, t.n do out[#out + 1] = ("%.9g,%.9g,%d,%d"):format(t.x[k], t.y[k], T.vu[k], T.va[k]) end
+        for e = 1, T.en do out[#out + 1] = ("e%d,%d,%.9g,%.9g"):format(T.eu[e], T.ek[e], T.es[e], T.er[e]) end
+        return table.concat(out, " ")
+    end
+    local function Protected()
+        local n = 0
+        for j = 1, T.c.n do if T.prot[j] == T.stamp then n = n + 1 end end
+        return n
+    end
+    -- 1. Codex' nine squares, all ridden (OBS), you and the node on the end middles: the sides around (300, 500)
+    -- are crossed at two points (an L at it, the side before along the line) - no rule broken, no anchor
+    do
+        local sq = { { 11, 15 }, { 12, 15 }, { 12, 16 }, { 12, 17 }, { 12, 18 }, { 12, 19 }, { 11, 19 }, { 11, 20 }, { 12, 20 } }
+        local state, reason = Thread(sq)
+        assert(state == "done", "the nine squares: " .. tostring(reason))
+        -- (0.2.4 a9, F4.6 §2: 6 yd off the corners it bends round - 147.8794 yd, a8 135.3553)
+        assert(math.abs(T.t.len - 147.8794) < 1e-4, ("the nine squares: %.4f yd shown, 147.8794 without a detour"):format(T.t.len))
+        assert(Points() == "287.5,387.5 287.5,387.5 300,394 306,400 306,475 294,500 300,506 312.5,512.5 312.5,512.5", "the nine squares: " .. Points())
+        assert(Protected() == 0 and T.repairs == 0 and T.used <= T.limit, ("the nine squares: %d protective anchors, %d repairs, %d of %d booked"):format(Protected(), T.repairs, T.used, T.limit))
+        local whole = Whole()
+        assert(Thread(sq, false) == "done" and Whole() == whole, "the nine squares: not the thread found without a look ahead")
+    end
+    -- 2. where the thread does break the rules, the anchors come as before: Codex' U and a side, then a diagonal
+    -- back over its end - proposals, decided when the funnel comes to the middle after the first side (the
+    -- funnel's side is the corner and it writes it next, straight from the thread's last point: no repair);
+    -- a diagonal and a side back over its corner, the same side back - sure to break them (the thread goes
+    -- through the corner; the side's first point is the event on it), the square between them an anchor at
+    -- once, as in a7. All within 4 times the passages.
+    do
+        local cases = {
+            -- (0.2.4 a9, F4.6 §2: with the sides cut by 6 yd none of these breaks the rules any more - no anchor)
+            { { { -2, 0 }, { -1, 0 }, { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 }, { -2, 1 } }, "-37.5,12.5 -37.5,12.5 25,19 31,25 25,31 -37.5,37.5 -37.5,37.5", 0, 0 },
+            { { { -1, 0 }, { 0, 0 }, { 1, 0 }, { 0, 1 }, { -1, 1 } }, "-12.5,12.5 -12.5,12.5 25,19 25,25 -12.5,37.5 -12.5,37.5", 0, 0 },
+            { { { -1, 0 }, { 0, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 } }, "-12.5,12.5 -12.5,12.5 25,25 25,31 -12.5,37.5 -12.5,37.5", 0, 0 },
+        }
+        for i, case in ipairs(cases) do
+            local state, reason = Thread(case[1])
+            assert(state == "done" and Points() == case[2], ("case %d: %s %s %s"):format(i, state, tostring(reason), Points()))
+            assert(Protected() == case[3] and T.repairs == case[4] and T.used <= T.limit, ("case %d: %d protective anchors, %d repairs, %d of %d booked"):format(i, Protected(), T.repairs, T.used, T.limit))
+        end
+        local state = Thread({ { -1, 0 }, { 0, 0 }, { 1, 0 }, { 0, 0 }, { 0, 1 } })
+        assert(state == "done" and Points():find("37.5,12.5", 1, true) and T.repairs == 0, "the same side back: " .. Points())
+        -- a side, then a diagonal over its end that the thread comes to along the side: no anchor (a7 made the
+        -- thread go round the middle of (1,0), 10.36 yd longer)
+        state = Thread({ { 1, -2 }, { 0, -1 }, { 0, 0 }, { 1, 0 }, { 0, 1 } })
+        assert(state == "done" and Points() == "37.5,-37.5 37.5,-37.5 25,-25 19,0 25,19 25,25 12.5,37.5 12.5,37.5" and Protected() == 0,
+            "a side and a diagonal over its end, the thread along the side: " .. Points())
+    end
+    -- 3. a long straight ride, then a U at its end: within 4 times the passages, the thread the events alone find,
+    -- with less work than they need (they find it anew from the anchor before - the start of the ride)
+    do
+        local sq = {}
+        for x = 0, 30 do sq[#sq + 1] = { x, 0 } end
+        sq[#sq + 1] = { 30, 1 }
+        for x = 29, 26, -1 do sq[#sq + 1] = { x, 1 } end
+        -- (0.2.4 a9: the U at its end needs no anchor any more - the same thread and work with and without the look ahead)
+        local state, reason = Thread(sq)
+        assert(state == "done" and Protected() == 0, "the ride and its U: " .. tostring(reason) .. ", " .. Protected() .. " protective anchors")
+        local whole, used = Whole(), T.used
+        state = Thread(sq, false, 100)
+        assert(state == "done" and Whole() == whole and T.repairs == 0 and used == T.used, ("the ride and its U: %d booked with the look ahead, %d by the events alone"):format(used, T.used))
+    end
+    -- 3b. where it cannot be decided as the funnel comes to it, the thread is found anew from the proposal: a U whose
+    -- corner the funnel writes later (confirmed then), a U the events find broken (repaired from the proposal) -
+    -- done, on the squares, never longer than what the events alone find
+    do
+        local cases = {
+            { { 0, 0 }, { 0, 1 }, { 1, 1 }, { 1, 2 }, { 1, 3 }, { 1, 4 }, { 0, 4 }, { 0, 3 }, { 0, 2 }, { -1, 2 }, { -1, 3 }, { -2, 3 }, { -2, 2 }, { -3, 2 }, { -3, 1 } },
+            { { 0, 0 }, { 0, -1 }, { 1, -1 }, { 2, -1 }, { 2, -2 }, { 2, -3 }, { 1, -3 }, { 0, -3 }, { -1, -3 }, { -1, -2 }, { -2, -2 }, { -3, -2 }, { -3, -3 }, { -4, -3 }, { -4, -2 }, { -5, -2 }, { -5, -1 }, { -4, -1 }, { -3, -1 } },
+        }
+        for i, sq in ipairs(cases) do
+            local state, reason = Thread(sq, nil, 100)
+            local len, rep, t = T.t.len, T.repairs, T.t
+            -- (0.2.4 a9: with the cut sides no repair is needed any more - done, on the squares, never longer)
+            assert(state == "done", ("winding ride %d: %s %s, %d repairs"):format(i, state, tostring(reason), rep))
+            for k = 2, t.n - 1 do
+                local inside = false
+                for _, q in ipairs(sq) do
+                    if t.x[k] >= q[1] * 25 - 1e-9 and t.x[k] <= (q[1] + 1) * 25 + 1e-9 and t.y[k] >= q[2] * 25 - 1e-9 and t.y[k] <= (q[2] + 1) * 25 + 1e-9 then inside = true end
+                end
+                assert(inside, ("winding ride %d: point %d (%g, %g) off the squares"):format(i, k, t.x[k], t.y[k]))
+            end
+            assert(Thread(sq, false, 100) == "done" and len <= T.t.len + 1e-6, ("winding ride %d: %.4f yd, the events alone %.4f"):format(i, len, T.t.len))
+        end
+    end
+    -- 4. many ways (ridden straight only - the U patterns - and with diagonals): with a counter that does not stop,
+    -- the thread with the look ahead never longer than the one the events alone find (the squares it makes
+    -- anchors at once or on a proposal are ones the events would make anchors too, or fewer); with 4 times the
+    -- passages, done at least as often
+    do
+        local seed = 2611
+        local function Rand(n) -- (Park-Miller: exact in doubles)
+            seed = (seed * 16807) % 2147483647
+            return seed % n
+        end
+        local D4 = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } }
+        local D8 = { { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 }, { -1, 0 }, { -1, -1 }, { 0, -1 }, { 1, -1 } }
+        local same, shorter, repaired, done4, doneOff4 = 0, 0, 0, 0, 0
+        for w = 1, 240 do
+            local dirs = w % 2 == 0 and D4 or D8
+            local sq, seen, x, y = { { 0, 0 } }, { ["0,0"] = true }, 0, 0
+            for _ = 1, 3 + Rand(38) do
+                local moved = false
+                for _ = 1, 8 do
+                    local d = dirs[Rand(#dirs) + 1]
+                    local nx, ny = x + d[1], y + d[2]
+                    if not seen[nx .. "," .. ny] then
+                        x, y, moved = nx, ny, true
+                        seen[x .. "," .. y] = true
+                        sq[#sq + 1] = { x, y }
+                        break
+                    end
+                end
+                if not moved then break end
+            end
+            local s1, r1 = Thread(sq, nil, 100)
+            local a, len, rep = Whole(), T.t.len, T.repairs
+            local s2, r2 = Thread(sq, false, 100)
+            assert(s1 == s2 and r1 == r2, ("way %d: with the look ahead %s %s, without %s %s"):format(w, s1, tostring(r1), s2, tostring(r2)))
+            if s1 == "done" then
+                assert(len <= T.t.len + 1e-6, ("way %d: %.4f yd with the look ahead, %.4f without"):format(w, len, T.t.len))
+                if a == Whole() then same = same + 1 elseif len < T.t.len - 1e-6 then shorter = shorter + 1 end
+            end
+            if rep > 0 then repaired = repaired + 1 end
+            if Thread(sq) == "done" then done4 = done4 + 1 end
+            if Thread(sq, false) == "done" then doneOff4 = doneOff4 + 1 end
+        end
+        assert(same + shorter >= 200 and repaired >= 20 and done4 >= doneOff4, ("the ways: %d the same, %d shorter, %d repaired; %d done within 4 times the passages, %d without the look ahead"):format(same, shorter, repaired, done4, doneOff4))
+        note("MEASURE S1.1 R1 M1", ("240 ways: %d threads the same with and without the look ahead, %d shorter with it, none longer; %d repaired; within 4 times the passages %d done, %d without it"):format(same, shorter, repaired, done4, doneOff4))
+    end
+    -- 5. as the checker's ways (tools/thread_check.py): ways with every kind of edge (ridden, ridden back, guessed:
+    -- CON, GREV), you and the node off the end middles, straight only or with diagonals - with a counter that does
+    -- not stop both done (no guard, no error), the thread with the look ahead never longer than the events' alone
+    -- and on the way's squares; within 4 times the passages done at least as often, and most ways ridden straight
+    -- only done (a8: 85 %, the events alone 9 %)
+    do
+        local seed = 2611
+        local function Rand(n)
+            seed = (seed * 16807) % 2147483647
+            return seed % n
+        end
+        local D4 = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } }
+        local D8 = { { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 }, { -1, 0 }, { -1, -1 }, { 0, -1 }, { 1, -1 } }
+        local KINDS = { Core.OBS, Core.OBS, Core.OBS, Core.OBS, Core.OBS, Core.OBS, Core.REV, Core.REV, Core.CON, Core.GREV }
+        local ways, shorter, done4, doneOff4, straight, straight4 = 0, 0, 0, 0, 0, 0
+        for w = 1, 600 do
+            local dirs = w % 3 == 0 and D8 or D4
+            local sq, seen, x, y = { { 0, 0 } }, { ["0,0"] = true }, 0, 0
+            for _ = 1, 3 + Rand(50) do
+                local moved = false
+                for _ = 1, 8 do
+                    local d = dirs[Rand(#dirs) + 1]
+                    local nx, ny = x + d[1], y + d[2]
+                    if not seen[nx .. "," .. ny] then
+                        x, y, moved = nx, ny, true
+                        seen[x .. "," .. y] = true
+                        sq[#sq + 1] = { x, y }
+                        break
+                    end
+                end
+                if not moved then break end
+            end
+            local kinds = {}
+            for i = 1, #sq - 1 do kinds[i] = KINDS[Rand(#KINDS) + 1] end
+            local player = { 12.5 + Rand(25) - 12, 12.5 + Rand(25) - 12 }
+            local node = { (x + 0.5) * 25 + Rand(25) - 12, (y + 0.5) * 25 + Rand(25) - 12 }
+            local s1, r1 = Thread(sq, nil, 100, kinds, player, node)
+            local len, t = T.t.len, T.t
+            assert(s1 == "done", ("way %d: with the look ahead %s %s"):format(w, s1, tostring(r1)))
+            for k = 2, t.n - 1 do
+                local inside = false
+                for _, q in ipairs(sq) do
+                    if t.x[k] >= q[1] * 25 - 1e-6 and t.x[k] <= (q[1] + 1) * 25 + 1e-6 and t.y[k] >= q[2] * 25 - 1e-6 and t.y[k] <= (q[2] + 1) * 25 + 1e-6 then inside = true break end
+                end
+                assert(inside, ("way %d: point %d (%g, %g) off the squares"):format(w, k, t.x[k], t.y[k]))
+            end
+            local s2, r2 = Thread(sq, false, 100, kinds, player, node)
+            assert(s2 == "done", ("way %d: the events alone %s %s"):format(w, s2, tostring(r2)))
+            assert(len <= T.t.len + 1e-6, ("way %d: %.4f yd with the look ahead, %.4f by the events alone"):format(w, len, T.t.len))
+            if len < T.t.len - 1e-6 then shorter = shorter + 1 end
+            ways = ways + 1
+            local a4 = Thread(sq, nil, nil, kinds, player, node) == "done"
+            if a4 then done4 = done4 + 1 end
+            if Thread(sq, false, nil, kinds, player, node) == "done" then doneOff4 = doneOff4 + 1 end
+            if dirs == D4 then
+                straight = straight + 1
+                if a4 then straight4 = straight4 + 1 end
+            end
+        end
+        assert(done4 >= doneOff4 and straight4 >= 0.7 * straight, ("within 4 times the passages: %d of %d done (%d by the events alone); ridden straight only %d of %d"):format(done4, ways, doneOff4, straight4, straight))
+        note("MEASURE S1.1 R1 M1 kinds", ("%d ways of every kind: none longer with the look ahead, %d shorter; within 4 times the passages %d done (the events alone %d), ridden straight only %d of %d"):format(ways, shorter, done4, doneOff4, straight4, straight))
+    end
+end)
+-- (0.2.4 a8, Codex' check of a6/a7, M2) The guard looked at a guessed edge (CON, GREV) only where it crosses its
+-- side or corner - a bend inside the right square passed it, though the edge is to stay the straight stretch
+-- between its middles (F4 §E). Codex put one in with B5's hook: done, 74 of 128, the thread shown.
+step("Ways 0.2.4 S1.1 R1 M2: the guard checks a guessed edge (CON, GREV) as a whole - every piece of the thread on it on the straight stretch from middle to middle, a bend before or after its crossing gives the thread up: the centre line, one guard (0.2.4 a8, F4 §E, Codex M2)", function()
+    local Core = ns.WaysCore
+    -- a CON edge: two rides side by side on row 10, (17,10) -> (18,10) guessed between them; a GREV edge: a fall
+    -- seen once from (10,10) into (11,10) - the way back (11,10) -> (10,10) is guessed
+    local function Connector()
+        local e = {}
+        WAYS.Ride(e, { { 14, 10 }, { 15, 10 }, { 16, 10 }, { 17, 10 } })
+        WAYS.Ride(e, { { 18, 10 }, { 19, 10 }, { 20, 10 }, { 21, 10 } })
+        return e, { 14, 10 }, { 21, 10 }, { 437.5, 262.5 }, { 462.5, 262.5 }
+    end
+    local function WayBack()
+        local e = {}
+        WAYS.Ride(e, { { 6, 10 }, { 7, 10 }, { 8, 10 }, { 9, 10 }, { 10, 10 } })
+        WAYS.Piece(e, 10, 10, 1, 0, { falls = 1 })
+        WAYS.Ride(e, { { 11, 10 }, { 12, 10 }, { 13, 10 }, { 14, 10 }, { 15, 10 } })
+        return e, { 15, 10 }, { 6, 10 }, { 287.5, 262.5 }, { 262.5, 262.5 }
+    end
+    -- a diagonal CON edge: the second ride a row lower, (17,10) -> (18,11) guessed over the corner (450, 275) - a
+    -- stretch to the corner (an anchor) and one from it
+    local function Diagonal()
+        local e = {}
+        WAYS.Ride(e, { { 14, 10 }, { 15, 10 }, { 16, 10 }, { 17, 10 } })
+        WAYS.Ride(e, { { 18, 11 }, { 19, 11 }, { 20, 11 }, { 21, 11 } })
+        return e, { 14, 10 }, { 21, 11 }, { 437.5, 262.5 }, { 462.5, 287.5 }, { 450, 275 }
+    end
+    -- the bend: put into the thread between the guessed edge's middles, when the stretch that ends on the second
+    -- middle is done (B5's hook) - "before": off the line in the first square, then the crossing at the side's
+    -- middle; "after": the crossing, then off the line in the second square
+    -- (the points put in between the thread's points p and q - when the stretch that ends on q is done)
+    local function Put(p, q, pts)
+        return function(T)
+            local t = T.t
+            local k = t.n
+            if not (t.x[k] == q[1] and t.y[k] == q[2] and t.x[k - 1] == p[1] and t.y[k - 1] == p[2]) then return end
+            local m = #pts
+            local slot = T.vu[k] - 1
+            t.x[k + m], t.y[k + m], T.vu[k + m], T.va[k + m] = t.x[k], t.y[k], T.vu[k], T.va[k]
+            for i, pt in ipairs(pts) do t.x[k + i - 1], t.y[k + i - 1], T.vu[k + i - 1], T.va[k + i - 1] = pt[1], pt[2], slot, 0 end
+            for i = k, k + m do
+                local ex, ey = t.x[i] - t.x[i - 1], t.y[i] - t.y[i - 1]
+                t.raw[i] = t.raw[i - 1] + math.sqrt(ex * ex + ey * ey)
+            end
+            t.n = k + m
+            Core.threadBendTest = nil
+        end
+    end
+    local function Bend(a, b, where, corner)
+        if corner then
+            -- diagonal: 2.1 yd off the line to the corner in the first square, or from it in the second
+            if where == "before" then return Put(a, corner, { { a[1] + 5, a[2] + 2 } }) end
+            return Put(corner, b, { { b[1] - 5, b[2] - 2 } })
+        end
+        local mx, my = (a[1] + b[1]) / 2, (a[2] + b[2]) / 2
+        local dx = b[1] > a[1] and 1 or -1
+        if where == "before" then return Put(a, b, { { a[1] + 5 * dx, a[2] + 3 }, { mx, my } }) end
+        return Put(a, b, { { mx, my }, { b[1] - 5 * dx, b[2] - 3 } })
+    end
+    -- (0.2.4 a9, F4.5 §2: a GREV edge is smoothed, the guard takes CON only as a whole - the GREV way is looked at
+    -- without a bend: its thread shown)
+    for _, kind in ipairs({ { "CON", Connector }, { "GREV", WayBack, nil, true }, { "CON", Diagonal, "diagonal " } }) do
+        for _, where in ipairs(kind[4] and { "none" } or { "none", "before", "after" }) do
+            local e, from, to, a, b, corner = kind[2]()
+            local W = WAYS.World(e)
+            local ok, err = pcall(function()
+                local d = ns.WaysDiag()
+                local guard, count, other = d.fellGuard, d.fellCount, d.fellOther
+                if where ~= "none" then Core.threadBendTest = Bend(a, b, where, corner) end
+                W.At(from[1], from[2])
+                W.Run({ W.Node(to[1], to[2]) }, 2)
+                local nav = ns.WaysState()
+                assert(W.Read().state == "net", ("%s, %s: test setup: a way of the net (%s)"):format(kind[1], where, W.Read().state))
+                -- the guessed edge is in the way shown
+                local c, found = nav.core.cf, false
+                for i = 2, c.n - 1 do
+                    if c.x[i] == b[1] and c.y[i] == b[2] and c.x[i - 1] == a[1] and c.y[i - 1] == a[2] and c.kind[i] == Core[kind[1]] then found = true end
+                end
+                assert(found, kind[1] .. ": test setup: the guessed edge is not in the way")
+                local shown = ns.WaysDisplay().kind
+                if where == "none" then
+                    assert(shown == "thread" and d.fellGuard == guard and d.fellCount == count, ("%s without a bend: %s, %d guard"):format(kind[1], shown, d.fellGuard - guard))
+                else
+                    assert(Core.threadBendTest == nil, kind[1] .. ", " .. where .. ": test setup: the bend was not put in")
+                    assert(shown == "straight" and d.fellGuard == guard + 1 and d.fellCount == count and d.fellOther == other,
+                        ("%s, a bend %s the crossing: %s, %d guard, %d counter, %d other"):format(kind[1], where, shown, d.fellGuard - guard, d.fellCount - count, d.fellOther - other))
+                end
+            end)
+            Core.threadBendTest = nil
+            W.Done()
+            if not ok then error(err, 0) end
+        end
+    end
+end)
+-- (0.2.4 a8, Codex' check of a6/a7, M3) A change of what is shown (T1, a thread done) set the display's
+-- segment and pair to the first ones and went forwards from there: late on a long way the frame of the change
+-- read the whole way's distances again (Codex: 80/399/799 for the centre line, 82/402/802 for the thread at
+-- 80/400/800 steps), and none of it was booked.
+step("Ways 0.2.4 S1.1 R1 M3: a late change of what is shown finds its place by a bounded search, not from the way's start - stairs of 80, 400, 800 steps that turn at every middle, four squares before the end: to the centre line and to the thread O(log n) distances read in that frame, counted, the place the same; the centre line readable in that frame (0.2.4 a8, F4 §D, F4.1 §B, Codex M3)", function()
+    local Core = ns.WaysCore
+    local Near = WAYS.Near
+    -- every read of t[field] while it is on: how many
+    local function Count(t, field)
+        local real, n = t[field], 0
+        t[field] = setmetatable({}, { __index = function(_, k) n = n + 1 return real[k] end, __newindex = real })
+        return function() t[field] = real return n end
+    end
+    for _, steps in ipairs({ 80, 400, 800 }) do
+        -- a stair that turns at every middle (no three middles in a line: the centre line keeps every point):
+        -- along, up, along, down, ... - twice as long as the straight line (a way of the net to 3 times it)
+        local sq, x, y = { { 5, 5 } }, 5, 5
+        for i = 1, steps do
+            local k = (i - 1) % 4
+            if k == 0 or k == 2 then x = x + 1 elseif k == 1 then y = y + 1 else y = y - 1 end
+            sq[#sq + 1] = { x, y }
+        end
+        local e = {}
+        WAYS.Ride(e, sq)
+        local W = WAYS.World(e)
+        -- (a zone the long ones fit in: 1000 x 500 squares, and the mock's HereBeDragons going by it)
+        local HBD = LibStub("HereBeDragons-2.0")
+        local OFF = 30000
+        local keepHBD = { HBD.GetWorldCoordinatesFromZone, HBD.GetPlayerWorldPosition, HBD.GetZoneCoordinatesFromWorld, HBD.GetZoneDistance }
+        W.w, W.h = 25000, 12500
+        HBD.GetWorldCoordinatesFromZone = function(_, zx, zy, map) return zx * W.w + (map - 1400) * OFF, zy * W.h, 1 end
+        HBD.GetPlayerWorldPosition = function() return player.x * W.w + (player.map - 1400) * OFF, player.y * W.h, 1 end
+        HBD.GetZoneCoordinatesFromWorld = function(_, wx, wy, map) return (wx - (map - 1400) * OFF) / W.w, wy / W.h end
+        HBD.GetZoneDistance = function(_, m1, x1, y1, m2, x2, y2)
+            local ax, ay = x1 * W.w + (m1 - 1400) * OFF, y1 * W.h
+            local bx, by = x2 * W.w + (m2 - 1400) * OFF, y2 * W.h
+            return math.sqrt((ax - bx) ^ 2 + (ay - by) ^ 2)
+        end
+        local function World(yx, yy) return yx + (W.Z - 1400) * OFF, yy end
+        local ok, err = pcall(function()
+            W.At(sq[1][1], sq[1][2])
+            W.Run({ W.Node(sq[#sq][1], sq[#sq][2]) }, 2)
+            for _ = 1, 60 do
+                if W.Read().state == "net" then break end
+                advance(0.1)
+            end
+            do
+                local _, net, _, ctx = ns.WaysState()
+                assert(W.Read().state == "net", ("%d steps: test setup: a way of the net (%s; ready %s, over %s, building %s, %s %s, %s yd)"):format(steps, W.Read().state,
+                    tostring(net.ready), tostring(net.over), tostring(net.building), tostring(ctx and ctx.q.result), tostring(ctx and ctx.q.reason), tostring(ctx and ctx.q.yards)))
+            end
+            -- (the thread in one go - its counter is not what this step is about)
+            Core.threadFactor = 100
+            local tstate, treason = ns.WaysThreadNow()
+            Core.threadFactor = nil
+            assert(tstate == "done" and ns.WaysDisplay().kind == "thread", ("%d steps: test setup: the thread shown (%s %s)"):format(steps, tostring(tstate), tostring(treason)))
+            -- four squares before the end: the navigation's progress taken along square by square, as the head tick
+            -- would (it looks 50 yd ahead)
+            local nav = ns.WaysState()
+            local wx, wy
+            for i = 1, #sq - 4 do
+                wx, wy = World((sq[i][1] + 0.5) * 25, (sq[i][2] + 0.5) * 25)
+                Core.Progress(nav.core, wx, wy)
+            end
+            local near = sq[#sq - 4]
+            W.At(near[1], near[2])
+            local d = nav.core.front.yards - nav.core.rest
+            assert(nav.core.on and nav.core.rest < 8 * 25, ("%d steps: test setup: four squares before the end (%.1f yd left)"):format(steps, nav.core.rest))
+            local diag = ns.WaysDiag()
+            -- (a) the thread -> the centre line (T1's change): its place d on it, readable in this frame
+            local cf = nav.core.cf.view
+            local undo = Count(cf, "cum")
+            ns.WaysPublishDisplay(cf, "centre")
+            local readCentre = undo()
+            local disp = ns.WaysDisplay()
+            assert(disp.kind == "centre" and Near(disp.pos, d) and cf.cum[disp.seg] <= d + 1e-9 and (disp.seg == cf.n - 1 or d < cf.cum[disp.seg + 1]),
+                ("%d steps, the centre line: at %.3f, segment %d (%.3f - %.3f), d %.3f"):format(steps, disp.pos, disp.seg, cf.cum[disp.seg], cf.cum[disp.seg + 1] or -1, d))
+            assert(ns.WaysRead(ns.run).points == cf and ns.WaysArrow(ns.run, wx, wy) ~= nil, steps .. " steps: the centre line not readable in the frame of the change")
+            -- (b) the centre line -> the thread: d through the pairs, the segment of that place
+            local T = ns.WaysThread()
+            local tv = T.t.view
+            -- (where a search from the start puts it)
+            local at
+            if d <= T.er[1] then at = T.es[1] - (T.er[1] - d) elseif d >= T.er[T.en] then at = T.es[T.en] + (d - T.er[T.en]) else
+                local i = 1
+                while i < T.en - 1 and T.er[i + 1] <= d do i = i + 1 end
+                local r0, r1 = T.er[i], T.er[i + 1]
+                at = r1 <= r0 and T.es[i + 1] or T.es[i] + (d - r0) * (T.es[i + 1] - T.es[i]) / (r1 - r0)
+            end
+            if at > tv.len then at = tv.len end
+            local u1, u2, u3 = Count(tv, "cum"), Count(T, "er"), Count(T, "es")
+            ns.WaysPublishDisplay(tv, "thread")
+            local readThread = u1() + u2() + u3()
+            disp = ns.WaysDisplay()
+            assert(disp.kind == "thread" and math.abs(disp.pos - at) < 1e-6 and tv.cum[disp.seg] <= at + 1e-9 and (disp.seg == tv.n - 1 or at < tv.cum[disp.seg + 1]),
+                ("%d steps, the thread: at %.3f (want %.3f), segment %d"):format(steps, disp.pos, at, disp.seg))
+            local log = math.ceil(math.log(math.max(cf.n, T.en, 2)) / math.log(2))
+            assert(readCentre <= 2 * log + 8 and readThread <= 4 * log + 16,
+                ("%d steps: %d distances read for the centre line, %d for the thread (%d points, %d pairs; log %d)"):format(steps, readCentre, readThread, cf.n, T.en, log))
+            -- counted: the distances the last change read
+            assert(diag.pubReads == readThread and diag.pubPeak >= diag.pubReads,
+                ("%d steps: %s counted for the change, %d read"):format(steps, tostring(diag.pubReads), readThread))
+            -- the time of a change (the mock: the clock at 1 ms, so many changes)
+            local t0 = os.clock()
+            for _ = 1, 100 do
+                ns.WaysPublishDisplay(cf, "centre")
+                ns.WaysPublishDisplay(tv, "thread")
+            end
+            local ms = (os.clock() - t0) * 1000 / 200
+            assert(ms <= 0.25, ("%d steps: a change of what is shown takes %.4f ms"):format(steps, ms))
+            note("MEASURE S1.1 R1 M3 " .. steps, ("four squares before the end: %d distances read to the centre line, %d to the thread (%d points, %d pairs), %.4f ms a change (mock)"):format(readCentre, readThread, cf.n, T.en, ms))
+        end)
+        Core.threadFactor = nil
+        HBD.GetWorldCoordinatesFromZone, HBD.GetPlayerWorldPosition, HBD.GetZoneCoordinatesFromWorld, HBD.GetZoneDistance = keepHBD[1], keepHBD[2], keepHBD[3], keepHBD[4]
+        W.Done()
+        if not ok then error(err, 0) end
+    end
+end)
+-- (0.2.4 a8, Codex' check of a6/a7, N1) The thread's job is one for the session: it kept the last centre line it
+-- was made for (thread.c) when the run ended or the option went off - Codex: a 422-point buffer, 42.4 KiB.
+step("Ways 0.2.4 S1.1 R1 N1: the run's last centre line is let go when the run ends and when the option goes off - after two garbage collections it is gone; the thread's own lists stay (0.2.4 a8, Codex N1)", function()
+    for _, how in ipairs({ "stop", "off" }) do
+        local sq, x, y = { { 10, 10 } }, 10, 10
+        for i = 1, 60 do
+            if i % 3 == 0 then x, y = x + 1, y + 1 else x = x + 1 end
+            sq[#sq + 1] = { x, y }
+        end
+        local e = {}
+        WAYS.Ride(e, sq)
+        local W = WAYS.World(e)
+        local ok, err = pcall(function()
+            W.At(10, 10)
+            W.Run({ W.Node(x, y) }, 2)
+            assert(ns.WaysThreadNow() == "done", how .. ": test setup: the thread")
+            local weak = setmetatable({}, { __mode = "v" })
+            do
+                local nav = ns.WaysState()
+                weak[1] = nav.core.cf
+                assert(ns.WaysThread().c == nav.core.cf, how .. ": test setup: the thread's job was made for the centre line shown")
+            end
+            if how == "stop" then
+                ns.StopRun(true)
+            else
+                ns.db.routeWaysOff = true
+                ns.WaysOptionChanged()
+            end
+            advance(1)
+            collectgarbage("collect")
+            collectgarbage("collect")
+            assert(weak[1] == nil, how .. ": the last centre line is still held after two garbage collections")
+            local T = ns.WaysThread()
+            assert(T.t and T.t.x and T.sv, how .. ": the thread's own lists are kept")
+        end)
+        ns.db.routeWaysOff = nil
+        W.Done()
+        if not ok then error(err, 0) end
+    end
+end)
+-- (0.2.4 a8, Codex' check of a6/a7, N2) The arrow's texture took the new direction only at the next UI tick (every
+-- 30 ms): in the frame of a change of what is shown the maps showed the new line, the arrow the old direction (L:
+-- the reader -90 degrees, the texture -71.565 degrees). F4.2 No. 3: one display in that frame.
+step("Ways 0.2.4 S1.1 R1 N2: at a change of what is shown the arrow's texture takes the new direction in that frame - the thread -> the centre line and back on an L, the angle set as the reader gives it (0.2.4 a8, F4.2, Codex N2)", function()
+    local e = {}
+    WAYS.Ride(e, { { 10, 10 }, { 11, 10 }, { 12, 10 }, { 13, 10 }, { 13, 11 }, { 13, 12 }, { 13, 13 } })
+    local W = WAYS.World(e)
+    local HBD = LibStub("HereBeDragons-2.0")
+    local keepRot, keepVector, keepFacing = methods.SetRotation, HBD.GetWorldVector, GetPlayerFacing
+    local ok, err = pcall(function()
+        -- (the mock's HereBeDragons gives every direction as 1.0: here the real formula)
+        HBD.GetWorldVector = function(_, _, ox, oy, dx, dy)
+            local ddx, ddy = dx - ox, dy - oy
+            return math.atan2(-ddx, ddy), math.sqrt(ddx * ddx + ddy * ddy)
+        end
+        GetPlayerFacing = function() return 0 end
+        local rot
+        methods.SetRotation = function(self, r)
+            if self.__parent == GathercraftArrow then rot = r end
+            return keepRot(self, r)
+        end
+        W.At(11, 10, 5, 0)
+        W.Run({ W.Node(13, 13) }, 2)
+        assert(ns.WaysThreadNow() == "done" and ns.WaysDisplay().kind == "thread", "test setup: the thread shown")
+        assert(GathercraftArrow:IsShown(), "test setup: the arrow shown")
+        local px, py = HBD:GetPlayerWorldPosition()
+        local function Want()
+            local ax, ay = ns.WaysArrow(ns.run, px, py)
+            assert(ax, "test setup: the arrow turns along the way")
+            return math.atan2(-(ax - px), ay - py)
+        end
+        GathercraftArrow:GetScript("OnUpdate")(GathercraftArrow, 0.25)
+        local onThread = rot
+        assert(onThread and math.abs(onThread - Want()) < 1e-9, "test setup: the arrow along the thread")
+        -- the change: the texture's angle in that frame, no UI tick between
+        rot = nil
+        ns.WaysPublishDisplay(nil, "centre")
+        local want = Want()
+        assert(math.abs(want - onThread) > 0.05, ("test setup: the centre line turns the arrow otherwise (%.3f / %.3f)"):format(want, onThread))
+        assert(rot and math.abs(rot - want) < 1e-9, ("the change to the centre line: the texture at %s, the reader %.4f"):format(tostring(rot), want))
+        rot = nil
+        ns.WaysPublishDisplay(ns.WaysThread().t.view, "thread")
+        assert(rot and math.abs(rot - onThread) < 1e-9, ("the change back to the thread: the texture at %s, the reader %.4f"):format(tostring(rot), onThread))
+        note("MEASURE S1.1 R1 N2", ("the arrow on the L: %.3f degrees along the thread, %.3f along the centre line, set in the frame of the change"):format(math.deg(onThread), math.deg(want)))
+    end)
+    methods.SetRotation, HBD.GetWorldVector, GetPlayerFacing = keepRot, keepVector, keepFacing
+    W.Done()
+    if not ok then error(err, 0) end
+end)
+
+-- (0.2.4 a9, S1.1 F4.3-F4.6) helpers of the a9 steps: a centre line made by hand from squares (x, y) and the kinds
+-- of the edges into the squares 2.. (OBS when not given); you and the node on the end middles unless given
+local A9 = {}
+function A9.Centre(squares, kinds, player, node)
+    local Core = ns.WaysCore
+    local c = Core.NewCentre()
+    local pts = { player or { (squares[1][1] + 0.5) * 25, (squares[1][2] + 0.5) * 25 } }
+    for _, q in ipairs(squares) do pts[#pts + 1] = { (q[1] + 0.5) * 25, (q[2] + 0.5) * 25 } end
+    pts[#pts + 1] = node or { pts[#pts][1], pts[#pts][2] }
+    local raw = 0
+    for i, p in ipairs(pts) do
+        c.x[i], c.y[i] = p[1], p[2]
+        c.kind[i] = (i <= 2 or i == #pts) and -1 or (kinds and kinds[i - 2] or Core.OBS)
+        if i > 1 then
+            local dx, dy = p[1] - pts[i - 1][1], p[2] - pts[i - 1][2]
+            raw = raw + math.sqrt(dx * dx + dy * dy)
+        end
+        c.raw[i] = raw
+    end
+    c.n, c.len = #pts, raw
+    c.head, c.tail = c.raw[2], raw - c.raw[#pts - 1]
+    return c
+end
+-- the squares of a walk: from (x, y), steps "E" (+x), "W", "N" (+y, as Codex' cases have it), "S"
+function A9.Walk(x, y, steps)
+    local out = { { x, y } }
+    for s in steps:gmatch(".") do
+        local d = ({ E = { 1, 0 }, W = { -1, 0 }, N = { 0, 1 }, S = { 0, -1 } })[s]
+        x, y = x + d[1], y + d[2]
+        out[#out + 1] = { x, y }
+    end
+    return out
+end
+
+-- (0.2.4 a9) an independent check of a finished drawing F (written here, not the code's): along the drawing, from
+-- the first square, each passage in its order crossed at the first point of the drawing on the side cut by 4 yd (a
+-- diagonal's corner: on its point), every point in the square it is in. Returns the yards along the drawing of
+-- every passage's crossing (cs[j] for the passage from square j to j + 1), or nil and why not.
+function A9.Crossings(c, F)
+    local cs = {}
+    local j, last = 2, c.n - 1
+    for k = 1, F.n - 1 do
+        local px, py, qx, qy = F.x[k], F.y[k], F.x[k + 1], F.y[k + 1]
+        local len = math.sqrt((qx - px) ^ 2 + (qy - py) ^ 2)
+        local lo = 0
+        while j < last do
+            local ax, ay, bx, by = c.x[j], c.y[j], c.x[j + 1], c.y[j + 1]
+            local mx, my = (ax + bx) / 2, (ay + by) / 2
+            local t
+            local vx, vy = qx - px, qy - py
+            if ax ~= bx and ay ~= by then
+                local l2 = vx * vx + vy * vy
+                if l2 > 0 then
+                    local u = ((mx - px) * vx + (my - py) * vy) / l2
+                    local ex, ey = px + u * vx - mx, py + u * vy - my
+                    if u >= lo - 1e-9 and u <= 1 + 1e-9 and ex * ex + ey * ey <= 1e-10 then t = u end
+                end
+            else
+                -- along x or y: the side's line, its cut part [m - 8.5, m + 8.5]
+                local across = ax ~= bx
+                local a0, va, w0, vw, mw, ma = px, vx, py, vy, mx, my
+                if not across then a0, va, w0, vw, mw, ma = py, vy, px, vx, my, mx end
+                if va == 0 then
+                    -- (running along the side's line: the crossing is its first point on the side cut by 6 yd, the
+                    -- construction margin, as the events take it; a run that does not get there crosses where the
+                    -- drawing leaves the line - the next chord's start, checked against the part cut by 4 yd)
+                    if math.abs(a0 - mw) <= 1e-9 then
+                        for _, reach in ipairs({ 6.5 }) do
+                            if not t then
+                                if vw == 0 then
+                                    if math.abs(w0 + lo * vw - ma) <= reach + 1e-9 then t = lo end
+                                else
+                                    local t1, t2 = (ma - reach - w0) / vw, (ma + reach - w0) / vw
+                                    if t1 > t2 then t1, t2 = t2, t1 end
+                                    local u = math.max(lo, t1)
+                                    if u <= math.min(1, t2) + 1e-12 then t = u end
+                                end
+                            end
+                        end
+                    end
+                else
+                    local u = (mw - a0) / va
+                    if u >= lo - 1e-9 and u <= 1 + 1e-9 and math.abs(w0 + u * vw - ma) <= 8.5 + 1e-9 then t = math.max(u, lo) end
+                end
+            end
+            if not t then break end
+            cs[j] = F.raw[k] + t * len
+            lo, j = t, j + 1
+        end
+        if k + 1 < F.n then
+            local cx, cy = c.x[j], c.y[j]
+            if math.abs(qx - cx) > 12.5 + 0.01 or math.abs(qy - cy) > 12.5 + 0.01 then return nil, ("point %d not in square %d"):format(k + 1, j) end
+        end
+    end
+    if j ~= last then return nil, ("passages crossed: %d of %d"):format(j - 2, last - 2) end
+    return cs
+end
+
+step("Ways 0.2.4 S1.1 a9 part 2: a thread's whole budget is 16 times its passages; a call of the core does 32 units at the most, asked for more or not - a unit is a passage, point or corner booked; a call counts the units it booked and (a9 R1) the arcs' pieces that book none, no double count (0.2.4 a9, F4.3 §2, F4.4 §2, order point 2)", function()
+    local Core = ns.WaysCore
+    local T = Core.NewThread()
+    -- a long straight way of ridden steps east: nothing to repair, every piece of work one unit
+    local squares = {}
+    for x = 0, 120 do squares[#squares + 1] = { x, 10 } end
+    local c = A9.Centre(squares)
+    Core.ThreadStart(T, c, 1)
+    assert(T.limit == 16 * (c.n - 3), ("the budget: %d, 16 times the %d passages is %d"):format(T.limit, c.n - 3, 16 * (c.n - 3)))
+    local calls, most, sum = 0, 0, 0
+    while T.state == "work" do
+        local before, free = T.used, T.free
+        local used = Core.ThreadStep(T, 1000) -- (far more than 32 asked for)
+        -- (0.2.4 a9 R1, Codex M1: a call's pieces are the units it booked and the arcs' pieces that book none)
+        assert(used == T.used - before + T.free - free, ("a call says %d pieces, the counter went up by %d, %d free"):format(used, T.used - before, T.free - free))
+        if used > most then most = used end
+        sum, calls = sum + used, calls + 1
+    end
+    assert(T.state == "done", "the straight way's thread: " .. tostring(T.reason))
+    assert(most == 32, ("asked for 1,000: a call did %d units at the most, not 32"):format(most))
+    assert(sum == T.used + T.free and calls >= math.ceil((T.used + T.free) / 32), "the calls together are the counter and the arcs' free pieces")
+    -- asked for less than 32: that many
+    Core.ThreadStart(T, c, 2)
+    assert(Core.ThreadStep(T, 5) == 5 and T.used == 5, "asked for 5: 5 units")
+end)
+
+step("Ways 0.2.4 S1.1 a9 part 3: a GREV edge is smoothed like OBS and REV, only CON stays fixed - Codex' twelve GREV edges give a thread without a middle in it; keeping a way, only a change to or from CON changes the anchor duty (0.2.4 a9, F4.5 §2, F4.6 §1)", function()
+    local Core = ns.WaysCore
+    local OBS, REV, CON, GREV = Core.OBS, Core.REV, Core.CON, Core.GREV
+    assert(Core.Fixed(CON) and not Core.Fixed(GREV) and not Core.Fixed(OBS) and not Core.Fixed(REV), "fixed: CON only")
+    -- Codex' twelve GREV edges from square (10, 10), east and north by turns: a8 drew its 13 middles (eleven right
+    -- angles); smoothed, no square's middle is a point of it but the first and the last
+    local T = Core.NewThread()
+    local kinds = {}
+    for i = 1, 12 do kinds[i] = GREV end
+    local c = A9.Centre(A9.Walk(10, 10, "ENENENENENEN"), kinds)
+    local state, reason = Core.Thread(T, c, 1)
+    assert(state == "done", "the twelve GREV edges: " .. tostring(reason))
+    local middles = 0
+    for k = 2, T.t.n - 1 do
+        if T.vu[k] % 2 == 0 and T.vu[k] > 4 and T.vu[k] < 2 * (c.n - 1) then middles = middles + 1 end
+    end
+    assert(middles == 0, ("the twelve GREV edges: %d middles in the thread"):format(middles))
+    -- the same with CON: every middle an anchor, the stairs stay
+    for i = 1, 12 do kinds[i] = CON end
+    state = Core.Thread(T, A9.Centre(A9.Walk(10, 10, "ENENENENENEN"), kinds), 1)
+    assert(state == "done" and T.t.n == 15, "twelve CON edges: the stairs of middles (" .. T.t.n .. " points)")
+    -- the anchor duty when a way is kept: a change to or from CON only (F4.6 §1)
+    local D = Core.DutyChanged
+    assert(D(GREV, CON) and D(CON, GREV) and D(OBS, CON) and D(CON, REV), "to or from CON: the duty changes")
+    assert(not D(OBS, GREV) and not D(GREV, OBS) and not D(GREV, REV) and not D(REV, OBS) and not D(CON, CON), "OBS, GREV, REV among them: no change")
+    -- in the run, T1 at a change from CON: the way shown crosses a gap on a guessed connector (two rides, no piece
+    -- between (52,51) and (53,51)); then the gap is ridden (REV), the short way costs 4 times as much and a long
+    -- way lies beside it - the search takes the long way, too long: the short one is checked against the new net
+    -- (keep), its edge CON -> REV changes the anchor duty: T1 in the frame of the change, T2 at the end
+    local Ride, Piece = WAYS.Ride, WAYS.Piece
+    local function Mid(i) return (i + 0.5) * 25 end
+    local function Pieces(after)
+        local e = {}
+        local short = { { 60, 50 }, { 60, 51 } }
+        for x = 59, 50, -1 do short[#short + 1] = { x, 51 } end
+        short[#short + 1] = { 50, 50 }
+        if not after then
+            local a, b = {}, {}
+            for _, q in ipairs(short) do
+                if q[2] == 51 and q[1] <= 52 or q[2] == 50 and q[1] == 50 then b[#b + 1] = q else a[#a + 1] = q end
+            end
+            Ride(e, a)
+            Ride(e, b)
+            return e
+        end
+        Ride(e, short, { cost = 400 })
+        local long = { { 50, 50 } }
+        for y = 49, 35, -1 do long[#long + 1] = { 50, y } end
+        for x = 51, 60 do long[#long + 1] = { x, 35 } end
+        for y = 36, 50 do long[#long + 1] = { 60, y } end
+        Ride(e, long)
+        return e
+    end
+    local e = Pieces()
+    local W = WAYS.World(e)
+    local ok, err = pcall(function()
+        W.At(50, 50)
+        local run = W.Run({ W.Node(60, 50) }, 2)
+        local r = W.Read()
+        assert(r.state == "net" and r.percent == 8, "test setup: the short way with its connector, 8 % guessed: " .. r.state .. ", " .. tostring(r.percent))
+        local nav, net, req, ctx = ns.WaysState()
+        local core = nav.core
+        local found = false
+        for i = 2, core.cf.n do if core.cf.kind[i] == CON then found = true end end
+        assert(found, "test setup: the connector is in the way shown")
+        assert(ns.WaysThreadNow() == "done" and ns.WaysDisplay().kind == "thread", "test setup: its thread shown")
+        local gen, pub = core.gen, r.pub
+        local stamp0 = ns.WaysThread().stamp -- (a thread started after this one: its stamp is higher)
+        W.Clock("fast")
+        local keepStep = Core.KeepStep
+        Core.KeepStep = function(c, budget)
+            W.extra = W.extra + 0.8
+            return keepStep(c, 16)
+        end
+        W.keepStep = keepStep
+        local new = Pieces(true)
+        for kk, vv in pairs(new) do if e[kk] ~= vv then e[kk] = vv end end
+        for kk in pairs(e) do if new[kk] == nil then e[kk] = nil end end
+        for i = 1, 50 do
+            Piece(e, 200 + 2 * i, 200, 1, 0)
+            ns.PathsChanged(W.Z, "new")
+        end
+        local t, early = 0, nil
+        while not (req.active and req.stage == "keep") and t < 4000 do
+            advance(0.01)
+            t = t + 1
+        end
+        assert(req.active and req.stage == "keep" and ctx.q.reason == "long", ("test setup: the rest is checked against the new net (%s %s, %s)"):format(tostring(req.active), tostring(req.stage), tostring(ctx.q.reason)))
+        local frames = 0
+        while req.active and req.stage == "keep" and frames < 100 do
+            local k = ctx.keepJob
+            if k.early and not early then early = { kind = ns.WaysDisplay().kind, pub = W.Read().pub, done = k.done } end
+            advance(0.01)
+            frames = frames + 1
+        end
+        local k = ctx.keepJob
+        local _, want = ns.WaysThread()
+        assert(early and early.kind == "straight" and early.pub == pub + 1 and not early.done, "CON -> REV: T1 in the frame of the change (the straight line), the check still open")
+        r = W.Read()
+        -- (a thread for them: still wanted, or - with more work a frame, as after other steps - already started anew
+        -- for this generation and done in the frame of T2; the steps below check it is the new kinds')
+        local th2 = ns.WaysThread()
+        assert(k.done and k.ok and r.percent == 0 and core.gen == gen and (want == gen or (th2.stamp > stamp0 and th2.gen == gen)),
+            ("CON -> REV: T2, the new kinds (%s %%), a thread wanted for them (wanted %s, started anew %s)"):format(tostring(r.percent), tostring(want), tostring(th2.stamp > stamp0)))
+        -- the thread for the new kinds: the former connector smoothed, its middles no points of it
+        assert(ns.WaysThreadNow() == "done", "the thread for the new kinds")
+        local th = ns.WaysThread().t
+        for kk = 1, th.n - 1 do
+            assert(not (th.x[kk] == Mid(52) and th.y[kk] == Mid(51) and th.x[kk + 1] == Mid(53) and th.y[kk + 1] == Mid(51)), "the former connector is still the stretch between its middles")
+        end
+    end)
+    if W.keepStep then Core.KeepStep = W.keepStep end
+    W.Done()
+    if not ok then error(err, 0) end
+end)
+
+-- (0.2.4 a9 R1, Codex M3) one way published, its thread drawn, the way kept with a new kind of edge (CON -> REV): a
+-- second drawing of the same generation - "2 of 1 ways shown as a thread"
+step("Ways 0.2.4 S1.1 a9 R1 M3: /gcr perf counts a way once - published, drawn, kept with a new kind of edge and drawn again: 1 of 1 ways shown as a thread, its corners' quota once too; the counters reset between two drawings: 1 of 1 after it", function()
+    local Core = ns.WaysCore
+    local CON = Core.CON
+    local Ride, Piece = WAYS.Ride, WAYS.Piece
+    local function Pieces(after)
+        local e = {}
+        local short = { { 60, 50 }, { 60, 51 } }
+        for x = 59, 50, -1 do short[#short + 1] = { x, 51 } end
+        short[#short + 1] = { 50, 50 }
+        if not after then
+            local a, b = {}, {}
+            for _, q in ipairs(short) do
+                if q[2] == 51 and q[1] <= 52 or q[2] == 50 and q[1] == 50 then b[#b + 1] = q else a[#a + 1] = q end
+            end
+            Ride(e, a)
+            Ride(e, b)
+            return e
+        end
+        Ride(e, short, { cost = 400 })
+        local long = { { 50, 50 } }
+        for y = 49, 35, -1 do long[#long + 1] = { 50, y } end
+        for x = 51, 60 do long[#long + 1] = { x, 35 } end
+        for y = 36, 50 do long[#long + 1] = { 60, y } end
+        Ride(e, long)
+        return e
+    end
+    local function Ways()
+        local d = ns.WaysDiag()
+        return d.shown, d.ways, d.arcWays, d.roundWays
+    end
+    -- (until no thread is wanted any more and a thread is shown: WaysThreadNow tells the thread object's state, an
+    -- earlier thread's "done" too)
+    local function Settled(req)
+        for _ = 1, 3000 do
+            local _, want = ns.WaysThread()
+            if not req.active and want == nil and ns.WaysThreadNow() == "done" and ns.WaysDisplay().kind == "thread" then return true end
+            advance(0.01)
+        end
+        return false
+    end
+    -- resetAfter: the counters reset right after the way is published (before its first drawing is done)
+    local function Case(resetAfter)
+        local e = Pieces()
+        local W = WAYS.World(e)
+        local ok, err = pcall(function()
+            ns.WaysPerf(true)
+            W.At(50, 50)
+            W.Run({ W.Node(60, 50) }, 2)
+            local nav, net, req, ctx = ns.WaysState()
+            local core = nav.core
+            local found = false
+            for i = 2, core.cf.n do if core.cf.kind[i] == CON then found = true end end
+            assert(found and ns.WaysThreadNow() == "done" and ns.WaysDisplay().kind == "thread", "test setup: the short way with its connector, its thread shown")
+            local s, w = Ways()
+            assert(s == 1 and w == 1, ("after the first drawing %d of %d ways shown as a thread (want 1 of 1)"):format(s, w))
+            if resetAfter then
+                -- (the counters reset after the way was published and drawn: its drawing anew counts it, once)
+                ns.WaysPerf(true)
+                s, w = Ways()
+                assert(s == 0 and w == 0, "test setup: the counters reset")
+            end
+            local gen = core.gen
+            W.Clock("fast")
+            local keepStep = Core.KeepStep
+            Core.KeepStep = function(c, budget)
+                W.extra = W.extra + 0.8
+                return keepStep(c, 16)
+            end
+            W.keepStep = keepStep
+            local new = Pieces(true)
+            for kk, vv in pairs(new) do if e[kk] ~= vv then e[kk] = vv end end
+            for kk in pairs(e) do if new[kk] == nil then e[kk] = nil end end
+            for i = 1, 50 do
+                Piece(e, 200 + 2 * i, 200, 1, 0)
+                ns.PathsChanged(W.Z, "new")
+            end
+            local t = 0
+            while not (req.active and req.stage == "keep") and t < 4000 do
+                advance(0.01)
+                t = t + 1
+            end
+            assert(Settled(req), "test setup: kept, a thread drawn again")
+            assert(ctx.keepJob.done and ctx.keepJob.ok and core.gen == gen and ns.WaysDiag().threads == (resetAfter and 1 or 2),
+                ("test setup: kept with the new kinds, their thread drawn and shown (%d threads done)"):format(ns.WaysDiag().threads))
+            local shown, ways, arcWays, roundWays = Ways()
+            assert(shown == 1 and ways == 1, ("%s: kept and drawn again - %d of %d ways shown as a thread (want 1 of 1)"):format(resetAfter and "reset after the first drawing" or "no reset", shown, ways))
+            assert(arcWays <= roundWays and roundWays <= 1, ("%s: %d of %d ways with a corner to round have an arc (one way)"):format(resetAfter and "reset after the first drawing" or "no reset", arcWays, roundWays))
+            local line = ns.WaysPerf()
+            assert(line:find("1 of 1 ways shown as a thread", 1, true), "/gcr perf: " .. line)
+        end)
+        if W.keepStep then Core.KeepStep = W.keepStep end
+        W.Done()
+        if not ok then error(err, 0) end
+    end
+    Case(false)
+    Case(true)
+end)
+step("Ways 0.2.4 S1.1 a9 part 4: the funnel works on sides cut by 6 yd at both ends (the construction margin) - the thread keeps 6 yd from the squares' corners it bends around; a diagonal's corner stays a point; the check margin is 4 yd (0.2.4 a9, F4.6 §2)", function()
+    local Core = ns.WaysCore
+    assert(Core.buildMargin == 6 and Core.checkMargin == 4, "the margins: 6 yd to build, 4 yd to check")
+    local T = Core.NewThread()
+    local function Points()
+        local t, out = T.t, {}
+        for k = 1, t.n do out[k] = ("%g,%g"):format(t.x[k], t.y[k]) end
+        return table.concat(out, " ")
+    end
+    -- Codex' tight S curve (east, east, north, north, east, east): its four bends 6 yd from the corners
+    local state, reason = Core.Thread(T, A9.Centre(A9.Walk(0, 0, "EENNEE")), 1)
+    assert(state == "done" and Points() == "12.5,12.5 12.5,12.5 50,19 56,25 69,50 75,56 112.5,62.5 112.5,62.5", "the S curve: " .. Points() .. " " .. tostring(reason))
+    -- Codex' U (east, north, west): round the inner corner at (25, 25) 6 yd off on each side, no anchor needed
+    state, reason = Core.Thread(T, A9.Centre(A9.Walk(0, 0, "ENW")), 1)
+    assert(state == "done" and Points() == "12.5,12.5 12.5,12.5 25,19 31,25 25,31 12.5,37.5 12.5,37.5" and T.repairs == 0, "the U: " .. Points() .. " " .. tostring(reason))
+    -- a way round a corner point and out over it again (in over the corner (25, 50), the side y = 50 between, out
+    -- over the corner again): the funnel goes from the corner straight back to it and misses the cut side - the
+    -- events repair it, the squares at the corner protective anchors: the thread goes round through their middles
+    local sq = { { 0, 0 }, { -1, 1 }, { 0, 2 }, { 1, 1 }, { 1, 2 }, { 0, 1 }, { -1, 0 }, { -2, 1 }, { -3, 0 } }
+    state, reason = Core.Thread(T, A9.Centre(sq, nil, { 1.5, 23.5 }, { -59.5, 11.5 }), 1)
+    assert(state == "done" and T.repairs >= 1, "round the corner and out over it: " .. tostring(reason) .. ", " .. T.repairs .. " repairs")
+    assert(Points():find("37.5,37.5 37.5,62.5", 1, true), "round the corner: through the middles of the squares at it: " .. Points())
+    -- every point of a thread on a side lies 6 yd or more from the side's ends (twelve GREV edges and a stair of
+    -- diagonals and sides); a diagonal's corner is passed at its point
+    local kinds = {}
+    for i = 1, 12 do kinds[i] = Core.GREV end
+    for _, way in ipairs({ { A9.Walk(10, 10, "ENENENENENEN"), kinds }, { A9.Walk(0, 0, "EENEENNWNNEE") } }) do
+        local c = way[1]
+        state = Core.Thread(T, A9.Centre(c, way[2]), 1)
+        assert(state == "done", "test setup: a thread")
+        for k = 2, T.t.n - 1 do
+            local x, y = T.t.x[k], T.t.y[k]
+            local fx, fy = x / 25 - math.floor(x / 25), y / 25 - math.floor(y / 25)
+            local onX, onY = fx == 0, fy == 0
+            if onX ~= onY then
+                local along = onX and y - math.floor(y / 25) * 25 or x - math.floor(x / 25) * 25
+                assert(along >= 6 - 1e-9 and along <= 19 + 1e-9, ("(%g, %g): %g yd from a corner of its side"):format(x, y, math.min(along, 25 - along)))
+            end
+        end
+    end
+end)
+
+step("Ways 0.2.4 S1.1 a9 part 5: arcs at the thread's corners - radius up to 12 yd, 4 yd at the most off the corner, 3 points between the touching points; the finished drawing checked arc by arc against the passages (inside the sides cut by 4 yd, a diagonal's corner exactly, every piece in one square); an arc that does not hold leaves its corner sharp, counted; Codex' cases 2/2, 4/4, 3/3, the three squares rejected (0.2.4 a9, F4.5 §4, F4.6 §3/§6)", function()
+    local Core = ns.WaysCore
+    local OBS, REV, CON, GREV = Core.OBS, Core.REV, Core.CON, Core.GREV
+    local T = Core.NewThread()
+    local function Arcs(c)
+        local state, reason = Core.Thread(T, c, 1)
+        assert(state == "done", "test setup: a thread: " .. tostring(reason))
+        return T.arcs, T.sharp
+    end
+    -- 1. Codex' three positive cases (F4.6 §6: green only with valid arcs in the finished drawing)
+    local kinds = {}
+    for i = 1, 12 do kinds[i] = GREV end
+    local a, s = Arcs(A9.Centre(A9.Walk(10, 10, "ENENENENENEN"), kinds))
+    assert(a == 2 and s == 0, ("the twelve GREV edges: %d arcs, %d sharp"):format(a, s))
+    local F, yAt = T.f, nil
+    for k = 1, F.n - 1 do
+        if F.x[k] < 275 and F.x[k + 1] >= 275 then yAt = F.y[k] + (275 - F.x[k]) / (F.x[k + 1] - F.x[k]) * (F.y[k + 1] - F.y[k]) end
+    end
+    assert(yAt and math.abs(yAt - 269.181) < 0.001, "the twelve GREV edges: the first arc crosses x = 275 at y " .. tostring(yAt) .. " (Codex: 269.181, the side allowed to 271)")
+    a, s = Arcs(A9.Centre(A9.Walk(0, 0, "EENNEE")))
+    assert(a == 4 and s == 0, ("the tight S curve: %d arcs, %d sharp"):format(a, s))
+    a, s = Arcs(A9.Centre(A9.Walk(0, 0, "ENW")))
+    assert(a == 3 and s == 0 and T.f.n == 1 + 3 * 5 + 1, ("the U: %d arcs, %d sharp, %d points"):format(a, s, T.f.n))
+    -- a CON edge stays from middle to middle: no arc at its middles
+    a, s = Arcs(A9.Centre(A9.Walk(0, 0, "ENNE"), { OBS, CON, OBS, OBS }))
+    local mids = 0
+    for k = 1, T.f.n do
+        if (T.f.x[k] == 37.5 and T.f.y[k] == 37.5) or (T.f.x[k] == 37.5 and T.f.y[k] == 12.5) then mids = mids + 1 end
+    end
+    assert(mids == 2, "a CON edge: its two middles are points of the drawing (" .. mids .. ")")
+    -- 2. Codex' three squares meeting at (25, 25), the north-east one missing: his arc's points all lie in squares
+    -- of the way, but the chord (25.726 | 24.622) -> (24.622 | 25.726) has its middle (25.174 | 25.174) in the
+    -- missing square - the check rejects it; a chain that crosses both sides inside their cut parts holds
+    do
+        local c = A9.Centre({ { 1, 0 }, { 0, 0 }, { 0, 1 } }) -- (from (1,0) west into (0,0), north into (0,1))
+        local T3 = Core.NewThread()
+        T3.c = c
+        T3.eu[1], T3.ek[1], T3.es[1] = 5, 1, 10 -- (the side x = 25)
+        T3.eu[2], T3.ek[2], T3.es[2] = 7, 2, 11 -- (the side y = 25)
+        T3.en = 2
+        local function Chain(pts)
+            for i, p in ipairs(pts) do T3.qx[i], T3.qy[i] = p[1], p[2] end
+            T3.ae = 1
+            return Core.ArcHolds(T3, 2, 100, 0)
+        end
+        assert(not Chain({ { 29, 21 }, { 25.726, 24.622 }, { 24.622, 25.726 }, { 21, 29 }, { 17, 33 } }), "Codex' three squares: the arc through the missing square held")
+        assert(Chain({ { 29, 15 }, { 25, 15 }, { 15, 20 }, { 15, 25 }, { 15, 30 } }), "a chain crossing both sides inside their cut parts: rejected")
+        assert(not Chain({ { 29, 22 }, { 25, 22 }, { 15, 20 }, { 15, 25 }, { 15, 30 } }), "a chain crossing the side 3 yd from its end (outside the 4 yd): held")
+        -- every piece in one square: a chain that crosses both passages well and then leaves the last square
+        -- through its west wall (x = 0) is rejected
+        assert(not Chain({ { 29, 15 }, { 25, 15 }, { 15, 20 }, { 15, 25 }, { -5, 30 } }), "a chain leaving the last square through a wall: held")
+        -- every passage between the touching points crossed: a chain that stays in the middle square, the side
+        -- y = 25 never crossed, is rejected
+        assert(not Chain({ { 29, 15 }, { 25, 15 }, { 15, 20 }, { 12, 15 }, { 10, 10 } }), "a chain that leaves a passage out: held")
+    end
+    -- 3. the local fallback: a way of five squares where one arc holds and one does not - that corner stays sharp,
+    -- the counter +1, the other arc kept (one of the random ways below, M1's seed)
+    a, s = Arcs(A9.Centre({ { 0, 0 }, { 1, 0 }, { 0, -1 }, { -1, -1 }, { -1, -2 } }, { REV, OBS, GREV, OBS }, { 4.5, 18.5 }, { -6.5, -25.5 }))
+    assert(a == 1 and s == 1, ("one arc holds, one does not: %d arcs, %d sharp"):format(a, s))
+    -- 4. an independent check of every finished drawing (written here, not the code's): along the drawing, from the
+    -- first square, each passage in its order crossed at the first point of the drawing on the side cut by 4 yd
+    -- (a diagonal's corner: on its point), every point in the square it is in; 1,000 random ways
+    local function Check(c, F)
+        local _, why = A9.Crossings(c, F)
+        return why
+    end
+    -- (4 yd at the most off the corner: every point the thread draws is at most 4 yd from the finished drawing - a
+    -- corner drawn round is as far from it as its arc's middle, a sharp one is on it)
+    local function Off(T)
+        local t, F = T.t, T.f
+        local worst = 0
+        for i = 2, t.dn - 1 do
+            local vx, vy = t.x[t.dk[i]], t.y[t.dk[i]]
+            local best = math.huge
+            for k = 1, F.n - 1 do
+                local ax, ay = F.x[k], F.y[k]
+                local dx, dy = F.x[k + 1] - ax, F.y[k + 1] - ay
+                local l2 = dx * dx + dy * dy
+                local u = l2 > 0 and math.max(0, math.min(1, ((vx - ax) * dx + (vy - ay) * dy) / l2)) or 0
+                local ex, ey = ax + u * dx - vx, ay + u * dy - vy
+                local d = math.sqrt(ex * ex + ey * ey)
+                if d < best then best = d end
+            end
+            if best > worst then worst = best end
+        end
+        return worst
+    end
+    for _, case in ipairs({ { "ENENENENENEN" }, { "EENNEE" }, { "ENW" }, { "EEEENNNNWWWW" }, { "EEEEEESSSSSS" } }) do
+        Arcs(A9.Centre(A9.Walk(0, 0, case[1])))
+        assert(Off(T) <= 4 + 1e-6, ("the way %s: a corner %.3f yd off the drawing (4 at the most)"):format(case[1], Off(T)))
+    end
+    local seed = 2611
+    local function Rand(n)
+        seed = (seed * 16807) % 2147483647
+        return seed % n
+    end
+    local D4 = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } }
+    local D8 = { { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 }, { -1, 0 }, { -1, -1 }, { 0, -1 }, { 1, -1 } }
+    local KINDS = { OBS, OBS, OBS, OBS, OBS, OBS, REV, REV, CON, GREV }
+    local ways, arcs, sharp, worstOff = 0, 0, 0, 0
+    for w = 1, 1000 do
+        local dirs = w % 3 == 0 and D8 or D4
+        local sq, seen, x, y = { { 0, 0 } }, { ["0,0"] = true }, 0, 0
+        for _ = 1, 3 + Rand(50) do
+            local moved = false
+            for _ = 1, 8 do
+                local d = dirs[Rand(#dirs) + 1]
+                local nx, ny = x + d[1], y + d[2]
+                if not seen[nx .. "," .. ny] then
+                    x, y, moved = nx, ny, true
+                    seen[x .. "," .. y] = true
+                    sq[#sq + 1] = { x, y }
+                    break
+                end
+            end
+            if not moved then break end
+        end
+        local kk = {}
+        for i = 1, #sq - 1 do kk[i] = KINDS[Rand(#KINDS) + 1] end
+        local player = { 12.5 + Rand(25) - 12, 12.5 + Rand(25) - 12 }
+        local node = { (x + 0.5) * 25 + Rand(25) - 12, (y + 0.5) * 25 + Rand(25) - 12 }
+        local c = A9.Centre(sq, kk, player, node)
+        local state, reason = Core.Thread(T, c, 1)
+        assert(state == "done", ("random way %d: %s %s"):format(w, state, tostring(reason)))
+        local why = Check(c, T.f)
+        assert(not why, ("random way %d: the finished drawing breaks the rules: %s"):format(w, tostring(why)))
+        local off = Off(T)
+        assert(off <= 4 + 1e-6, ("random way %d: a corner %.3f yd off the drawing (4 at the most)"):format(w, off))
+        if off > worstOff then worstOff = off end
+        ways, arcs, sharp = ways + 1, arcs + T.arcs, sharp + T.sharp
+    end
+    assert(arcs > 0 and sharp < arcs, "test setup: arcs drawn")
+    assert(worstOff > 3, ("test setup: corners drawn round near the 4 yd (at the most %.3f)"):format(worstOff))
+    note("MEASURE S1.1 a9 arcs", ("%d random ways: %d arcs, %d corners left sharp by the check"):format(ways, arcs, sharp))
+end)
+
+step("Ways 0.2.4 S1.1 a9 part 5a: the pairs (r, s) found anew on the finished drawing - every passage's s is the yards along the drawing (arcs and all) to where it crosses the passage, never falling; the maps and the arrow read that one list: the place and the 30-yd point on it (0.2.4 a9, F4.6 §4)", function()
+    local Core = ns.WaysCore
+    local OBS, REV, CON, GREV = Core.OBS, Core.REV, Core.CON, Core.GREV
+    local T = Core.NewThread()
+    -- every pair against the drawing: a passage's s is where the drawing crosses it (the independent walk), an
+    -- anchor's s on the drawing; all of them never falling, none beyond the drawing's end
+    local function Pairs(c, what)
+        local cs, why = A9.Crossings(c, T.f)
+        assert(cs, what .. ": the drawing breaks the rules: " .. tostring(why))
+        local before = -1
+        for e = 1, T.en do
+            local s, u = T.es[e], T.eu[e]
+            assert(s >= before - 1e-9 and s <= T.f.len + 1e-9, ("%s: pair %d at %.4f after %.4f (drawing %.4f)"):format(what, e, s, before, T.f.len))
+            if T.ek[e] ~= 3 then
+                local j = (u - 1) / 2
+                assert(cs[j] and math.abs(cs[j] - s) < 1e-6, ("%s: the passage %d at %.6f on the drawing, its pair %.6f"):format(what, j, cs[j] or -1, s))
+            end
+            before = s
+        end
+    end
+    local kinds = {}
+    for i = 1, 12 do kinds[i] = GREV end
+    for _, case in ipairs({ { "the twelve GREV edges", A9.Centre(A9.Walk(10, 10, "ENENENENENEN"), kinds) },
+        { "the S curve", A9.Centre(A9.Walk(0, 0, "EENNEE")) }, { "the U", A9.Centre(A9.Walk(0, 0, "ENW")) } }) do
+        assert(Core.Thread(T, case[2], 1) == "done" and T.arcs > 0, "test setup: " .. case[1])
+        Pairs(case[2], case[1])
+    end
+    -- the U and one square more: the passage after its three arcs lies shorter along the drawing than along the
+    -- thread by exactly what the arcs cut off (2 tl - the chords), not where the thread had it
+    do
+        local c = A9.Centre(A9.Walk(0, 0, "ENWW"))
+        Core.threadArcs = false
+        Core.Thread(T, c, 1)
+        local plain = {}
+        for e = 1, T.en do plain[e] = T.es[e] end
+        Core.threadArcs = true
+        Core.Thread(T, c, 1)
+        local last = T.en - 1 -- (the last passage, after all the arcs: the cut is the drawing's length against the thread's)
+        assert(T.arcs == 3, "test setup: the U's three arcs, " .. T.arcs)
+        assert(T.f.len < T.t.len - 1e-6 and math.abs((plain[last] - T.es[last]) - (T.t.len - T.f.len)) < 1e-6,
+            ("the U: the last passage %.4f on the thread, %.4f on the drawing - %.4f shorter, the drawing %.4f"):format(plain[last], T.es[last], plain[last] - T.es[last], T.t.len - T.f.len))
+    end
+    -- 1,000 random ways (M1's seed): every pair on the drawing
+    local seed = 2611
+    local function Rand(n)
+        seed = (seed * 16807) % 2147483647
+        return seed % n
+    end
+    local D4 = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } }
+    local D8 = { { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 }, { -1, 0 }, { -1, -1 }, { 0, -1 }, { 1, -1 } }
+    local KINDS = { OBS, OBS, OBS, OBS, OBS, OBS, REV, REV, CON, GREV }
+    for w = 1, 1000 do
+        local dirs = w % 3 == 0 and D8 or D4
+        local sq, seen, x, y = { { 0, 0 } }, { ["0,0"] = true }, 0, 0
+        for _ = 1, 3 + Rand(50) do
+            local moved = false
+            for _ = 1, 8 do
+                local d = dirs[Rand(#dirs) + 1]
+                local nx, ny = x + d[1], y + d[2]
+                if not seen[nx .. "," .. ny] then
+                    x, y, moved = nx, ny, true
+                    seen[x .. "," .. y] = true
+                    sq[#sq + 1] = { x, y }
+                    break
+                end
+            end
+            if not moved then break end
+        end
+        local kk = {}
+        for i = 1, #sq - 1 do kk[i] = KINDS[Rand(#KINDS) + 1] end
+        local player = { 12.5 + Rand(25) - 12, 12.5 + Rand(25) - 12 }
+        local node = { (x + 0.5) * 25 + Rand(25) - 12, (y + 0.5) * 25 + Rand(25) - 12 }
+        local c = A9.Centre(sq, kk, player, node)
+        assert(Core.Thread(T, c, 1) == "done", "random way " .. w)
+        Pairs(c, "random way " .. w)
+    end
+    -- in the run: the display is the finished drawing; the arrow turns to the point 30 yd ahead of the place on it
+    local e = {}
+    WAYS.Ride(e, A9.Walk(10, 10, "EEENNNWWW"))
+    local W = WAYS.World(e)
+    local ok, err = pcall(function()
+        W.At(10, 10)
+        W.Run({ W.Node(10, 13) }, 2)
+        assert(ns.WaysThreadNow() == "done", "test setup: the thread of the U")
+        local th = ns.WaysThread()
+        local r = ns.WaysRead(ns.run)
+        assert(ns.WaysDisplay().kind == "thread" and r.points == th.f.view and th.arcs > 0, "the finished drawing is shown")
+        W.At(11, 10)
+        advance(0.2)
+        r = ns.WaysRead(ns.run)
+        local F, at = th.f, r.pos + 30
+        local wx, wy
+        for k = 1, F.n - 1 do
+            if not wx and F.raw[k + 1] >= at then
+                local u = (at - F.raw[k]) / (F.raw[k + 1] - F.raw[k])
+                wx, wy = F.x[k] + u * (F.x[k + 1] - F.x[k]), F.y[k] + u * (F.y[k + 1] - F.y[k])
+            end
+        end
+        local ax, ay = ns.WaysArrow(ns.run, W.World(287.5, 262.5))
+        assert(ax and wx and math.abs(ax - (W.Z - 1400) * 6000 - wx) < 0.002 and math.abs(ay - wy) < 0.002,
+            ("the arrow: (%.4f, %.4f), the drawing 30 yd ahead (%.4f, %.4f)"):format((ax or 0) - (W.Z - 1400) * 6000, ay or 0, wx or 0, wy or 0))
+    end)
+    W.Done()
+    if not ok then error(err, 0) end
+end)
+
+step("Ways 0.2.4 S1.1 a9 parts 1 and 6: the centre line is never shown - until the thread is done and after it is given up the maps show the straight line as with the option off, pin for pin, and the arrow turns to the node; the navigation goes on; after a give-up the straight line stays until the next valid order, with no new try between (0.2.4 a9, F4.3 §1, F4.4 §3)", function()
+    local Core = ns.WaysCore
+    -- the straight head's pins on both maps, as text (sorted)
+    local function Head(P)
+        local out = {}
+        for _, kind in ipairs({ "world", "mini" }) do
+            local list = {}
+            for _, at in pairs(P[kind][P.HEAD] or {}) do list[#list + 1] = ("%.6f,%.6f"):format(at[1], at[2]) end
+            table.sort(list)
+            out[#out + 1] = kind .. ": " .. table.concat(list, " ")
+        end
+        return table.concat(out, " | ")
+    end
+    local function Shot(off, factor)
+        local P = WAYS.Pins()
+        local W = WAYS.World(WAYS.U())
+        local shot
+        local ok, err = pcall(function()
+            WorldMapFrame:Show()
+            ns.db.routeWaysOff = off or nil
+            Core.threadFactor = factor
+            W.At(10, 10)
+            W.Run({ W.Node(10, 20) }, 2)
+            local frames, centre = 0, 0
+            for _ = 1, 20 do
+                advance(0.05)
+                frames = frames + 1
+                local d = ns.WaysDisplay()
+                if d.kind == "centre" then centre = centre + 1 end
+            end
+            W.At(12, 10)
+            advance(0.2)
+            local r = W.Read()
+            local nav = ns.WaysState()
+            shot = { head = Head(P), kind = ns.WaysDisplay().kind, straight = r.straight, state = r.state, arrow = ns.WaysArrow(ns.run, W.World(312.5, 262.5)),
+                centre = centre, pos = nav and nav.core and nav.core.pos, dots = #P.Seen("world") + #P.Seen("mini") }
+        end)
+        Core.threadFactor = nil
+        ns.db.routeWaysOff = nil
+        WorldMapFrame:Hide()
+        P.Done()
+        W.Done()
+        if not ok then error(err, 0) end
+        return shot
+    end
+    -- the thread given up at once (a counter of 0): the straight line, the arrow to the node, the navigation on
+    local on = Shot(false, 0)
+    assert(on.state == "net" and on.kind == "straight" and on.straight and on.arrow == nil and on.dots == 0 and on.centre == 0,
+        ("the thread given up: %s, %s, %s dots, arrow %s, %d frames of the centre line"):format(on.state, on.kind, on.dots, tostring(on.arrow), on.centre))
+    assert(on.pos and on.pos > 40, "the navigation follows you on the way: " .. tostring(on.pos))
+    local off = Shot(true)
+    assert(off.head ~= "world:  | mini: " and on.head == off.head, "the straight line with the option on and the thread given up is not the one with the option off:\n" .. on.head .. "\n" .. off.head)
+    -- (F4.4 §3) after the give-up: no new try in any frame - the counter's give-up counted once; a new node (a
+    -- valid order) brings a thread, shown
+    local W = WAYS.World(WAYS.U())
+    local ok, err = pcall(function()
+        local d = ns.WaysDiag()
+        local fell = d.fellCount
+        Core.threadFactor = 0
+        W.At(10, 10)
+        W.Run({ W.Node(10, 20) }, 2)
+        local T = ns.WaysThread()
+        local ask = T.ask
+        for _ = 1, 40 do
+            advance(0.05)
+            assert(ns.WaysDisplay().kind == "straight", "after the give-up: " .. ns.WaysDisplay().kind)
+        end
+        local _, want = ns.WaysThread()
+        assert(d.fellCount == fell + 1 and T.ask == ask and want == nil, ("after the give-up: %d give-ups, the job asked %s -> %s, wanted %s"):format(d.fellCount - fell, tostring(ask), tostring(T.ask), tostring(want)))
+        Core.threadFactor = nil
+        -- (a valid order: 30 yd off the way - it is taken back and asked anew from there, a new way, its thread)
+        local gen = select(1, ns.WaysState()).core.gen
+        W.At(12, 11, 0, 5)
+        for _ = 1, 40 do advance(0.05) end
+        assert(select(1, ns.WaysState()).core.gen > gen, "test setup: a new way")
+        assert(ns.WaysDisplay().kind == "thread" and not W.Read().straight, "the next valid order: its thread shown (" .. ns.WaysDisplay().kind .. ")")
+    end)
+    Core.threadFactor = nil
+    W.Done()
+    if not ok then error(err, 0) end
+end)
+
+-- (0.2.4 a9, order point "Messung") Codex' two load ways with the real clock - only when GC_MEASURE_A9 is set (a
+-- clock's numbers depend on the computer and its load: not a pass/fail of the ordinary run). A net of 8,000 squares:
+-- the way of 800 edges (three steps east, one north-east, 200 times) and 7,199 squares of rows beside it. GREV: the
+-- way ridden back with a fall each (its edges guessed ways back); OBS: ridden forwards. 20 cold runs (a new world:
+-- build, search, thread, drawing) and 20 warm (the net built). Per run: the longest call of the thread's core, the
+-- longest S1 step and the largest S1 frame sum (the addon's own sums, by the real clock), the frames from the way
+-- published (and from the run's start) to the world map's drawing done - at 60 frames a second.
+--   Two switches for the cause of long steps: GC_MEASURE_A9_CLOCK=cpu - the thread's own CPU time instead of the wall
+-- clock (Windows' QueryThreadCycleTime, calibrated on a busy loop: time the program was not run in is not counted),
+-- for the core and for the addon's own sums; GC_MEASURE_A9_JIT=off - LuaJIT's compiler off, as in the game, which
+-- has none (with it on, compiling a trace falls into the call that runs the code: 1.5-2.4 ms in one core call).
+-- With both: the core's call at 0.25 ms at the most, asserted (the step and the frame sum are noted).
+-- (0.2.4 a9 R1, Codex M1: a repair or a protective anchor's give-back booked past the call's 32 - 35 in Codex' ten steps;
+-- the pairs after the arcs all moved in one piece - 802 in one call of budget 1)
+step("Ways 0.2.4 S1.1 a9 R1 M1: a call of the core does 32 pieces of work at the most - the units it books (a repair and a protective anchor's give-back too) and the arcs' pairs, points and checks; Codex' ten steps at 1000, the 800 straight passages at 1 a call; the units in all as in a9; the drawing the same whatever a call may do", function()
+    local Core = ns.WaysCore
+    local OBS, REV, GREV = Core.OBS, Core.REV, Core.GREV
+    local T = Core.NewThread()
+    -- one thread, call by call: the most a call returned, booked (T.used) and worked (T.work: pairs moved, points
+    -- written, arcs checked, squares marked by a repair, points it gave back)
+    local function Run(c, budget)
+        Core.ThreadStart(T, c, 1)
+        local most, mostUsed, mostWork, calls = 0, 0, 0, 0
+        while T.state == "work" do
+            local u0, w0 = T.used, T.work or 0
+            local r = Core.ThreadStep(T, budget)
+            calls = calls + 1
+            if r > most then most = r end
+            if T.used - u0 > mostUsed then mostUsed = T.used - u0 end
+            if (T.work or 0) - w0 > mostWork then mostWork = (T.work or 0) - w0 end
+            assert(calls < 200000, "test setup: a thread that does not end")
+        end
+        return most, mostUsed, mostWork, calls
+    end
+    local function Drawing()
+        local F, t = T.f, {}
+        for k = 1, F.n do t[#t + 1] = ("%.9f,%.9f"):format(F.x[k], F.y[k]) end
+        return table.concat(t, " ")
+    end
+    -- Codex' ten steps: SE, W, NE, E, E, E, SE, NE, W, SE (SE = (+1, -1), NE = (+1, +1)); OBS, REV, OBS, OBS, OBS, OBS,
+    -- GREV, OBS, OBS, OBS; you and the node on the middles
+    local sq, x, y = { { 0, 0 } }, 0, 0
+    for _, d in ipairs({ { 1, -1 }, { -1, 0 }, { 1, 1 }, { 1, 0 }, { 1, 0 }, { 1, 0 }, { 1, -1 }, { 1, 1 }, { -1, 0 }, { 1, -1 } }) do
+        x, y = x + d[1], y + d[2]
+        sq[#sq + 1] = { x, y }
+    end
+    local ten = A9.Centre(sq, { OBS, REV, OBS, OBS, OBS, OBS, GREV, OBS, OBS, OBS })
+    local most, mostUsed, mostWork = Run(ten, 1000)
+    assert(T.state == "done" and T.repairs > 0, ("test setup: Codex' ten steps - %s %s, %d repairs (a repair wanted)"):format(T.state, tostring(T.reason), T.repairs))
+    assert(most <= 32 and mostUsed <= 32 and mostWork <= 32, ("Codex' ten steps at 1000: a call returned %d, booked %d, worked %d (32 at the most)"):format(most, mostUsed, mostWork))
+    assert(T.used == 70, ("Codex' ten steps: %d units in all (a9: 70 of %d)"):format(T.used, T.limit))
+    local drawn = Drawing()
+    -- the 800 straight passages at 1 a call: the pairs after the arcs one a call
+    local straight = {}
+    for i = 0, 800 do straight[#straight + 1] = { i, 0 } end
+    local calls
+    most, mostUsed, mostWork, calls = Run(A9.Centre(straight), 1)
+    assert(T.state == "done", "the 800 straight passages: " .. tostring(T.state))
+    assert(most <= 1 and mostUsed <= 1 and mostWork <= 1, ("the 800 straight passages at 1: a call returned %d, booked %d, worked %d (1 at the most)"):format(most, mostUsed, mostWork))
+    assert((T.work or 0) >= 800 and calls >= T.used + 800, ("the 800 straight passages: %d pieces worked in %d calls (%d units) - the pairs not one a call"):format(T.work or 0, calls, T.used))
+    -- the drawing whatever a call may do (1, 5, 32): the ten steps, Codex' U, S curve and twelve GREV edges, a revisit
+    local kinds12 = {}
+    for i = 1, 12 do kinds12[i] = GREV end
+    local ways = { ten, A9.Centre(A9.Walk(0, 0, "ENW")), A9.Centre(A9.Walk(0, 0, "EENNEE")), A9.Centre(A9.Walk(10, 10, "ENENENENENEN"), kinds12),
+        A9.Centre(A9.Walk(0, 0, "EEENNWWWSSEEENNN")) }
+    for w, c in ipairs(ways) do
+        local first
+        for _, budget in ipairs({ 32, 1, 5 }) do
+            local m, mu, mw = Run(c, budget)
+            assert(m <= budget and mu <= budget and mw <= budget, ("way %d at %d a call: a call returned %d, booked %d, worked %d"):format(w, budget, m, mu, mw))
+            local d = T.state .. " " .. Drawing()
+            first = first or d
+            assert(d == first, ("way %d: the drawing at %d a call is not the one at 32"):format(w, budget))
+        end
+        if w == 1 then assert(first == "done " .. drawn, "the ten steps: another drawing") end
+    end
+    -- 1,000 random ways (part 5's) at 1 a call: one piece a call, the units a piece books past it carried over (a
+    -- protective anchor's points given back, an anchor made at once) - and the drawing the one at 32 a call
+    local OBS2, REV2, CON2, GREV2 = Core.OBS, Core.REV, Core.CON, Core.GREV
+    local seed = 2611
+    local function Rand(n)
+        seed = (seed * 16807) % 2147483647
+        return seed % n
+    end
+    local D4 = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } }
+    local D8 = { { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 }, { -1, 0 }, { -1, -1 }, { 0, -1 }, { 1, -1 } }
+    local KINDS = { OBS2, OBS2, OBS2, OBS2, OBS2, OBS2, REV2, REV2, CON2, GREV2 }
+    local carried = 0
+    for w = 1, 1000 do
+        local dirs = w % 3 == 0 and D8 or D4
+        local sq, seen, x, y = { { 0, 0 } }, { ["0,0"] = true }, 0, 0
+        for _ = 1, 3 + Rand(50) do
+            local moved = false
+            for _ = 1, 8 do
+                local d = dirs[Rand(#dirs) + 1]
+                local nx, ny = x + d[1], y + d[2]
+                if not seen[nx .. "," .. ny] then
+                    x, y, moved = nx, ny, true
+                    seen[x .. "," .. y] = true
+                    sq[#sq + 1] = { x, y }
+                    break
+                end
+            end
+            if not moved then break end
+        end
+        local kk = {}
+        for i = 1, #sq - 1 do kk[i] = KINDS[Rand(#KINDS) + 1] end
+        local player = { 12.5 + Rand(25) - 12, 12.5 + Rand(25) - 12 }
+        local node = { (x + 0.5) * 25 + Rand(25) - 12, (y + 0.5) * 25 + Rand(25) - 12 }
+        local c = A9.Centre(sq, kk, player, node)
+        Run(c, 32)
+        local at32, used32 = T.state .. " " .. Drawing(), T.used
+        Core.ThreadStart(T, c, 1)
+        while T.state == "work" do
+            local u0, w0 = T.used, T.work
+            local r = Core.ThreadStep(T, 1)
+            if T.debt > 0 then carried = carried + 1 end
+            assert(r <= 1 and T.used - u0 <= 1 and T.work - w0 <= 1, ("random way %d at 1 a call: a call returned %d, booked %d, worked %d"):format(w, r, T.used - u0, T.work - w0))
+        end
+        assert(T.state .. " " .. Drawing() == at32 and T.used == used32, ("random way %d: at 1 a call another drawing or %d units (at 32: %d)"):format(w, T.used, used32))
+    end
+    -- (none of them books several units in one piece - a protective anchor's give-back is rare): a piece that does,
+    -- made by the test at every stretch's end (5 units at once), at 1 a call - the call books 1, the rest is carried
+    -- over and paid by the next calls, which do nothing else
+    local keepBend = Core.threadBendTest
+    local ok, err = pcall(function()
+        Run(ten, 32)
+        local plain = T.used
+        local stretches = 0
+        Core.threadBendTest = function(TT)
+            stretches = stretches + 1
+            Core.ThreadBook(TT, 5)
+        end
+        Core.ThreadStart(T, ten, 1)
+        local carried2 = 0
+        while T.state == "work" do
+            local u0 = T.used
+            local r = Core.ThreadStep(T, 1)
+            if T.debt > 0 then carried2 = carried2 + 1 end
+            assert(r <= 1 and T.used - u0 <= 1, ("a piece of 5 units at 1 a call: a call returned %d, booked %d"):format(r, T.used - u0))
+        end
+        assert(T.state == "done" and stretches > 0 and carried2 >= 4 * stretches and T.used == plain + 5 * stretches,
+            ("a piece of 5 units: %d stretches, %d calls carried, %d units (want %d)"):format(stretches, carried2, T.used, plain + 5 * stretches))
+    end)
+    Core.threadBendTest = keepBend
+    if not ok then error(err, 0) end
+end)
+-- (0.2.4 a9 R1, Codex N2: in an arc the events kept the thread's crossing - (275, 269) on the twelve GREV edges, where
+-- the drawing crosses at (275, 269.1808); their s was right)
+step("Ways 0.2.4 S1.1 a9 R1 N2: every event's point is where the finished drawing is at its s - in an arc the drawing's crossing (Codex' twelve GREV edges: 275, 269.1808), an anchor drawn round the arc's middle point; 1,000 random ways", function()
+    local Core = ns.WaysCore
+    local OBS, REV, CON, GREV = Core.OBS, Core.REV, Core.CON, Core.GREV
+    local T = Core.NewThread()
+    -- the drawing's point at s yards along it
+    local function At(s)
+        local F = T.f
+        for k = 1, F.n - 1 do
+            if s <= F.raw[k + 1] + 1e-9 then
+                local len = F.raw[k + 1] - F.raw[k]
+                local f = len > 0 and (s - F.raw[k]) / len or 0
+                if f < 0 then f = 0 end
+                return F.x[k] + f * (F.x[k + 1] - F.x[k]), F.y[k] + f * (F.y[k + 1] - F.y[k])
+            end
+        end
+        return F.x[F.n], F.y[F.n]
+    end
+    local function Off()
+        local worst, at = 0, 0
+        for e = 1, T.en do
+            local x, y = At(T.es[e])
+            local d = math.sqrt((x - T.ex[e]) ^ 2 + (y - T.ey[e]) ^ 2)
+            if d > worst then worst, at = d, e end
+        end
+        return worst, at
+    end
+    local kinds = {}
+    for i = 1, 12 do kinds[i] = GREV end
+    local state = Core.Thread(T, A9.Centre(A9.Walk(10, 10, "ENENENENENEN"), kinds), 1)
+    assert(state == "done" and T.arcs == 2, "test setup: the twelve GREV edges with their two arcs")
+    local found
+    for e = 1, T.en do
+        if math.abs(T.ex[e] - 275) < 1e-9 then found = e end
+    end
+    assert(found and math.abs(T.ey[found] - 269.180778446) < 1e-6, ("the twelve GREV edges: the event at x = 275 is at y %s (the drawing: 269.180778446)"):format(found and ("%.9f"):format(T.ey[found]) or "none"))
+    local worst, e = Off()
+    assert(worst < 1e-6, ("the twelve GREV edges: event %d is %.6f yd off the drawing at its s"):format(e, worst))
+    -- 1,000 random ways (the generator of part 5)
+    local seed = 2611
+    local function Rand(n)
+        seed = (seed * 16807) % 2147483647
+        return seed % n
+    end
+    local D4 = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } }
+    local D8 = { { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 }, { -1, 0 }, { -1, -1 }, { 0, -1 }, { 1, -1 } }
+    local KINDS = { OBS, OBS, OBS, OBS, OBS, OBS, REV, REV, CON, GREV }
+    local arcs = 0
+    for w = 1, 1000 do
+        local dirs = w % 3 == 0 and D8 or D4
+        local sq, seen, x, y = { { 0, 0 } }, { ["0,0"] = true }, 0, 0
+        for _ = 1, 3 + Rand(50) do
+            local moved = false
+            for _ = 1, 8 do
+                local d = dirs[Rand(#dirs) + 1]
+                local nx, ny = x + d[1], y + d[2]
+                if not seen[nx .. "," .. ny] then
+                    x, y, moved = nx, ny, true
+                    seen[x .. "," .. y] = true
+                    sq[#sq + 1] = { x, y }
+                    break
+                end
+            end
+            if not moved then break end
+        end
+        local kk = {}
+        for i = 1, #sq - 1 do kk[i] = KINDS[Rand(#KINDS) + 1] end
+        local player = { 12.5 + Rand(25) - 12, 12.5 + Rand(25) - 12 }
+        local node = { (x + 0.5) * 25 + Rand(25) - 12, (y + 0.5) * 25 + Rand(25) - 12 }
+        state = Core.Thread(T, A9.Centre(sq, kk, player, node), 1)
+        assert(state == "done", ("random way %d: %s"):format(w, state))
+        worst, e = Off()
+        assert(worst < 1e-6, ("random way %d: event %d (kind %d) is %.6f yd off the drawing at its s"):format(w, e, e > 0 and T.ek[e] or -1, worst))
+        arcs = arcs + T.arcs
+    end
+    assert(arcs > 1000, "test setup: arcs drawn on the random ways")
+end)
+-- (0.2.4 a9 R1, Codex N3: a corner left sharp keeps the thread at it - is the piece put together there checked?) The
+-- proof the report gives: the pieces beside a sharp corner run from it to the next point of the drawing - a point of
+-- the thread, or a neighbouring arc's touching point, which lies on the thread's stretch to that corner (tl is half
+-- the shorter stretch at the most: two arcs never meet) - so each is a piece of a stretch of the thread, checked
+-- when the thread was. This step holds that for every corner the drawing keeps.
+step("Ways 0.2.4 S1.1 a9 R1 N3: a corner the drawing keeps (left sharp by the check or never to round) has on both sides pieces of the thread's stretches at it - a neighbouring arc's touching point on that stretch; 1,000 random ways, the corners left sharp by the check among them", function()
+    local Core = ns.WaysCore
+    local OBS, REV, CON, GREV = Core.OBS, Core.REV, Core.CON, Core.GREV
+    local T = Core.NewThread()
+    -- p on the stretch from a to b (closed, 1e-6)
+    local function On(px, py, ax, ay, bx, by)
+        local dx, dy = bx - ax, by - ay
+        local l2 = dx * dx + dy * dy
+        if l2 == 0 then return math.abs(px - ax) < 1e-6 and math.abs(py - ay) < 1e-6 end
+        local u = ((px - ax) * dx + (py - ay) * dy) / l2
+        if u < -1e-9 or u > 1 + 1e-9 then return false end
+        local ex, ey = ax + u * dx - px, ay + u * dy - py
+        return ex * ex + ey * ey < 1e-12
+    end
+    local seed = 2611
+    local function Rand(n)
+        seed = (seed * 16807) % 2147483647
+        return seed % n
+    end
+    local D4 = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } }
+    local D8 = { { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 }, { -1, 0 }, { -1, -1 }, { 0, -1 }, { 1, -1 } }
+    local KINDS = { OBS, OBS, OBS, OBS, OBS, OBS, REV, REV, CON, GREV }
+    local corners, sharpWays = 0, 0
+    for w = 1, 1000 do
+        local dirs = w % 3 == 0 and D8 or D4
+        local sq, seen, x, y = { { 0, 0 } }, { ["0,0"] = true }, 0, 0
+        for _ = 1, 3 + Rand(50) do
+            local moved = false
+            for _ = 1, 8 do
+                local d = dirs[Rand(#dirs) + 1]
+                local nx, ny = x + d[1], y + d[2]
+                if not seen[nx .. "," .. ny] then
+                    x, y, moved = nx, ny, true
+                    seen[x .. "," .. y] = true
+                    sq[#sq + 1] = { x, y }
+                    break
+                end
+            end
+            if not moved then break end
+        end
+        local kk = {}
+        for i = 1, #sq - 1 do kk[i] = KINDS[Rand(#KINDS) + 1] end
+        local player = { 12.5 + Rand(25) - 12, 12.5 + Rand(25) - 12 }
+        local node = { (x + 0.5) * 25 + Rand(25) - 12, (y + 0.5) * 25 + Rand(25) - 12 }
+        assert(Core.Thread(T, A9.Centre(sq, kk, player, node), 1) == "done", "random way " .. w)
+        if T.sharp > 0 then sharpWays = sharpWays + 1 end
+        local t, F = T.t, T.f
+        -- the thread's drawn points in order; each kept in the drawing: its neighbours there on its stretches
+        -- (the drawing walked along: each drawn point of the thread is there itself, or as an arc's five points
+        -- whose middle one is 4 yd from it at the most)
+        local k, kept = 1, 0
+        for i = 1, t.dn do
+            local v = t.dk[i]
+            if F.x[k] == t.x[v] and F.y[k] == t.y[v] then
+                if i > 1 and k > 1 then
+                    local p = t.dk[i - 1]
+                    assert(On(F.x[k - 1], F.y[k - 1], t.x[p], t.y[p], t.x[v], t.y[v]), ("random way %d: the drawing's point before the corner %d is off the thread's stretch to it"):format(w, i))
+                end
+                if i < t.dn and k < F.n then
+                    local q = t.dk[i + 1]
+                    assert(On(F.x[k + 1], F.y[k + 1], t.x[v], t.y[v], t.x[q], t.y[q]), ("random way %d: the drawing's point after the corner %d is off the thread's stretch from it"):format(w, i))
+                end
+                corners, kept, k = corners + 1, kept + 1, k + 1
+            else
+                assert(k + 4 <= F.n and math.sqrt((F.x[k + 2] - t.x[v]) ^ 2 + (F.y[k + 2] - t.y[v]) ^ 2) <= 4 + 1e-6,
+                    ("random way %d: the thread's point %d is neither in the drawing nor drawn round there"):format(w, i))
+                k = k + 5
+            end
+        end
+        assert(k == F.n + 1, ("random way %d: the drawing has %d points more than the thread and its arcs"):format(w, F.n + 1 - k))
+        -- (every drawn point of the thread not drawn round is a point of the drawing, as it is)
+        assert(kept == t.dn - T.arcs, ("random way %d: %d of the thread's points kept, %d drawn and %d drawn round"):format(w, kept, t.dn, T.arcs))
+    end
+    assert(sharpWays > 50 and corners > 1000, ("test setup: %d ways with a corner left sharp by the check, %d corners kept"):format(sharpWays, corners))
+end)
+-- (0.2.4 a9 R1, Codex M2: the whole S1 step over 0.25 ms - most often a radix sort's spreading, stage 4, which shared
+-- its setting with the cheap stages 0 to 3: after a cheap step the setting doubled and the dear one ran over)
+step("Ways 0.2.4 S1.1 a9 R1 M2: the work of a step is set per kind of work and per stage of the build's and the search's phases - a radix sort's stages each their own; a kind's first step does 32 pieces at the most, a step after a short one a quarter more at the most", function()
+    local Core = ns.WaysCore
+    local W = WAYS.World(WAYS.Snake({}, 10, 10, 50, 40)) -- (2,000 squares)
+    local keepB, keepQ = Core.BuildStep, Core.QueryStep
+    local seen, order = {}, {}
+    local function Note(kind, budget)
+        if not seen[kind] then seen[kind] = {} order[#order + 1] = kind end
+        local l = seen[kind]
+        l[#l + 1] = budget
+    end
+    local ok, err = pcall(function()
+        Core.BuildStep = function(ctx, budget)
+            local j = ctx.job
+            Note(j.phase + 1000 * (j.stage or 0), budget)
+            return keepB(ctx, budget)
+        end
+        Core.QueryStep = function(ctx, budget)
+            local q = ctx.q
+            Note(100 + q.phase + 1000 * (q.stage or 0), budget)
+            return keepQ(ctx, budget)
+        end
+        W.Clock("fast") -- (every step looks short: each kind's setting grows as fast as it may)
+        W.At(10, 10)
+        W.Run({ W.Node(40, 10) }, 3)
+        assert(W.Read().state == "net", "test setup: a way in the net of 2,000 squares: " .. tostring(W.Read().state))
+    end)
+    Core.BuildStep, Core.QueryStep = keepB, keepQ
+    W.Done()
+    if not ok then error(err, 0) end
+    local stage4 = 0
+    for _, kind in ipairs(order) do
+        local l = seen[kind]
+        assert(l[1] <= 32, ("kind %d: its first step did %d pieces (32 at the most)"):format(kind, l[1]))
+        for i = 2, #l do
+            local up = l[i - 1] + math.max(1, math.floor(l[i - 1] / 4))
+            assert(l[i] <= up, ("kind %d: a step of %d after one of %d (a quarter more at the most: %d)"):format(kind, l[i], l[i - 1], up))
+        end
+        if kind >= 4000 and kind < 5000 and kind < 4100 then stage4 = stage4 + 1 end
+    end
+    assert(stage4 >= 2, ("test setup: the radix sorts' spreading (stage 4) seen in %d phases"):format(stage4))
+end)
+-- (0.2.4 a13, order 2026-11-27_claude_auftrag_0.2.4-a10-a11-nachbesserung part 3, Codex' check of a11 M2) The first
+-- step of a phase's stage in a new build or search does half of the stage's setting and grows from there as any
+-- setting does: the setting is the one the stage had at its end the last time, and in the measure step a stage's first
+-- step was over 0.2 ms ten to a hundred times as often as its other steps. A clock where each piece of work costs the
+-- same (every setting grows to the same mark): two runs, each with its build and its searches. In the second run a
+-- stage's first step does half of the setting the stage ended the first run with; a search's first step half of what
+-- it ended the search before with; a step after it a quarter more at the most; the way the same in both runs.
+step("Ways 0.2.4 a13: the first step of a stage in a new build or search does half of the stage's setting and grows from there a quarter at the most a step - the way the same", function()
+    local Core = ns.WaysCore
+    local W = WAYS.World(WAYS.Snake({}, 10, 10, 50, 40)) -- (2,000 squares)
+    local keepB, keepQ, keepBS, keepQS = Core.BuildStep, Core.QueryStep, Core.BuildStart, Core.QueryStart
+    -- per build and per search, its kinds in their order and each kind's budgets
+    local builds, queries = {}, {}
+    local function Note(list, kind, budget)
+        local job = list[#list]
+        if not job then return end
+        local l = job.by[kind]
+        if not l then l = {} job.by[kind] = l job.order[#job.order + 1] = kind end
+        l[#l + 1] = budget
+    end
+    local ways = {}
+    local ok, err = pcall(function()
+        Core.BuildStart = function(...) builds[#builds + 1] = { by = {}, order = {} } return keepBS(...) end
+        Core.QueryStart = function(...) queries[#queries + 1] = { by = {}, order = {} } return keepQS(...) end
+        Core.BuildStep = function(ctx, budget)
+            local j = ctx.job
+            Note(builds, j.phase + 1000 * (j.stage or 0), budget)
+            return keepB(ctx, budget)
+        end
+        Core.QueryStep = function(ctx, budget)
+            local q = ctx.q
+            Note(queries, 100 + q.phase + 1000 * (q.stage or 0), budget)
+            return keepQ(ctx, budget)
+        end
+        W.Clock("build") -- (each piece of work the same time: every setting goes up to the same mark)
+        for run = 1, 2 do
+            W.At(10, 10)
+            W.Run({ W.Node(40, 10) }, 6)
+            assert(W.Read().state == "net", ("test setup: run %d, a way in the net of 2,000 squares: %s"):format(run, tostring(W.Read().state)))
+            ways[run] = W.NavWay()
+            ns.StopRun(true)
+            advance(0.5)
+        end
+    end)
+    Core.BuildStep, Core.QueryStep, Core.BuildStart, Core.QueryStart = keepB, keepQ, keepBS, keepQS
+    W.Done()
+    if not ok then error(err, 0) end
+    assert(#builds == 2, ("test setup: %d builds in two runs"):format(#builds))
+    assert(ways[1] == ways[2], "the way of the second run is not the one of the first")
+    -- a job's kinds: the first step of each half of the setting it ended the job before with, the steps after it a
+    -- quarter more at the most
+    local checked = 0
+    local function Check(before, job, what)
+        for _, kind in ipairs(job.order) do
+            local l, b = job.by[kind], before and before.by[kind]
+            if b and b[#b] >= 32 then
+                checked = checked + 1
+                -- (the setting it ended with: its last step's budget or one more where it had come to its mark - the clock's
+                -- rounding -, else a quarter more at the most)
+                local setting = (#b >= 2 and b[#b] == b[#b - 1]) and b[#b] + 1 or b[#b] + math.max(1, math.floor(b[#b] / 4))
+                assert(2 * l[1] <= setting + 1, ("%s, kind %d: its first step did %d pieces - half of the %d at the most it ended the one before with is %d"):format(what, kind, l[1], setting, math.floor((setting + 1) / 2)))
+            end
+            for i = 2, #l do
+                local up = l[i - 1] + math.max(1, math.floor(l[i - 1] / 4))
+                assert(l[i] <= up, ("%s, kind %d: a step of %d after one of %d (a quarter more at the most: %d)"):format(what, kind, l[i], l[i - 1], up))
+            end
+        end
+    end
+    Check(builds[1], builds[2], "the second build")
+    local builtChecked = checked
+    for i = 2, #queries do Check(queries[i - 1], queries[i], "search " .. i) end
+    local qs = {}
+    for i, q in ipairs(queries) do
+        local t = {}
+        for _, kind in ipairs(q.order) do t[#t + 1] = kind .. ":" .. table.concat(q.by[kind], ",") end
+        qs[#qs + 1] = i .. " [" .. table.concat(t, " ") .. "]"
+    end
+    assert(builtChecked >= 5 and checked >= builtChecked + 5, ("test setup: %d of the build's stages and %d of the searches' looked at (searches: %s)"):format(builtChecked, checked - builtChecked, table.concat(qs, "; ")))
+end)
+-- (0.2.4 a9 R1, Codex M2: the spikes that stayed were the garbage collector's steps - a build of a net of 8,000 squares
+-- made its lists anew in every run, about 2 MB: the run's end let them go)
+-- A second run's build takes no memory (less than 1 KB with the collector stopped in a set of lists the first run
+-- filled; the first run's S1 work about 2.8 MB, the second run's search, keep, thread and map dots noted); the way the
+-- same. (A run builds into set 1 first; a second build in a run goes into set 2, which is filled the first time it is
+-- used in a session: noted, not held.) LuaJIT's compiler is off, as the game has none: its traces are the collector's
+-- memory too - 2 to 50 KB in a build into lists already filled, by the operations a piece of work has.
+step("Ways 0.2.4 S1.1 a9 R1 M2: the lists stay from run to run (the option off lets them go)", function()
+    local Core = ns.WaysCore
+    local drawer = ns.RouteWaysDrawer
+    local filler, row = {}, 0
+    while #filler < 7999 do
+        local r = {}
+        for c = 0, 99 do r[#r + 1] = { 5 + (row % 2 == 0 and c or 99 - c), 20 + row } end
+        for _, q in ipairs(r) do if #filler < 7999 then filler[#filler + 1] = q end end
+        row = row + 1
+    end
+    local e = {}
+    WAYS.Ride(e, filler)
+    local W = WAYS.World(e)
+    -- the memory taken inside S1's pieces of work
+    local inside, build, dots = 0, 0, 0
+    local bySet, byPhase, starts = {}, {}, {}
+    local keep = {}
+    local function Wrap(t, name)
+        local f = t[name]
+        keep[#keep + 1] = { t, name, f }
+        t[name] = function(...)
+            local k0 = collectgarbage("count")
+            local a, b, c = f(...)
+            local d = collectgarbage("count") - k0
+            inside = inside + d
+            if name == "BuildStep" then
+                build = build + d
+                local j = (...).job
+                bySet[j.target] = (bySet[j.target] or 0) + d
+                if d > 0.5 then
+                    local key = j.target .. "/" .. j.phase .. "/" .. j.stage
+                    byPhase[key] = (byPhase[key] or 0) + d
+                end
+            end
+            if name == "BuildStart" then starts[#starts + 1] = (...).job.target end
+            if name == "Step" then dots = dots + d end
+            return a, b, c
+        end
+    end
+    local ok, err = pcall(function()
+        if jit then jit.off() jit.flush() end
+        Wrap(Core, "BuildStart")
+        Wrap(Core, "BuildStep")
+        Wrap(Core, "QueryStep")
+        Wrap(Core, "KeepStep")
+        Wrap(Core, "ThreadStep")
+        if drawer then Wrap(drawer, "Step") end
+        W.Clock("fast") -- (the mock's clock: the steps and frames the same whatever the computer's load)
+        local function Run()
+            W.At(5, 20)
+            W.Run({ W.Node(60, 20) }, 1)
+            -- (until the way and its thread are there: the run's own start - the route's planning - goes by the real clock)
+            local r = W.Read()
+            for _ = 1, 600 do
+                r = W.Read()
+                if r.state == "net" and ns.WaysDisplay().kind == "thread" then break end
+                advance(0.1)
+            end
+            assert(r.state == "net" and ns.WaysDisplay().kind == "thread", "test setup: a way in the net of 8,000 squares, its thread shown: " .. tostring(r.state))
+            local way = W.Way()
+            ns.StopRun(true)
+            advance(0.5)
+            return way
+        end
+        -- (the option off and on: no lists kept - the next run makes them, as the session's first run)
+        ns.db.routeWaysOff = true
+        ns.WaysOptionChanged()
+        ns.db.routeWaysOff = nil
+        ns.WaysOptionChanged()
+        assert(select(4, ns.WaysState()) == nil, "test setup: the option off let the lists go")
+        collectgarbage("collect")
+        collectgarbage("stop")
+        inside, build = 0, 0
+        bySet, byPhase, starts = {}, {}, {}
+        local first = Run() -- (the lists made, as at the session's first run)
+        local firstTaken, firstSets, firstStarts = inside, bySet, table.concat(starts, ",")
+        local firstBuild = build
+        collectgarbage("restart")
+        collectgarbage("collect")
+        collectgarbage("stop")
+        inside, build, dots = 0, 0, 0
+        bySet, byPhase, starts = {}, {}, {}
+        local second = Run()
+        local taken = inside
+        collectgarbage("restart")
+        assert(firstTaken > 1024, ("test setup: the first run's S1 work took %.0f KB (its lists made)"):format(firstTaken))
+        assert(second == first, "the second run's way is not the first one's")
+        -- (the search writes the way into the run's own navigation buffers; the map dots' pins are HereBeDragons' and the
+        -- mock's frames - noted, not held)
+        note("MEASURE S1.1 a9 R1 memory", ("the second run: build %.1f KB, build to thread %.1f KB, map dots %.1f KB; the first run %.0f KB"):format(build, taken - dots, dots, firstTaken))
+        note("MEASURE S1.1 a9 R1 builds", ("the first run built into set(s) %s, the second into %s"):format(firstStarts, table.concat(starts, ",")))
+        assert(starts[1] == 1 and firstSets[1], "test setup: both runs build into set 1 first: " .. firstStarts .. " / " .. table.concat(starts, ","))
+        local bp = {}
+        for k, v in pairs(byPhase) do bp[#bp + 1] = ("%s:%.1f"):format(k, v) end
+        table.sort(bp)
+        for set, kb in pairs(bySet) do
+            if firstSets[set] then
+                assert(kb < 1, ("the second run: its build into set %d took %.1f KB (set/phase/stage: %s; builds %s); the first run: S1 work %.0f KB, its build %.0f KB (%.0f KB of it into set %d), builds %s"):format(set, kb, table.concat(bp, " "), table.concat(starts, ","), firstTaken, firstBuild, firstSets[set], set, firstStarts))
+            else
+                note("MEASURE S1.1 a9 R1 builds", ("set %d first used in the second run: %.1f KB (made once in a session)"):format(set, kb))
+            end
+        end
+    end)
+    for i = #keep, 1, -1 do keep[i][1][keep[i][2]] = keep[i][3] end
+    collectgarbage("restart")
+    if jit then jit.on() end
+    W.Done()
+    if not ok then error(err, 0) end
+end)
+step("Ways 0.2.4 S1.1 a9 measure: the real clock on Codex' two kinds of an 800 way and his way with arcs in a net of 8,000 squares, each cell on its own (only with GC_MEASURE_A9 set)", function()
+    if not os.getenv("GC_MEASURE_A9") then return end
+    local Core = ns.WaysCore
+    local ffi = require("ffi")
+    pcall(ffi.cdef, "int QueryPerformanceCounter(int64_t *); int QueryPerformanceFrequency(int64_t *);")
+    local qc = ffi.new("int64_t[1]")
+    ffi.C.QueryPerformanceFrequency(qc)
+    local freq = tonumber(qc[0])
+    local function Wall() ffi.C.QueryPerformanceCounter(qc) return tonumber(qc[0]) * 1000 / freq end
+    local Now, cpu = Wall, os.getenv("GC_MEASURE_A9_CLOCK") == "cpu"
+    if cpu then
+        pcall(ffi.cdef, "void *GetCurrentThread(void); int QueryThreadCycleTime(void *, uint64_t *);")
+        local cyc, me = ffi.new("uint64_t[1]"), ffi.C.GetCurrentThread()
+        local function Cycles() ffi.C.QueryThreadCycleTime(me, cyc) return tonumber(cyc[0]) end
+        -- (the most cycles a wall-clock ms of a busy loop gave in 10 tries: a try the thread was not run in gives fewer)
+        local perMs = 0
+        for _ = 1, 10 do
+            local w0, c0 = Wall(), Cycles()
+            while Wall() - w0 < 20 do end
+            local r = (Cycles() - c0) / (Wall() - w0)
+            if r > perMs then perMs = r end
+        end
+        Now = function() return Cycles() / perMs end
+    end
+    local jitOff = os.getenv("GC_MEASURE_A9_JIT") == "off" and jit ~= nil
+    if jitOff then jit.off() jit.flush() end
+    -- (0.2.4 a13) every line of the measurement also whole in the file GC_MEASURE_A13_OUT names (the run's log shows 160
+    -- characters of a line)
+    local outPath = os.getenv("GC_MEASURE_A13_OUT")
+    local function MNote(label, text)
+        note(label, text)
+        if outPath then
+            local f = io.open(outPath, "a")
+            if f then f:write(label, " ", text, "\n") f:close() end
+        end
+    end
+    MNote("MEASURE a9 setup", ("clock %s, LuaJIT compiler %s"):format(cpu and "the thread's CPU time" or "wall", jitOff and "off" or "on"))
+    -- (0.2.4 a13, Codex' check of a11, M2 open) Where a spike comes from. Ways tells every piece of S1's time in a frame
+    -- (M.mark: each step with its kind and work, Work's end, each way in from outside, and where Work and a way in
+    -- start). Each mark keeps the frame, the memory in use, the collector's cycles ended (a sentinel's finaliser counts
+    -- them) and a canary: the same small loop at every mark - how fast the computer runs the thread at that moment. The
+    -- marks' own time is taken off Ways' clock (a clock that stands still while they are made), and they make no
+    -- garbage: numbers in lists kept from run to run; only a spike's frame is written out.
+    --   GC_MEASURE_A13_GC=stop: the collector stopped for the length of a run - a control: a spike gone with it was the
+    -- collector's. GC_MEASURE_A13_CALLS=1: also the time and memory in HereBeDragons' pins, in the mock's widget methods
+    -- (in the game the client's own code) and in frames made, for the map dots' shares (the wrappers cost time of their
+    -- own, taken off as far as it goes: a run with them is for the shares, not for the counts).
+    local gcStop = os.getenv("GC_MEASURE_A13_GC") == "stop"
+    local calls = os.getenv("GC_MEASURE_A13_CALLS") == "1"
+    -- GC_MEASURE_A13_MARKS=off: no marks at all (the measurement as a11 had it)
+    local marks = os.getenv("GC_MEASURE_A13_MARKS") ~= "off"
+    local src = {}
+    for line in io.lines(ROOT .. "/Ways.lua") do src[#src + 1] = line end
+    local defined = {}
+    for i, l in ipairs(src) do
+        local name = l:match("^ns%.([%w_]+) = Wrap%(\"Ways\", function") or l:match("^local function ([%w_]+)%(")
+            or l:match("^([%w_]+) = function%(") or l:match("^function (M%.[%w_]+)%(")
+        if name then defined[i] = name end
+    end
+    local cycles = 0
+    local function Sentinel()
+        local p = newproxy(true)
+        getmetatable(p).__gc = function() cycles = cycles + 1 Sentinel() end
+    end
+    Sentinel()
+    -- (the collector's atomic phase, which is not done in small steps: it clears a weak table's entry - one is put
+    -- back at the next mark)
+    local weak, atomics = setmetatable({ {} }, { __mode = "v" }), 0
+    local over = 0 -- the marks' time, taken off the clock
+    local function V() return Now() - over end
+    local c0 = Now()
+    for _ = 1, 1000 do Now() end
+    local perRead = (Now() - c0) / 1001
+    -- what the wrapped calls add up to (the outermost wrapped call only: a call inside one is in its time)
+    local FIELDS = { "pins", "api", "frames", "pinsKb", "apiKb", "framesKb", "world", "mini" }
+    local acc = {}
+    for _, k in ipairs(FIELDS) do acc[k] = 0 end
+    -- the marks of the run going on, as lists of numbers: kind (a step's kind; -1 Work's end, -2 a way in's end, -3 a
+    -- way in's start, -4 Work's start), work, ms, memory, cycles, frame, canary, who (a way in of more than 0.02 ms:
+    -- the line its function starts on), and with the wrapped calls their sums
+    local K, U, MS, KB, CY, AT, CA, WHO = {}, {}, {}, {}, {}, {}, {}, {} -- (CY: the cycles ended and the atomic phases done)
+    local ACC = {}
+    for _, k in ipairs(FIELDS) do ACC[k] = {} end
+    local nR = 0
+    local function Mark(kind, used, ms)
+        local t = Now()
+        nR = nR + 1
+        local n = nR
+        if weak[1] == nil then atomics = atomics + 1 weak[1] = {} end
+        K[n], U[n], MS[n], KB[n], CY[n], AT[n], WHO[n] = kind or -2, used or 0, ms, collectgarbage("count"), cycles + atomics, GetTime(), 0
+        if kind == nil and ms > 0.02 then
+            local d = debug.getinfo(3, "S")
+            WHO[n] = d and d.linedefined or 0
+        end
+        if calls then for _, k in ipairs(FIELDS) do ACC[k][n] = acc[k] end end
+        local c = Now()
+        local x = 0
+        for i = 1, 400 do x = x + i * 0.5 end
+        CA[n] = Now() - c
+        over = over + (Now() - t)
+    end
+    local depth = 0
+    local function Finish(tin, a, o0, k0, slot, count, ...)
+        local b = Now()
+        depth = depth - 1
+        if k0 then
+            acc[slot] = acc[slot] + (b - a) - (over - o0)
+            acc[slot .. "Kb"] = acc[slot .. "Kb"] + (collectgarbage("count") - k0)
+            if count then acc[count] = acc[count] + 1 end
+        end
+        over = over + (a - tin) + (Now() - b) + perRead
+        return ...
+    end
+    local function Timed(f, slot, count)
+        return function(...)
+            local tin = Now()
+            local k0 = depth == 0 and collectgarbage("count") or nil
+            depth = depth + 1
+            local o0 = over
+            local a = Now()
+            return Finish(tin, a, o0, k0, slot, count, f(...))
+        end
+    end
+    local HBDPins = LibStub("HereBeDragons-Pins-2.0")
+    local keepPins, keepApi, keepCreate = {}, {}, CreateFrame
+    if calls and marks then
+        local pinNames = { AddWorldMapIconWorld = "world", AddMinimapIconWorld = "mini", RemoveAllWorldMapIcons = false, RemoveMinimapIcon = false,
+            RemoveWorldMapIcon = false, AddWorldMapIconMap = "world", AddMinimapIconMap = "mini", RemoveAllMinimapIcons = false }
+        for k, count in pairs(pinNames) do
+            if HBDPins[k] then keepPins[k] = HBDPins[k] HBDPins[k] = Timed(HBDPins[k], "pins", count or nil) end
+        end
+        for k, f in pairs(methods) do
+            if type(f) == "function" then keepApi[k] = f methods[k] = Timed(f, "api") end
+        end
+        CreateFrame = Timed(CreateFrame, "frames")
+    end
+    local function What(i, open)
+        local k = K[i]
+        if k == -1 then return "work's end" end
+        if k == -2 then
+            local w = WHO[i] ~= 0 and (defined[WHO[i]] or ("line " .. WHO[i])) or "a way in"
+            return "in: " .. w
+        end
+        return ("step %d/%d"):format(k, U[i])
+    end
+    -- a portion's start: a step the mark before it in Work, Work's end its last step, a way in its start
+    local function Part(i, s)
+        local t = ("%s %.4f ms (memory %+.1f KB, the collector's ends and atomic phases %d, canary %.4f ms"):format(What(i), MS[i], KB[i] - KB[s], CY[i] - CY[s], math.max(CA[i], CA[s]))
+        if calls then
+            local A = ACC
+            t = t .. ("; pins %.4f ms %+.1f KB, %d world %d minimap; widget methods %.4f ms %+.1f KB; frames made %.4f ms"):format(A.pins[i] - A.pins[s],
+                A.pinsKb[i] - A.pinsKb[s], A.world[i] - A.world[s], A.mini[i] - A.mini[s], A.api[i] - A.api[s], A.apiKb[i] - A.apiKb[s], A.frames[i] - A.frames[s])
+        end
+        return t .. ")"
+    end
+    local canaries = {}
+    local spikes, portionMax = {}, {}
+    -- (a build's steps, the collector stopped or not: the first step of each stage of a phase against the others - how
+    -- many of each over 0.25 ms and over 0.2 ms, and their time per piece of work against the stage's others)
+    local stage = { first = 0, firstOver = 0, firstHigh = 0, other = 0, otherOver = 0, otherHigh = 0, ratios = {} }
+    local dots = { both = 0, bothPins = 0, bothMs = 0, bothOwn = 0, bothKb = 0, bothOwnKb = 0, world = 0, worldPins = 0, worldMs = 0, worldOwn = 0,
+        worldKb = 0, worldOwnKb = 0 }
+    -- one spike's cause, from its own marks (s: its start's mark): the collector (a cycle ended, or memory was freed,
+    -- in it); the computer (its canary 1.5 times the run's median or more); with the wrapped calls HereBeDragons' pins,
+    -- the mock's widget methods or frames made (half its time or more in them); a run's start (the head's tick in the
+    -- run's first frames); the head's tick; or the work of its kind
+    local function Cause(i, s, frameNo, median)
+        if CY[i] > CY[s] or KB[i] < KB[s] then return "the collector" end
+        local canary = math.max(CA[i], CA[s])
+        if canary >= 1.5 * median then return ("the computer (the canary %.1f times its median)"):format(canary / median) end
+        if calls then
+            local A = ACC
+            if A.pins[i] - A.pins[s] >= MS[i] / 2 then return "HereBeDragons' pins" end
+            if A.api[i] - A.api[s] >= MS[i] / 2 then return "the mock's widget methods" end
+            if A.frames[i] - A.frames[s] >= MS[i] / 2 then return "frames made" end
+        end
+        local w = What(i)
+        if w == "in: WaysTick" then return frameNo <= 12 and "a run's start (the head's tick)" or "the head's tick" end
+        if w:find("^in: ") then return w end
+        return "its own work"
+    end
+    local function Analyse(cell, n, runFrame0)
+        for i = 1, nR do canaries[i] = CA[i] end
+        for i = nR + 1, #canaries do canaries[i] = nil end
+        table.sort(canaries)
+        local median = canaries[math.max(1, math.floor(nR / 2))] or 0
+        -- each portion's start mark, the frames' sums and their largest part
+        local open, prev = nil, nil
+        local frameAt, frameSum, frameFirst, worst, worstStart = nil, 0, 1, nil, nil
+        local starts = {}
+        local function Close(last)
+            if frameAt and (worst or frameSum > 1.0) then
+                local frameNo = math.floor((frameAt - runFrame0) * 60 + 0.5)
+                local t = {}
+                for j = frameFirst, last do
+                    if starts[j] then t[#t + 1] = Part(j, starts[j]) end
+                end
+                local cause = worst and Cause(worst, worstStart, frameNo, median) or "the sum of its portions"
+                spikes[#spikes + 1] = cause
+                MNote("MEASURE a13 spike", ("%s %d, frame %d of the run: sum %.4f ms, the collector's ends and atomic phases %d; the largest part %s %.4f ms - %s; parts: %s")
+                    :format(cell, n, frameNo, frameSum, CY[last] - CY[frameFirst], worst and What(worst) or "-", worst and MS[worst] or 0, cause, table.concat(t, "; ")))
+            end
+        end
+        for i = 1, nR do
+            if AT[i] ~= frameAt then
+                Close(i - 1)
+                frameAt, frameSum, frameFirst, worst, worstStart = AT[i], 0, i, nil, nil
+            end
+            local k = K[i]
+            local s
+            if k == -3 then open = i
+            elseif k == -4 then open, prev = nil, i
+            elseif k == -2 then s, open = open, nil
+            elseif k == -1 then s, prev = prev, nil
+            else s, prev = prev, i end
+            starts[i] = s
+            if s then
+                frameSum = frameSum + MS[i]
+                local key = k >= 0 and k or What(i)
+                if MS[i] > (portionMax[key] or 0) then portionMax[key] = MS[i] end
+                if MS[i] > 0.25 and (not worst or MS[i] > MS[worst]) then worst, worstStart = i, s end
+                if calls and k == 202 then
+                    local A = ACC
+                    local pins = (A.world[i] - A.world[s]) + (A.mini[i] - A.mini[s])
+                    if pins > 0 then
+                        local own = MS[i] - (A.pins[i] - A.pins[s]) - (A.api[i] - A.api[s]) - (A.frames[i] - A.frames[s])
+                        local g = (A.mini[i] - A.mini[s]) > 0 and "both" or "world"
+                        dots[g], dots[g .. "Pins"], dots[g .. "Ms"], dots[g .. "Own"] = dots[g] + 1, dots[g .. "Pins"] + pins, dots[g .. "Ms"] + MS[i], dots[g .. "Own"] + own
+                        local kb = KB[i] - KB[s]
+                        dots[g .. "Kb"] = dots[g .. "Kb"] + kb
+                        dots[g .. "OwnKb"] = dots[g .. "OwnKb"] + kb - (A.pinsKb[i] - A.pinsKb[s]) - (A.apiKb[i] - A.apiKb[s]) - (A.framesKb[i] - A.framesKb[s])
+                    end
+                end
+            end
+        end
+        Close(nR)
+        -- the build's stages (a kind below 100 in its thousand: not a search's, not the dots' or the thread's)
+        local seenKind, perOp = {}, {}
+        for i = 1, nR do
+            local k = K[i]
+            if k > 0 and k % 1000 < 100 and starts[i] then
+                local first = not seenKind[k]
+                seenKind[k] = true
+                local g = first and "first" or "other"
+                stage[g] = stage[g] + 1
+                if MS[i] > 0.25 then stage[g .. "Over"] = stage[g .. "Over"] + 1 end
+                if MS[i] > 0.2 then stage[g .. "High"] = stage[g .. "High"] + 1 end
+                if U[i] >= 64 then
+                    local q = perOp[k] or { n = 0, sum = 0 }
+                    perOp[k] = q
+                    if first then q.first = MS[i] / U[i] else q.n, q.sum = q.n + 1, q.sum + MS[i] / U[i] end
+                end
+            end
+        end
+        for _, q in pairs(perOp) do
+            if q.first and q.n > 0 then stage.ratios[#stage.ratios + 1] = q.first / (q.sum / q.n) end
+        end
+        for i = 1, nR do starts[i] = nil end
+    end
+    -- the two load ways of 800 edges: Codex' stairs (three east, one north-east: its diagonals' corners stay points -
+    -- no arc) and (0.2.4 a9 R1, Codex N1) his way with arcs (eight east, four north, eight east, four south)
+    local WAYS800 = {}
+    do
+        local stairs, x, y = { { 5, 5 } }, 5, 5
+        for i = 1, 800 do
+            if i % 4 == 0 then x, y = x + 1, y + 1 else x = x + 1 end
+            stairs[#stairs + 1] = { x, y }
+        end
+        local arcs = { { 5, 5 } }
+        x, y = 5, 5
+        local pattern = { { 1, 0, 8 }, { 0, 1, 4 }, { 1, 0, 8 }, { 0, -1, 4 } }
+        local n, p = 0, 1
+        while n < 800 do
+            local d = pattern[p]
+            for _ = 1, d[3] do
+                if n < 800 then
+                    x, y = x + d[1], y + d[2]
+                    arcs[#arcs + 1] = { x, y }
+                    n = n + 1
+                end
+            end
+            p = p % 4 + 1
+        end
+        WAYS800 = { { name = "stairs", way = stairs }, { name = "arcs", way = arcs } }
+    end
+    local way
+    local filler, row = {}, 0
+    while #filler < 7199 do
+        local r = {}
+        for c = 0, 99 do r[#r + 1] = { 5 + (row % 2 == 0 and c or 99 - c), 300 + row } end
+        for _, q in ipairs(r) do if #filler < 7199 then filler[#filler + 1] = q end end
+        row = row + 1
+    end
+    local function Pieces(kind)
+        local e = {}
+        if kind == "GREV" then
+            local back = {}
+            for i = #way, 1, -1 do back[#back + 1] = way[i] end
+            WAYS.Ride(e, back, { falls = 1 })
+        else
+            WAYS.Ride(e, way)
+        end
+        WAYS.Ride(e, filler)
+        return e
+    end
+    local HBD = LibStub("HereBeDragons-2.0")
+    local OFF = 30000
+    local keepHBD = { HBD.GetWorldCoordinatesFromZone, HBD.GetPlayerWorldPosition, HBD.GetZoneCoordinatesFromWorld, HBD.GetZoneDistance }
+    local keepStep, keepClock = Core.ThreadStep, ns.WaysClock
+    local core = 0
+    Core.ThreadStep = function(T, budget)
+        local t0 = Now()
+        local used = keepStep(T, budget)
+        local ms = Now() - t0
+        if ms > core then core = ms end
+        return used
+    end
+    local results = {}
+    local ok, err = pcall(function()
+        for _, w8 in ipairs(WAYS800) do
+          way = w8.way
+          for _, kind in ipairs({ "GREV", "OBS" }) do
+            for _, temp in ipairs({ "cold", "warm" }) do
+                local runs = {}
+                local W
+                for n = 1, 20 do
+                    if temp == "cold" or n == 1 then
+                        if W then W.Done() end
+                        W = WAYS.World(Pieces(kind))
+                        W.w, W.h = 25000, 12500
+                        HBD.GetWorldCoordinatesFromZone = function(_, zx, zy, map) return zx * W.w + (map - 1400) * OFF, zy * W.h, 1 end
+                        HBD.GetPlayerWorldPosition = function() return player.x * W.w + (player.map - 1400) * OFF, player.y * W.h, 1 end
+                        HBD.GetZoneCoordinatesFromWorld = function(_, wx, wy, map) return (wx - (map - 1400) * OFF) / W.w, wy / W.h end
+                        HBD.GetZoneDistance = function(_, m1, x1, y1, m2, x2, y2)
+                            return math.sqrt(((x1 - x2) * W.w + (m1 - m2) * OFF) ^ 2 + ((y1 - y2) * W.h) ^ 2)
+                        end
+                        ns.WaysClock, Core.mark = V, marks and Mark or nil
+                        WorldMapFrame:Show()
+                        if temp == "warm" then
+                            -- (the net built once, before the warm runs)
+                            W.At(way[1][1], way[1][2])
+                            ns.db.nodes[W.Z] = { W.Node(way[#way][1], way[#way][2]) }
+                            ns.StartRun("ore", W.Z)
+                            for _ = 1, 600 do advance(1 / 60) if W.Read().state == "net" then break end end
+                            ns.StopRun(true)
+                            advance(0.1)
+                        end
+                    end
+                    ns.WaysPerf(true)
+                    core = 0
+                    W.At(way[1][1], way[1][2])
+                    ns.db.nodes[W.Z] = { W.Node(way[#way][1], way[#way][2]) }
+                    local gen0 = (select(1, ns.WaysState()) or { core = { gen = -1 } }).core
+                    gen0 = gen0 and gen0.gen or -1
+                    nR = 0
+                    if gcStop then collectgarbage("collect") collectgarbage("stop") end
+                    local runFrame0 = GetTime()
+                    ns.StartRun("ore", W.Z)
+                    local frames, published, drawn = 0, nil, nil
+                    local _, _, wh = ns.RouteWaysHead()
+                    while frames < 1200 and not drawn do
+                        advance(1 / 60)
+                        frames = frames + 1
+                        local nav = ns.WaysState()
+                        if not published and nav and nav.core.state == "net" and nav.core.gen ~= gen0 then published = frames end
+                        if published and ns.WaysDisplay().kind == "thread" and not wh.job and wh.top > 0 then drawn = frames end
+                    end
+                    local d = ns.WaysDiag()
+                    runs[#runs + 1] = { core = core, step = d.step, peak = d.peak, pub = published, drawn = drawn, fromPub = drawn and published and drawn - published,
+                        arcs = ns.WaysThread().arcs, late = d.late, given = d.cancelled, over = d.over }
+                    ns.StopRun(true)
+                    advance(0.1)
+                    if gcStop then collectgarbage("restart") end
+                    if marks then Analyse(w8.name .. " " .. kind .. " " .. temp, n, runFrame0) end
+                end
+                if W then W.Done() end
+                results[#results + 1] = { way = w8.name, kind = kind, temp = temp, runs = runs }
+            end
+          end
+        end
+    end)
+    Core.ThreadStep, ns.WaysClock, Core.mark = keepStep, keepClock, nil
+    for k, f in pairs(keepPins) do HBDPins[k] = f end
+    for k, f in pairs(keepApi) do methods[k] = f end
+    CreateFrame = keepCreate
+    if gcStop then collectgarbage("restart") end
+    if jitOff then jit.on() end
+    HBD.GetWorldCoordinatesFromZone, HBD.GetPlayerWorldPosition, HBD.GetZoneCoordinatesFromWorld, HBD.GetZoneDistance = keepHBD[1], keepHBD[2], keepHBD[3], keepHBD[4]
+    WorldMapFrame:Hide()
+    if not ok then error(err, 0) end
+    -- (0.2.4 a9 R1, Codex M2) each cell on its own: its runs over 0.25 ms a step or 1.0 ms a frame, its runs not drawn,
+    -- (the way with arcs) its runs without an arc. Not drawn or no arc: a failure whatever the clock. Over the limits:
+    -- a failure with the thread's CPU time and LuaJIT's compiler off (as the game: no compiler; a compiler's trace is
+    -- translated in the call that runs it) - with the wall clock or the compiler on noted only.
+    local fails = {}
+    for _, r in ipairs(results) do
+        local c, s, p, fp, fr, overStep, overFrame, miss, noArc, minArcs = 0, 0, 0, 0, 0, 0, 0, 0, 0, math.huge
+        for _, x in ipairs(r.runs) do
+            c, s, p = math.max(c, x.core), math.max(s, x.step), math.max(p, x.peak)
+            if x.fromPub then fp, fr = math.max(fp, x.fromPub), math.max(fr, x.drawn) else miss = miss + 1 end
+            if x.step > 0.25 then overStep = overStep + 1 end
+            if x.peak > 1.0 then overFrame = overFrame + 1 end
+            if (x.arcs or 0) < 1 then noArc = noArc + 1 end
+            if (x.arcs or 0) < minArcs then minArcs = x.arcs or 0 end
+        end
+        local cell = r.way .. " " .. r.kind .. " " .. r.temp
+        MNote("MEASURE a9 " .. cell, ("core %.4f ms, step %.4f ms (%d runs over 0.25), frame %.4f ms (%d runs over 1.0); published -> drawn %d frames (%.2f s), start -> drawn %d frames; %d runs not drawn; arcs %d at the least")
+            :format(c, s, overStep, p, overFrame, fp, fp / 60, fr, miss, minArcs))
+        for i, x in ipairs(r.runs) do
+            MNote("MEASURE a9 run", ("%s %d: core %.4f step %.4f frame %.4f pub %s drawn %s arcs %s (late %s, cancelled %s, over the limits %s)"):format(cell, i, x.core, x.step,
+                x.peak, tostring(x.pub), tostring(x.drawn), tostring(x.arcs), tostring(x.late), tostring(x.given), tostring(x.over)))
+        end
+        if miss > 0 then fails[#fails + 1] = ("%s: %d runs not drawn"):format(cell, miss) end
+        if r.way == "arcs" and noArc > 0 then fails[#fails + 1] = ("%s: %d runs without an arc"):format(cell, noArc) end
+        if r == results[#results] then
+            -- (0.2.4 a13) the most each portion took in all the runs, the map dots' shares, every spike's cause
+            local keys = {}
+            for k in pairs(portionMax) do keys[#keys + 1] = k end
+            table.sort(keys, function(x, y)
+                if type(x) == type(y) then return x < y end
+                return type(x) == "number"
+            end)
+            local t = {}
+            for _, k in ipairs(keys) do t[#t + 1] = ("%s %.4f"):format(type(k) == "number" and ("step " .. k) or k, portionMax[k]) end
+            MNote("MEASURE a13 portions", ("the most each portion took (ms; the collector %s%s): %s"):format(gcStop and "stopped in the runs" or "running",
+                calls and ", the calls wrapped" or "", table.concat(t, ", ")))
+            if calls then
+                local d = dots
+                MNote("MEASURE a13 dots", ("map dots' steps with minimap pins %d (%.1f pins a step, %.4f ms a pin, of it %.4f ms outside the pins' calls, the widget methods and frames made; %.3f KB a pin, of it %.3f KB outside them); world map only %d (%.1f pins a step, %.4f ms a pin, of it %.4f ms; %.3f KB a pin, of it %.3f KB)")
+                    :format(d.both, d.bothPins / math.max(1, d.both), d.bothMs / math.max(1, d.bothPins), d.bothOwn / math.max(1, d.bothPins),
+                        d.bothKb / math.max(1, d.bothPins), d.bothOwnKb / math.max(1, d.bothPins),
+                        d.world, d.worldPins / math.max(1, d.world), d.worldMs / math.max(1, d.worldPins), d.worldOwn / math.max(1, d.worldPins),
+                        d.worldKb / math.max(1, d.worldPins), d.worldOwnKb / math.max(1, d.worldPins)))
+            end
+            table.sort(stage.ratios)
+            local rq = stage.ratios
+            MNote("MEASURE a13 stages", ("a build's steps: the first of a stage %d (%d over 0.25 ms, %d over 0.2), the others %d (%d over 0.25 ms, %d over 0.2); time per piece of work, the first step against its stage's others: median %.2f, the quarter above %.2f, the most %.2f (%d stages)")
+                :format(stage.first, stage.firstOver, stage.firstHigh, stage.other, stage.otherOver, stage.otherHigh, rq[math.max(1, math.floor(#rq / 2))] or 0,
+                    rq[math.max(1, math.floor(#rq * 3 / 4))] or 0, rq[#rq] or 0, #rq))
+            local byCause = {}
+            for _, c in ipairs(spikes) do byCause[c] = (byCause[c] or 0) + 1 end
+            t = {}
+            for k, v in pairs(byCause) do t[#t + 1] = ("%s %d"):format(k, v) end
+            table.sort(t)
+            MNote("MEASURE a13 causes", ("%d frames with a part over 0.25 ms or a sum over 1.0 ms: %s"):format(#spikes, #t > 0 and table.concat(t, ", ") or "none"))
+        end
+        if cpu and jitOff then
+            if c > 0.25 then fails[#fails + 1] = ("%s: a call of the thread's core of %.4f ms (0.25 at the most)"):format(cell, c) end
+            if overStep > 0 then fails[#fails + 1] = ("%s: %d runs with a step over 0.25 ms (%.4f at the most)"):format(cell, overStep, s) end
+            if overFrame > 0 then fails[#fails + 1] = ("%s: %d runs with a frame over 1.0 ms (%.4f at the most)"):format(cell, overFrame, p) end
+        end
+    end
+    assert(#fails == 0, table.concat(fails, "; "))
 end)
 
 step("Ways donation: canonical own pieces, no private fields, bounds and sliced multipart export", function()
@@ -36823,12 +41043,159 @@ end)
 step("Ways donation: copy window, focus, Escape, hint once per character, no channel traffic", function()
     assert(loadfile(ROOT .. "/tools/ways_donation_ui_test.lua"))()({ns=ns,fire=fire,sent=sentMessages,slash=slash})
 end)
+-- (0.2.4 a16, order 2026-11-27_claude_auftrag_0.2.4-a16 part 3, Sven's word of 27.11.) The ways' donation stood on
+-- Fishing (a6) and was in the way there: it belongs to Sharing, under "Paths" - the switch and the button right under
+-- the route line's switch and its line, no heading of their own. Room for it: the three lines under "Route line and
+-- arrow follow your ridden paths" are one short line now (in Sven's screenshot "(always straight)" lay over "Without
+-- height..."), the three old lines are the switch's tooltip, the height warning with them. Sharing keeps its fixed rows,
+-- so nothing lies over anything only while every line under a switch stays one line - in all languages: the mock's
+-- widths (6 px a Latin letter, 11 a CJK sign, 12 px a line: wider than the game's small font) in the width the page has
+-- in the main window - 780 - 2 x 18 - 2 x 8 = 728 for the tab, 728 - 14 - 160 - 28 - 16 = 510 for the page; a line
+-- under a switch from x 30 (480 px), a switch's label from 28, the status lines from 6 (four lines and the channel
+-- note in their 76 px), the page's description in its two lines. No saved setting changes its name or value.
+step("Options 0.2.4 a16: the donation is on Sharing under Paths, Fishing has none; the route switch has one short line and its tooltip with the height warning; nothing on Sharing lies over anything in all languages; the button and the switch work there", function()
+    local L = ns.L
+    local SHORT = "Gaps are guessed. The run window shows the guessed share."
+    local TIP = { "Uses the ways you have ridden yourself. Gaps between them are guessed.",
+        "The run window shows the guessed share, without the first and last yards (always straight).",
+        "Without height, a way may cross under a bridge or into a cave." }
+    local ROUTE, HINTSW = "Route line and arrow follow your ridden paths", "Donation hint in chat"
+    local NOTE = "Not in the sharing channel yet (it is joined up to 30 seconds after login)." -- (0.2.4 a17)
+    local keep = { url = ns.WaysDonationFormURL, lang = ns.db.language, off = ns.db.waysDonationHintOff, section = ns.db.optionsSection,
+        add = GameTooltip.AddLine, chan = GetChannelName, join = JoinTemporaryChannel, public = ns.db.sync.public, enabled = ns.db.sync.enabled }
+    local ok, err = pcall(function()
+        ns.WaysDonationFormURL = "https://example.invalid/manual-form" -- (the button is shown with a form)
+        ns.ShowOptionsSection("general") ns.ShowOptionsSection("sync")
+        local function Find(kind, text, page)
+            for _, f in ipairs(allFrames) do
+                if f.__kind == kind and f.__text == text and (not page or f.__parent == page) and f.__parent ~= GathercraftWaysDonation then return f end
+            end
+        end
+        -- the options' page of this key - the newest one (a step before may have had the options built again)
+        local function Page(key)
+            local p
+            for _, f in ipairs(allFrames) do if f.__kind == "Frame" and f.key == key and f.__parent == GathercraftOptions.__content then p = f end end
+            if not p then for _, f in ipairs(allFrames) do if f.__kind == "Frame" and f.key == key then p = f end end end
+            return p
+        end
+        local function Box(label) return label.__pts.LEFT and label.__pts.LEFT[1] end -- (a page with fixed rows)
+        local sync, fishing = Page("sync"), Page("fishing")
+        assert(sync and fishing and not sync.rows and sync:IsShown(), "test setup: the pages Sharing (fixed rows, shown) and Fishing")
+        -- 1. Fishing has no donation line any more: no switch, no button, no heading "Ways"
+        for _, f in ipairs(allFrames) do
+            if f.__parent == fishing then
+                assert(f.__text ~= L[HINTSW] and f.__text ~= L["Share my ways..."] and f.__text ~= L["Ways"], "on Fishing still: " .. tostring(f.__text))
+            end
+        end
+        -- 2. on Sharing, under Paths: the route switch, its one line, the donation switch, the button, then "Right now"
+        local paths, now = Find("FontString", L["Paths"], sync), Find("FontString", L["Right now"], sync)
+        local route, donation = Find("FontString", L[ROUTE], sync), Find("FontString", L[HINTSW], sync)
+        local short, button = Find("FontString", L[SHORT], sync), Find("Button", L["Share my ways..."], sync)
+        assert(paths and now and route and donation and short and button, "test setup: Paths, Right now, the two switches, the line and the button on Sharing")
+        local function Y(f) return (f.__pts.TOPLEFT and f.__pts.TOPLEFT[2]) end
+        local ys = { Y(paths), Y(Box(route)), Y(short), Y(Box(donation)), Y(button), Y(now) }
+        for i = 2, #ys do assert(ys[i] < ys[i - 1], ("Sharing: row %d at %s is not under row %d at %s"):format(i, tostring(ys[i]), i - 1, tostring(ys[i - 1]))) end
+        assert(Y(Box(donation)) == Y(short) - 2 - 16 and Y(button) == Y(Box(donation)) - 26,
+            ("the donation: switch at %s, button at %s, the line above at %s"):format(tostring(Y(Box(donation))), tostring(Y(button)), tostring(Y(short))))
+        -- the route switch's one line; its old three lines only in its tooltip
+        for _, t in ipairs(TIP) do assert(not Find("FontString", L[t], sync), "still a line on Sharing: " .. t) end
+        local tip = {}
+        GameTooltip.AddLine = function(self, t, ...) tip[#tip + 1] = t return keep.add(self, t, ...) end
+        local box = Box(route)
+        assert(box.__scripts.OnEnter, "the route switch has no tooltip")
+        box.__scripts.OnEnter(box)
+        GameTooltip.AddLine = keep.add
+        assert(tip[1] == L[ROUTE] and tip[2] == L[TIP[1]] and tip[3] == L[TIP[2]] and tip[4] == L[TIP[3]] and #tip == 4,
+            "the route switch's tooltip: " .. table.concat(tip, " / "))
+        -- 3. the donation switch and the button work where they are now; the saved name and value as before
+        local dbox = Box(donation)
+        ns.db.waysDonationHintOff = nil
+        GathercraftOptions:Refresh()
+        assert(dbox:GetChecked(), "the donation hint is on unless turned off")
+        dbox:SetChecked(false) dbox.__scripts.OnClick(dbox)
+        assert(ns.db.waysDonationHintOff == true, "unticked is saved as " .. tostring(ns.db.waysDonationHintOff))
+        dbox:SetChecked(true) dbox.__scripts.OnClick(dbox)
+        assert(ns.db.waysDonationHintOff == nil, "ticked is saved as " .. tostring(ns.db.waysDonationHintOff))
+        assert(button:IsShown() and button.__scripts.OnClick, "the button is not shown on Sharing")
+        button.__scripts.OnClick(button)
+        assert(GathercraftWaysDonation and GathercraftWaysDonation:IsShown(), "the button on Sharing opens no donation window")
+        GathercraftWaysDonation:Hide()
+        -- 4. nothing on Sharing lies over anything, in every language (the status with its channel note: not in it yet)
+        GetChannelName = function(name) if name == "GathercraftSync" then return 0 end return keep.chan(name) end
+        JoinTemporaryChannel = function() end
+        ns.db.sync.enabled, ns.db.sync.public = true, true
+        slash("sync public") slash("sync public") -- (left and asked again: not in it)
+        assert(not select(4, ns.SyncSummary()), "test setup: not in the channel")
+        local function Px(text)
+            local px = 0
+            for ch in (text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gmatch("[%z\1-\127\194-\244][\128-\191]*") do px = px + (#ch >= 3 and 11 or 6) end
+            return px
+        end
+        local PAGE_W, ROOM = 510, 640 - 112 - 18 - 4 - 66
+        local seen = 0
+        for _, lang in ipairs(ns.LANGUAGES) do
+            if lang.code ~= "auto" then
+                seen = seen + 1
+                ns.db.language = lang.code ns.ApplyLanguage() GathercraftOptions:Refresh()
+                ns.ShowOptionsSection("sync")
+                sync.__scripts.OnUpdate(sync, 3) -- (the status lines, as every 2 s)
+                local status
+                for _, f in ipairs(allFrames) do
+                    if f.__parent == sync and f.__kind == "FontString" and type(f.__text) == "string" then
+                        local text, tl, right, left = f.__text, f.__pts.TOPLEFT, f.__pts.RIGHT, f.__pts.LEFT
+                        if left and left[1] and left[1].__kind == "CheckButton" then
+                            -- a switch's label: one line next to its box, inside the page
+                            assert(Px(text) <= PAGE_W - 28, ("%s: the label '%s' is %d px wide, the page has %d"):format(lang.code, text, Px(text), PAGE_W - 28))
+                        elseif right and tl and tl[1] == 30 then
+                            -- a line under a switch: one line in its 16 px
+                            assert(Px(text) <= PAGE_W - 30, ("%s: the line '%s' needs %d px, one line has %d"):format(lang.code, text, Px(text), PAGE_W - 30))
+                        elseif right and tl and tl[1] == 6 then
+                            status = text
+                        elseif right and tl and tl[1] == 0 and tl[2] == -34 then
+                            -- the page's description: two lines at the most (from -34 to the first switch at -62)
+                            assert(math.ceil(Px(text) / PAGE_W) <= 2, ("%s: the description needs %d lines"):format(lang.code, math.ceil(Px(text) / PAGE_W)))
+                        end
+                    end
+                end
+                -- (0.2.4 a17) the channel note says the 30 s the join may take now
+                assert(status and status:find(L[NOTE], 1, true),
+                    ("%s: the status lines with the channel note (sync %s, public %s, in the channel %s): %s"):format(lang.code,
+                        tostring(ns.db.sync.enabled), tostring(ns.db.sync.public), tostring(select(4, ns.SyncSummary())), (tostring(status):gsub("\n", " / "))))
+                -- (0.2.4 a17) each status line one line: the four and the channel note are five in the 76 px (the game's
+                -- line is about 14 px - a sixth would run over the page's end)
+                local lines = 0
+                for line in (status .. "\n"):gmatch("(.-)\n") do
+                    lines = lines + 1
+                    assert(Px(line) <= PAGE_W - 6, ("%s: the status line '%s' needs %d px, one line has %d"):format(lang.code, line, Px(line), PAGE_W - 6))
+                end
+                assert(lines == 5, ("%s: %d status lines (four and the channel note)"):format(lang.code, lines))
+                assert(ns.OptionsUsedHeight().sync <= ROOM, ("%s: Sharing goes down to %d px of %d"):format(lang.code, ns.OptionsUsedHeight().sync, ROOM))
+            end
+        end
+        assert(seen == 10, "ten languages of text (esMX shows esES): " .. seen)
+        -- the new line in every language
+        for lang, d in pairs(ns.Locales) do assert(type(d[SHORT]) == "string" and d[SHORT] ~= "" and d[SHORT] ~= SHORT, lang .. ": not translated - " .. SHORT) end
+        for lang, d in pairs(ns.Locales) do assert(type(d[NOTE]) == "string" and d[NOTE] ~= "" and d[NOTE] ~= NOTE and d[NOTE]:find("30", 1, true), lang .. ": not translated - " .. NOTE) end
+    end)
+    GameTooltip.AddLine, GetChannelName, JoinTemporaryChannel = keep.add, keep.chan, keep.join
+    if GathercraftWaysDonation then GathercraftWaysDonation:Hide() end
+    ns.WaysDonationFormURL, ns.db.waysDonationHintOff = keep.url, keep.off
+    ns.db.sync.enabled, ns.db.sync.public = keep.enabled, keep.public
+    ns.db.language = keep.lang ns.ApplyLanguage()
+    slash("sync on") -- (joined again at the mock's number)
+    advance(3)
+    ns.ShowOptionsSection(keep.section or "map")
+    GathercraftOptions:Refresh()
+    if not ok then error(err, 0) end
+end)
 step("Ways donation: no form hides the button, all nine translations and unchanged idle data", function()
     local keys = {
         "Share my ways...", "Donation hint in chat", "The form is not ready yet",
-        "Form link (Ctrl+C)", "Part %d of %d", "Previous part", "Next part", "Preparing...",
+        "Form link (Ctrl+C)", "Part %d of %d - paste it into the field \"Part %d\"",
+        "Last part (%d of %d) - paste it into \"Part %d\", then submit the form once.",
+        "Paste it into the field \"Part 1\", then submit the form once.", "Previous part", "Next part", "Preparing...",
         "Could not prepare the ways. Close this window and try again.",
-        "Help build the path network for everyone. This text contains only the ways you have ridden, as 25-yard steps: no names, no prices, no times, no character. Copy it (Ctrl+C) and paste it into the form at the link below.",
+        "Help build the path network for everyone. This text contains only the ways you have ridden, as 25-yard steps: no names, no prices, no times, no character. Open the form at the link below. Copy each part (Ctrl+C) and paste it into its own field: Part 1 into \"Part 1\", Part 2 into \"Part 2\", and so on. Submit the form once, after the last part.",
         "Includes today's ways and this session. Nothing is uploaded by the addon; this is a submission for manual review.",
         "You have recorded %d path steps. Help build the path network for everyone: /gcr shareways (this hint will not show again)",
         "  /gcr shareways    - copy your ridden ways for the donation form",
@@ -36843,7 +41210,7 @@ step("Ways donation: no form hides the button, all nine translations and unchang
     end
     local keep=ns.WaysDonationFormURL
     ns.WaysDonationFormURL=""
-    ns.ShowOptionsSection("general") ns.ShowOptionsSection("fishing")
+    ns.ShowOptionsSection("general") ns.ShowOptionsSection("sync")
     local found
     for _, f in ipairs(allFrames) do
         if f.__kind=="Button" and f:GetText()==ns.L["Share my ways..."] and f:GetParent()~=GathercraftWaysDonation then
@@ -36853,15 +41220,140 @@ step("Ways donation: no form hides the button, all nine translations and unchang
     assert(found,"options button missing")
     assert(not found:IsShown(),"button visible without a form")
     ns.WaysDonationFormURL="https://example.invalid/manual-form"
-    ns.ShowOptionsSection("general") ns.ShowOptionsSection("fishing")
+    ns.ShowOptionsSection("general") ns.ShowOptionsSection("sync")
     assert(found:IsShown(),"button absent with a form")
     ns.WaysDonationFormURL=keep
-    ns.ShowOptionsSection("general") ns.ShowOptionsSection("fishing")
+    ns.ShowOptionsSection("general") ns.ShowOptionsSection("sync")
     ns.WaysDonationHintRefresh()
     if not keep or keep=="" then assert(not ns.WaysDonationHintFrame:GetScript("OnUpdate"),"idle polling without form") end
 end)
+-- (0.2.4 release, order addendum "Spendenfenster", 28.11.) The form has the fields "Part 1" ... "Part 10" on one page,
+-- sent once; a donation came in with everything in field 1. The window says it now: each part into its own field,
+-- the form sent once after the last part. The status line of a part: "Part n of N - ... the field "Part n"", the last
+-- one "... then submit the form once", a single part the same without numbers. The field names stay English in every
+-- language. The status line sits above the buttons now (two lines at the most), the skipped line above it, the export
+-- field ends above that: nothing lies over anything, in every language (the mock's text measure: 6 px a letter, 11 px
+-- a CJK sign, 12 px a line).
+step("Ways donation 0.2.4: each part into its own field - the status line names the form's field \"Part n\" for every part and says to submit once at the last (1, 2 and 5 parts; enUS, deDE); the new description; in every language the keys with their numbers in order; nothing overlaps in the window in all eleven languages", function()
+    local DESC = "Help build the path network for everyone. This text contains only the ways you have ridden, as 25-yard steps: no names, no prices, no times, no character. Open the form at the link below. Copy each part (Ctrl+C) and paste it into its own field: Part 1 into \"Part 1\", Part 2 into \"Part 2\", and so on. Submit the form once, after the last part."
+    local PART = "Part %d of %d - paste it into the field \"Part %d\""
+    local LAST = "Last part (%d of %d) - paste it into \"Part %d\", then submit the form once."
+    local ONE = "Paste it into the field \"Part 1\", then submit the form once."
+    local keep = { lang = ns.db.language, url = ns.WaysDonationFormURL, paths = ns.db.paths }
+    local ok, err = pcall(function()
+        ns.WaysDonationFormURL = "https://example.invalid/manual-form"
+        local e = {}
+        for i = 1, 50 do e[((math.floor(i / 100) + 1) * 1024 + 2 * (i % 100) + 1) * 9 + 5] = (100 * 256 + 1) * 16384 + 600 end
+        ns.db.paths = { zones = { [1412] = { e = e } }, total = 50 }
+        ns.OpenWaysDonation()
+        local f = assert(_G.GathercraftWaysDonation, "the donation window")
+        for _ = 1, 10000 do
+            local update = f:GetScript("OnUpdate")
+            if not update then break end
+            update(f, 1 / 60)
+        end
+        assert(f.parts, "test setup: no parts")
+        -- the status line of part <n> of <total> parts, as the window shows it (stepped to by its buttons)
+        local function Status(n, total)
+            f.parts = {}
+            for i = 1, total do f.parts[i] = "GCWAYS2|part " .. i end
+            f.part = n + 1
+            f.previous:GetScript("OnClick")(f.previous) -- (to part n)
+            assert(f.part == n, ("test setup: at part %s, wanted %d"):format(tostring(f.part), n))
+            return f.status:GetText()
+        end
+        local fails = {}
+        local function check(cond, text) if not cond then fails[#fails + 1] = text end end
+        for _, code in ipairs({ "enUS", "deDE" }) do
+            ns.db.language = code ns.ApplyLanguage()
+            local L = ns.L
+            local want = {
+                { 1, 1, L[ONE] },
+                { 1, 2, L[PART]:format(1, 2, 1) }, { 2, 2, L[LAST]:format(2, 2, 2) },
+                { 1, 5, L[PART]:format(1, 5, 1) }, { 3, 5, L[PART]:format(3, 5, 3) }, { 5, 5, L[LAST]:format(5, 5, 5) },
+            }
+            for _, w in ipairs(want) do
+                local got = Status(w[1], w[2])
+                check(got == w[3], ("%s, part %d of %d: %q (wanted %q)"):format(code, w[1], w[2], tostring(got), w[3]))
+                check(tostring(got):find("\"Part " .. w[1] .. "\"", 1, true),
+                    ("%s, part %d of %d: the form's field \"Part %d\" not named as it is: %q"):format(code, w[1], w[2], w[1], tostring(got)))
+                local last = w[1] == w[2]
+                if code == "enUS" then
+                    check((tostring(got):find("submit", 1, true) ~= nil) == last,
+                        ("%s, part %d of %d: says to submit %s"):format(code, w[1], w[2], last and "not at the last part" or "before the last part"))
+                end
+            end
+        end
+        -- the window's description in enUS
+        ns.db.language = "enUS" ns.ApplyLanguage()
+        local desc
+        for _, fs in ipairs(allFrames) do
+            if fs.__parent == f and fs.__kind == "FontString" and fs.__text == DESC then desc = fs end
+        end
+        check(desc, "the window's description is not the new one")
+        -- in every language: the four keys, their numbers in the same order, the field names as they are
+        for lang, d in pairs(ns.Locales) do
+            for _, key in ipairs({ DESC, PART, LAST, ONE }) do
+                local tr = d[key]
+                local function Marks(s) local m = {} for x in tostring(s):gmatch("%%[ds]") do m[#m + 1] = x end return table.concat(m, " ") end
+                check(type(tr) == "string" and tr ~= "" and tr ~= key and Marks(tr) == Marks(key),
+                    ("%s: %q not translated or other numbers: %s"):format(lang, key:sub(1, 40), tostring(tr)))
+                for name in key:gmatch("\"(Part [%d%%]+d?)\"") do
+                    check(tostring(tr):find("\"" .. name .. "\"", 1, true), ("%s: the field %q is not named as it is: %s"):format(lang, name, tostring(tr)))
+                end
+            end
+        end
+        -- nothing lies over anything, in every language: the buttons where they were, the status line above them (two
+        -- lines at the most in its width), the skipped line above it, the export field above that; the description
+        -- leaves the export field 200 px at least
+        local function Px(text)
+            local px = 0
+            for ch in (text or ""):gmatch("[%z\1-\127\194-\244][\128-\191]*") do px = px + (#ch >= 3 and 11 or 6) end
+            return px
+        end
+        local function Lines(text, w) local n = 0 for para in (text .. "\n"):gmatch("([^\n]*)\n") do n = n + math.max(1, math.ceil(Px(para) / w)) end return n end
+        local prev, nextB = f.previous.__pts.BOTTOM, f.next.__pts.BOTTOM
+        check(prev[1] == -195 and prev[2] == 75 and nextB[1] == 195 and nextB[2] == 75, "the buttons moved")
+        local st, sk = f.status.__pts.BOTTOM, f.skipped.__pts.BOTTOM
+        local scrollBottom
+        for _, fr in ipairs(allFrames) do
+            if fr.__parent == f and fr.__kind == "ScrollFrame" then scrollBottom = fr.__pts.BOTTOMRIGHT[4] end
+        end
+        local W = f.status:GetWidth()
+        check(st and st[2] >= 75 + 24, ("the status line at %s, the buttons end at 99"):format(tostring(st and st[2])))
+        check(W >= 500 and W <= 580, ("the status line %s px wide (wanted the window's width)"):format(tostring(W)))
+        local seen = 0
+        for _, lang in ipairs(ns.LANGUAGES) do
+            if lang.code ~= "auto" then
+                seen = seen + 1
+                ns.db.language = lang.code ns.ApplyLanguage()
+                local L = ns.L
+                local most = 0
+                for _, s in ipairs({ L[ONE], L[PART]:format(10, 10, 10), L[LAST]:format(10, 10, 10), L["Preparing..."],
+                    L["Could not prepare the ways. Close this window and try again."] }) do
+                    most = math.max(most, Lines(s, W))
+                end
+                check(most <= 2, ("%s: the status line needs %d lines in %d px"):format(lang.code, most, W))
+                check(st[2] + 12 * most <= sk[2], ("%s: the status line (%d lines from %d) runs into the skipped line at %d"):format(lang.code, most, st[2], sk[2]))
+                local skLines = Lines(L["Skipped damaged path pieces: %d"]:format(9999), f.skipped:GetWidth() or 580)
+                check(skLines == 1, ("%s: the skipped line needs %d lines"):format(lang.code, skLines))
+                check(sk[2] + 12 <= scrollBottom, ("%s: the skipped line runs into the export field (at %s)"):format(lang.code, tostring(scrollBottom)))
+                local dl = Lines(L[DESC], 580)
+                local tl = Lines(L["Includes today's ways and this session. Nothing is uploaded by the addon; this is a submission for manual review."], 580)
+                local room = 560 - scrollBottom - (48 + 12 * dl + 10 + 12 * tl + 16)
+                check(dl <= 6 and room >= 200, ("%s: the description needs %d lines, the export field keeps %d px"):format(lang.code, dl, room))
+            end
+        end
+        check(seen == 10, "ten languages of text (esMX shows esES): " .. seen)
+        assert(#fails == 0, #fails .. " wrong:\n" .. table.concat(fails, "\n"))
+    end)
+    if _G.GathercraftWaysDonation then _G.GathercraftWaysDonation:Hide() end
+    ns.WaysDonationFormURL, ns.db.paths = keep.url, keep.paths
+    ns.db.language = keep.lang ns.ApplyLanguage()
+    if not ok then error(err, 0) end
+end)
 
-step("S4a-1: translated layout fits every page and donation lives on Fishing", function()
+step("S4a-1: translated layout fits every page; the ways' two switches stand beside the donation on Sharing", function()
     assert(loadfile(ROOT .. "/tools/ways_sync_layout_test.lua"))()(ns, allFrames)
 end)
 for _,part in ipairs({"format", "identity", "touch", "controls"}) do
@@ -36879,6 +41371,16 @@ end
 for _, part in ipairs({ "merge", "window", "quota", "origin", "validate", "store", "transitions", "expiry", "off", "display", "arrival", "frame", "stock", "tables" }) do
     step("S4a-3: " .. part, function()
         assert(loadfile(ROOT .. "/tools/ways_receive_test.lua"))()(part, { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note, timers = timers, eventFrames = eventFrames })
+    end)
+end
+-- (0.2.5 a9, the merge of the release 0.2.4 - Codex' points from the look at the probe merge) the node messages'
+-- sending of 0.2.4 and the ways' P and W through the one send tick, together; the login of 0.2.4 with the ways' sync on
+for _, m in ipairs({
+    { "channel", "the channel lost, the guild goes on, the channel back at another number - the node messages first, each once, the W 5 s behind them, a ping busy meanwhile; a ping takes its tick before a node message; left on purpose and joined again - the old channel messages let go, the W to the new number only" },
+    { "login", "the login with the ways' sync on and a W ready - no P and no W before GathercraftSync is joined, none into General; the join once, behind General, at 30 s without one, never with the public channel off; the line about GathercraftSync on /1 once" },
+}) do
+    step("Merge 0.2.4 + ways sync, " .. m[1] .. ": " .. m[2], function()
+        assert(loadfile(ROOT .. "/tools/merge_024_test.lua"))()(m[1], { ns = ns, fire = fire, slash = slash, advance = advance, eventFrames = eventFrames })
     end)
 end
 

@@ -74,13 +74,14 @@ local ANSWER_COOLDOWN = 300   -- seconds: a zone is answered at most once in thi
 local QUEUE_MAX = 60          -- outgoing messages waiting at most (about a minute of sending)
 local QUEUE_ANSWER_MAX = 20   -- answers to zone queries only while fewer than this wait
 local MAX_ITEM_ID = 2 ^ 31 - 1
-local JOIN_DELAY = 8          -- seconds after login (let General/Trade join first)
+local JOIN_DELAY = 8          -- seconds after login at the earliest (let General/Trade join first)
+local JOIN_LATEST = 30        -- (0.2.4 a16) seconds after login at the latest, General or not (see LoginJoin)
 local VERSION_MAX = 24        -- characters of a version a player may send (V:gc<version>)
 
 local TYPE_CODE = { herb = "h", ore = "o", chest = "c" }
 local CODE_TYPE = { h = "herb", o = "ore", c = "chest" }
 
-local queue = {}              -- outgoing messages { text, target, answer }
+local queue = {}              -- outgoing messages { text, target, answer, gen }
 local sendTicker                -- the ticker that sends the queue, one message every SEND_INTERVAL
 -- (0.2.5 S4a-2) the ways' messages go through the same tick, under their own prefix, only into the public
 -- channel, only with no node message waiting and WAY_QUIET seconds after the last one (WaysSend.lua)
@@ -90,6 +91,10 @@ local lastNodeAt = -math.huge
 local waySentAt = {}
 local lastWayAt, pingAt = -math.huge, -math.huge -- the last ways message and the last ping that went (GetTime)
 local channelID
+-- (0.2.4 a13, Codex' check of a10, M1) counts at every leave on purpose (/gcr sync off, public off): a channel message
+-- belongs to the join it was made in - one made before the leave is let go, also when the channel is joined again
+-- before the queue's next turn. The guild's messages do not belong to a join.
+local channelGen = 0
 local rate = {}               -- sender -> { start, count }
 local lastQuery = {}          -- mapID -> time (kept in the saved data: a /reload doesn't ask again)
 local answering = {}          -- mapID -> our answer to a zone question, from the question to its last packet (see OnQuery)
@@ -173,9 +178,9 @@ local function Perf()
     if ns.MiniPinCounts then near, inZone = ns.MiniPinCounts() end
     -- (own messages heard back: since login - does this realm send our own
     -- messages back to us? AnswerStops counts on it and has a rule without it)
-    ns.Print(("perf (%s): sync messages received %d, send attempts %d; nodes announced %d (before any check); refused: %d messages over the budget, %d nodes over the limit per player; refused by the game when sending: %d throttled, %d channel throttled, %d channel not valid; other addons' messages %d; time in the receive and send handlers %.1f ms; own messages heard back %d of %d send attempts since login; %s; minimap pins: %d near / %d in zone"):format(
+    ns.Print(("perf (%s): sync messages received %d, send attempts %d; nodes announced %d (before any check); refused: %d messages over the budget, %d nodes over the limit per player; refused by the game when sending: %d throttled, %d channel throttled, %d channel not valid; other addons' messages %d; time in the receive and send handlers %.1f ms; own messages heard back %d of %d send attempts since login; refused for where they came from since login: %d from another channel, %d of unknown origin; %s; minimap pins: %d near / %d in zone"):format(
         what, b.msgIn, b.msgOut, b.nodes, b.overBudget, b.overLimit, b.throttled or 0, b.chanThrottled or 0, b.badChannel or 0, b.other, b.ms,
-        perf.back or 0, perf.sent or 0, kb and ("memory %.1f MB"):format(kb / 1024) or "memory not readable in this client", near, inZone))
+        perf.back or 0, perf.sent or 0, perf.otherChannel or 0, perf.unknownOrigin or 0, kb and ("memory %.1f MB"):format(kb / 1024) or "memory not readable in this client", near, inZone))
 end
 
 ---------------------------------------------------------------------------
@@ -209,6 +214,14 @@ local function LearnSelf(sender, text, sent)
     return false
 end
 
+-- (0.2.4 a12) whether LearnSelf would take the sender for oneself (the same rule) - nothing learned
+local function SelfLike(sender, text)
+    local t = sentAt[text]
+    if not t or time() - t > 10 then return false end
+    local short, me = ShortName(sender), ns.Readable(UnitName("player"), "sync")
+    return me ~= nil and short:sub(1, #me + 1) == me .. " "
+end
+
 local function IsFriend(sender)
     if C_FriendList and C_FriendList.GetFriendInfo then
         local ok, info = pcall(C_FriendList.GetFriendInfo, ShortName(sender))
@@ -232,7 +245,7 @@ local function Enqueue(text, target, answer)
         stats.dropped = stats.dropped + 1
         return false
     end
-    queue[#queue + 1] = { text = text, target = target, answer = answer }
+    queue[#queue + 1] = { text = text, target = target, answer = answer, gen = channelGen }
     return true
 end
 
@@ -412,17 +425,20 @@ end
 ns.SyncWaySent = WaySent -- (the tests)
 ns.SyncQueued = function() return #queue end -- (the tests: node messages waiting)
 
--- success: the result's success value (the game's Enum) or true; anything else - an error, a result that
--- cannot be read - is a failure (F4 §B)
-local function WayOK(result)
-    if ns.AnySecret("ways send", result) then return false end
+-- (0.2.4 a16, Codex' check of a14; 0.2.5 S4a-2, F4 §B - one rule for both since the merge of 28.11.2026) whether the
+-- game took a message: the result's success value (the game's Enum) or true (an older client); anything else - a
+-- refusal, an error caught in Send, a result that cannot be read - is no success. Asked for a node message to the
+-- guild (its echo's proof) and for every P and W.
+local function SendOK(result)
+    if ns.AnySecret("sync send result", result) then return false end
     return result == true or (RESULT.Success ~= nil and result == RESULT.Success)
 end
 
--- (0.2.5 a4, R1 H1) The number GathercraftSync has right now, read at the transport for P and W: the game can
--- give the channel another number while it runs, without a new join - the number kept at the join may be
--- another channel's by then. nil when it is not known (no number, or one that cannot be read): then nothing
--- goes out. (The node messages still use the number kept at the join - see the R1 report.)
+-- (0.2.4 a10 for the node messages; 0.2.5 a4, R1 H1 for P and W - one function) The number GathercraftSync has
+-- right now, read at the send: the game can give the channel another number while it runs, without a new join - the
+-- number kept at the join (channelID) may be another channel's by then. nil when it is not known (no number, or one
+-- that cannot be read - also before the join after a login): then nothing goes to the channel, neither a node
+-- message nor a P or W.
 local function WayChannel()
     if not GetChannelName then return end
     local id = GetChannelName(CHANNEL)
@@ -431,8 +447,8 @@ local function WayChannel()
 end
 ns.SyncWayChannel = WayChannel -- (the tests)
 
--- (0.2.5 S4a-2) No node message waits: a ways message may go. Success is the result's success value (the
--- game's Enum) or true; anything else, an error or a result that cannot be read is a failure (F4 §B).
+-- (0.2.5 S4a-2) No node message waits: a ways message may go - to the number GathercraftSync has right now, never to
+-- one kept from before; without a number it stays where it is (WaysSend.lua takes nothing).
 local function SendWay()
     local W = ns.WaysSend
     if not (W and W.Take and DB().enabled and DB().public) then return end
@@ -445,7 +461,7 @@ local function SendWay()
     local result = Send(WAY_PREFIX, text, "CHANNEL", target)
     lastWayAt = now
     WaySent(text)
-    W.Result(WayOK(result), now, result)
+    W.Result(SendOK(result), now, result)
 end
 ns.SyncWayQuiet = function(now) return #queue == 0 and now - lastNodeAt >= WAY_QUIET end
 -- (0.2.5 S4a-2, F4.4 §3) /gcr ways ping goes through this coordinator, and only while it is free right now:
@@ -460,38 +476,37 @@ ns.SyncWayNow = function(text)
     pingAt, lastWayAt = now, now
     local result = Send(WAY_PREFIX, text, "CHANNEL", target)
     WaySent(text)
-    return WayOK(result), result
+    return SendOK(result), result
 end
 -- (WaysSend: what it counts) the sender is oneself (also a two-part name, learned from the echo of an own
 -- ways text), the sender is blocked
 ns.SyncSenderFlags = function(sender, text)
     return IsSelf(sender) or LearnSelf(sender, text, waySentAt), DB().blocked[ShortName(sender)] == true
 end
--- (0.2.5 a5, R2-M1) only whether the sender is blocked - nothing learned: asked before WaysSend knows where a
--- message came from (SyncSenderFlags, which may learn an own two-part name, comes only after that)
+-- (0.2.5 a5, R2-M1 for P and W; 0.2.4 a12 for the node messages - one function) only whether the sender is blocked -
+-- nothing learned: asked before the receiving knows where a message came from (what learns an own two-part name -
+-- SyncSenderFlags, LearnSelf - comes only after that)
 ns.SyncSenderBlocked = function(sender)
     return DB().blocked[ShortName(sender)] == true
 end
 
-local function SendNext()
-    -- (a ping took the place of this tick's message: never two in one tick)
-    if GetTime() - pingAt < SEND_INTERVAL then return end
-    local item
-    repeat
-        -- (the packets of a stopped answer cost no turn: what waits behind them goes out now)
-        item = table.remove(queue, 1)
-        if not item then return SendWay() end
-    until not (item.answer and AnswerStops(item.answer, item))
-    lastNodeAt = GetTime()
+-- one message out (a channel message to the number `target`; without one it is let go, as before)
+local function Out(item, target)
     local ok, err
+    local guildSent = false
     if item.target == "GUILD" then
         if IsInGuild() then
             ok, err = Send(PREFIX, item.text, "GUILD")
+            -- (0.2.4 a16, Codex' check of a14) only a send the game took: a refused one or one that threw is no proof
+            guildSent = SendOK(ok)
         end
-    elseif channelID and channelID > 0 then
-        ok, err = Send(PREFIX, item.text, "CHANNEL", channelID)
+    elseif target then
+        ok, err = Send(PREFIX, item.text, "CHANNEL", target)
     end
-    if item.target ~= "GUILD" then
+    -- (0.2.4 a14, Codex' check of a12, M1) a text that went to the guild is the proof for its echo there too: with the
+    -- public channel off the own messages go to the guild only (the receiving lets only GathercraftSync and the guild
+    -- teach a name)
+    if item.target ~= "GUILD" or guildSent then
         sentAt[item.text] = time()
         for text, t in pairs(sentAt) do
             if time() - t > 60 then sentAt[text] = nil end
@@ -500,6 +515,49 @@ local function SendNext()
     if item.answer then AnswerSent(item.answer, item.text) end
     Debug(("sent [%s] %s -> %s%s"):format(item.target, item.text:sub(1, 60), tostring(ok),
         err and (" (" .. tostring(err) .. ")") or ""))
+end
+
+local function SendNext()
+    -- (0.2.5 S4a-2: a ping took the place of this tick's message: never two in one tick)
+    if GetTime() - pingAt < SEND_INTERVAL then return end
+    local item
+    repeat
+        -- (the packets of a stopped answer cost no turn: what waits behind them goes out now)
+        item = table.remove(queue, 1)
+        -- (0.2.5 S4a-2) no node message waits: a ways message may go
+        if not item then return SendWay() end
+    until not (item.answer and AnswerStops(item.answer, item))
+    -- (0.2.5 S4a-2) lastNodeAt: when a node message last left the queue, sent or let go - the ways keep 5 s from it
+    -- (WAY_QUIET); one that waits for the channel's number has not left it (and no way goes meanwhile: the queue is
+    -- not empty, and without the number SendWay sends nothing)
+    if item.target == "GUILD" or not (channelID and channelID > 0) or item.gen ~= channelGen then
+        -- (the guild's; a channel message after the channel was left: let go, as before - (0.2.4 a13) also when it was
+        -- joined again since)
+        lastNodeAt = GetTime()
+        return Out(item)
+    end
+    -- (0.2.4 a10) in the channel: to the number it has right now
+    local target = WayChannel()
+    if target then
+        lastNodeAt = GetTime()
+        return Out(item, target)
+    end
+    -- not known: nothing goes to the channel, the message waits in front; a guild message behind it goes in this
+    -- turn (one message a turn, as before - the guild's do not wait for the channel)
+    table.insert(queue, 1, item)
+    local i = 2
+    while i <= #queue do
+        local g = queue[i]
+        if g.target == "GUILD" then
+            table.remove(queue, i)
+            if not (g.answer and AnswerStops(g.answer, g)) then
+                lastNodeAt = GetTime()
+                return Out(g)
+            end
+        else
+            i = i + 1
+        end
+    end
 end
 
 local function Coord(v)
@@ -1165,6 +1223,43 @@ local function WithinBudget()
     return true
 end
 
+-- (0.2.4 a12 for the node messages; 0.2.5 a4/a5 for P and W - one function since the merge of 28.11.2026: WaysSend.lua
+-- uses this one, ns.SyncOrigin) Where a channel message came from, by the fields of the event (its channel's number,
+-- the 7th; its name, the 8th): "sync" from GathercraftSync (number `channel`), "other" from another channel,
+-- "unknown" when the event does not say.
+-- (0.2.5 a7, R1-M1: asked for every message when it comes - the answer to the last question is kept: the messages
+-- of a channel all ask the same. The answer hangs on all three: the channel's number, the number field, the name
+-- field.)
+local lastChannel, lastID, lastName, lastFrom
+local function Origin(channel, localID, name)
+    if ns.AnySecret("sync heard origin", localID, name) then return "unknown" end
+    if lastFrom and channel == lastChannel and localID == lastID and name == lastName then return lastFrom end
+    lastChannel, lastID, lastName, lastFrom = channel, localID, name, nil
+    local byNumber, byName
+    if type(localID) == "number" and localID > 0 then byNumber = localID == channel end
+    if type(name) == "string" and name ~= "" then
+        local n, base = name:match("^(%d+)%.%s*(.+)$")
+        if base then
+            byName = base:lower() == "gathercraftsync" and tonumber(n) == channel
+        else
+            byName = name:lower() == "gathercraftsync"
+        end
+    end
+    lastFrom = ((byNumber == false or byName == false) and "other") or ((byNumber or byName) and "sync") or "unknown"
+    return lastFrom
+end
+ns.SyncOrigin = Origin
+
+-- (0.2.4 a12) where a node message came from: the guild; a channel as Origin says ("unknown" too while the number
+-- GathercraftSync has now is not known); "direct" for a whisper, the party or the raid - never an own message back
+local function From(distribution, localID, name)
+    if distribution == "GUILD" then return "guild" end
+    if distribution ~= "CHANNEL" then return "direct" end
+    local channel = WayChannel()
+    if not channel then return "unknown" end
+    return Origin(channel, localID, name)
+end
+
 local function Receive(prefix, text, distribution, sender, dry, localID, chanName, f5, f6, f9)
     if prefix == WAY_PREFIX then
         -- (0.2.5 S4a-2) the ways' own prefix: WaysSend's S.Heard takes what comes (0.2.5 a6: it puts the message
@@ -1194,8 +1289,29 @@ local function Receive(prefix, text, distribution, sender, dry, localID, chanNam
     local msgKind, msgMap = text:match("^(%u):(%d+)")
     msgMap = tonumber(msgMap)
     if not dry then
+        -- (0.2.4 a12, as WaysSend in 0.2.5 a5, R2-M1) the kind, where it came from and whether the sender is blocked
+        -- before anything that learns who oneself is: a node message from another channel - or one the event does not
+        -- say where from, or from a blocked player - right after the own one with the same text never makes its
+        -- sender oneself. Only GathercraftSync and the guild, where the own messages come back, teach an own
+        -- two-part name. A message from another channel is refused; one of unknown origin only if it looks like the
+        -- own echo (own or not: nobody can tell - neither learned nor taken as somebody else's), the others as before.
+        local kind = text:match("^(%u):")
+        local from = From(distribution, localID, chanName)
+        if from == "other" then
+            perf.otherChannel = (perf.otherChannel or 0) + 1
+            return
+        end
+        local mine = IsSelf(sender)
+        if not mine and (kind == "N" or kind == "Q" or kind == "V") and not ns.SyncSenderBlocked(sender) then
+            if from == "sync" or from == "guild" then
+                mine = LearnSelf(sender, text)
+            elseif from == "unknown" and SelfLike(sender, text) then
+                perf.unknownOrigin = (perf.unknownOrigin or 0) + 1
+                return
+            end
+        end
         -- our own messages come back from the channel: not worth a debug line
-        if IsSelf(sender) or LearnSelf(sender, text) then
+        if mine then
             perf.back = (perf.back or 0) + 1
             AnswerEcho(text)
             return
@@ -1335,6 +1451,7 @@ local function LeaveChannel()
         LeaveChannelByName(CHANNEL)
     end
     channelID = nil
+    channelGen = channelGen + 1 -- (0.2.4 a13) what waits for the channel was made for the join that ends here
     versionSaid.channel = nil -- (joined again: said again)
 end
 
@@ -1373,6 +1490,7 @@ local function CountPending()
     return n
 end
 
+local OrderLine -- (0.2.4 a21) GathercraftSync before the zone channels: the line, or nil (below)
 local function Status()
     local peers, now, recent = 0, time(), {}
     for name, p in pairs(stats.peers) do
@@ -1385,8 +1503,13 @@ local function Status()
     ns.Print((L["Sync %s, public channel %s (%s), guild %s."]):format(
         DB().enabled and L["|cff00ff00ON|r"] or L["|cffff0000OFF|r"],
         DB().public and "on" or "off",
-        (channelID and channelID > 0) and ("#" .. channelID) or L["not joined"],
+        -- (0.2.4 a13) the number GathercraftSync has now (the one of the join may be another channel's by then); "?" while
+        -- the game gives none - its messages wait
+        (channelID and channelID > 0) and ("#" .. (WayChannel() or "?")) or L["not joined"],
         IsInGuild() and "yes" or "no"))
+    -- (0.2.4 a21) GathercraftSync before the zone channels (from an older version): the line, as long as it is so
+    local orderLine = OrderLine and OrderLine()
+    if orderLine then print("  " .. orderLine) end
     print((L["  Players seen (1h): %d   Messages received: %d   Incoming: %.1f/s"]):format(
         peers, stats.received, incomingRate))
     print((L["  Imported this session: %d   Waiting for confirmation: %d"]):format(stats.imported, CountPending()))
@@ -1482,6 +1605,206 @@ frame:RegisterEvent("PLAYER_LOGIN")
 frame:RegisterEvent("CHAT_MSG_ADDON")
 frame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 
+---------------------------------------------------------------------------
+-- (0.2.4 a16, order part 2; a player on Discord: GathercraftSync landed on
+-- /1) The join after the login, once, behind General. A channel gets the
+-- lowest free number, and a slow client had no General yet when the fixed
+-- 8 s were over. Now the join waits for a zone channel (General, Trade, ...)
+-- in the channel list: 8 s after the login at the earliest, 30 s at the
+-- latest (an instance, no General).
+-- (0.2.4 a18, Codex' check of a17) What tells is the channel list alone:
+-- one of the game's server channels in GetChannelList (ZoneListed), looked
+-- at at 8 s and at every channel notice (CHAT_MSG_CHANNEL_NOTICE) or list
+-- update (CHANNEL_UI_UPDATE) while it waits. A notice is only the cue to
+-- look - nothing of it is kept: in a16/a17 a notice counted on its own, and
+-- a zone channel left again could leave one behind (told by its id and by
+-- its base name, left by its id). The list lagging behind at the login: the
+-- join comes with its next update; General never in the list: at 30 s.
+-- Two one-shot timers, and the two events only while it waits: no ticker.
+-- Nothing else is left, moved or set.
+-- Nothing to wait for at 8 s: sync or the public channel off (JoinChannel
+-- does nothing then, as before), or GathercraftSync in the list already (a
+-- /reload: nothing to order).
+---------------------------------------------------------------------------
+local loginJoin             -- nil (not armed), "early" (before 8 s), "wait", "done"
+local loginGen, loginAt = 0, 0
+
+-- the strings among the values (GetChannelList: id, name, disabled, ...); one that cannot be read: none at all
+local function Names(...)
+    local t = {}
+    for i = 1, select("#", ...) do
+        local v = select(i, ...)
+        if ns.AnySecret("sync channel list", v) then return {} end
+        if type(v) == "string" then t[#t + 1] = v end
+    end
+    return t
+end
+
+-- whether a zone channel is in the channel list: its name (or the part before " - ") one of the game's server channels
+local function ZoneListed()
+    if not (GetChannelList and EnumerateServerChannels) then return false end
+    local okS, server = pcall(function() return Names(EnumerateServerChannels()) end)
+    local okL, list = pcall(function() return Names(GetChannelList()) end)
+    if not (okS and okL) then return false end
+    local isServer = {}
+    for _, name in ipairs(server) do isServer[name] = true end
+    for _, name in ipairs(list) do
+        if name ~= CHANNEL and (isServer[name] or isServer[name:match("^(.-) %- ") or ""]) then return true end
+    end
+    return false
+end
+
+local function LoginJoin(why)
+    if loginJoin ~= "wait" then return end
+    loginJoin = "done"
+    frame:UnregisterEvent("CHANNEL_UI_UPDATE")
+    frame:UnregisterEvent("CHAT_MSG_CHANNEL_NOTICE")
+    JoinChannel()
+    Debug(("login join: %s (%.1f s after the login)"):format(why, GetTime() - loginAt))
+    C_Timer.After(2, CurrentZoneQuery)
+end
+
+-- from 8 s on, at every event while it waits: the join now when there is nothing (more) to wait for - (0.2.4 a18) a
+-- zone channel in the list now; when tells the debug line
+local function LoginJoinTry(when)
+    if loginJoin ~= "wait" then return end
+    if not (DB().enabled and DB().public) then return LoginJoin("sync or the public channel off") end
+    local id = GetChannelName(CHANNEL)
+    if not ns.AnySecret("sync channel number", id) and type(id) == "number" and id > 0 then
+        return LoginJoin("in " .. CHANNEL .. " already")
+    end
+    if ZoneListed() then return LoginJoin("a zone channel in the list at " .. when) end
+end
+
+-- the login; told twice while it waits, the first one's timers stay. Returns the login's number for its timers.
+local function LoginJoinArm()
+    if loginJoin == "early" or loginJoin == "wait" then return loginGen end
+    loginGen, loginJoin, loginAt = loginGen + 1, "early", GetTime()
+    frame:RegisterEvent("CHANNEL_UI_UPDATE")
+    frame:RegisterEvent("CHAT_MSG_CHANNEL_NOTICE")
+    local gen = loginGen
+    C_Timer.After(JOIN_LATEST, function()
+        -- (0.2.4 a19, Codex' check of a18) what was seen until now - the list is not read again for a line
+        if gen == loginGen then LoginJoin(JOIN_LATEST .. " s, no zone channel seen in the list") end
+    end)
+    return gen
+end
+local function LoginJoinEight(gen)
+    if gen ~= loginGen or loginJoin ~= "early" then return end
+    loginJoin = "wait"
+    LoginJoinTry(JOIN_DELAY .. " s")
+end
+
+---------------------------------------------------------------------------
+-- (0.2.4 a21, Sven's live test with a20) GathercraftSync on /1 from an
+-- older version: the game keeps a channel of one's own over the logout and
+-- joins it at the login itself, before General - the login join sees "in it
+-- already" and joins nothing. Seen now: once a zone channel is in the list,
+-- looked at where the login join looks (8 s, a channel notice, the list's
+-- update - also when the join is done already), at 30 s at the latest.
+-- GathercraftSync's number below the lowest number of a zone channel: said
+-- once a session in the chat, and in /gcr sync while it is so. Nothing is
+-- joined, left or moved for it: the player's /leave and a relog put it
+-- behind, as a new join. Sync or the public channel off: nothing. Its own
+-- frame for the two events; the login join's stay as they are.
+---------------------------------------------------------------------------
+local orderCheck            -- nil (not armed), "early" (before 8 s), "wait", "done"
+local orderGen = 0
+local orderTold             -- the line was said this session
+local orderFrame = CreateFrame("Frame")
+
+local function Pack(...) return { n = select("#", ...), ... } end
+
+-- GathercraftSync's number, and the lowest numbered zone channel's number and name (as the client gives it) in the
+-- channel list (GetChannelList: number, name, disabled, ...); nothing when the list cannot be read
+local function ChannelOrder()
+    if not (GetChannelList and EnumerateServerChannels) then return end
+    local okS, server = pcall(function() return Names(EnumerateServerChannels()) end)
+    local okL, list = pcall(function() return Pack(GetChannelList()) end)
+    if not (okS and okL) then return end
+    local isServer = {}
+    for _, name in ipairs(server) do isServer[name] = true end
+    local mine, zoneID, zoneName
+    for i = 1, list.n, 3 do
+        local id, name = list[i], list[i + 1]
+        if ns.AnySecret("sync channel order", id, name) then return end
+        if type(id) == "number" and type(name) == "string" then
+            if name == CHANNEL then
+                mine = id
+            elseif (isServer[name] or isServer[name:match("^(.-) %- ") or ""]) and (not zoneID or id < zoneID) then
+                zoneID, zoneName = id, name
+            end
+        end
+    end
+    return mine, zoneID, zoneName
+end
+
+-- the line for one look at the list (GathercraftSync's number, the first zone channel's number and name), or nil;
+-- (0.2.4 release, Codex' check of a21, N1) it says what to do and how to look, it promises no place
+local function LineOf(mine, zoneID, zoneName)
+    if not (mine and zoneID and mine < zoneID) then return end
+    local name = ns.Readable(zoneName, "sync channel order") or "General"
+    return (L["your sync channel is on /%d, before %s. To fix it: type /leave GathercraftSync and log out once, then check with /chatlist."]):format(mine, name)
+end
+OrderLine = function()
+    if not (DB().enabled and DB().public) then return end
+    return LineOf(ChannelOrder())
+end
+
+local function OrderDone(why)
+    orderCheck = "done"
+    orderFrame:UnregisterEvent("CHANNEL_UI_UPDATE")
+    orderFrame:UnregisterEvent("CHAT_MSG_CHANNEL_NOTICE")
+    Debug(("channel order: %s (%.1f s after the login)"):format(why, GetTime() - loginAt))
+end
+
+-- from 8 s on, at every channel event while it waits, and at 30 s (last): decided once a zone channel is in the list
+local function OrderTry(when, last)
+    if orderCheck ~= "wait" then return end
+    if not (DB().enabled and DB().public) then return OrderDone("sync or the public channel off") end
+    -- one look at the list: what is decided and what is said
+    local mine, zoneID, zoneName = ChannelOrder()
+    if not zoneID then
+        if last then OrderDone(JOIN_LATEST .. " s, no zone channel in the list") end
+        return
+    end
+    if not mine then
+        -- (0.2.4 release, Codex' check of a21, M1) in GathercraftSync by its name, its line not in the list yet: on at
+        -- the next update, 30 s at the latest - then it ends quietly
+        local id = GetChannelName(CHANNEL)
+        if not ns.AnySecret("sync channel number", id) and type(id) == "number" and id > 0 then
+            if last then OrderDone(JOIN_LATEST .. " s, " .. CHANNEL .. "'s line not in the list") end
+            return
+        end
+    end
+    local line = LineOf(mine, zoneID, zoneName)
+    if line and not orderTold then
+        orderTold = true
+        ns.Print(line)
+    end
+    OrderDone(("%s /%s, the first zone channel /%d, at %s"):format(CHANNEL, tostring(mine or "-"), zoneID, when))
+end
+
+-- the login (told twice while it waits: the first one's timers stay); returns the login's number for its timers
+local function OrderArm()
+    if orderCheck == "early" or orderCheck == "wait" then return orderGen end
+    orderGen, orderCheck = orderGen + 1, "early"
+    local gen = orderGen
+    C_Timer.After(JOIN_LATEST, function() if gen == orderGen then OrderTry(JOIN_LATEST .. " s", true) end end)
+    return gen
+end
+local function OrderEight(gen)
+    if gen ~= orderGen or orderCheck ~= "early" then return end
+    orderCheck = "wait"
+    orderFrame:RegisterEvent("CHANNEL_UI_UPDATE")
+    orderFrame:RegisterEvent("CHAT_MSG_CHANNEL_NOTICE")
+    OrderTry(JOIN_DELAY .. " s")
+end
+orderFrame:SetScript("OnEvent", Wrap("Sync", function(_, event)
+    OrderTry(event == "CHANNEL_UI_UPDATE" and "the list's update" or "a channel notice")
+end))
+ns.SyncOrderToldReset = function() orderTold = nil end -- for the tests (tools/smoke_test.lua): a new session
+
 frame:SetScript("OnEvent", function(self, event, ...)
     if event == "PLAYER_LOGIN" then
         local db = ns.db
@@ -1527,18 +1850,28 @@ frame:SetScript("OnEvent", function(self, event, ...)
                 PerfTime(t0)
             end)
         end
+        -- (0.2.4 a16) the channel behind General: at 8 s, or when a zone channel comes, 30 s at the latest (LoginJoin);
+        -- the zone's question 2 s after that join, as before
+        local gen = LoginJoinArm()
+        local orderAt = OrderArm() -- (0.2.4 a21) GathercraftSync before the zone channels, from an older version
         C_Timer.After(JOIN_DELAY, function()
-            JoinChannel()
+            LoginJoinEight(gen)
+            OrderEight(orderAt)
             -- once per login in the guild: which Gathercraft this is (0.2.2 d1)
             if DB().enabled and IsInGuild() and not versionSaid.guild then
                 versionSaid.guild = true
                 SayVersion("GUILD")
             end
-            C_Timer.After(2, CurrentZoneQuery)
         end)
+    elseif event == "CHAT_MSG_CHANNEL_NOTICE" then
+        -- (0.2.4 a18) a channel joined or left while the join after the login waits: only the cue to look at the list,
+        -- nothing of the notice is read or kept
+        LoginJoinTry("a channel notice")
+    elseif event == "CHANNEL_UI_UPDATE" then
+        LoginJoinTry("the list's update")
     elseif event == "CHAT_MSG_ADDON" then
-        -- (the 7th and 8th fields: the channel's number and name, for a CHANNEL message - read by WaysSend only; the
-        -- 5th, 6th and 9th go to WaysSend as well: /gcr ways heard shows their types)
+        -- (the 7th and 8th fields: the channel's number and name, for a CHANNEL message - read by the node receiving
+        -- (0.2.4 a12) and by WaysSend; the 5th, 6th and 9th go to WaysSend as well: /gcr ways heard shows their types)
         local prefix, text, distribution, sender, f5, f6, localID, chanName, f9 = ...
         if ns.AnySecret("CHAT_MSG_ADDON", prefix, text, distribution, sender) then return end
         local t0 = debugprofilestop()
