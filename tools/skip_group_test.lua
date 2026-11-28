@@ -106,6 +106,15 @@ return function(part, H)
             assert(t[k] == s[k], ("%s (%s) was touched: %s %s -> %s"):format(Name(n), what, k, tostring(s[k]), tostring(t[k])))
         end
     end
+    -- (0.2.5 a10, Codex' check of a10, M1) what a skip must not learn, field by field from a fixed list - also where
+    -- it was nil before (a table with pairs() would not see a field that was not there)
+    local LEARN = { "hits", "misses", "emptyStreak", "learnStay", "emptyAt" }
+    local function Learned(n) local s = {} for i, k in ipairs(LEARN) do s[i] = n[k] end return s end
+    local function SameLearned(n, before, what)
+        for i, k in ipairs(LEARN) do
+            assert(n[k] == before[i], ("%s learned from the skip (%s): %s %s -> %s"):format(Name(n), what, k, tostring(before[i]), tostring(n[k])))
+        end
+    end
     -- left out by the skip at `now`: visited, the skip's time out, once in the visit log, no pass, a skip mark
     local function Out(n, now, what)
         local run = ns.run
@@ -162,7 +171,7 @@ return function(part, H)
             table.insert(run.points, dup)
             local snaps = { [D] = Snap(D), [herb] = Snap(herb), [tin] = Snap(tin) }
             local learn = {}
-            for _, n in ipairs({ A, B, C }) do learn[n] = { hits = n.hits, misses = n.misses, emptyStreak = n.emptyStreak, learnStay = n.learnStay, emptyAt = n.emptyAt } end
+            for _, n in ipairs({ A, B, C }) do learn[n] = Learned(n) end
             local done, heals, calls, listened = run.done, 0, 0, 0
             ns.SyncSelfHeal = function(...) heals = heals + 1 return keep.heal(...) end
             ns.SyncShare = function(...) calls = calls + 1 return keep.share(...) end
@@ -187,9 +196,7 @@ return function(part, H)
             Message(mark, A, 2)
             -- 11. nothing learned, also once the checks would have come due; no check, no self-healing
             advance(30)
-            for n, l in pairs(learn) do
-                for k, v in pairs(l) do assert(n[k] == v, ("%s learned from the skip: %s %s -> %s"):format(Name(n), k, tostring(v), tostring(n[k]))) end
-            end
+            for _, n in ipairs({ A, B, C }) do SameLearned(n, learn[n], n == A and "the target" or "a neighbour") end
             assert(run.done == done and heals == 0, ("the skip counted a visit (%d) or healed (%d)"):format(run.done - done, heals))
             for _, c in ipairs(run.checking) do assert(c.node ~= A and c.node ~= B and c.node ~= C, "a check of a skipped spot: " .. Name(c.node)) end
             -- and in the 30 s after it no node message of the zone (the zone's question "Q:" of the run's start may come)
@@ -397,11 +404,13 @@ return function(part, H)
                 end
                 advance(30)
                 for _, c in ipairs(r.checking) do assert(c.node ~= C2, "the check did not come due") end
-                return { emptyUntil = C2.emptyUntil and C2.emptyUntil - at, emptyAt = C2.emptyAt and C2.emptyAt - at, misses = C2.misses,
-                    streak = C2.emptyStreak, stay = C2.learnStay and true, judged = judged[C2], logged = Logged(C2) }
+                return { emptyUntil = C2.emptyUntil and C2.emptyUntil - at, emptyAt = C2.emptyAt and C2.emptyAt - at, hits = C2.hits,
+                    misses = C2.misses, streak = C2.emptyStreak, stay = C2.learnStay ~= nil, judged = judged[C2], logged = Logged(C2) }
             end
             local plain, skipped = Scenario(false), Scenario(true)
-            for k, v in pairs(plain) do assert(skipped[k] == v, ("the neighbour's check ended otherwise with the skip: %s %s -> %s"):format(k, tostring(v), tostring(skipped[k]))) end
+            for _, k in ipairs({ "emptyUntil", "emptyAt", "hits", "misses", "streak", "stay", "judged", "logged" }) do
+                assert(skipped[k] == plain[k], ("the neighbour's check ended otherwise with the skip: %s %s -> %s"):format(k, tostring(plain[k]), tostring(skipped[k])))
+            end
             assert(plain.judged == "passed" and plain.logged == 0, "test setup: the check of the neighbour: " .. tostring(plain.judged))
         elseif part == "fresh" then
             -- Test 8: the target seen up 10 s ago is left out (its sighting gone); a neighbour seen 179 s ago is left
@@ -478,7 +487,7 @@ return function(part, H)
             Aim(A)
             local round, done = run.round, run.done
             local learn = {}
-            for _, s in ipairs({ A, N1, N2 }) do learn[s] = { misses = s.misses, hits = s.hits, emptyStreak = s.emptyStreak } end
+            for _, s in ipairs({ A, N1, N2 }) do learn[s] = Learned(s) end
             local now = time()
             local mark = Skip()
             for _, s in ipairs({ A, N1, N2 }) do
@@ -494,7 +503,7 @@ return function(part, H)
                 assert(run.target and not group[run.target], "the route went back to the group: " .. Name(run.target))
             end
             for s, l in pairs(learn) do
-                for k, v in pairs(l) do assert(s[k] == v, Name(s) .. " learned: " .. k) end
+                SameLearned(s, l, "the open rest")
                 for _, c in ipairs(run.checking) do assert(c.node ~= s, "a check of " .. Name(s)) end
                 assert(s.emptyUntil and s.emptyUntil > time(), Name(s) .. ": its time out ended with the round")
             end
