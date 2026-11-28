@@ -232,6 +232,7 @@ ns.Locales.koKR = {
     ["No run target right now. Start one with /gcr run."] = "지금은 경로 목표가 없습니다. /gcr run 으로 시작하세요.",
     ["%s left out for %d min."] = "%s: %d분 동안 제외.",
     ["%s and %d spots nearby left out for %d min."] = "%s 및 근처 %d곳: %d분 동안 제외.",
+    ["%s and 1 spot nearby left out for %d min."] = "%s 및 근처 1곳: %d분 동안 제외.",
     ["Current run: %d nodes left, path %d yd."] = "현재 경로: 남은 채집물 %d개, 경로 %d미터.",
     ["Route preview hidden."] = "경로 미리보기를 숨겼습니다.",
     ["No available nodes on this continent (check /gcr zones)."] = "이 대륙에 사용 가능한 채집물이 없습니다 (/gcr zones 확인).",

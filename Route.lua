@@ -3121,7 +3121,10 @@ local function SkipNode()
         if run.pending then run.pending[n] = nil end
         run.skipUntil[n] = now + SKIP_TIME
     end
-    if #group > 0 then
+    -- (Sven, 28.11.2026) one neighbour: the singular, its own text (each language says it its own way)
+    if #group == 1 then
+        ns.Print((L["%s and 1 spot nearby left out for %d min."]):format(node.name, SKIP_TIME / 60))
+    elseif #group > 1 then
         ns.Print((L["%s and %d spots nearby left out for %d min."]):format(node.name, #group, SKIP_TIME / 60))
     else
         ns.Print((L["%s left out for %d min."]):format(node.name, SKIP_TIME / 60))

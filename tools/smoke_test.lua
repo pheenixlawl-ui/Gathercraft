@@ -41521,7 +41521,7 @@ for _, part in ipairs({
     { "lowchance", "a neighbour below the least chance is left out and counted once, its chance not written (test 14)" },
     { "minimap", "a spot seen after the click stays closed until the round changes, then open; a sync confirmation keeps the skip (test 15)" },
     { "newnode", "a spot new in the circle after the click is planned as usual (test 16)" },
-    { "message", "with three neighbours and without, the minutes from SKIP_TIME, every translation; /gcr unreachable still only its target (test 12)" },
+    { "message", "with three neighbours, one (the singular) and none, the minutes from SKIP_TIME, every translation; /gcr unreachable still only its target (test 12)" },
 }) do
     step("Skip group 0.2.5 a10: " .. part[1] .. " - " .. part[2], function()
         assert(loadfile(ROOT .. "/tools/skip_group_test.lua"))()(part[1], { ns = ns, fire = fire, slash = slash, advance = advance, player = player,

@@ -232,6 +232,7 @@ ns.Locales.zhCN = {
     ["No run target right now. Start one with /gcr run."] = "目前没有路线目标。用 /gcr run 开始。",
     ["%s left out for %d min."] = "%s 暂时跳过，%d分钟。",
     ["%s and %d spots nearby left out for %d min."] = "%s 和附近 %d 个点暂时跳过，%d分钟。",
+    ["%s and 1 spot nearby left out for %d min."] = "%s 和附近 1 个点暂时跳过，%d分钟。",
     ["Current run: %d nodes left, path %d yd."] = "当前路线：剩余%d个采集点，路程%d码。",
     ["Route preview hidden."] = "已隐藏路线预览。",
     ["No available nodes on this continent (check /gcr zones)."] = "此大陆没有可用的采集点（请检查 /gcr zones）。",

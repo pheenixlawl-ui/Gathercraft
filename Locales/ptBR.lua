@@ -232,6 +232,7 @@ ns.Locales.ptBR = {
     ["No run target right now. Start one with /gcr run."] = "Nenhum alvo de rota agora. Inicie uma com /gcr run.",
     ["%s left out for %d min."] = "%s deixado de fora por %d min.",
     ["%s and %d spots nearby left out for %d min."] = "%s e %d pontos próximos deixados de fora por %d min.",
+    ["%s and 1 spot nearby left out for %d min."] = "%s e 1 ponto próximo deixados de fora por %d min.",
     ["Current run: %d nodes left, path %d yd."] = "Rota atual: faltam %d nós, trajeto %d m.",
     ["Route preview hidden."] = "Prévia da rota oculta.",
     ["No available nodes on this continent (check /gcr zones)."] = "Nenhum nó disponível neste continente (veja /gcr zones).",

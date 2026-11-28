@@ -232,6 +232,7 @@ ns.Locales.ruRU = {
     ["No run target right now. Start one with /gcr run."] = "Сейчас нет цели маршрута. Начните его командой /gcr run.",
     ["%s left out for %d min."] = "%s пропущено на %d мин.",
     ["%s and %d spots nearby left out for %d min."] = "%s и точки рядом (%d) пропущены на %d мин.",
+    ["%s and 1 spot nearby left out for %d min."] = "%s и 1 точка рядом пропущены на %d мин.",
     ["Current run: %d nodes left, path %d yd."] = "Текущий маршрут: осталось точек %d, путь %d м.",
     ["Route preview hidden."] = "Предпросмотр маршрута скрыт.",
     ["No available nodes on this continent (check /gcr zones)."] = "На этом континенте нет доступных точек (проверьте /gcr zones).",

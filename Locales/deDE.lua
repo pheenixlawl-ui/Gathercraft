@@ -261,6 +261,7 @@ ns.Locales.deDE = {
     ["No run target right now. Start one with /gcr run."] = "Gerade kein Routenziel. Starte eine Route mit /gcr run.",
     ["%s left out for %d min."] = "%s für %d Min. ausgelassen.",
     ["%s and %d spots nearby left out for %d min."] = "%s und %d Punkte in der Nähe für %d Min. ausgelassen.",
+    ["%s and 1 spot nearby left out for %d min."] = "%s und 1 Punkt in der Nähe für %d Min. ausgelassen.",
     ["Current run: %d nodes left, path %d yd."] = "Aktuelle Route: noch %d Vorkommen, Weg %d m.",
     ["Route preview hidden."] = "Routenvorschau ausgeblendet.",
     ["No available nodes on this continent (check /gcr zones)."] = "Keine verfügbaren Vorkommen auf diesem Kontinent (prüfe /gcr zones).",

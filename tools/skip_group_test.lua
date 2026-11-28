@@ -15,6 +15,10 @@
 local Z = 1476
 local MSG1 = "%s left out for %d min."
 local MSGN = "%s and %d spots nearby left out for %d min."
+-- (Sven, 28.11.2026) one neighbour: the singular, its own text - never "1 spots"
+local ONE = "%s and 1 spot nearby left out for %d min."
+-- the languages without a plural of their own: there the singular may read as the plural with 1
+local NO_PLURAL = { koKR = true, zhCN = true, zhTW = true }
 
 return function(part, H)
     local ns, slash, advance, player = H.ns, H.slash, H.advance, H.player
@@ -113,9 +117,11 @@ return function(part, H)
     end
     local function Message(from, n, count)
         local L = ns.L
-        local want = count > 0 and L[MSGN]:format(n.name, count, 5) or L[MSG1]:format(n.name, 5)
+        local want = count == 1 and L[ONE]:format(n.name, 5) or count > 0 and L[MSGN]:format(n.name, count, 5) or L[MSG1]:format(n.name, 5)
         assert(Said(from, want), "the skip did not say: " .. want)
         if count > 0 then assert(not Said(from, L[MSG1]:format(n.name, 5)), "the old message with neighbours left out") end
+        local plural = L[MSGN]:format(n.name, 1, 5)
+        if count == 1 and plural ~= want then assert(not Said(from, plural), "the plural with one neighbour: " .. plural) end
         local lines = 0
         for i = from + 1, #H.log do
             if H.log[i]:find(want, 1, true) or H.log[i]:find(L[MSG1]:format(n.name, 5), 1, true) then lines = lines + 1 end
@@ -556,13 +562,15 @@ return function(part, H)
             for _, p in ipairs(run.path or {}) do if p.node == new then planned = true end end
             assert(planned, "the new spot is not planned: not on the line")
         elseif part == "message" then
-            -- Test 12: three neighbours - "%s and 3 spots nearby left out for 5 min." (the minutes from SKIP_TIME); none -
-            -- the message as before; every translation with its numbers in order; /gcr unreachable still only its target
+            -- Test 12: three neighbours - "%s and 3 spots nearby left out for 5 min." (the minutes from SKIP_TIME); one -
+            -- "%s and 1 spot nearby ..." (Sven, 28.11.2026: the singular, its own text); none - the message as before;
+            -- every translation with its numbers in order; /gcr unreachable still only its target
             local f = assert(io.open(H.root .. "/Route.lua"))
             local src = f:read("*a") f:close()
             local skipTime = tonumber(src:match("\nlocal SKIP_TIME = (%d+)"))
             assert(skipTime == 300, "SKIP_TIME: " .. tostring(skipTime))
-            assert(src:find('L["' .. MSGN .. '"]', 1, true) and src:find("SKIP_TIME / 60", 1, true), "Route.lua: the message without its minutes from SKIP_TIME")
+            assert(src:find('L["' .. MSGN .. '"]', 1, true) and src:find('L["' .. ONE .. '"]', 1, true) and src:find("SKIP_TIME / 60", 1, true),
+                "Route.lua: the messages without their minutes from SKIP_TIME")
             local A, B, C, D, E = Spot(0, 0), Spot(8, 0), Spot(0, 15), Spot(-10, -10), Spot(100, 0)
             local run = Start({ A, B, C, D, E }, false, -150, 0)
             Aim(A)
@@ -572,18 +580,38 @@ return function(part, H)
             if H.locale == "enUS" then assert(Said(mark, "Copper Vein and 3 spots nearby left out for 5 min."), "the English message") end
             if H.locale == "deDE" then assert(Said(mark, "Copper Vein und 3 Punkte in der Nähe für 5 Min. ausgelassen."), "the German message") end
             Message(mark, A, 3)
+            -- one neighbour: the singular
+            local A1, B1, E1 = Spot(0, 0), Spot(8, 0), Spot(100, 0)
+            run = Start({ A1, B1, E1 }, false, -150, 0)
+            Aim(A1)
+            mark = Skip()
+            assert(Said(mark, L[ONE]:format(A1.name, skipTime / 60)), "the message with one neighbour")
+            if H.locale == "enUS" then
+                assert(Said(mark, "Copper Vein and 1 spot nearby left out for 5 min.") and not Said(mark, "1 spots"), "the English message with one neighbour")
+            end
+            if H.locale == "deDE" then
+                assert(Said(mark, "Copper Vein und 1 Punkt in der Nähe für 5 Min. ausgelassen.") and not Said(mark, "1 Punkte"), "the German message with one neighbour")
+            end
+            Message(mark, A1, 1)
             local A2, E2 = Spot(0, 0), Spot(100, 0)
             run = Start({ A2, E2 }, false, -150, 0)
             Aim(A2)
             mark = Skip()
             Message(mark, A2, 0)
             assert(ns.Locales.deDE[MSGN] == "%s und %d Punkte in der Nähe für %d Min. ausgelassen.", "deDE: " .. tostring(ns.Locales.deDE[MSGN]))
+            assert(ns.Locales.deDE[ONE] == "%s und 1 Punkt in der Nähe für %d Min. ausgelassen.", "deDE, one: " .. tostring(ns.Locales.deDE[ONE]))
             local langs = 0
             for lang, d in pairs(ns.Locales) do
                 langs = langs + 1
                 local tr = d[MSGN]
                 local function Marks(s) local m = {} for x in s:gmatch("%%[ds]") do m[#m + 1] = x end return table.concat(m, " ") end
                 assert(type(tr) == "string" and tr ~= MSGN and Marks(tr) == "%s %d %d" and not tr:find("\\", 1, true), lang .. ": the message - " .. tostring(tr))
+                -- the singular: its own text with the 1 in it, the name and the minutes; where the language has a plural,
+                -- not the plural with 1
+                local one = d[ONE]
+                assert(type(one) == "string" and one ~= ONE and Marks(one) == "%s %d" and one:find("1", 1, true) and not one:find("\\", 1, true),
+                    lang .. ": the message with one neighbour - " .. tostring(one))
+                assert(NO_PLURAL[lang] or one:format("X", 5) ~= tr:format("X", 1, 5), lang .. ": the singular is the plural with 1 - " .. one)
             end
             assert(langs >= 9, "test setup: the translations: " .. langs)
             -- /gcr unreachable: its own target only

@@ -232,6 +232,7 @@ ns.Locales.frFR = {
     ["No run target right now. Start one with /gcr run."] = "Pas de cible de tournée pour l'instant. Lances-en une avec /gcr run.",
     ["%s left out for %d min."] = "%s ignoré pendant %d min.",
     ["%s and %d spots nearby left out for %d min."] = "%s et %d points proches ignorés pendant %d min.",
+    ["%s and 1 spot nearby left out for %d min."] = "%s et 1 point proche ignorés pendant %d min.",
     ["Current run: %d nodes left, path %d yd."] = "Tournée actuelle : encore %d gisements, trajet %d m.",
     ["Route preview hidden."] = "Aperçu de la route masqué.",
     ["No available nodes on this continent (check /gcr zones)."] = "Aucun gisement disponible sur ce continent (vérifie /gcr zones).",

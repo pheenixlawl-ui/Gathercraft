@@ -232,6 +232,7 @@ ns.Locales.itIT = {
     ["No run target right now. Start one with /gcr run."] = "Nessun obiettivo al momento. Avviane uno con /gcr run.",
     ["%s left out for %d min."] = "%s escluso per %d min.",
     ["%s and %d spots nearby left out for %d min."] = "%s e %d punti vicini esclusi per %d min.",
+    ["%s and 1 spot nearby left out for %d min."] = "%s e 1 punto vicino esclusi per %d min.",
     ["Current run: %d nodes left, path %d yd."] = "Giro attuale: mancano %d nodi, percorso %d m.",
     ["Route preview hidden."] = "Anteprima del percorso nascosta.",
     ["No available nodes on this continent (check /gcr zones)."] = "Nessun nodo disponibile in questo continente (controlla /gcr zones).",
