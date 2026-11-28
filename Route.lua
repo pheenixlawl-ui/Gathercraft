@@ -641,6 +641,17 @@ local function Available(p, run, now, minChance)
     return not minChance or c >= TUNE.minChance
 end
 
+-- (0.2.5 a10) Open at all - Available's loose rule (minChance false: also unlikely points), as a pure question: it
+-- writes nothing, not even p.chance (that stays the plan's). The same exclusions in the same order as Available,
+-- with `checking` for the nodes being checked (Skip: from run.checking itself). Keep the two alike. (Available
+-- keeps its own lines: it runs for every point of every plan.)
+local function OpenAtAll(p, run, now, checking)
+    if ns.IsOnCooldown(p.node) or run.visited[p.node] or checking[p.node] then return false end
+    if p.node.unreachUntil and p.node.unreachUntil > now then return false end
+    local w = run.weights and run.weights[p.kind] or 1
+    return w > 0
+end
+
 -- Leave out points that cost more riding per expected node than the route
 -- as a whole. A pass removes at most a quarter of the points, so one bad
 -- estimate never empties the route.
@@ -960,7 +971,9 @@ local function LoopPasses(run, px, py)
             end
         elseif math.abs(p.wx - px) <= PASS_YARDS and math.abs(p.wy - py) <= PASS_YARDS
             and WDist(px, py, p.wx, p.wy) <= PASS_YARDS
-            and (not run.lastPass[node] or now - run.lastPass[node] > 60) then
+            and (not run.lastPass[node] or now - run.lastPass[node] > 60)
+            and not (run.skipUntil and run.skipUntil[node] and now < run.skipUntil[node]) then
+            -- (0.2.5 a10: a spot you skipped says nothing until the skip is over - see SkipNode)
             run.pending[node] = now
         end
     end
@@ -3050,20 +3063,69 @@ local function StartHereRun(filter)
 end
 ns.StartHereRun = StartHereRun
 
+-- (0.2.5 a10) Skip leaves out the group: the spawn points this close round the target (or within the arrival
+-- radius, if it is larger) go with it - several spawn points at one spot, a few yards apart, are one stop for you
+-- (concept "Skip überspringt die Gruppe", Fassung 2 with Nachtrag 2.1; Codex' rounds 1-4).
+local SKIP_GROUP = 30 -- yards
+
 local function SkipNode()
     local run = ns.run
     if not run or not run.target then
         ns.Print(L["No run target right now. Start one with /gcr run."])
         return
     end
-    local node = run.target
-    -- out of this run for a while, but nothing learned: you may skip it for
-    -- a cliff or a mob in the way, that says nothing about the node
+    local node, tp, now = run.target, run.targetPoint, time()
+    -- (0.2.5 a10) The group, worked out once and before anything is set: a circle of R round where the target is
+    -- (its edge in it), no spreading over neighbours; the run's points in world yards of one instance. Smart: the
+    -- run's points - also those the line does not show now - of a kind the filter weighs above 0; Loop: the points
+    -- of the round you ride (left out of a shorter round on purpose: not). Each node once, however often it is a point.
+    local group = {}
+    if tp and tp.wx and run.points then
+        local R = math.max(SKIP_GROUP, ns.ArriveDistance())
+        local checking = {}
+        for _, c in ipairs(run.checking) do checking[c.node] = true end
+        local seen = { [node] = true }
+        for _, p in ipairs(run.points) do
+            local n = p.node
+            if not seen[n] and (not run.loopMode or (run.loopIndex and run.loopIndex[n])) and WDist(tp.wx, tp.wy, p.wx, p.wy) <= R then
+                seen[n] = true
+                -- left alone altogether (nothing set, nothing logged, not counted, its pass as it is): seen up a moment
+                -- ago, being checked (a real look the button does not undo), unreachable, any time out running (a
+                -- harvest's, an empty visit's, an earlier skip's: one field, never shortened or made longer) or visited
+                local alone = (n.upAt and now - n.upAt < UP_FRESH) or checking[n] or (n.unreachUntil and n.unreachUntil > now)
+                    or (n.emptyUntil and n.emptyUntil > now) or run.visited[n]
+                -- every other one that is open at all (a low chance too) is left out with the target
+                if not alone and OpenAtAll(p, run, now, checking) then group[#group + 1] = n end
+            end
+        end
+    end
+    -- the target: as before, also when it was seen up a moment ago (you skip what you see but cannot get to).
+    -- Out of this run for a while, but nothing learned: you may skip it for a cliff or a mob in the way, that
+    -- says nothing about the node
     if ns.VisitLogLeftOut then ns.VisitLogLeftOut(node, "skipped", SKIP_TIME) end
     node.upAt = nil
-    node.emptyUntil = math.max(node.emptyUntil or 0, time() + SKIP_TIME)
+    node.emptyUntil = math.max(node.emptyUntil or 0, now + SKIP_TIME)
     run.visited[node] = true
-    ns.Print((L["%s left out for %d min."]):format(node.name, SKIP_TIME / 60))
+    -- its neighbours: the skip's time out, visited, one line each in the visit log - no harvest, no miss, no check,
+    -- no self-healing
+    for _, n in ipairs(group) do
+        if ns.VisitLogLeftOut then ns.VisitLogLeftOut(n, "skipped", SKIP_TIME) end
+        n.emptyUntil = now + SKIP_TIME
+        run.visited[n] = true
+    end
+    -- Loop: nothing learned from passing them either. An open pass of the target and of each neighbour left out ends
+    -- without a word (the last pass stays), and none begins until the skip is over (LoopPasses; in this run only)
+    run.skipUntil = run.skipUntil or {}
+    for i = 0, #group do
+        local n = i == 0 and node or group[i]
+        if run.pending then run.pending[n] = nil end
+        run.skipUntil[n] = now + SKIP_TIME
+    end
+    if #group > 0 then
+        ns.Print((L["%s and %d spots nearby left out for %d min."]):format(node.name, #group, SKIP_TIME / 60))
+    else
+        ns.Print((L["%s left out for %d min."]):format(node.name, SKIP_TIME / 60))
+    end
     Plan(true)
 end
 

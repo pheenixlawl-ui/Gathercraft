@@ -32,6 +32,9 @@
 --                    (nobody can know that: the best any route could ever do)
 --   visitlog=0       1 = the visit log on (/gcr visitlog on): it must not change the ride
 --   vlout=<file>     with visitlog=1: append each run's visit log to this file (for tools/visitlog_report.lua)
+--   skip=0           1 = you press Skip when the target's spot is in sight and nothing grows there (0.2.5 a10:
+--                    Skip leaves out the group of spawn points round the target); says how often, and how many
+--                    of the next targets were back at a spot you skipped (30 yd, within 2 minutes)
 --
 -- Model: every spawn point of a kind (e.g. Peacebloom) can hold a node. The
 -- data holds one entry for every sort a spot can grow (Copper, Tin and Silver
@@ -50,7 +53,7 @@ local opts = {
     zone = 1412, mode = "herb", minutes = 60, speed = 11.2, active = 0.35, respawn = 600,
     see = 40, track = 0, arrive = 25, seed = 1, runs = 1, oracle = 0, tune = "",
     dead = 0, skew = 0, warm = 0, skill = 300, goal = "auto", loop = 0, rivals = 0, clock = 0,
-    visitlog = 0, vlout = "",
+    visitlog = 0, vlout = "", skip = 0,
 }
 for i = 2, #arg do
     local k, v = arg[i]:match("^(%w+)=(.+)$")
@@ -348,6 +351,9 @@ local function RunOnce(seed)
         stats.crossChecks = stats.crossChecks + 1
     end
     local lastTarget, heldTarget
+    -- (skip=1) where you pressed Skip, and when
+    local skipped = {}
+    stats.skips, stats.back = 0, 0
     ns.StartRun(opts.mode, opts.zone)
     h.advance(1)
     local start = h.now() + opts.warm * 60
@@ -372,6 +378,16 @@ local function RunOnce(seed)
         if held and held ~= heldTarget then
             if heldTarget then stats.targetChanges = stats.targetChanges + 1 end
             heldTarget = held
+            -- (skip=1) a new target back at a spot you skipped a moment ago
+            local tp = opts.skip == 1 and ns.run.targetPoint
+            if tp then
+                for _, s in ipairs(skipped) do
+                    if now - s.at <= 120 and (tp.wx - s.wx) ^ 2 + (tp.wy - s.wy) ^ 2 <= 30 * 30 then
+                        stats.back = stats.back + 1
+                        break
+                    end
+                end
+            end
         end
         if now >= busyUntil then
             local px, py = player.x * WORLD_W + OffsetX(opts.zone), player.y * WORLD_H
@@ -410,6 +426,15 @@ local function RunOnce(seed)
                 local run = ns.run
                 local tp = run and run.targetPoint
                 if not goal and tp and opts.oracle ~= 1 then goal = { wx = tp.wx, wy = tp.wy, d = math.sqrt((tp.wx - px) ^ 2 + (tp.wy - py) ^ 2) } end
+                -- (skip=1) the target's spot is in sight and nothing grows there (a node in sight is taken above):
+                -- you press Skip, as at an empty spot in the game, and ride on to the next target
+                if opts.skip == 1 and goal and not goal.tracked and tp and goal.d <= opts.see then
+                    skipped[#skipped + 1] = { wx = tp.wx, wy = tp.wy, at = now }
+                    if measuring then stats.skips = stats.skips + 1 end
+                    ns.SkipNode()
+                    tp = ns.run and ns.run.targetPoint
+                    goal = tp and { wx = tp.wx, wy = tp.wy, d = math.sqrt((tp.wx - px) ^ 2 + (tp.wy - py) ^ 2) } or nil
+                end
                 if goal then
                     if goal.tracked then stats.detours = stats.detours + 1 end
                     if tp and lastTarget ~= tp.node then
@@ -467,6 +492,9 @@ for r = 0, opts.runs - 1 do
         :format(opts.seed + r, s.gathered, s.perHour, s.skillUpsPerHour, s.skillEnd, s.goldPerHour, s.distance, s.idle, s.emptyArrivals, s.points, s.places,
             s.targetChanges))
     out(("    shown route: %.2f crossings, %.0f yd per point (first %d points, every %d s)\n"):format(s.crossPerCheck, s.yardsPerPoint, 30, 30))
+    if opts.skip == 1 then
+        out(("    skip: %d pressed, %d targets back at a spot you skipped (30 yd, within 2 min)\n"):format(s.skips, s.back))
+    end
     for k, v in pairs(s) do sum[k] = (sum[k] or 0) + v end
 end
 if opts.runs > 1 then

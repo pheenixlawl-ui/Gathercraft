@@ -41504,6 +41504,28 @@ for _, m in ipairs({
     end)
 end
 
+-- (0.2.5 a10) Skip leaves out the group of spawn points around the target (concept "Skip überspringt die Gruppe",
+-- Fassung 2 with Nachtrag 2.1, Codex 2/2): the concept's tests 1-17, in Smart and in Loop (tools/skip_group_test.lua)
+for _, part in ipairs({
+    { "smart", "spots at 0, 8 and 15 yd out, the next target the one at 45 yd; a herb in an ore run and a kind of weight 0 untouched; one spot twice counts once; nothing learned, nothing sent (tests 1, 4, 11)" },
+    { "radius", "the circle is max(30 yd, the arrival radius), its edge in it; a chain 0/25/50 does not spread (tests 2, 3)" },
+    { "far", "Smart: a neighbour not on the line is out and does not come back; Loop: the round goes on after the pair, not to a nearer point passed already (test 6)" },
+    { "loopout", "a shorter Loop: a neighbour out of the round on purpose untouched; a stand-in of the whole round left out as the target, its neighbour untouched (tests 6, 17)" },
+    { "passes", "Loop: the open pass of the target and of a neighbour ends without a word, none begins until the skip's end; a fresh neighbour's pass and a control point judged as usual; Smart: a check running at a neighbour ends as without the skip (test 7)" },
+    { "fresh", "the target seen up a moment ago is left out; a neighbour seen 179 s ago is not, one seen 180 s ago is (test 8)" },
+    { "deadlines", "neighbours with a time out (short, long, a harvest), visited or unreachable exactly as before; one spot twice counts once; the target's longer time out stays (test 9)" },
+    { "lastrest", "Loop: the group as the round's open rest - no going back after the new round, no visit made up (test 10)" },
+    { "lowchance", "a neighbour below the least chance is left out and counted once, its chance not written (test 14)" },
+    { "minimap", "a spot seen after the click stays closed until the round changes, then open; a sync confirmation keeps the skip (test 15)" },
+    { "newnode", "a spot new in the circle after the click is planned as usual (test 16)" },
+    { "message", "with three neighbours and without, the minutes from SKIP_TIME, every translation; /gcr unreachable still only its target (test 12)" },
+}) do
+    step("Skip group 0.2.5 a10: " .. part[1] .. " - " .. part[2], function()
+        assert(loadfile(ROOT .. "/tools/skip_group_test.lua"))()(part[1], { ns = ns, fire = fire, slash = slash, advance = advance, player = player,
+            log = log, sent = sentMessages, root = ROOT, locale = LOCALE, setLoot = function(l) loot = l end })
+    end)
+end
+
 -- (0.2.4 a2) how many collects of farm runs were compared with a full collect (see step)
 note("MEASURE collect check:", ns.RouteCollectCheck.checks, "collects compared with a full collect,", ns.RouteCollectCheck.partial,
     "of them by zones,", #ns.RouteCollectCheck.bad, "differed")
