@@ -77,8 +77,8 @@ for _, reason in ipairs(REASONS) do RESULT[reason] = "dropped (" .. reason .. ")
 R.stats, R.dropped = stats, dropped
 
 -- (0.2.6, S4a-4; F3 §8, Nachtrag 1 N1/N2) The route's net (Ways.lua) uses the pieces fit for the net - two sender
--- codes or more, not older than 90 days - through the narrow reading side further down (R.Net, R.Copy, R.Fit): it
--- gives only what is BOOKED.
+-- codes or more, not older than 90 days - through the narrow reading side further down (R.Net, R.Copy): it gives
+-- only what is BOOKED.
 -- What a message being taken in has written so far is not seen there - the pieces it touched read as they were
 -- before it, until its last step is done and it is booked (or it is taken back, and nothing was ever seen).
 -- While a farm run listens (R.Listen) it is told:
@@ -102,6 +102,39 @@ local function Tell(zoneID, kind, n)
     end
 end
 function R.Listen(fn) listen = fn end
+
+-- (0.2.6-s4a4-3, R2-M1; Codex' second check of the build) The keys of the pieces fit for the net - two sender codes
+-- or more - zone by zone, each a plain list in the order they were found: what the route's net reads (R.Copy), in
+-- bites, by its place in the list. (A part of the store holds what its keys' multiplier sends there - with a small
+-- multiplier a whole zone: walking a part could not be cut into bites without a rule, and a rule cut pieces off.)
+-- In memory only. Made by the look through the whole store (the one that gives the release): every piece it leaves
+-- in the store with two codes or more; it becomes the list in use when the look ends, the list before it stays in
+-- use until then. A piece booked as fit for the first time is put at its zone's end (a message's when the message
+-- is booked). Nothing is taken out between two looks: a piece that is gone, or not fit any more, is found so when
+-- it is read (R.Copy asks the store for every key). No key comes into a list twice, and a list is never longer than
+-- its zone has pieces: at the limits only pieces with ONE code are pushed out (see Top), so a piece fit for the net
+-- leaves the store only by a look (which makes the lists anew) or with the whole store (R.Clear).
+-- db: the saved data the lists are of (nil: there are none - no look has ended with Sync and Use on).
+local fit = { db = nil, zones = {}, n = {} }
+local function FitAdd(lists, counts, zoneID, key)
+    local list = lists[zoneID]
+    if not list then
+        list = {}
+        lists[zoneID], counts[zoneID] = list, 0
+    end
+    local n = counts[zoneID] + 1
+    counts[zoneID], list[n] = n, key
+end
+local function FitBooked(zoneID, key)
+    if fit.db ~= nil and fit.db == ns.db then FitAdd(fit.zones, fit.n, zoneID, key) end
+end
+local function FitSet(st, db, lists, counts)
+    if st.useForeign then
+        fit.db, fit.zones, fit.n = db, lists or {}, counts or {}
+    else
+        fit.db, fit.zones, fit.n = nil, {}, {}
+    end
+end
 
 -- a message is dropped: counted by its reason; /gcr ways heard says it with the message
 local function Drop(reason, entry)
@@ -515,6 +548,19 @@ local function Merge(s, zoneID, key, id, stage, normal, today, collector, job)
     Log(job, zoneID, key, meta, More(z, b, key))
     Set(z.e, b, key, now)
     if changed then Set(z.i, b, key, IdsValue(n)) end
+    -- ((R2-M1) fit for the first time: its key into the zone's list - a message's when the message is booked)
+    if n >= 2 and had < 2 then
+        if job then
+            local list = job.fitKeys
+            if not list then
+                list = {}
+                job.fitKeys = list
+            end
+            list[#list + 1] = key
+        else
+            FitBooked(zoneID, key)
+        end
+    end
     -- (S4a-4, F3 §8) for the net: fit for the first time, normal now, or dearer - counted with the message and
     -- told when it is booked (N1); a report put in directly (R.Put) is booked as it is written
     if n >= 2 and (had < 2 or normal ~= normal0 or stage ~= stage0) then
@@ -759,7 +805,12 @@ local function JobStep(job, budget, st, today)
         stats.full, stats.evicted = stats.full + job.full, stats.evicted + job.evicted
         if job.entry then job.entry.result = RESULT.taken end
         Tidy()
-        -- ((S4a-4, N1) booked: the net hears of the message's pieces that count for it - once, all of them)
+        -- ((S4a-4, N1) booked: the net hears of the message's pieces that count for it - once, all of them;
+        -- (R2-M1) the keys of those that are fit for the first time stand in the zone's list before it hears)
+        local fitKeys = job.fitKeys
+        if fitKeys then
+            for k = 1, #fitKeys do FitBooked(zoneID, fitKeys[k]) end
+        end
         if job.fit then Tell(zoneID, "new", job.fit) end
     end
     return used + units + 1
@@ -797,10 +848,13 @@ local function PassStep(budget, st, today, db)
     if not run then
         if not s then
             pass.db, pass.gen, pass.day, pass.run = db, st.generation, today, nil
+            FitSet(st, db) -- ((R2-M1) nothing stored: no piece fit for the net)
             Release(st, db) -- ((S4a-4) nothing stored: nothing can be too old)
             return 1
         end
         run = { gen = st.generation, db = db, s = s, day = today, zones = {}, zi = 1, key = nil, seen = 0, gone = 0 }
+        -- ((R2-M1) with Sync and Use on the look makes the lists of the pieces fit for the net)
+        if st.useForeign then run.fit, run.fitN = {}, {} end
         for id in pairs(s) do run.zones[#run.zones + 1] = id end
         table.sort(run.zones, function(a, b)
             local ta, tb = type(a), type(b)
@@ -829,6 +883,7 @@ local function PassStep(budget, st, today, db)
             end
             countedFor = s
             Tidy()
+            FitSet(st, db, run.fit, run.fitN) -- ((R2-M1) the lists of this look are the lists in use)
             Release(st, db) -- (S4a-4)
             return used + 1
         end
@@ -915,6 +970,8 @@ local function PassStep(budget, st, today, db)
                     t[key] = Pack(id1, limit, normal, stage, day)
                     more[key] = IdsValue(limit)
                 end
+                -- ((R2-M1) a piece that stays, with two codes or more: its key into the zone's list)
+                if fine and n >= 2 and run.fit and t[key] ~= nil then FitAdd(run.fit, run.fitN, zoneID, key) end
             end
         end
     end
@@ -1016,63 +1073,44 @@ function R.Net(zoneID)
     local z = s and Zone(s, zoneID)
     return z ~= nil and z.n > 0
 end
--- The pieces fit for the net out of one part (0-255) of the zone, as they are booked: behind place `c` of the two
--- lists the key and cost (100, 150, 200 or 300) * 2 + normal (1 or 0). Two sender codes or more, and not older than
--- 90 days (a piece too old is never given, also before the look through the store has taken it out).
--- `cur`: the reader's place, a table of its own (empty at the first part); `most`: the work of this bite.
--- (0.2.6-s4a4-2, R1 M3) In bites, and no bite without a limit: at a part's start its KEYS are taken into the
--- reader's own list, in one go (going on through a table that got a new key meanwhile is not defined in Lua) - only
--- the keys, COPY_KEYS of them at the most (a part of a full collector's zone has about 200; what a part should ever
--- hold beyond that is left out and counted, R.CopyCut). The pieces are then read by their keys, `most` at a time: a
--- key gone meanwhile gives nothing, a key that came meanwhile is told when its message is booked, a value is what is
--- booked when it is read. Returns the lists' new end, the work done (a key taken: a quarter of a piece read), and
--- whether the part is done.
+-- The zone's pieces fit for the net, as they are booked: behind place `c` of the two lists the key and cost (100,
+-- 150, 200 or 300) * 2 + normal (1 or 0). Two sender codes or more, and not older than 90 days (a piece too old is
+-- never given, also before the look through the store has taken it out).
+-- (0.2.6-s4a4-3, R2-M1) Read from the zone's list of keys (`fit`, above), `most` of them a bite, from the reader's
+-- place on (`cur`, a table of its own, empty at a read's start) - every key of the list once, however the pieces lie
+-- in the store's parts, nothing cut off. A key that was booked while the read went on stands at the list's end and
+-- is read too. When the list is another one than at the bite before (a look through the store ended meanwhile) the
+-- read begins anew: the lists' end is 0 again. Returns the lists' new end, the keys looked at, and whether the read
+-- is done.
 local COSTS = { 100, 150, 200, 300 }
-local COPY_KEYS = 512
-local copyCut = 0
-R.COPY_KEYS = COPY_KEYS
-function R.CopyCut() return copyCut end
-function R.Copy(zoneID, b, keys, vals, c, cur, most)
+function R.Copy(zoneID, keys, vals, c, cur, most)
+    local list = fit.db ~= nil and fit.db == ns.db and fit.zones[zoneID] or nil
+    if cur.list ~= list then
+        cur.list, cur.i = list, 0
+        c = 0
+    end
+    if not list then return c, 1, true end
+    local n = fit.n[zoneID]
+    local i = cur.i or 0
     local s = Store()
     local z = s and Zone(s, zoneID)
-    local t = z and z.e[b]
-    if type(t) ~= "table" then
-        cur.b, cur.n = nil, nil
+    if not z then
+        cur.i = n
         return c, 1, true
     end
-    local snap, n, looked = cur.keys, cur.n, 1
-    if cur.b ~= b or n == nil then
-        if not snap then
-            snap = {}
-            cur.keys = snap
-        end
-        n = 0
-        for key in next, t do
-            if n >= COPY_KEYS then
-                copyCut = copyCut + 1
-                break
-            end
-            n = n + 1
-            snap[n] = key
-        end
-        cur.b, cur.n, cur.i = b, n, 0
-        looked = looked + floor(n / 4)
-    end
-    local i = cur.i
-    local last = i + most - looked
-    if last <= i then last = i + 1 end
+    local last = i + (most >= 1 and most or 1)
     if last > n then last = n end
     local before = Before(s)
     local zk = zoneID * KEYS
     local today, expire = ns.PathsToday(), LIMITS.expire
     for j = i + 1, last do
-        local key = snap[j]
-        local meta = t[key]
+        local key = list[j]
+        local meta = Find(z, key)
         if before then
             local was = before[zk + key]
             if was ~= nil then meta = was end
         end
-        if type(key) == "number" and type(meta) == "number" then
+        if type(meta) == "number" then
             local _, codes, normal, stage, day = Unpack(meta)
             if codes >= 2 and today - day <= expire then
                 c = c + 1
@@ -1080,16 +1118,11 @@ function R.Copy(zoneID, b, keys, vals, c, cur, most)
             end
         end
     end
-    looked = looked + last - i
-    if last >= n then
-        cur.b, cur.n = nil, nil
-        return c, looked, true
-    end
     cur.i = last
-    return c, looked, false
+    return c, last - i + 1, last >= n
 end
--- Is the piece with this key fit for the net, as it is booked - would R.Copy give it? (two sender codes or more, not
--- older than 90 days)
+-- (the tests) Is the piece with this key fit for the net, as it is booked - would R.Copy give it? (two sender codes
+-- or more, not older than 90 days)
 function R.Fit(zoneID, key)
     local s = Store()
     local z = s and Zone(s, zoneID)
@@ -1126,6 +1159,7 @@ function R.Clear()
     countedFor, total = nil, 0
     indexes, building = {}, nil
     pass.run = nil
+    fit.zones, fit.n = {}, {} -- ((R2-M1) nothing stored: no piece fit for the net)
     -- (a message that came before and is not looked at yet never writes)
     epoch = epoch + 1
     Tell(nil, "gone") -- ((S4a-4) every zone's pieces)
@@ -1146,6 +1180,7 @@ function R.Reset()
     indexes, building = {}, nil
     pass.db, pass.gen, pass.day, pass.run = nil, nil, nil, nil
     free.db, free.usage = nil, nil -- ((S4a-4) the release is given by the first look through the store)
+    fit.db, fit.zones, fit.n = nil, {}, {} -- ((R2-M1) and the lists of the pieces fit for the net are made by it)
     seenGen = nil
     epoch, lastGen, stampAt = epoch + 1, nil, nil
 end
@@ -1197,6 +1232,11 @@ function R.Status()
     ns.Print((L["Shared pieces in the network: %d (left out: %d, covered by your own: %d)."]):format(inNet, left, own))
 end
 
+-- (the tests) the keys in the list of the zone's pieces fit for the net (nil: there is no list)
+function R.FitKeys(zoneID)
+    if fit.db == nil or fit.db ~= ns.db then return nil end
+    return fit.n[zoneID] or 0
+end
 -- (the tests) a piece as it is stored: { ids, normal, cost, day } - nil when there is none
 function R.Read(zoneID, key)
     local s = Store()

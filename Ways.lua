@@ -656,9 +656,9 @@ M.BUILD_PHASES = #BUILD
 --   result always fits; it is not promised to be the most that could fit.
 --   Counted are pieces, not edges: those in the net (set.foreign), those left
 --   out at the limits (set.fleft), those your own pieces stand for (set.fown).
---   The phases: the pieces fit for the net copied out of the store's parts
---   (the receiver's R.Copy, in bites); which of them count beside your own
---   pieces (the candidates);
+--   The phases: the pieces fit for the net copied out of the store (the
+--   receiver's R.Copy, in bites); which of them count beside your own pieces
+--   (the candidates);
 --   sorted by their key; your own edges counted; the candidates' squares
 --   sorted; the squares each candidate brings; the choice; the chosen ones put
 --   behind your own pieces - and the build goes on from its second phase with
@@ -678,20 +678,12 @@ local function HasBack(v)
 end
 Phase(function(ctx, job, budget)
     local S = ctx.S
-    local gk, gv = S.gk, S.gv
-    local zone, copy, cur = job.fzone, job.fcopy, job.fcur
-    local b, c, used = job.i, job.fcand, 0
-    while b <= 255 and used < budget and c < F_MOST do
-        -- (only the copy - what a piece is worth is looked at afterwards. A part longer than the bite is gone on
-        -- with at the next step: the receiver took the part's keys at its start and reads by them)
-        local looked, done
-        c, looked, done = copy(zone, b, gk, gv, c, cur, budget - used)
-        used = used + looked
-        if done ~= false then b = b + 1 end
-    end
-    if c > F_MOST then c = F_MOST end
-    job.i, job.fcand = b, c
-    if b > 255 or c >= F_MOST then
+    -- (only the copy - what a piece is worth is looked at afterwards. The receiver reads its list of the zone's
+    -- pieces fit for the net from the place the step before left it; a read begun anew starts the lists at 0)
+    local c, used, done = job.fcopy(job.fzone, S.gk, S.gv, job.fcand, job.fcur, budget)
+    if c >= F_MOST then c, done = F_MOST, true end
+    job.fcand = c
+    if done ~= false then
         job.fraw = c
         job.fcand = 0
         Next(job)
@@ -844,6 +836,8 @@ Phase(function(ctx, job, budget)
         local r = Find(gk, n, bk)
         local before = r and r < j and gacc[r] == 1
         local add = 0
+        -- (a key given twice: taken once - its edge is the one edge)
+        local twice = j > 1 and gk[j - 1] == k
         -- its own edge - unless the shared piece the other way round, taken before it, is normal: its way back is that edge
         if not (before and floor(gv[r] / 4294967296) % 256 == 0) then add = 1 end
         -- its way back - unless a piece goes that way itself: the shared one taken before it, or a sure fall of yours
@@ -853,7 +847,7 @@ Phase(function(ctx, job, budget)
         local need = 0
         if a ~= 0 and gin[a] == 0 then need = 1 end
         if b ~= 0 and gin[b] == 0 then need = need + 1 end
-        if fields + need <= MAX_FIELDS and edges + add <= room then
+        if not twice and fields + need <= MAX_FIELDS and edges + add <= room then
             gacc[j] = 1
             if a ~= 0 then gin[a] = 1 end
             if b ~= 0 then gin[b] = 1 end
@@ -917,14 +911,15 @@ local function First(job)
         cur = {}
         job.fcur = cur
     end
-    cur.b, cur.n = nil, nil
+    cur.list, cur.i = nil, 0
     if not job.fdrop then job.fown = 0 end
 end
 -- A new build of the pieces `e` ({ [key] = value }, as Paths keeps them) into the free set.
--- (S4a-4) `f`: the shared pieces of the zone to add - { zone = the zone, copy = function(zone, part 0-255, keys,
--- values, c, cur, most) -> c, looked, done: the part's pieces fit for the net written behind place c of the two
--- lists, the key and cost in hundredths * 2 + normal (1 or 0); done false: the part goes on at the next call (cur:
--- the reader's place, a table kept here); WaysReceive.lua's R.Copy } - or nil: your own pieces alone, as before.
+-- (S4a-4) `f`: the shared pieces of the zone to add - { zone = the zone, copy = function(zone, keys, values, c,
+-- cur, most) -> c, looked, done: the zone's pieces fit for the net written behind place c of the two lists, the key
+-- and cost in hundredths * 2 + normal (1 or 0), `most` looked at a call; done false: the read goes on at the next
+-- call (cur: the reader's place, a table kept here; a read begun anew gives c from 0); WaysReceive.lua's R.Copy } -
+-- or nil: your own pieces alone, as before.
 function M.BuildStart(ctx, e, f)
     local job = ctx.job
     job.e = e

@@ -7,7 +7,7 @@ return function(part, env)
     local ns, WAYS = env.ns, env.WAYS
     local advance, slash, fire = env.advance, env.slash, env.fire
     local Core, R, WS, S = assert(ns.WaysCore, "S1 missing"), assert(ns.WaysReceive, "receiver missing"), assert(ns.WaysSync, "W module missing"), assert(ns.WaysSend, "sender missing")
-    assert(R.Net and R.Copy and R.Fit and R.Listen and R.Free and R.Usage and WS.Usage, "S4a-4: the receiver's reading side for the net is missing")
+    assert(R.Net and R.Copy and R.Fit and R.Listen and R.Free and R.Usage and R.FitKeys and WS.Usage, "S4a-4: the receiver's reading side for the net is missing")
     local db = ns.db
     local sync = db.sync
     local L = ns.L
@@ -196,6 +196,19 @@ return function(part, env)
         return ctx and ctx.active ~= 0 and ctx.sets[ctx.active] or nil
     end
     local diag = ns.WaysDiag()
+    -- all the zone's pieces fit for the net as the reader gives them (in bites of `most`; without it in one go):
+    -- the keys, how many, and the bites it took
+    local function readAll(most)
+        local keys, vals, c, cur, bites = {}, {}, 0, {}, 0
+        local done
+        repeat
+            local looked
+            c, looked, done = R.Copy(Z, keys, vals, c, cur, most or math.huge)
+            bites = bites + 1
+            assert(not most or looked <= most + 1, "a bite of " .. tostring(most) .. " looked at " .. looked)
+        until done
+        return keys, c, bites
+    end
     -- S1's work frame alone, frame by frame at times of its own (no timer runs, no tick, no reader), until `stop()`
     -- says so; returns the frames it took (nil: not within `limit`)
     local function workUntil(stop, limit)
@@ -279,13 +292,12 @@ return function(part, env)
             set = build({})
             assert(set and set.foreign == 4 and set.n == 4 and set.m == 4, "none of your own: the shared pieces' net")
             -- 6. what is no piece is no piece (the reading side given by hand: only what it writes is looked at)
-            local junk = { zone = Z, copy = function(zone, b, keys, vals, c)
-                if b ~= 3 then return c, 1 end
+            local junk = { zone = Z, copy = function(zone, keys, vals, c)
                 for _, k in ipairs({ key(60, 10, 1, 0), key(61, 10, 1, 0) + 0.5, (10 * GRID + 62) * 9 + 4, key(1023, 10, 1, 0), -9, key(63, 0, 0, -1) }) do
                     c = c + 1
                     keys[c], vals[c] = k, 201
                 end
-                return c, 7
+                return c, 7, true
             end }
             set = build(own5(), junk)
             assert(set.foreign == 1 and edge(set, 60, 10, 61, 10) == ("%.2f %d"):format(25, OBS + FOREIGN), "one piece of six entries: " .. set.foreign)
@@ -314,141 +326,143 @@ return function(part, env)
             assert(text(set2) == base and set2.foreign == 0 and set2.fleft == 0 and set2.fown == 0, "after a net with shared pieces: your own net, nothing left over")
             set2 = Core.Build(ctx, own5(), given())
             assert(text(set2) == whole, "and with them again")
-            -- 8. the store read in bites (R.Copy; R1 M3): at a part's start its keys are taken in one go (512 at the
-            -- most), the pieces are read by those keys a bite at a time - no bite without a limit, no part read anew
+            -- 8. the store read in bites (R.Copy; R2-M1): the receiver keeps the keys of the zone's pieces fit for the
+            -- net as a list; the reader goes through it from its place on - every piece once, however the pieces lie in
+            -- the store's parts, nothing cut off
             fresh()
             for y = 100, 139 do
                 for x = 100, 139 do put(x, y, 1, 0, { codes = (x + y) % 3 == 0 and 1 or 2 }) end
             end
-            local function sorted(keys, c, without)
+            local function sorted(keys, c, without, with)
                 local t = {}
                 for i = 1, c do
                     if not (without and without[keys[i]]) then t[#t + 1] = keys[i] end
                 end
+                for k in pairs(with or {}) do t[#t + 1] = k end
                 table.sort(t)
+                for i = 2, #t do assert(t[i] ~= t[i - 1], "a piece is given twice") end
                 return table.concat(t, ",")
             end
-            local keys, vals, c = {}, {}, 0
-            for b = 0, 255 do c = R.Copy(Z, b, keys, vals, c, {}, math.huge) end
+            local keys, c = readAll()
             local want = sorted(keys, c)
-            assert(c == 1067, "test setup: the pieces fit for the net: " .. c)
+            assert(c == 1067 and R.FitKeys(Z) == 1067 and R.Count() == 1600, ("test setup: 1,600 pieces, 1,067 of them fit for the net, each in the zone's list: %d, %s"):format(c, tostring(R.FitKeys(Z))))
+            -- in bites of 7: the same pieces
+            local keys2, c2, bites = readAll(7)
+            assert(sorted(keys2, c2) == want and bites >= 150, ("in bites of 7: the same pieces, %d bites"):format(bites))
+            -- between two bites the store is written to
             local zrec = db.waysForeign[Z]
-            local largest = 0
-            for _, part in pairs(zrec.e) do
-                local n = count(part)
-                if n > largest then largest = n end
-            end
-            -- in bites of 2: the same pieces; a bite looks at one piece - and at a part's start at its keys, a quarter each
-            local keys2, vals2, c2, cur, stopped, most = {}, {}, 0, {}, 0, 0
-            for b = 0, 255 do
-                local done
-                repeat
-                    local looked
-                    c2, looked, done = R.Copy(Z, b, keys2, vals2, c2, cur, 2)
-                    if looked > most then most = looked end
-                    if not done then stopped = stopped + 1 end
-                until done
-            end
-            assert(sorted(keys2, c2) == want and stopped > 300, ("in bites of 2: the same pieces (%d bites stopped inside a part)"):format(stopped))
-            assert(most <= 2 + floor(largest / 4), ("a bite of 2 never looks at more than a piece and a part's keys: %d (the largest part has %d)"):format(most, largest))
-            -- between two bites of a part the store is written to: a new key in the very part being read, a value
-            -- changed, a key taken out - the part is never read anew; what is given is what is booked when it is read
             local function partOf(k) return floor(k * zrec.m % 16777216 / 65536) end
-            local spare, used = {}, 0
-            for x = 300, 999 do
-                for y = 300, 303 do
-                    local k = key(x, y, 1, 0)
-                    local b = partOf(k)
-                    spare[b] = spare[b] or {}
-                    spare[b][#spare[b] + 1] = k
-                end
-            end
-            local keys3, vals3, c3, changed, taken, gone, late = {}, {}, 0, 0, 0, {}, {}
-            cur = {}
-            for b = 0, 255 do
-                local done, bites = nil, 0
-                repeat
-                    local before, looked = c3, nil
-                    c3, looked, done = R.Copy(Z, b, keys3, vals3, c3, cur, 2)
-                    bites = bites + 1
-                    assert(c3 >= before and looked <= 2 + floor(largest / 4) + 1, "no part is read anew, no bite is longer for a write")
-                    if not done and bites == 1 then
-                        local nextKey = cur.keys[cur.i + 1]
-                        if b % 16 == 0 and spare[b] and #spare[b] > 1 then
-                            -- new keys into this very part: one with one code, one fit for the net (told when it is booked -
-                            -- not part of this read)
-                            R.Put(Z, table.remove(spare[b]), 2001, 100, true, today, false)
-                            local k2 = table.remove(spare[b])
-                            R.Put(Z, k2, 2001, 100, true, today, false)
-                            R.Put(Z, k2, 2002, 100, true, today, false)
-                            late[k2] = true
-                            used = used + 1
-                        elseif b % 16 == 8 then
-                            -- the piece read next gets a later day: it is given as it is
-                            local q = R.Read(Z, nextKey)
-                            R.Put(Z, nextKey, q.ids[1], q.cost, q.normal, today + 1, false)
-                            changed = changed + 1
-                        elseif b % 16 == 4 then
-                            -- the piece read next is taken out (as the look through the store takes an old one)
-                            zrec.e[b][nextKey] = nil
-                            if zrec.i[b] then zrec.i[b][nextKey] = nil end
-                            zrec.n = zrec.n - 1
-                            gone[nextKey] = true
-                            taken = taken + 1
-                        end
-                    end
-                until done
-            end
-            assert(sorted(keys3, c3) == sorted(keys, c, gone), "with writes between the bites: every booked piece once, none of those taken out, none of those that came")
-            for i = 1, c3 do assert(not late[keys3[i]], "a piece that came into the part after its keys were taken is in this read") end
-            assert(used >= 12 and changed >= 12 and taken >= 12, ("test setup: %d parts with new keys, %d with a changed value, %d with a key taken out"):format(used, changed, taken))
-            -- the next read has the pieces that came
-            local keys4, c4, found = {}, 0, 0
-            for b = 0, 255 do c4 = R.Copy(Z, b, keys4, {}, c4, {}, math.huge) end
-            for i = 1, c4 do
-                if late[keys4[i]] then found = found + 1 end
-            end
-            assert(found == used, ("the next read gives the %d pieces that came: %d"):format(used, found))
-            -- a part far longer than any real one (no sender can aim keys at a part; a full collector's zone has about
-            -- 200 pieces a part): its keys are taken up to 512, the rest is left out and counted - a bite stays a bite
-            fresh()
-            put(100, 100, 1, 0)
-            zrec = db.waysForeign[Z]
-            local sample
-            for _, part in pairs(zrec.e) do
-                for _, meta in pairs(part) do sample = meta end
-            end
-            assert(sample and floor(sample / 131072) % 16 == 2, "test setup: a piece with two codes as it is stored")
-            local big = {}
-            for i = 1, 2000 do big[key(100 + i % 800, 600 + floor(i / 800), 1, 0)] = sample end
-            zrec.e = { [7] = big }
-            local cut0 = R.CopyCut()
-            local keys5, c5, longest, bites5 = {}, 0, 0, 0
-            cur = {}
-            local done5
+            local keys3, vals3, c3, cur, came, gone, n3 = {}, {}, 0, {}, {}, {}, 0
+            local done
             repeat
-                local looked
-                c5, looked, done5 = R.Copy(Z, 7, keys5, {}, c5, cur, 50)
-                bites5 = bites5 + 1
-                if looked > longest then longest = looked end
-            until done5
-            assert(R.COPY_KEYS == 512 and c5 == 512 and R.CopyCut() == cut0 + 1, ("a part of 2,000: 512 pieces given, the cut counted once: %d, %d"):format(c5, R.CopyCut() - cut0))
-            assert(longest <= 1 + 128 + 1 and bites5 >= 10, ("its bites: the keys once (512 at a quarter each), then 50 pieces at a time: the longest %d, %d bites"):format(longest, bites5))
+                c3, _, done = R.Copy(Z, keys3, vals3, c3, cur, 7)
+                n3 = n3 + 1
+                if not done then
+                    local nextKey = cur.list[cur.i + 1]
+                    if n3 % 20 == 5 then
+                        -- a piece booked as fit for the net meanwhile: it stands at the list's end and is read too
+                        local k = put(300 + n3, 300, 1, 0)
+                        came[k] = true
+                    elseif n3 % 20 == 10 then
+                        -- a piece with one code: never given
+                        put(300 + n3, 301, 1, 0, { codes = 1 })
+                    elseif n3 % 20 == 15 then
+                        -- the piece read next gets a later day: given as it is
+                        local q = R.Read(Z, nextKey)
+                        R.Put(Z, nextKey, q.ids[1], q.cost, q.normal, today + 1, false)
+                    elseif n3 % 20 == 0 then
+                        -- the piece read next is taken out (as the look through the store takes an old one): not given
+                        local b = partOf(nextKey)
+                        zrec.e[b][nextKey] = nil
+                        if zrec.i[b] then zrec.i[b][nextKey] = nil end
+                        zrec.n = zrec.n - 1
+                        gone[nextKey] = true
+                    end
+                end
+            until done
+            assert(count(came) >= 5 and count(gone) >= 5, ("test setup: %d pieces came, %d were taken out during the read"):format(count(came), count(gone)))
+            assert(sorted(keys3, c3) == sorted(keys, c, gone, came), "with writes between the bites: every booked piece once - those that came too, none of those taken out")
+            -- a look through the whole store ends while a read goes on (the lists are made anew): the read begins
+            -- anew - nothing twice, nothing lost
+            local keys4, vals4, c4, restarts = {}, {}, 0, 0
+            cur, n3 = {}, 0
+            repeat
+                local before = c4
+                c4, _, done = R.Copy(Z, keys4, vals4, c4, cur, 7)
+                if c4 < before then restarts = restarts + 1 end
+                n3 = n3 + 1
+                if n3 == 30 then
+                    assert(not done and c4 > 100, "test setup: the read is on its way")
+                    WS.Set("share", true) -- (a change of the switches that takes nothing from the net: the store is looked through again)
+                    settle()
+                    assert(R.Free() and R.FitKeys(Z) == c3, ("test setup: the lists are made anew: %s keys"):format(tostring(R.FitKeys(Z))))
+                end
+            until done
+            WS.Set("share", false)
+            settle()
+            assert(restarts == 1 and sorted(keys4, c4) == sorted(keys3, c3), ("the read began anew once and gave every piece once: %d times, %d pieces"):format(restarts, c4))
+
+            -- Codex' probe (R2-M1): a zone whose multiplier is 1 - 600 pieces side by side lie in ONE part of the store
             fresh()
-            chain(bridge)
-            put(30, 30, 1, 0, { fall = true, cost = 200 })
-            -- the build in small steps with the store written to all the time: the same net
-            local ctx3 = Core.New()
-            local job = Core.BuildStart(ctx3, own5(), given())
-            local n3 = 0
+            local keepRandom = math.random
+            math.random = function(a) return a or 0 end
+            for x = 100, 699 do put(x, 448, 1, 0) end
+            math.random = keepRandom
+            zrec = db.waysForeign[Z]
+            assert(zrec.m == 1 and count(zrec.e) == 1 and count(select(2, next(zrec.e))) == 600, ("test setup: the multiplier 1, one part with 600 pieces: m %s, %d parts"):format(tostring(zrec.m), count(zrec.e)))
+            local keys6, c6 = readAll()
+            assert(c6 == 600 and R.FitKeys(Z) == 600, "the reader gives 600 of 600: " .. c6)
+            set = build(own5())
+            assert(set.foreign == 600 and set.fleft == 0 and set.fown == 0, ("600 of 600 in the net: %d (left out %d)"):format(set.foreign, set.fleft))
+            -- ... and with the read broken into bites of 5, a booking before every step of the build
+            local ctx6 = Core.New()
+            local job = Core.BuildStart(ctx6, own5(), given())
+            local steps6, more = 0, 0
             while not job.done do
                 if job.phase == Core.BUILD_FOREIGN then
-                    n3 = n3 + 1
-                    R.Put(Z, key(100 + n3 % 50, 401 + floor(n3 / 50), 1, 0), 2001, 100, true, today, false)
+                    steps6 = steps6 + 1
+                    if steps6 % 4 == 0 then
+                        -- a piece booked as fit for the net into the same part
+                        put(100 + steps6, 449, 1, 0)
+                        more = more + 1
+                    else
+                        put(100 + steps6, 450, 1, 0, { codes = 1 })
+                    end
                 end
-                Core.BuildStep(ctx3, 2)
+                Core.BuildStep(ctx6, 5)
             end
-            assert(n3 > 100 and text(ctx3.sets[ctx3.active]) == text((build(own5()))), "a build in steps of 2 with a write before every step: the net of the booked pieces")
+            local set6 = ctx6.sets[ctx6.active]
+            assert(steps6 >= 120 and more >= 30, ("test setup: the read took %d steps, %d pieces were booked as fit meanwhile"):format(steps6, more))
+            local missing = 0
+            for x = 100, 699 do
+                if edge(set6, x, 448, x + 1, 448) == "none" then missing = missing + 1 end
+            end
+            assert(missing == 0 and set6.foreign == 600 + more and set6.fleft == 0, ("a read broken by bookings: 600 of 600 in the net, and the %d booked meanwhile: %d missing, %d in the net"):format(more, missing, set6.foreign))
+            assert(text(set6) == text((build(own5()))), "the net of a build in steps of 5 with a booking before every step is the net of the booked pieces")
+            -- the lists at the zone's limit: only pieces with one code are pushed out - no key comes into the list
+            -- twice, and the list holds the zone's pieces fit for the net, each once
+            fresh()
+            local keepZone = R.LIMITS.zone
+            R.LIMITS.zone = 30
+            for x = 1, 20 do put(100 + x, 200, 1, 0) end
+            for x = 1, 10 do put(100 + x, 201, 1, 0, { codes = 1 }) end
+            for x = 1, 15 do put(100 + x, 202, 1, 0, { codes = x <= 5 and 2 or 1 }) end
+            R.LIMITS.zone = keepZone
+            local keys7, c7 = readAll()
+            local all7, capable7 = R.Count()
+            sorted(keys7, c7)
+            assert(all7 == 30 and capable7 == 25 and c7 == 25 and R.FitKeys(Z) == 25 and R.stats.evicted >= 15,
+                ("a zone at its limit, 15 pieces pushed out: 25 pieces fit for the net, each once in the list: %d of %d stored, %d read, %s in the list"):format(capable7, all7, c7, tostring(R.FitKeys(Z))))
+            -- a key the reader gives twice is taken once
+            local twice ={ zone = Z, copy = function(zone, keys, vals, c)
+                for _, k in ipairs({ key(60, 10, 1, 0), key(62, 10, 1, 0), key(60, 10, 1, 0) }) do
+                    c = c + 1
+                    keys[c], vals[c] = k, 201
+                end
+                return c, 3, true
+            end }
+            set = build(own5(), twice)
+            assert(set.foreign == 2 and WAYS.Edge(set, 60, 10, 61, 10) == 1 and WAYS.Edge(set, 61, 10, 60, 10) == 1, ("a key given twice: one piece, one edge each way: %d pieces"):format(set.foreign))
         end)
 
     elseif part == "priority" then
@@ -895,8 +909,7 @@ return function(part, env)
             assert(raw and floor(raw / 131072) % 16 == 2, "test setup: the first piece is written with two codes")
             -- what is read: one code, as booked
             assert(not R.Fit(Z, first), "R.Fit: not fit for the net while the message is not booked")
-            local keys, vals, c = {}, {}, 0
-            for b = 0, 255 do c = R.Copy(Z, b, keys, vals, c, {}, math.huge) end
+            local _, c = readAll()
             assert(c == 0, "R.Copy: no piece fit for the net while the message is not booked: " .. c)
             assert(diag.revisions == revisions, "nothing told while the message is being taken in")
             -- S1 builds in between (the receiver held meanwhile): nothing of the message is in the net
@@ -1151,8 +1164,7 @@ return function(part, env)
             assert(diag.invalid == invalid + 1 and W.Read().state == "line", "91 days old: taken back at the first tick of the day")
             advance(2)
             assert(net.ready and net.shared == 0 and R.Count() == 18, "91 days old and still stored: in no net")
-            local keys, vals, c = {}, {}, 0
-            for b = 0, 255 do c = R.Copy(Z, b, keys, vals, c, {}, math.huge) end
+            local _, c = readAll()
             assert(c == 0, "R.Copy gives none of them")
             R.Work = keep.work
             advance(3)
@@ -1568,7 +1580,7 @@ return function(part, env)
                     -- (the store is read at a build; everything shown and counted is the same)
                     assert(got == base, c[1] .. ": the ride is not what it is with nothing stored: " .. differ(got, base))
                     -- ((R1 M2) your new pieces are looked up in the net in use, not in the store: nothing is asked)
-                    assert(n.shared == 0 and n.fits == 0 and n.copies >= 256 * n.builds and n.copies <= 264 * n.builds, ("%s: nothing in the net; the store's parts read once a build: %d, %d asked"):format(c[1], n.copies, n.fits))
+                    assert(n.shared == 0 and n.fits == 0 and n.copies == n.builds, ("%s: nothing in the net; the reader is asked once a build (the list of the pieces fit for the net is empty): %d, %d asked"):format(c[1], n.copies, n.fits))
                 end
             end)
         end
