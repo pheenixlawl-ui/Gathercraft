@@ -24,7 +24,10 @@
 -- (what the addon itself counts by) and the thread's CPU time (Windows' QueryThreadCycleTime, set by a busy loop).
 -- A step long by the wall clock and short by the CPU time is one the computer did not run the thread in. gc=stop
 -- holds the garbage collector after the store is filled: what is long with gc=run and not with gc=stop is its work.
--- case=copy times the store's reader alone (R.Copy) on parts of 31, 200, 512 and 5,000 pieces.
+-- case=copy times the store's reader alone (R.Copy) on zones of 31, 200, 600 and 5,000 pieces.
+-- (0.2.6-s4a4-3) What counts is the thread's CPU time; the wall clock is shown beside it. The build's steps: 0.25 ms,
+-- single steps up to 0.30 ms - one in 1,000 at the most; S1's frame 1.0 ms and the sync's frame 0.5 ms without such
+-- a margin (the collector: 0.5 / 1.5 / 0.75 ms). The steps above 0.25 and above 0.30 ms are counted by each clock.
 local ROOT = arg[1]
 assert(ROOT, "usage: ways_shared_sim.lua <Gathercraft folder> mode=sim|measure [...]")
 local opts = { mode = "sim", variant = "all", case = "all", seed = 1, requests = 40, gc = "run" }
@@ -380,6 +383,7 @@ local function Measure(case)
     -- the build's steps by their phase: the longest of each, and how many took more than 0.25 ms
     local Core = ns.WaysCore
     local stepMax, stepOver, stepN, stepCpuMax, stepCpuOver = {}, {}, {}, {}, {}
+    local over30, cpuOver30 = 0, 0
     local buildStep = Core.BuildStep
     Core.BuildStep = function(ctx, budget)
         local phase = ctx.job.phase
@@ -389,6 +393,8 @@ local function Measure(case)
         stepN[phase] = (stepN[phase] or 0) + 1
         if ms > (stepMax[phase] or 0) then stepMax[phase] = ms end
         if ms > 0.25 then stepOver[phase] = (stepOver[phase] or 0) + 1 end
+        if ms > 0.30 then over30 = over30 + 1 end
+        if cms > 0.30 then cpuOver30 = cpuOver30 + 1 end
         if cms > (stepCpuMax[phase] or 0) then stepCpuMax[phase] = cms end
         if cms > 0.25 then stepCpuOver[phase] = (stepCpuOver[phase] or 0) + 1 end
         return used
@@ -541,6 +547,8 @@ local function Measure(case)
         end
         out(("  the build's steps: %d in all; above 0.25 ms by the wall clock: %d (the longest %.3f ms), by the thread's CPU time: %d (the longest %.3f ms)%s\n")
             :format(total, over, longest, cpuOver, cpuLongest, #t > 0 and (" (" .. table.concat(t, "; ") .. ")") or ""))
+        out(("  the steps' margin (0.25 ms; single steps to 0.30 ms, 1 in 1,000 at the most): by the thread's CPU time %d above 0.25 ms (%.2f in 1,000), %d above 0.30 ms; by the wall clock %d above 0.25 ms (%.2f in 1,000), %d above 0.30 ms\n")
+            :format(cpuOver, total > 0 and cpuOver * 1000 / total or 0, cpuOver30, over, total > 0 and over * 1000 / total or 0, over30))
         local Fz = Core.BUILD_FOREIGN
         if Fz and stepN[Fz] then
             out(("  the store's reader (phase %d): %d steps, the longest %.3f ms wall, %.3f ms CPU\n"):format(Fz, stepN[Fz], stepMax[Fz], stepCpuMax[Fz]))
@@ -556,54 +564,58 @@ local function Measure(case)
     ns.StopRun(true)
 end
 
--- The store's reader alone (R.Copy) on one part of n pieces, each with two sender codes: the bite that takes the part's
--- keys, and the bites after it of `most` pieces (the build's steps ask for 32 at first and for what fits 0.125 ms then).
+-- The store's reader alone (R.Copy; 0.2.6-s4a4-3: by the zone's list of keys) on a zone of n pieces, each with two
+-- sender codes: bites of `most` keys (the build's steps ask for 32 at first and for what fits 0.125 ms then). Once
+-- with the zone's multiplier 1 - the pieces side by side lie in ONE part of the store then (Codex' case, R2-M1) -
+-- and once with the multiplier the zone got by chance.
 local function CopyCase()
     local T = World({})
     local R, db = T.R, T.db
-    out("\ncase copy: the store's reader alone, one part of n pieces (two sender codes each)\n")
-    if not R.Copy then
-        out("  (this Gathercraft has no reader for the net)\n")
+    out("\ncase copy: the store's reader alone, a zone of n pieces (two sender codes each)\n")
+    if not (R.Copy and R.FitKeys) then
+        out("  (this Gathercraft has no reader by the zone's list)\n")
         return
     end
-    T.Put(Z, 100, 100, 1, 0, 2)
-    local zrec = db.waysForeign[Z]
-    local sample
-    for _, part in pairs(zrec.e) do
-        for _, meta in pairs(part) do sample = meta end
-    end
-    for _, n in ipairs({ 31, 200, 512, 5000 }) do
-        local big = {}
-        for i = 1, n do big[Key(100 + i % 800, 600 + floor(i / 800), 1, 0)] = sample end
-        zrec.e = { [7] = big }
-        for _, most in ipairs({ 32, 128, 400 }) do
-            local first, firstCpu, rest, restCpu, bites, given = 0, 0, 0, 0, 0, 0
-            for round = 1, 200 do
-                local keys, vals, c, cur, done = {}, {}, 0, {}, nil
-                local b = 0
-                repeat
-                    local c0, t0 = Cpu(), Clock()
-                    local looked
-                    c, looked, done = R.Copy(Z, 7, keys, vals, c, cur, most)
-                    local ms, cms = Clock() - t0, Cpu() - c0
-                    b = b + 1
-                    if b == 1 then
-                        if round > 1 then
-                            if ms > first then first = ms end
-                            if cms > firstCpu then firstCpu = cms end
-                        end
-                    elseif round > 1 then
-                        if ms > rest then rest = ms end
-                        if cms > restCpu then restCpu = cms end
-                    end
-                until done
-                bites, given = b, c
+    T.Looked(600)
+    for _, one in ipairs({ true, false }) do
+        for _, n in ipairs({ 31, 200, 600, 5000 }) do
+            R.Clear()
+            local keep = math.random
+            if one then math.random = function(a) return a or 0 end end
+            for i = 0, n - 1 do T.Put(Z, 100 + i % 800, 600 + floor(i / 800), 1, 0, 2) end
+            math.random = keep
+            local zrec = db.waysForeign[Z]
+            local parts, largest = 0, 0
+            for _, part in pairs(zrec.e) do
+                local k = 0
+                for _ in pairs(part) do k = k + 1 end
+                parts = parts + 1
+                if k > largest then largest = k end
             end
-            out(("  n = %4d, bites of %3d: %2d bites, %d pieces given; the first bite (the keys taken): the longest of 199 %.3f ms wall, %.3f ms CPU; a bite after it: %.3f / %.3f ms\n")
-                :format(n, most, bites, given, first, firstCpu, rest, restCpu))
+            assert(not one or zrec.m == 1, "the zone's multiplier is not 1")
+            for _, most in ipairs({ 32, 128, 400 }) do
+                local wall, cpu, bites, given = 0, 0, 0, 0
+                for round = 1, 200 do
+                    local keys, vals, c, cur, done = {}, {}, 0, {}, nil
+                    local b = 0
+                    repeat
+                        local c0, t0 = Cpu(), Clock()
+                        local looked
+                        c, looked, done = R.Copy(Z, keys, vals, c, cur, most)
+                        local ms, cms = Clock() - t0, Cpu() - c0
+                        b = b + 1
+                        if round > 1 then
+                            if ms > wall then wall = ms end
+                            if cms > cpu then cpu = cms end
+                        end
+                    until done
+                    bites, given = b, c
+                end
+                out(("  multiplier %-8s n = %4d in %3d parts (the largest %4d), the list %4d keys; bites of %3d: %3d bites, %4d of %4d given; the longest bite of 199 reads: %.3f ms wall, %.3f ms CPU\n")
+                    :format(one and "1," or tostring(zrec.m) .. ",", n, parts, largest, R.FitKeys(Z) or -1, most, bites, given, n, wall, cpu))
+            end
         end
     end
-    if R.CopyCut then out(("  parts cut at %d keys: %d reads\n"):format(R.COPY_KEYS or 0, R.CopyCut())) end
 end
 
 if opts.mode == "sim" then
