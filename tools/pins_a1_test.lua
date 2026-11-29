@@ -1601,9 +1601,42 @@ return function(part, H)
                     ("chests off with the map closed, the first opening before any work: %d of 298 herbs, %d chests seen"):format(c.Count(others), c.Count(chests)))
                 Done()
                 assert(c.Count(others) == 298 and c.Count(chests) == 0, "chests off with the map closed: not the herbs alone after the work")
+                -- 5. the check in the frame's budget, as Codex' probe M3 (R1): the filter 0.25 ms a call on the test's clock
+                -- (the Hide calls cost nothing here, as there): 50 herbs and 5 chests shown, the chest box off with the map
+                -- open - no frame over 2 ms, no chest seen in the frame of the rebuild, all 50 herbs seen at the end
+                for icon in pairs(costly) do rawset(icon, "Hide", nil) end
+                costly = {}
+                local few, box = {}, {}
+                for i = 1, 50 do few[i] = N("o1618", "Peacebloom", "herb", 0.05 + (i % 10) * 0.09, 0.05 + math.floor(i / 10) * 0.18) end
+                for i = 1, 5 do box[i] = N("o2843", "Battered Chest", "chest", 0.10 + i * 0.15, 0.97) end
+                local l2 = {}
+                for _, n in ipairs(few) do l2[#l2 + 1] = n end
+                for _, n in ipairs(box) do l2[#l2 + 1] = n end
+                ns.db.nodes[C] = l2
+                ns.db.chestsHidden = nil
+                c.Open(C) ns.NotifyNodesChanged() advance(1) Done() -- (the nodes of before off the map: a rebuild)
+                assert(c.Count(few) == 50 and c.Count(box) == 5, ("the check in the budget, test setup: %d of 50 herbs, %d of 5 chests"):format(c.Count(few), c.Count(box)))
+                local filter, checks = ns.HiddenByProfession, 0
+                ns.HiddenByProfession = function(n)
+                    checks = checks + 1
+                    fake = fake + 0.25
+                    return filter(n)
+                end
+                local ok5, err5 = pcall(function()
+                    ns.PinsPerf(true)
+                    ns.db.chestsHidden = true
+                    ns.NotifyNodesChanged() advance(0.3)
+                    assert(c.Count(box) == 0, ("the check in the budget: %d chests seen in the frame of the rebuild"):format(c.Count(box)))
+                    Done() advance(2)
+                    local st5 = ns.PinsPerfStats()
+                    assert(st5.over == 0 and st5.peak <= 2.0 + 1e-9, ("the check in the budget: largest frame %.2f ms, %d over 2 ms (%d filter checks)"):format(st5.peak, st5.over, checks))
+                    assert(c.Count(few) == 50 and c.Count(box) == 0, ("the check in the budget, at the end: %d of 50 herbs, %d chests seen"):format(c.Count(few), c.Count(box)))
+                end)
+                ns.HiddenByProfession = filter
+                assert(ok5, err5)
                 -- the continent: none of ours at once
                 c.Open(CONTINENT)
-                assert(c.Count(herbs) == 0, ("the world map on the continent: %d herbs seen at once"):format(c.Count(herbs)))
+                assert(c.Count(few) == 0, ("the world map on the continent: %d herbs seen at once"):format(c.Count(few)))
                 Done()
             end)
             for icon in pairs(costly) do rawset(icon, "Hide", nil) end

@@ -2198,13 +2198,17 @@ local function Rebuild()
         -- (R2, Codex R2-M2) not all of it in this frame: the old spots and the minimap pins are taken down in portions,
         -- before the new is built (world.Down). (R3, Codex R3-M1) The world map pins shown now: the ones still to be seen
         -- as they are stay (world.Valid - no Hide, the new build takes them again where they are), the rest is hidden at
-        -- once, before the frame is drawn
+        -- once, before the frame is drawn. The check is the frame's A1 work too (the filters in it, Codex M3): when its
+        -- time is up, the pins not checked yet are hidden as before the check - nothing not to be seen stays in sight;
+        -- the build shows them again where they are
         world.present = {}
         if WorldOpen() then
             local ng = world.rgen + 1
+            local over = false
             for pin in pairs(worldShown) do
                 if pin.node and not pin.isTarget then
-                    if world.Valid(pin) then
+                    if not over and a1.Over() then over = true end
+                    if not over and world.Valid(pin) then
                         pin.okgen = ng
                     else
                         pin.okgen = nil
