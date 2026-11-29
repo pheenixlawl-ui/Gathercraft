@@ -1365,7 +1365,8 @@ return function(part, env)
             stale, builds = diag.stale, diag.builds
             mine(key(75, 60, 1, 0))
             assert(diag.stale == stale and diag.builds == builds, "your piece elsewhere: the build goes on")
-            -- before the build has made its choice: the store says whether a piece fit for the net lies there
+            -- (R2-M2) before the build has made its choice: your piece's key is remembered and the build is asked when
+            -- it is done. It has taken the shared piece there: its net is not used, one more build - the control.
             W.Clock("fast")
             advance(12) -- (the build goes to its end, and 10 s pass)
             W.Clock("search")
@@ -1378,19 +1379,73 @@ return function(part, env)
             stale, builds, invalid = diag.stale, diag.builds, diag.invalid
             way = W.Way()
             mine(key(98, 97, -1, 0)) -- (against the booked piece 97,97 -> 98,97: the net in use has no edge there)
-            assert(diag.stale == stale + 1 and diag.builds == builds + 1 and diag.invalid == invalid, ("your piece where a piece fit for the net lies, the build's choice not made: the build begins again (%d, %d, %d)"):format(diag.stale - stale, diag.builds - builds, diag.invalid - invalid))
-            assert(W.Read().state == "net" and W.Way() == way, "the net in use and the way stay")
-            -- and where the store has no piece fit for the net: the build goes on
-            workUntil(function() return not net.building or ctx.job.phase >= Core.BUILD_FOREIGN end)
-            assert(net.building and not ctx.job.fchosen and ctx.job.phase >= Core.BUILD_FOREIGN, "test setup: the build reads the shared pieces again")
-            stale, builds = diag.stale, diag.builds
-            mine(key(76, 60, 1, 0))
-            assert(diag.stale == stale and diag.builds == builds, "your piece where nothing fit for the net lies: the build goes on")
+            assert(diag.stale == stale and diag.builds == builds and diag.invalid == invalid and net.nMarks == 1 and net.building, "the choice not made yet: the key is remembered, the build goes on")
+            workUntil(function() return not net.building or ctx.job.fchosen end)
+            assert(net.building and Core.BuildTakes(ctx, key(98, 97, -1, 0)) == true, "test setup: the build has made its choice and taken the shared piece")
+            assert(diag.stale == stale and diag.builds == builds, "still going on: it is asked when it is done")
             W.Clock("fast")
             advance(2)
+            assert(diag.stale == stale + 1 and diag.builds == builds + 1 and diag.invalid == invalid, ("the build that took the piece is not used, one more build: %d not used, %d builds, %d taken back"):format(diag.stale - stale, diag.builds - builds, diag.invalid - invalid))
+            assert(not net.building and net.nMarks == 0 and W.Read().state == "net" and W.Way() == way, "the net in use and the way stayed all the time")
             local set = inUse()
             assert(net.ready and edge(set, 97, 97, 98, 97) == ("%.2f %d"):format(25, REV) and edge(set, 98, 97, 97, 97) == ("%.2f %d"):format(25, OBS) and edge(set, 95, 95, 96, 95) == ("%.2f %d"):format(25, OBS),
                 "the net at the end: the edges are yours: " .. edge(set, 97, 97, 98, 97))
+        end)
+        -- (R2-M2) Codex' probe: 22 squares of yours and the detour's 17 fill the 39; a piece far off is left out at the
+        -- limit. Another far booking begins a build; before its choice a piece of yours comes on the key of the piece
+        -- left out: nothing begins again - the build leaves that piece out again
+        local e3 = {}
+        WAYS.Ride(e3, line(10, 20, 10))
+        WAYS.Ride(e3, line(30, 40, 10))
+        run(e3, function(W)
+            chain(detour)
+            put(90, 90, 1, 0)
+            Core.SetLimits(39, 1000)
+            W.At(10, 10)
+            W.Run({ W.Node(40, 10) }, 2)
+            local nav, net, req, ctx = state()
+            assert(W.Read().state == "net" and net.shared == 18 and net.left == 1, ("test setup: the detour in the net, the far piece left out: %d, %d"):format(net.shared, net.left))
+            local way = W.Way()
+            advance(12)
+            W.Clock("search")
+            local builds = diag.builds
+            put(95, 95, 1, 0)
+            assert(diag.builds == builds + 1 and net.building and net.ready, "test setup: another far booking, its build in the background")
+            workUntil(function() return not net.building or ctx.job.phase >= Core.BUILD_FOREIGN end)
+            assert(net.building and not ctx.job.fchosen and ctx.job.phase >= Core.BUILD_FOREIGN and R.Fit(Z, key(90, 90, 1, 0)), "test setup: the build reads the shared pieces, its choice not made; the far piece is fit for the net as such")
+            local stale, invalid = diag.stale, diag.invalid
+            builds = diag.builds
+            db.paths.zones[Z].n = db.paths.zones[Z].n + 1
+            W.e[key(90, 90, 1, 0)] = WAYS.Pack(1, 100, 0, 0, 300)
+            ns.PathsChanged(Z, "new", key(90, 90, 1, 0))
+            assert(net.nMarks == 1 and diag.builds == builds and diag.stale == stale, "the key is remembered, nothing begins again")
+            workUntil(function() return not net.building or ctx.job.fchosen end)
+            assert(net.building and Core.BuildTakes(ctx, key(90, 90, 1, 0)) == false, "test setup: the build has made its choice - the far piece is left out")
+            W.Clock("fast")
+            advance(3)
+            assert(diag.builds == builds and diag.stale == stale and diag.invalid == invalid, ("no build more: %d builds, %d not used, %d taken back"):format(diag.builds - builds, diag.stale - stale, diag.invalid - invalid))
+            assert(not net.building and net.ready and net.shared == 18 and net.left == 2 and W.Read().state == "net" and W.Way() == way, ("the build's net is in use, the way as before: %d shared pieces, %d left out"):format(net.shared, net.left))
+            -- many pieces of yours where the build takes no shared piece: still no build more (it would never get
+            -- done). (Your piece 90,90 has two squares more: the limit 41 keeps the detour in the net.)
+            Core.SetLimits(41, 1000)
+            advance(12)
+            W.Clock("search")
+            builds, stale = diag.builds, diag.stale
+            put(96, 96, 1, 0)
+            workUntil(function() return not net.building or ctx.job.phase >= Core.BUILD_FOREIGN end)
+            assert(net.building and not ctx.job.fchosen, "test setup: one more build, its choice not made")
+            builds = diag.builds
+            for i = 1, 10 do
+                local k = key(10 + i, 10, -1, 0) -- (your line the other way: no square more)
+                W.e[k] = WAYS.Pack(1, 100, 0, 0, 300)
+                ns.PathsChanged(Z, "new", k)
+            end
+            assert(net.nMarks == 10 and diag.builds == builds, "ten keys remembered: " .. net.nMarks)
+            W.Clock("fast")
+            advance(3)
+            assert(net.shared == 18 and net.left == 2 and net.covered == 1, ("the build's net: the detour, two far pieces left out, the third is yours: %d, %d, %d"):format(net.shared, net.left, net.covered))
+            assert(diag.builds == builds and diag.stale == stale and not net.building and W.Read().state == "net" and W.Way() == way,
+                ("ten pieces of yours during the build, none where it took a shared piece: no build more (%d builds, %d not used, building %s, %s, the way %s)"):format(diag.builds - builds, diag.stale - stale, tostring(net.building), tostring(W.Read().state), tostring(W.Way() == way)))
         end)
 
     elseif part == "route" then

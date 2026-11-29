@@ -941,12 +941,13 @@ function M.BuildStep(ctx, budget)
     return used
 end
 
--- (0.2.6-s4a4-2, R1 M2) Has the build going on taken the shared piece with this key, or the one against it? true or
--- false once its choice is made (and until the choice is made again); nil before - not known yet. A build without
--- shared pieces, or one still copying your own pieces (the copy starts again with a new piece): false.
+-- (0.2.6-s4a4-2, R1 M2) Has the build - going on, or just done - taken the shared piece with this key, or the one
+-- against it? true or false once its choice is made (and until the choice is made again); nil before - not known
+-- yet. A build without shared pieces, or one still copying your own pieces (the copy starts again with a new
+-- piece): false.
 function M.BuildTakes(ctx, key)
     local job = ctx.job
-    if not job.f or job.done or job.phase == 1 then return false end
+    if not job.f or (job.phase == 1 and not job.done) then return false end
     if not job.fchosen then return nil end
     local S = ctx.S
     local gk, gacc, n = S.gk, S.gacc, job.fcand
@@ -3047,7 +3048,10 @@ local net = { mapID = nil, ready = false, building = false, over = nil, rev = 0,
     -- shared pieces in the net in use, those left out at its limits and those your own pieces stand for; tries: the
     -- choices made again in the build going on; pending: a booked message waits for its build, sAt: when the last
     -- build asked for by a booked message began (nil: none in this zone yet)
-    pub = { fz = false }, bld = { fz = false }, shared = 0, left = 0, covered = 0, tries = 0, pending = false, sAt = nil }
+    pub = { fz = false }, bld = { fz = false }, shared = 0, left = 0, covered = 0, tries = 0, pending = false, sAt = nil,
+    -- (0.2.6-s4a4-3, R2-M2) marks: the keys of your new pieces that came while the build going on had not made its
+    -- choice (nMarks of them): asked for when the build is done
+    marks = {}, nMarks = 0 }
 local req = { active = false }
 local keeping = false -- the rest of the way shown is being looked at against a new net
 local read = { state = "none", n = 0, yards = 0, cost = 0, guessed = 0, percent = 0, seg = 1, pos = 0, serial = 0, pub = 0, straight = false }
@@ -3279,7 +3283,7 @@ local BuildAnew, Rebuild
 
 ---------------------------------------------------------------------------
 -- (0.2.6, S4a-4; concept "Wege teilen" F3 §7, §8, F4 §F; Nachtrag 1 N1, N2) The shared pieces and the navigation.
---   The store is WaysReceive.lua's: read only through R.Net, R.Copy and R.Fit, which give what is
+--   The store is WaysReceive.lua's: read only through R.Net and R.Copy, which give what is
 --   booked - never what a message being taken in has written so far.
 --   S1's own look at the switches: a build is given the zone's shared pieces only while the net
 --   is released for them (R.Net: Sync on, "Use shared ways" on, and a look through the whole
@@ -3315,7 +3319,9 @@ local BuildAnew, Rebuild
 --   back. Where the net has no such edge (the shared piece there is too old, was left out at
 --   the limits, or stands behind an edge of yours) it is counted as any new piece of yours, 50
 --   for a new build. A build going on that has taken a shared piece there is begun again; the
---   net in use stays.
+--   net in use stays. (0.2.6-s4a4-3, R2-M2) While the build has not made its choice the key is
+--   remembered, and the build is asked when it is done, right before its net would be used:
+--   only a piece it has really taken makes it begin again - one it left out does not.
 --   With "Use shared ways" off none of this does anything: no build is given shared pieces,
 --   the check is one comparison of two flags, the net is your own as before.
 ---------------------------------------------------------------------------
@@ -3348,7 +3354,7 @@ do
         else
             Clear(s)
         end
-        net.pending = false
+        net.pending, net.nMarks = false, 0
     end
     -- no net in use and no build
     function FS.Reset()
@@ -3396,6 +3402,14 @@ do
     function FS.Fresh()
         return not net.bld.fz or Holds(net.bld, true)
     end
+    -- (R2-M2) ... and has it taken a shared piece where a piece of yours came while its choice was not made yet?
+    function FS.Clash()
+        local marks = net.marks
+        for i = 1, net.nMarks do
+            if M.BuildTakes(ctx, marks[i]) == true then return true end
+        end
+        return false
+    end
     -- the build's net is the net in use now: its stamp and its counts
     function FS.Publish(job, set)
         local left = net.left
@@ -3417,11 +3431,6 @@ do
         if net.sAt and now - net.sAt < REVISE_SECONDS then return end
         net.pending, net.sAt = false, now
         FS.Again()
-    end
-    -- the key of the piece that goes the other way
-    function FS.BackKey(k)
-        local dir = k % 9
-        return ((k - dir) / 9 + ((dir - dir % 3) / 3 - 1) * GRID + dir % 3 - 1) * 9 + 8 - dir
     end
     -- (R1 M2) does a piece of yours with this key take the place of a shared piece's edge in the net in use?
     function FS.Replaces(key)
@@ -3472,14 +3481,17 @@ local function OnPaths(mapID, kind, key)
         net.fresh = net.fresh + 1
         if net.building then
             M.BuildDisturbed(ctx)
-            -- (R1 M2) a build past its copy of your pieces that has taken a shared piece there - or may yet take
-            -- one: begun again, with your piece; the net in use stays
-            if key and mapID and net.bld.fz and ns.WaysReceive then
+            -- (R1 M2) a build past its copy of your pieces that has taken a shared piece there: begun again, with
+            -- your piece; the net in use stays. (R2-M2) Its choice not made yet: the key is remembered and the
+            -- build asked when it is done (FS.Clash) - a piece it leaves out begins nothing again
+            if key and mapID and net.bld.fz then
                 local takes = M.BuildTakes(ctx, key)
-                if takes == nil then takes = ns.WaysReceive.Fit(mapID, key) or ns.WaysReceive.Fit(mapID, FS.BackKey(key)) end
                 if takes then
                     diag.stale = diag.stale + 1
                     FS.Again()
+                elseif takes == nil then
+                    local n = net.nMarks + 1
+                    net.nMarks, net.marks[n] = n, key
                 end
             end
         elseif net.fresh >= REBUILD_PIECES and net.mapID then
@@ -3859,9 +3871,10 @@ local function Step()
                 M.Drop(ctx)
                 Withdraw()
                 CancelRequest()
-            elseif not FS.Fresh() then
-                -- (R1 M1) what the build read no longer holds (another day, Use off and on, another store): its net
-                -- is never used - the net in use, if there is one, stays the one it was; the build begins again
+            elseif not FS.Fresh() or FS.Clash() then
+                -- (R1 M1) what the build read no longer holds (another day, Use off and on, another store) - or
+                -- (R2-M2) it has taken a shared piece where a piece of yours came meanwhile: its net is never used -
+                -- the net in use, if there is one, stays the one it was; the build begins again
                 ctx.active = before
                 diag.stale = diag.stale + 1
                 FS.Again()
