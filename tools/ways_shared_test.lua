@@ -925,6 +925,26 @@ return function(part, env)
             same("Share on", function() WS.Set("share", true) end, function() WS.Set("share", false) end)
             same("the collector on", function() WS.Set("collector", true) end, function() WS.Set("collector", false) end)
             same("the public sharing off", function() sync.public = false end, function() sync.public = true end)
+            -- a net built right after such a change, before the store is looked through again: with the shared pieces
+            -- (the release holds - it is not R.Usable)
+            R.Work = function() return 0 end
+            channel = 0
+            WS.State()
+            assert(not R.Usable() and R.Free(), "test setup: the channel lost - the look is to run anew, the release holds")
+            ns.PathsChanged(Z, "gone")
+            advance(2)
+            assert(net.ready and net.shared == 18 and W.Read().state == "net" and W.Way() == way, "a net built meanwhile has the shared pieces: " .. net.shared)
+            channel = 7
+            R.Work = keep.work
+            advance(3)
+            assert(R.Usable() and W.Read().state == "net" and W.Way() == way, "test setup: the channel back")
+            -- Use turned off in the saved data alone (nobody told the switches' state): gone by the first read as well
+            local inv = diag.invalid
+            db.waysUseOff = true
+            assert(W.Read().state == "line" and diag.invalid == inv + 1, "Use off in the saved data alone: the way is taken back by the first read")
+            db.waysUseOff = nil
+            advance(3)
+            assert(W.Read().state == "net" and W.Way() == way, "test setup: Use on again, the way again after the look")
             -- 2. Use off: gone in the same frame, by whoever reads first
             local invalid = diag.invalid
             WS.Set("use", false)
@@ -1386,6 +1406,34 @@ return function(part, env)
         end)
         db.language = keepLang
         ns.ApplyLanguage()
+        if not ok then error(err, 0) end
+    elseif part == "paths" then
+        -- (Nachtrag 1 N2) Paths tells the key of a piece that is new - a real ride, the real recording
+        local P = env.PathsWorld()
+        local heard = {}
+        local ok, err = pcall(function()
+            ns.PathsListen(function(mapID, kind, k) heard[#heard + 1] = { mapID, kind, k } end)
+            P.Start(100, 50)
+            P.Go(1, 0, 150)
+            local news = {}
+            for _, h in ipairs(heard) do
+                if h[2] == "new" then
+                    assert(h[1] == 1412 and type(h[3]) == "number", "a new piece is told with its zone and its key")
+                    news[h[3]] = true
+                end
+            end
+            for tx = 100, 104 do
+                assert(P.Piece(tx, 50, 1, 0) == 1, "test setup: the piece " .. tx .. " -> " .. tx + 1 .. " was learned")
+                assert(news[key(tx, 50, 1, 0)], "the new piece " .. tx .. " -> " .. tx + 1 .. " was told with its key")
+            end
+            -- ridden again: nothing new, no key
+            local n = #heard
+            P.Start(100, 50)
+            P.Go(1, 0, 150)
+            for i = n + 1, #heard do assert(heard[i][2] ~= "new", "a piece ridden again is not told as new") end
+        end)
+        ns.PathsListen(nil)
+        P.Done()
         if not ok then error(err, 0) end
     else
         error("unknown part " .. tostring(part))
