@@ -1,0 +1,547 @@
+-- (0.2.6 A1) The world map pins of one map only, the spot of the kinds sharing a place, the shared OnLeave: the
+-- tests of the concept "Speicher 0.2.6" (Fassung 2 A1 §7, Nachtrag 2.1 §1-§5; Codex rounds 1-3, 29.11.2026).
+-- Called by tools/smoke_test.lua, one step per part: assert(loadfile(ROOT .. "/tools/pins_a1_test.lua"))()(part, H).
+--
+-- The rule (Pins.lua): with the world map open on a zone or below, exactly the node pins of that map and of the maps
+-- whose parent chain in HereBeDragons' own map table leads to it are registered (with the grey reports of them); on a
+-- continent, the world, no map: none; the map closed: what was registered stays; before the first opening after the
+-- login: none. The minimap as before: the zone you are in. A dirty map (an import done, a grey report, a change while
+-- closed, a build broken off) is finished in portions of at most 2 ms of A1 work a frame.
+--
+-- The world of these tests: maps 9100 (a zone) with 9101 (a micro map below it) and 9102 (a floor: known to
+-- HereBeDragons by the map group only), 9200 and 9300 (two more zones), 9400 (a zone with only grey reports below it:
+-- 9401) - none with known spawn points; all on the mock's continent "Other" (0), like zone 9500 where you stand (a map
+-- of these steps only: the continent of a map is kept once worked out, and other steps change the mock's map info).
+local A, A2, B, C, D = 9100, 9101, 9102, 9200, 9300
+local E, E1 = 9400, 9401
+local HERE = 9500
+local CONTINENT = 1414 -- (Kalimdor in the mock: a continent map)
+local REF, TREF = "Gathercraft", "GathercraftTarget"
+
+return function(part, H)
+    local ns, fire, advance, player, profs = H.ns, H.fire, H.advance, H.player, H.profs
+    local HBDcore = LibStub("HereBeDragons-2.0")
+    local P = LibStub("HereBeDragons-Pins-2.0")
+    local maps = { A, A2, B, C, D, E, E1, HERE }
+    local keep = { nodes = {}, pending = {}, map = player.map, x = player.x, y = player.y, getMap = rawget(WorldMapFrame, "GetMapID"),
+        shown = WorldMapFrame:IsShown(), mapData = rawget(HBDcore, "mapData"), info = C_Map.GetMapInfo, clock = ns.PinsClock,
+        add = P.AddWorldMapIconMap, rem = P.RemoveWorldMapIcon, all = P.RemoveAllWorldMapIcons, world = ns.db.worldPinsHidden,
+        mini = ns.db.miniPinsHidden, ore = { profs[2][2], profs[2][3] }, glow = ns.PlanGlowFor, chests = ns.db.chestsHidden }
+    for _, m in ipairs(maps) do
+        keep.nodes[m] = ns.db.nodes[m]
+        keep.pending[m] = ns.db.sync.pending[m]
+    end
+
+    -- HereBeDragons' own map table: 9101 below 9100 (also the game's children list), 9102 below 9100 by the map group
+    -- only (as HereBeDragons finds floors); the map types from the game's map info
+    HBDcore.mapData = {
+        [A] = { parent = 0, mapType = 3 }, [A2] = { parent = A, mapType = 5 }, [B] = { parent = A, mapType = 4 },
+        [C] = { parent = 0, mapType = 3 }, [D] = { parent = 0, mapType = 3 }, [E] = { parent = 0, mapType = 3 },
+        [E1] = { parent = E, mapType = 5 }, [CONTINENT] = { parent = 947, mapType = 2 }, [947] = { parent = 0, mapType = 1 },
+    }
+    if ns.PinsMapIndexReset then ns.PinsMapIndexReset() end
+    C_Map.GetMapInfo = function(id)
+        if id == A2 or id == E1 then return { mapID = id, name = "Micro" .. id, mapType = 5, parentMapID = id == A2 and A or E } end
+        if id == B then return { mapID = id, name = "Floor" .. id, mapType = 4, parentMapID = 0 } end
+        return keep.info(id)
+    end
+    -- the clock of the A1 work: it goes on only by what HereBeDragons is given to do (a pin registered 1/16 ms)
+    local fake = 0
+    local cost = { add = 0, all = 0 }
+    ns.PinsClock = function() return fake end
+    P.AddWorldMapIconMap = function(self, ref, ...) if ref == REF then fake = fake + cost.add end return keep.add(self, ref, ...) end
+    P.RemoveAllWorldMapIcons = function(self, ref, ...) if ref == REF then fake = fake + cost.all end return keep.all(self, ref, ...) end
+
+    local function N(id, name, kind, x, y, src) return { id = id, name = name, type = kind, x = x, y = y, count = 1, last = 1, source = src } end
+    local function Reg() return HBD_WORLD.reg[REF] or {} end
+    local function Count(m)
+        local n = 0
+        for icon in pairs(Reg()) do if m == nil or icon.mapID == m then n = n + 1 end end
+        return n
+    end
+    local function Adds() return HBD_WORLD.adds[REF] or 0 end
+    local function Kinds(pin)
+        if not pin then return nil end
+        if pin.spot then return pin.spot.others end
+        return pin.others or (pin.othersOf and pin.othersOf.others)
+    end
+    -- the world map opened on m, as the game does it (shown - the hook sees it - or another map while open)
+    local function Show(m)
+        WorldMapFrame.GetMapID = function() return m end
+        if WorldMapFrame:IsShown() and ns.PinsWorldState and ns.PinsWorldState().opened then
+            WorldMapFrame:OnMapChanged()
+        else
+            if WorldMapFrame:IsShown() then WorldMapFrame:Hide() end
+            WorldMapFrame:Show()
+        end
+    end
+    local function Close() if WorldMapFrame:IsShown() then WorldMapFrame:Hide() end end
+    local function State() return ns.PinsWorldState and ns.PinsWorldState() or {} end
+    -- frames until the world map has no work left (each advance runs the frames at least once)
+    local function Done()
+        -- (up to 0.2.5 there is no such state: every pin is built at once - the part's own checks decide)
+        if not ns.PinsWorldState then advance(2) return end
+        for _ = 1, 400 do
+            if State().complete then return end
+            advance(0.5)
+        end
+        error("the world map's pins never got complete: " .. tostring(State().dirty) .. " maps dirty")
+    end
+    local function Stand(m, x, y)
+        player.map, player.x, player.y = m, x or 0.5, y or 0.5
+        fire("ZONE_CHANGED_NEW_AREA") advance(1)
+    end
+    local function Rebuild() ns.NotifyNodesChanged() advance(1) end
+
+    local ok, err = pcall(function()
+        for _, m in ipairs(maps) do
+            ns.db.nodes[m] = nil
+            ns.db.sync.pending[m] = nil
+        end
+        ns.db.worldPinsHidden, ns.db.miniPinsHidden = nil, nil
+        Close()
+        Stand(HERE)
+        Rebuild()
+
+        if part == "login" then
+            -- §2 Nr. 5: after the login, before the world map is opened: no node pin on it; the minimap as before
+            ns.db.nodes[HERE] = { N("o1618", "Peacebloom", "herb", 0.50, 0.50), N("o1731", "Copper Vein", "ore", 0.51, 0.50) }
+            ns.db.nodes[A] = { N("o1617", "Silverleaf", "herb", 0.40, 0.40) }
+            WorldMapFrame:Show() -- (shown, but no opening since the login: the mock's map starts shown)
+            fire("PLAYER_LOGIN") advance(15)
+            assert(Count() == 0, ("after the login, before the world map was opened: %d of our pins on it"):format(Count()))
+            assert(ns.WorldPinCount() == 0, "the world map pin count is not 0 before the first opening")
+            local mini = 0
+            for icon in pairs(HBD_MINI.reg[REF] or {}) do if icon.mapID == HERE then mini = mini + 1 end end
+            assert(mini == 2, ("the minimap of the zone you are in has %d pins, want 2"):format(mini))
+            -- opened early, while the login still waits: the pins are right once it is done
+            fire("PLAYER_LOGIN")
+            Show(A) advance(0.2)
+            assert(Count() == 0, "opened while the login waits: pins before the login's build")
+            advance(15) Done()
+            assert(Count(A) == 1 and Count() == 1, ("opened during the login: %d pins of A, %d in all, want 1/1"):format(Count(A), Count()))
+
+        elseif part == "maps" then
+            -- §2 Nr. 1-4, F2.1 §1: the maps of the zone shown, the continent, the world, no map, closed and opened again
+            ns.db.nodes[A] = { N("o1618", "Peacebloom", "herb", 0.30, 0.30), N("o1617", "Silverleaf", "herb", 0.32, 0.30) }
+            ns.db.nodes[A2] = { N("o1731", "Copper Vein", "ore", 0.50, 0.50) }           -- (a micro map below A)
+            ns.db.nodes[B] = { N("o1620", "Mageroyal", "herb", 0.60, 0.60) }             -- (a floor below A, by the group only)
+            ns.db.nodes[C] = { N("o1621", "Briarthorn", "herb", 0.20, 0.70) }
+            Show(A) Done()
+            assert(Count(A) == 2 and Count(A2) == 1 and Count(B) == 1 and Count() == 4,
+                ("A shown: %d of A, %d of its micro map, %d of its floor, %d in all - want 2/1/1/4"):format(Count(A), Count(A2), Count(B), Count()))
+            assert(State().root == A and State().below == 2, "A shown: not A with its two maps below")
+            -- the micro map itself: its own pin only (nothing is below it)
+            Show(A2) Done()
+            assert(Count(A2) == 1 and Count() == 1, ("the micro map shown: %d pins, want its 1"):format(Count()))
+            -- another zone: only its pins
+            Show(C) Done()
+            assert(Count(C) == 1 and Count() == 1, ("C shown: %d pins in all, want 1"):format(Count()))
+            -- the continent and the world: none, in one call
+            local rm = HBD_WORLD.rmAll[REF] or 0
+            Show(CONTINENT) Done()
+            assert(Count() == 0, ("the continent shown: %d of our pins on it"):format(Count()))
+            assert((HBD_WORLD.rmAll[REF] or 0) == rm + 1, "the continent: our pins were not taken off in one call")
+            Show(A) Done()
+            Show(947) Done()
+            assert(Count() == 0, "the world map shown: our pins on it")
+            -- no map: none
+            Show(A) Done()
+            Show(nil) Done()
+            assert(Count() == 0, "no map: our pins stayed")
+            -- closed: what was registered stays; the same map opened again builds nothing
+            Show(A) Done()
+            local n, adds = Count(), Adds()
+            Close() advance(2)
+            assert(Count() == n, ("closed: %d pins registered, %d before"):format(Count(), n))
+            Show(A) Done()
+            assert(Adds() == adds and Count() == n, ("A opened again: %d pins added (want 0), %d registered"):format(Adds() - adds, Count()))
+            -- the world map pins switched off: none, also on the zone
+            ns.db.worldPinsHidden = true Rebuild() Done()
+            assert(Count() == 0, "world map pins off: pins stayed")
+            ns.db.worldPinsHidden = nil Rebuild() Done()
+            assert(Count() == n, "world map pins on again: not the zone's pins")
+
+        elseif part == "spots" then
+            -- F2 §4, Codex M4: you in A, the world map A -> B -> A, then you go to C while it shows B: in every view one
+            -- pin for Copper/Tin, both kinds in its tooltip, its colour and plan ring right, the minimap's gaps kept
+            profs[2][2], profs[2][3] = 110, 150 -- (Mining 110/150: Copper grey, Tin yellow - the spot is yellow)
+            local function Pair(m, x, y)
+                local cu, tin = N("o1731", "Copper Vein", "ore", x, y, "questie"), N("o1732", "Tin Vein", "ore", x, y, "questie")
+                ns.db.nodes[m] = ns.db.nodes[m] or {}
+                table.insert(ns.db.nodes[m], cu) table.insert(ns.db.nodes[m], tin)
+                return cu, tin
+            end
+            local cuA, tinA = Pair(HERE, 0.50, 0.50)
+            local cuB, tinB = Pair(C, 0.40, 0.40)
+            local cuC, tinC = Pair(D, 0.60, 0.60)
+            Rebuild()
+            local function WorldPins(m)
+                local out = {}
+                for icon in pairs(Reg()) do if icon.mapID == m then out[#out + 1] = icon end end
+                return out
+            end
+            local function MiniPin(node)
+                for icon in pairs(HBD_MINI.reg[REF] or {}) do if icon.node == node or (Kinds(icon) and Kinds(icon)[1] == node) then return icon end end
+            end
+            local tips = {}
+            local keepAdd = GameTooltip.AddLine
+            GameTooltip.AddLine = function(_, t) tips[#tips + 1] = t end
+            local function SaysBoth(pin, other)
+                for i = #tips, 1, -1 do tips[i] = nil end
+                pin.__scripts.OnEnter(pin)
+                for _, t in ipairs(tips) do if t:find(other, 1, true) and t:find(":", 1, true) then return true end end
+                return false
+            end
+            local function MiniSaysBoth(node, other)
+                local lines = {}
+                ns.AddNodeTooltipLines({ AddLine = function(_, t) lines[#lines + 1] = t end, AddDoubleLine = function() end }, node)
+                for _, t in ipairs(lines) do if t:find(other, 1, true) then return true end end
+                return false
+            end
+            local function Check(m, cu, tin, what)
+                local w = WorldPins(m)
+                assert(#w == 1, ("%s: %d world map pins for the Copper/Tin spot, want 1"):format(what, #w))
+                local pin = w[1]
+                assert(pin.node == cu and Kinds(pin) and #Kinds(pin) == 1 and Kinds(pin)[1] == tin, what .. ": the world map pin is not the spot of both kinds")
+                assert(pin.level == "yellow", what .. ": the world map pin's colour is " .. tostring(pin.level) .. ", want yellow (Tin)")
+                assert(SaysBoth(pin, "Tin Vein"), what .. ": its tooltip does not name Tin")
+                assert(not pin.spot or (pin.spot.mapID == m and pin.spot.world == pin and pin.spot.node == pin.node), what .. ": the pin's spot is another one")
+            end
+            local function CheckMini(cu, tin, what)
+                local m = MiniPin(cu)
+                assert(m and Kinds(m) and Kinds(m)[1] == tin, what .. ": the minimap pin is not the spot of both kinds")
+                assert(m.level == "yellow", what .. ": the minimap pin's colour is " .. tostring(m.level))
+                assert(MiniSaysBoth(cu, "Tin Vein"), what .. ": the minimap tooltip does not name Tin")
+                local gap = false
+                ns.EachMinimapPinSpot(function(wx, wy)
+                    local ex, ey = HBDcore:GetWorldCoordinatesFromZone(cu.x, cu.y, player.map)
+                    if math.abs(wx - ex) < 0.01 and math.abs(wy - ey) < 0.01 then gap = true end
+                end)
+                assert(gap, what .. ": the route line has no gap at the minimap pin")
+            end
+            Stand(HERE, 0.50, 0.505) -- (17 yd from the spot: its minimap pin is registered)
+            Show(HERE) Done()
+            Check(HERE, cuA, tinA, "you in A, map A") CheckMini(cuA, tinA, "you in A, map A")
+            Show(C) Done()
+            Check(C, cuB, tinB, "you in A, map B") CheckMini(cuA, tinA, "you in A, map B")
+            assert(#WorldPins(HERE) == 0, "map B: pins of A on the world map")
+            Show(HERE) Done()
+            Check(HERE, cuA, tinA, "you in A, map A again") CheckMini(cuA, tinA, "you in A, map A again")
+            Show(C) Done()
+            Stand(D, 0.60, 0.605)
+            Check(C, cuB, tinB, "you in C, map B") CheckMini(cuC, tinC, "you in C, map B")
+            assert(not MiniPin(cuA), "you in C: a minimap pin of A")
+            -- the plan ring: only Tin of the spot is wanted - the ring is gold on both maps
+            ns.PlanGlowFor = function(n) return (n == tinB or n == tinC) and 1 or 0 end
+            ns.PlanPinsChanged()
+            local pin = WorldPins(C)[1]
+            local c = pin.ring and pin.ring.__color
+            assert(c and c[1] == 1 and math.abs(c[2] - 0.82) < 0.01, "the plan ring of the world map's spot is not gold")
+            c = MiniPin(cuC).ring.__color
+            assert(c and c[1] == 1 and math.abs(c[2] - 0.82) < 0.01, "the plan ring of the minimap's spot is not gold")
+            ns.PlanGlowFor = keep.glow ns.PlanPinsChanged()
+            -- the world map pins off and on: the minimap keeps its spot
+            ns.db.worldPinsHidden = true Rebuild()
+            CheckMini(cuC, tinC, "world map pins off")
+            ns.db.worldPinsHidden = nil Rebuild() Done()
+            Check(C, cuB, tinB, "world map pins on again") CheckMini(cuC, tinC, "world map pins on again")
+            -- the spot's first kind moves a bit, then goes: one pin all along
+            cuB.x = cuB.x + 0.0004
+            ns.NotifyNodesChanged("update", C, cuB) advance(1) Done()
+            Check(C, cuB, tinB, "its first kind moved")
+            for i = #ns.db.nodes[C], 1, -1 do if ns.db.nodes[C][i] == cuB then table.remove(ns.db.nodes[C], i) end end
+            Rebuild() Done()
+            local w = WorldPins(C)
+            assert(#w == 1 and w[1].node == tinB and not (Kinds(w[1]) and #Kinds(w[1]) > 0), "its first kind gone: not one pin of Tin alone")
+            -- every pin frame in one place only: none registered twice, each with its own spot
+            local seen = {}
+            for icon in pairs(Reg()) do
+                assert(not seen[icon], "a world map pin registered twice")
+                seen[icon] = true
+                assert(not icon.spot or icon.spot.world == icon, "a world map pin points at a spot that is not its own")
+            end
+            for icon in pairs(HBD_MINI.reg[REF] or {}) do
+                assert(not seen[icon], "one frame on the world map and the minimap")
+                assert(not icon.spot or icon.spot.mini == icon, "a minimap pin points at a spot that is not its own")
+            end
+            GameTooltip.AddLine = keepAdd
+
+        elseif part == "grouping" then
+            -- F2.1 §4: the rule of before - Copper/Tin of the known spawn points at one place: one pin; an own Copper and
+            -- a known Tin at one place: two; Copper and Tin 12 yd apart: two; the first kind filtered: Tin carries the spot
+            local cu, tin = N("o1731", "Copper Vein", "ore", 0.30, 0.30, "questie"), N("o1732", "Tin Vein", "ore", 0.30, 0.30, "questie")
+            local own, tin2 = N("o1731", "Copper Vein", "ore", 0.50, 0.50), N("o1732", "Tin Vein", "ore", 0.50, 0.50, "questie")
+            local cu3, tin3 = N("o1731", "Copper Vein", "ore", 0.70, 0.70, "questie"), N("o1732", "Tin Vein", "ore", 0.70 + 12 / 5000, 0.70, "questie")
+            ns.db.nodes[C] = { cu, tin, own, tin2, cu3, tin3 }
+            Show(C) Done()
+            local function PinOf(n)
+                for icon in pairs(Reg()) do if icon.node == n then return icon end end
+            end
+            assert(Count(C) == 5, ("C: %d pins, want 5 (one for the known Copper/Tin)"):format(Count(C)))
+            assert(PinOf(cu) and Kinds(PinOf(cu)) and Kinds(PinOf(cu))[1] == tin and not PinOf(tin), "the known Copper/Tin at one place: not one pin")
+            assert(PinOf(own) and PinOf(tin2) and not Kinds(PinOf(own)), "an own Copper and a known Tin at one place went together")
+            assert(PinOf(cu3) and PinOf(tin3), "Copper and Tin 12 yd apart went together")
+            -- the first kind filtered out (chests off is no filter for ore - the grey Copper hidden is): Tin carries it
+            profs[2][2], profs[2][3] = 110, 150
+            ns.db.hideGreyNodes = true Rebuild() Done()
+            assert(not PinOf(cu) and PinOf(tin) and PinOf(tin).level == "yellow", "grey Copper hidden: Tin does not carry the spot with its colour")
+            ns.db.hideGreyNodes = nil
+
+        elseif part == "partial" then
+            -- F2.1 §2 (Codex R2-M2): a build closed when part of it is done stays dirty; opened again, it is finished -
+            -- 100 different pins, then the next warm opening adds none; nothing is registered while closed
+            cost.add = 1 / 16 -- (32 pins a frame in the 2 ms)
+            local list = {}
+            for i = 1, 100 do list[i] = N("o1618", "Peacebloom", "herb", 0.05 + (i % 10) * 0.09, 0.05 + math.floor(i / 10) * 0.09) end
+            ns.db.nodes[C] = list
+            local adds = Adds()
+            Show(C)
+            local first = Count(C)
+            assert(first > 0 and first < 100, ("the first frame registered %d of 100"):format(first))
+            Close()
+            local closedAt = Count(C)
+            advance(5)
+            assert(Count(C) == closedAt, ("closed during the build: %d more registered while closed"):format(Count(C) - closedAt))
+            assert(not State().complete, "a build broken off counts as complete")
+            Show(C) Done()
+            local seen, n = {}, 0
+            for icon in pairs(Reg()) do if icon.mapID == C and not seen[icon.node] then seen[icon.node] = true n = n + 1 end end
+            assert(n == 100 and Count(C) == 100, ("opened again: %d different pins, %d registered, want 100"):format(n, Count(C)))
+            assert(Adds() - adds == 100, ("the build added %d pins for 100"):format(Adds() - adds))
+            Close() advance(1)
+            adds = Adds()
+            Show(C) Done()
+            assert(Adds() == adds, ("the next warm opening added %d pins, want 0"):format(Adds() - adds))
+            -- a change while it is worked on keeps the map dirty: a node added during the build is in it
+            Rebuild()
+            local late = N("o1621", "Briarthorn", "herb", 0.97, 0.97)
+            table.insert(ns.db.nodes[C], late)
+            ns.NotifyNodesChanged("add", C, late)
+            Done()
+            assert(Count(C) == 101, ("a node added during the build: %d pins, want 101"):format(Count(C)))
+            cost.add = 0
+
+        elseif part == "import" then
+            -- F2 §3, F2.1 §2 (Codex M5, R2-M2): the import of a zone is done without the word "zone" (no new point, a zone
+            -- loaded already, none without known spawn points) - the pins are right all the same; a map below the one
+            -- shown gets its first node: 0 -> 1, the word twice: still 1; a node gone or switched off comes not back
+            ns.db.nodes[A] = { N("o1618", "Peacebloom", "herb", 0.30, 0.30) }
+            Show(A) Done()
+            assert(Count(A) == 1 and Count(A2) == 0, "A shown: not its one pin")
+            local child = N("o1731", "Copper Vein", "ore", 0.50, 0.50)
+            ns.db.nodes[A2] = { child } -- (as an import writes it - no word to the pins yet)
+            ns.ImportQuestieZone(A2, true) -- (no known spawn points there: the import is done at once, no "zone")
+            Done()
+            assert(Count(A2) == 1, ("the map below got its first node, import done: %d pins of it, want 1"):format(Count(A2)))
+            local adds = Adds()
+            ns.ImportQuestieZone(A2, true) Done()
+            assert(Count(A2) == 1 and Adds() == adds, "the import done twice: another pin")
+            -- gone (deleted), and the kind switched off: nothing comes back
+            ns.db.nodes[A2] = {}
+            Rebuild() Done()
+            ns.ImportQuestieZone(A2, true) Done()
+            assert(Count(A2) == 0, "a node deleted came back with the next import word")
+            ns.db.nodes[A2] = { child }
+            ns.db.chestsHidden = keep.chests
+            local hide = ns.HiddenByProfession
+            ns.HiddenByProfession = function(n) return n == child end
+            Rebuild() Done()
+            ns.ImportQuestieZone(A2, true) Done()
+            ns.HiddenByProfession = hide
+            assert(Count(A2) == 0, "a node switched off came back with the next import word")
+            Rebuild() Done()
+            -- A -> B -> C, and closed during a build: nothing late
+            cost.add = 1 / 16
+            local big = {}
+            for i = 1, 80 do big[i] = N("o1618", "Peacebloom", "herb", 0.05 + (i % 9) * 0.1, 0.05 + math.floor(i / 9) * 0.1) end
+            ns.db.nodes[C] = big
+            ns.db.nodes[D] = { N("o1620", "Mageroyal", "herb", 0.40, 0.40) }
+            Show(C)
+            Show(D) Done()
+            assert(Count(C) == 0 and Count(D) == 1, ("A -> B -> C: %d pins of B left, %d of C"):format(Count(C), Count(D)))
+            advance(3)
+            assert(Count(C) == 0, "a build of B registered late")
+            Show(C) Close() advance(3)
+            local closed = Count(C)
+            assert(closed < 80, "closed during the build: it went on")
+            Show(D) Done()
+            assert(Count(C) == 0 and Count(D) == 1, "opened on another map after a build closed: pins of the old one")
+            cost.add = 0
+
+        elseif part == "grey" then
+            -- F2.1 §1 (Codex R2-M1): a floor known by the map group only, and a map below with only a grey report (no
+            -- node list): the grey pin shows on the zone; the report gone, or another continent: none
+            local report = { id = "o1622", type = "herb", x = 0.47, y = 0.47, item = 2453, rc = 1 }
+            ns.db.nodes[E] = { N("o1618", "Peacebloom", "herb", 0.30, 0.30) }
+            ns.db.nodes[E1] = nil
+            ns.db.sync.pending[E1] = { report }
+            Show(E) Done()
+            assert(Count(E1) == 1 and State().grey == 1, ("the map below with a grey report only: %d grey pins on the zone, want 1"):format(Count(E1)))
+            ns.db.sync.pending[E1] = {}
+            if ns.OnPendingChanged then ns.OnPendingChanged(E1, report, "remove") end
+            Done()
+            assert(Count(E1) == 0 and State().grey == 0, "the report gone: its grey pin stayed")
+            ns.db.sync.pending[E1] = { report }
+            ns.OnPendingChanged(E1, report, "add") Done()
+            assert(Count(E1) == 1, "the report back: no grey pin")
+            -- another continent with the map still open: the grey pin goes (its continent is no longer yours)
+            Stand(1412) advance(1) Done()
+            assert(Count(E1) == 0, "another continent, the map still on the zone: the grey pin stayed")
+            Stand(HERE) advance(1) Done()
+            assert(Count(E1) == 1, "back on its continent: the grey pin is not there")
+            -- the floor by the map group only: its node shows on the zone (A with B)
+            ns.db.nodes[B] = { N("o1620", "Mageroyal", "herb", 0.60, 0.60) }
+            Show(A) Done()
+            assert(Count(B) == 1, "the floor known by the map group only: its pin is not on the zone")
+            -- the continent open: no pin of ours, also no grey one
+            Show(CONTINENT) Done()
+            assert(Count() == 0, "the continent: our pins on it")
+
+        elseif part == "minimap" then
+            -- F2.1 §2: you in A, the world map on B (open, then closed): a change in A reaches the minimap of A
+            ns.db.nodes[HERE] = { N("o1618", "Peacebloom", "herb", 0.50, 0.50) }
+            ns.db.nodes[C] = { N("o1617", "Silverleaf", "herb", 0.40, 0.40) }
+            Stand(HERE, 0.50, 0.502) Rebuild()
+            local function Mini(n) for icon in pairs(HBD_MINI.reg[REF] or {}) do if icon.node == n then return icon end end end
+            Show(C) Done()
+            local new = N("o1731", "Copper Vein", "ore", 0.501, 0.50)
+            table.insert(ns.db.nodes[HERE], new)
+            ns.NotifyNodesChanged("add", HERE, new) advance(1)
+            assert(Mini(new), "the world map on B: a node new in A has no minimap pin")
+            assert(Count(HERE) == 0, "the world map on B: a node new in A got a world map pin")
+            Close()
+            local new2 = N("o1620", "Mageroyal", "herb", 0.499, 0.50)
+            table.insert(ns.db.nodes[HERE], new2)
+            ns.NotifyNodesChanged("add", HERE, new2) advance(1)
+            assert(Mini(new2), "the world map closed: a node new in A has no minimap pin")
+            new2.x = new2.x + 0.0002
+            ns.NotifyNodesChanged("update", HERE, new2) advance(1)
+            assert(Mini(new2) and Mini(new2).node == new2, "the world map closed: a node moved in A lost its minimap pin")
+
+        elseif part == "held" then
+            -- F2.1 §4: spots only for the maps of the world map's zone and the zone you are in - through several zones,
+            -- the spots and the pools stay as big as the biggest of them
+            for i, m in ipairs({ A, C, D, E }) do
+                local list = {}
+                for k = 1, 10 * i do list[k] = N("o1618", "Peacebloom", "herb", 0.02 + (k % 10) * 0.09, 0.02 + math.floor(k / 10) * 0.09) end
+                ns.db.nodes[m] = list
+            end
+            ns.db.nodes[HERE] = { N("o1617", "Silverleaf", "herb", 0.5, 0.5) }
+            Rebuild()
+            -- (the pool may hold frames of the steps before: it must not grow beyond them and the biggest zone here)
+            local total0 = State().free + State().reg
+            local most = 0
+            for _ = 1, 3 do
+                for _, m in ipairs({ A, C, D, E }) do
+                    Show(m) Done()
+                    local s = State()
+                    if s.reg > most then most = s.reg end
+                    -- (A has its two maps below: no nodes there)
+                    assert(s.held <= 1 + s.maps, ("%d maps held for the world map's %d and yours"):format(s.held, s.maps))
+                    assert(s.spots <= s.reg + 1, ("%d spots held for %d pins and yours"):format(s.spots, s.reg))
+                end
+            end
+            local s = State()
+            assert(most == 40, ("the biggest zone had %d pins registered, want 40"):format(most))
+            assert(s.free + s.reg <= math.max(total0, most), ("the pool of world map pins grew to %d for at most %d shown (%d before)"):format(s.free + s.reg, most, total0))
+            Close()
+
+        elseif part == "budget" then
+            -- F2 §3, F2.1 §3: a cold dense zone in portions of at most 2 ms of A1 work a frame, HereBeDragons' calls in it;
+            -- the zone -> the continent in one call; a filter switch; the measurement's numbers for /gcr perf
+            cost.add, cost.all = 1 / 16, 0.5
+            local list = {}
+            for i = 1, 1800 do list[i] = N("o1618", "Peacebloom", "herb", (i % 45) / 45, math.floor(i / 45) / 45) end
+            ns.db.nodes[C] = list
+            Rebuild()
+            if ns.PinsPerf then ns.PinsPerf(true) end
+            Show(C) Done()
+            assert(Count(C) == 1800, ("the dense zone: %d pins, want 1800"):format(Count(C)))
+            local st = ns.PinsPerfStats()
+            assert(st.peak <= 2.0 + 1e-9, ("a frame took %.3f ms of A1 work (limit 2.0)"):format(st.peak))
+            assert(st.over == 0, st.over .. " frames over 2 ms")
+            assert(st.doneFrames and st.doneFrames >= 28, ("the dense zone was done in %s frames: not in portions"):format(tostring(st.doneFrames)))
+            Show(CONTINENT) Done()
+            assert(Count() == 0, "the continent after the dense zone: pins left")
+            ns.db.chestsHidden = not keep.chests Rebuild() Done()
+            ns.db.chestsHidden = keep.chests Rebuild() Done()
+            st = ns.PinsPerfStats()
+            assert(st.peak <= 2.0 + 1e-9 and st.over == 0, ("after the switches: largest frame %.3f ms, %d over"):format(st.peak, st.over))
+            local line = ns.PinsPerf()
+            assert(line:find("largest frame 2.00 ms (limit 2.0)", 1, true) or line:find("largest frame 1.", 1, true), "the perf piece: " .. line)
+            cost.add, cost.all = 0, 0
+
+        elseif part == "unchanged" then
+            -- F2 §2: the run target, its line and the head have their own refs - the world map's changes leave them
+            ns.db.nodes[HERE] = { N("o1618", "Peacebloom", "herb", 0.52, 0.50), N("o1617", "Silverleaf", "herb", 0.56, 0.50) }
+            Stand(HERE, 0.50, 0.50) Rebuild()
+            ns.StartRun("herb", HERE) advance(2)
+            assert(ns.run and ns.run.target, "test setup: no run target")
+            local function Target() local n = 0 for _ in pairs(HBD_WORLD.reg[TREF] or {}) do n = n + 1 end return n end
+            local t0 = Target()
+            assert(t0 == 1, "test setup: the target's world map pin is not registered")
+            local tw = select(1, ns.RouteTargetPins())
+            Show(C) Done() Show(CONTINENT) Done() Show(HERE) Done() Close()
+            assert(Target() == 1 and select(1, ns.RouteTargetPins()) == tw, "the world map's changes touched the run target's pin")
+            ns.StopRun() advance(1)
+
+        elseif part == "diag" then
+            -- F2 §6, F2.1 §5: /gcr perf counts our registered node pins - "(last shown map)" while the map is closed -,
+            -- the grey ones apart; /gcr mapdiag status: the map registered, its maps below, the generation, the pool
+            ns.db.nodes[A] = { N("o1618", "Peacebloom", "herb", 0.30, 0.30) }
+            ns.db.sync.pending[A2] = { { id = "o1622", type = "herb", x = 0.47, y = 0.47, item = 2453, rc = 1 } }
+            Show(A) Done()
+            local said = {}
+            local keepPrint = ns.Print
+            ns.Print = function(t) said[#said + 1] = t end
+            ns.MapDiagCommand("status")
+            Close()
+            ns.MapDiagCommand("status")
+            ns.Print = keepPrint
+            local all = table.concat(said, "\n")
+            assert(all:find(("registered map %d"):format(A), 1, true) and all:find("2 maps below", 1, true), "mapdiag status: not the map registered with its maps below: " .. all)
+            assert(all:find("ours 2 (grey 1)", 1, true) and all:find("generation ", 1, true) and all:find("free frames ", 1, true)
+                and all:find("dirty maps 0", 1, true) and all:find("complete: yes", 1, true), "mapdiag status: the counts: " .. all)
+            assert(all:find("(last shown map)", 1, true), "mapdiag status with the map closed: not the last shown map")
+            local line = ns.PinsPerf()
+            assert(line:find("world map pins: ours 2 (grey 1) (last shown map)", 1, true), "the perf piece: " .. line)
+
+        elseif part == "onleave" then
+            -- F2 §5: one OnLeave for all node pins (not one function a pin)
+            ns.db.nodes[C] = { N("o1618", "Peacebloom", "herb", 0.30, 0.30), N("o1617", "Silverleaf", "herb", 0.40, 0.40) }
+            ns.db.nodes[HERE] = { N("o1620", "Mageroyal", "herb", 0.50, 0.50) }
+            Stand(HERE, 0.50, 0.502) Rebuild()
+            Show(C) Done()
+            local fns = {}
+            for icon in pairs(Reg()) do fns[icon.__scripts.OnLeave] = true end
+            for icon in pairs(HBD_MINI.reg[REF] or {}) do fns[icon.__scripts.OnLeave] = true end
+            local n = 0
+            for f in pairs(fns) do n = n + 1 assert(type(f) == "function", "a pin without OnLeave") end
+            assert(n == 1, ("%d OnLeave functions for the pins, want 1"):format(n))
+        else
+            error("no such part: " .. tostring(part))
+        end
+    end)
+    -- everything as it was
+    Close()
+    for _, m in ipairs(maps) do
+        ns.db.nodes[m] = keep.nodes[m]
+        ns.db.sync.pending[m] = keep.pending[m]
+    end
+    profs[2][2], profs[2][3] = keep.ore[1], keep.ore[2]
+    ns.db.worldPinsHidden, ns.db.miniPinsHidden, ns.db.chestsHidden, ns.db.hideGreyNodes = keep.world, keep.mini, keep.chests, nil
+    ns.PlanGlowFor = keep.glow
+    P.AddWorldMapIconMap, P.RemoveWorldMapIcon, P.RemoveAllWorldMapIcons = keep.add, keep.rem, keep.all
+    ns.PinsClock = keep.clock
+    C_Map.GetMapInfo = keep.info
+    HBDcore.mapData = keep.mapData
+    if ns.PinsMapIndexReset then ns.PinsMapIndexReset() end
+    WorldMapFrame.GetMapID = keep.getMap
+    if ns.run then ns.StopRun() end
+    player.map, player.x, player.y = keep.map, keep.x, keep.y
+    fire("ZONE_CHANGED_NEW_AREA") advance(1)
+    ns.NotifyNodesChanged() advance(2)
+    if keep.shown then WorldMapFrame:Show() end
+    if not ok then error(err, 0) end
+end

@@ -436,6 +436,36 @@ end
 -- in its first part and a test sees it at once, on a fast machine and on a
 -- slow one. The step that tests the parts sets clocks of its own.
 ns.SkillPlanClock = function() return 0 end
+-- (0.2.6 A1) The world map pins are built in portions, at most 2 ms of A1 work a frame (Pins.lua). Here their clock
+-- stands still too, so a build is always done in its first portion. The steps that test the portions set a clock of
+-- their own (tools/pins_a1_test.lua).
+ns.PinsClock = function() return 0 end
+-- (0.2.6 A1) Since 0.2.6 only the map the world map shows has our node pins on it, and none before it was opened
+-- after the login. A step that looks at the world map pins of a zone opens the map on it first, as a player does:
+-- WORLDMAP.On(m) - shown (the hook sees the opening) or another map while it is open; WORLDMAP.Back() - the mock's
+-- map as it was (shown, its own map 1412). Up to 0.2.5 every loaded zone had its pins: there these only show the map.
+WORLDMAP = {}
+function WORLDMAP.On(m)
+    WorldMapFrame.GetMapID = function() return m end
+    local st = ns.PinsWorldState and ns.PinsWorldState()
+    if WorldMapFrame:IsShown() and (not st or st.opened) then
+        WorldMapFrame:OnMapChanged()
+    else
+        if WorldMapFrame:IsShown() then WorldMapFrame:Hide() end
+        WorldMapFrame:Show()
+    end
+end
+function WORLDMAP.Back()
+    rawset(WorldMapFrame, "GetMapID", nil)
+    if not WorldMapFrame:IsShown() then WorldMapFrame:Show() else WorldMapFrame:OnMapChanged() end
+end
+-- (0.2.6 A1) the other kinds at a pin's place: its spot's since 0.2.6 (the world map's and the minimap's pin point at
+-- it), the pin's own list (or its world map pin's) before
+function PIN_KINDS(pin)
+    if not pin then return nil end
+    if pin.spot then return pin.spot.others end
+    return pin.others or (pin.othersOf and pin.othersOf.others)
+end
 -- (0.2.4 S1) The ways (Ways.lua) do their work in small steps by a clock of
 -- their own. Here every look at it is a hundredth of a millisecond later: a
 -- step always "takes" that long, on a fast machine and on a slow one (the
@@ -802,6 +832,7 @@ end)
 step("Pins: map and minimap apart, subtle style", function()
     local REF = "Gathercraft"
     player.map, player.x, player.y = 1412, 0.45, 0.72
+    WORLDMAP.On(1412) -- (0.2.6 A1: our pins on the world map are the ones of the map it shows)
     local function rebuild()
         HBD_ADDS[REF] = { world = 0, mini = 0 }
         MINI_ICONS = {}
@@ -929,6 +960,7 @@ step("Pins: map and minimap apart, subtle style", function()
     slash("options")
     assert(ns.db.miniPinStyle == before, "tooltips changed the style")
     assert(not ns.db.worldPinsHidden and not ns.db.miniPinsHidden, "switches not back on")
+    WORLDMAP.Back()
 end)
 step("Farm run target: own marker, game waypoint only without arrow", function()
     local T = "GathercraftTarget"
@@ -1966,6 +1998,7 @@ step("Leveling: pin rings in the trainer colour for your skill (v0.1.14)", funct
             assert(got == want, ("%s: ring %s, expected %s"):format(n.name, got, want))
         end
     end
+    WORLDMAP.On(Z) -- (0.2.6 A1: our pins on the world map are the ones of the map it shows)
     -- Herbalism 60, Mining 70
     PROFS[1][2], PROFS[2][2] = 60, 70
     ns.NotifyNodesChanged() advance(2)
@@ -2073,6 +2106,7 @@ step("Leveling: pin rings in the trainer colour for your skill (v0.1.14)", funct
     PROFS[1][2], PROFS[2][2] = herb, ore
     ns.db.nodes[Z] = keep
     ns.NotifyNodesChanged() advance(2)
+    WORLDMAP.Back()
 end)
 step("Options: the Leveling page flows again after a language or width change (v0.1.14)", function()
     -- mock text layout: 5 px per character, wrapped at the page width (no real font metrics)
@@ -2348,7 +2382,7 @@ step("Pins: a zone change on the same continent moves only the minimap pins (v0.
             local ring, c = icon.ring, icon.ring and icon.ring.__color
             out[node] = ("%s|%s|%s|%.2f|%s"):format(tostring(ring and ring.__tex),
                 c and ("%.2f,%.2f,%.2f"):format(c[1], c[2], c[3]) or "-", tostring(icon.level), icon:GetAlpha(),
-                icon.othersOf and tostring(#(icon.othersOf.others or {})) or "no link")
+                tostring(#(PIN_KINDS(icon) or {}))) -- (0.2.6 A1: the kinds of the pin's spot)
         end
         return out
     end
@@ -2367,8 +2401,10 @@ step("Pins: a zone change on the same continent moves only the minimap pins (v0.
     end
     PROFS[2][2], PROFS[2][3] = ore[1], ore[2]
     -- another continent: rebuilt as before (grey report pins depend on it)
+    -- (0.2.6 A1: with the world map closed a rebuild registers no world map pin - it takes them all off in one call)
+    local rmAll = HBD_WORLD.rmAll.Gathercraft or 0
     Go(1429)
-    assert(world.add > 0, "continent change: no rebuild")
+    assert(world.add > 0 or (HBD_WORLD.rmAll.Gathercraft or 0) > rmAll, "continent change: no rebuild")
     Go(map)
     pins.AddWorldMapIconMap, pins.RemoveWorldMapIcon, pins.AddMinimapIconMap, pins.RemoveMinimapIcon = keep[1], keep[2], keep[3], keep[4]
     advance(1)
@@ -2810,7 +2846,7 @@ step("Sync: parking or unparking one node changes only its pins and the route li
             local ring, c = icon.ring, icon.ring and icon.ring.__color
             local key = tostring(icon.node and icon.node.name) .. "@" .. tostring(icon.node) .. ":" .. where
             out[key] = ("%s|%s|%s|%.2f|%d"):format(tostring(ring and ring.__tex), c and ("%.2f,%.2f,%.2f"):format(c[1], c[2], c[3]) or "-",
-                tostring(icon.level), icon:GetAlpha(), #(icon.others or (icon.othersOf and icon.othersOf.others) or {}))
+                tostring(icon.level), icon:GetAlpha(), #(PIN_KINDS(icon) or {}))
         end
         return out
     end
@@ -2849,6 +2885,7 @@ step("Sync: parking or unparking one node changes only its pins and the route li
     -- check after arriving only runs while there is one)
     table.insert(ns.db.nodes[Z], { id = "o1618", name = "Peacebloom", type = "herb", x = S.x + 300 / 5000, y = S.y, count = 2, last = 1, item = 2447 })
     ns.NotifyNodesChanged() ns.ForgetSeenKinds()
+    WORLDMAP.On(Z) -- (0.2.6 A1: our pins on the world map are the ones of the map it shows)
     player.map, player.x, player.y = Z, S.x + 30 / 5000, S.y
     ns.StartRun("herb", Z) advance(1)
     assert(ns.run and ns.run.target == S, "test setup: the shared node is the target")
@@ -2927,6 +2964,7 @@ step("Sync: parking or unparking one node changes only its pins and the route li
     ns.NotifyNodesChanged() ns.ForgetSeenKinds()
     player.map, player.x, player.y = 1412, 0.45, 0.72
     advance(1)
+    WORLDMAP.Back()
 end)
 step("Run: checks after arriving come due also while the run has no target (v0.1.14)", function()
     local Z = 1471
@@ -3052,7 +3090,8 @@ step("Run: spots from other players are taken in together, ones the run can't us
     Import(1429, { { "o1618", "h", 0.40, 0.40, 2447 } }) advance(1.2)  -- herb, another continent
     advance(15)
     assert(Find(1412, "o1731", 0.40, 0.40) and Find(1413, "o1618", 0.40, 0.40) and Find(1429, "o1618", 0.40, 0.40), "an import was not stored")
-    assert(PIN_ADDS >= 3, "an import was not shown on the map")
+    -- (0.2.6 A1: "shown on the map" - with the world map on each zone, at the end of the step: looking at a zone loads its
+    -- known spawn points, which would change the runs below)
     assert(collects == 0, ("spots the run can't use collected its list again %d times"):format(collects))
     -- a run over all zones: another continent is another world (the mini WoW
     -- has one world for all maps, so Elwynn Forest gets instance 0 here)
@@ -3133,6 +3172,15 @@ step("Run: spots from other players are taken in together, ones the run can't us
 
     watch:Cancel()
     ns.StopRun()
+    -- (1) on the map: each import shows when the world map shows its zone (0.2.6 A1)
+    for _, imp in ipairs({ { 1412, "o1731" }, { 1413, "o1618" }, { 1429, "o1618" } }) do
+        local n = Find(imp[1], imp[2], 0.40, 0.40)
+        WORLDMAP.On(imp[1]) advance(0.5)
+        local shown = false
+        for icon in pairs(HBD_WORLD.reg.Gathercraft or {}) do if icon.node == n then shown = true end end
+        assert(n and shown, "an import was not shown on the map: " .. imp[1])
+    end
+    WORLDMAP.Back()
     for m, list in pairs(keep) do ns.db.nodes[m] = list end
     ns.db.disabledZones[1413] = saved.disabled
     PROFS[1][2], PROFS[1][3] = saved.skill, saved.max
@@ -9587,6 +9635,7 @@ step("Sharing shows what it does; chests can be hidden", function()
     ns.db.sync.announceOn, ns.db.sync.announceOff = keepOn, keepOff
     -- chests: off in the options = no pins
     ns.db.nodes[1450] = { { id = "o2843", name = "Battered Chest", type = "chest", x = 0.5, y = 0.5, count = 1, last = 1 } }
+    WORLDMAP.On(1450) -- (0.2.6 A1: our pins on the world map are the ones of the map it shows)
     HBD_ADDS["Gathercraft"] = { world = 0, mini = 0 }
     ns.db.chestsHidden = true
     ns.NotifyNodesChanged() advance(2)
@@ -9617,6 +9666,7 @@ step("Sharing shows what it does; chests can be hidden", function()
     ns.db.mapFollowsZones, ns.db.disabledZones[1450] = nil, nil
     ns.db.nodes[1450] = nil
     ns.NotifyNodesChanged() advance(1)
+    WORLDMAP.Back()
 end)
 step("Sync: single reports in a new zone show as grey pins", function()
     local function GreyPins()
@@ -10569,6 +10619,7 @@ step("Rare alert (nameplate + test)", function()
     fire("NAME_PLATE_UNIT_ADDED", "nameplate2")
 end)
 step("World map pins in a ring (default), normal by option", function()
+    WORLDMAP.On(1412) -- (0.2.6 A1: our pins on the world map are the ones of the map it shows)
     ns.db.worldPinStyle = nil
     ns.NotifyNodesChanged() advance(2)
     local ringed, plain = 0, 0
@@ -10587,6 +10638,7 @@ step("World map pins in a ring (default), normal by option", function()
     assert(ringedAfter == 0, "world map pins still in rings with the normal style")
     ns.db.worldPinStyle = nil
     ns.NotifyNodesChanged() advance(2)
+    WORLDMAP.Back()
 end)
 step("Questing mode: on and off by command, Ctrl + right-click, key and option; a run or fishing ends it (v0.1.19 Q1)", function()
     local L = ns.L
@@ -19438,14 +19490,15 @@ step("Zone change to Durotar + world map look", function()
     WorldMapFrame:OnMapChanged() advance(1)
 end)
 step("loadall continent", function() slash("loadall") advance(3) note("questie nodes after loadall, pins", pinCount)
+    WORLDMAP.On(1413) -- (0.2.6 A1: our pins on the world map are the ones of the map it shows)
     local shared, sample = 0, nil
     for _, f in ipairs(allFrames) do
-        if f.others and #f.others > 0 and f.node then shared = shared + 1 sample = sample or f end
+        if PIN_KINDS(f) and #PIN_KINDS(f) > 0 and f.node then shared = shared + 1 sample = sample or f end
     end
     note("shared spawn pins", shared)
     assert(shared > 0, "no shared spawn pins (Copper/Tin in the Barrens)")
     sample.__scripts.OnEnter(sample) sample.__scripts.OnLeave(sample)
-    local t0 = os.clock() slash("run herb") advance(2) note("questie nodes: plan time ms", math.floor((os.clock() - t0) * 1000)) slash("stop") end)
+    local t0 = os.clock() slash("run herb") advance(2) note("questie nodes: plan time ms", math.floor((os.clock() - t0) * 1000)) slash("stop") WORLDMAP.Back() end)
 step("Harvest cost during a run (after loadall)", function()
     player.map, player.x, player.y = 1412, 0.45, 0.72
     slash("run herb") advance(2)
@@ -21758,6 +21811,7 @@ step("Pins: only what your professions can gather (v0.1.16)", function()
     local ore = { id = "o1731", name = "Copper Vein", type = "ore", x = 0.43, y = 0.5, count = 1, last = 1, item = 2770 }
     local chest = { id = "o2843", name = "Battered Chest", type = "chest", x = 0.45, y = 0.5, count = 1, last = 1 }
     ns.db.nodes[M] = { herb, ore, chest }
+    WORLDMAP.On(M) -- (0.2.6 A1: our pins on the world map are the ones of the map it shows)
     ns.db.noProfessionHint = nil
     -- (you stand between them: since 0.1.23 only the nodes near you have a registered minimap pin)
     local standX, standY = player.x, player.y
@@ -21864,6 +21918,7 @@ step("Pins: only what your professions can gather (v0.1.16)", function()
     T.Restore()
     assert(ok, err)
     assert(#fails == 0, table.concat(fails, " | "))
+    WORLDMAP.Back()
 end)
 step("Right-click: no farm run without a gathering profession (v0.1.16)", function()
     local T = ProfessionTest()
@@ -22074,6 +22129,7 @@ step("Professions: a find beats an old \"none\", without a new login (v0.1.16)",
     local T = ProfessionTest()
     local keepLocale, keepDebug = GetLocale, ns.Debug
     local M = player.map
+    WORLDMAP.On(M) -- (0.2.6 A1: our pins on the world map are the ones of the map it shows)
     -- (20 yd apart around where you stand: since 0.1.23 only the nodes near
     -- you have a registered minimap pin)
     local standX, standY = player.x, player.y
@@ -22237,6 +22293,7 @@ step("Professions: a find beats an old \"none\", without a new login (v0.1.16)",
     T.Restore()
     assert(ok, err)
     assert(#fails == 0, #fails .. " wrong: " .. table.concat(fails, " | "):sub(1, 900))
+    WORLDMAP.Back()
 end)
 step("Secret values: nothing breaks, nothing is learned (v0.1.16)", function()
     -- what the client hands out in dungeons and combat: everything but passing
@@ -22905,7 +22962,7 @@ step("Minimap pins only near you: on within 400 yd, off beyond 450 yd, kept righ
         player.x = copper.x + 50 * YD advance(3)
         local spot
         for icon, n in pairs(active) do if n == copper or n == tin then spot = icon end end
-        assert(spot and spot.others and #spot.others == 1, "the shared spot you walked to: no pin with both kinds")
+        assert(spot and PIN_KINDS(spot) and #PIN_KINDS(spot) == 1, "the shared spot you walked to: no pin with both kinds")
         player.x = hereX advance(3)
         ns.db.worldPinsHidden = nil
 
@@ -27336,6 +27393,7 @@ step("Farm for plan: the plan's nodes glow and the rest steps back - a factor wo
     end
     local before = #errors
     local ok, err = pcall(function()
+        WORLDMAP.On(Z) -- (0.2.6 A1: our pins on the world map are the ones of the map it shows)
         PROFS[2][2], PROFS[2][3] = 70, 300 -- Mining 70: copper and tin can be gathered, nothing is grey
         ns.GetSkill = saved.skill
         ns.db.hideGreyNodes, ns.db.worldPinsHidden, ns.db.miniPinsHidden, ns.db.miniPinAlpha = false, false, false, 1
@@ -27401,7 +27459,7 @@ step("Farm for plan: the plan's nodes glow and the rest steps back - a factor wo
         end
         local shared = worldPin[sharedC] or worldPin[sharedT]
         assert(worldPin[copper1] and worldPin[tin] and worldPin[herb] and shared and miniPin[copper1], "test setup: the pins are not there")
-        assert(shared.others and #shared.others == 1, "test setup: the known copper and tin at one place are not one pin")
+        assert(PIN_KINDS(shared) and #PIN_KINDS(shared) == 1, "test setup: the known copper and tin at one place are not one pin")
         local alpha0, ring0 = Alphas(), Rings()
         assert(#Pins() >= 10, "test setup: only " .. #Pins() .. " pins")
         assert(ns.PlanGlowFor(copper1) == nil, "a glow without a plan run")
@@ -27420,7 +27478,7 @@ step("Farm for plan: the plan's nodes glow and the rest steps back - a factor wo
                     local want
                     if node == ns.run.target or node == target then
                         want = 0 -- the run's target: its normal pins step aside for the target pin
-                    elseif glows[node] or (pin.others and glows[pin.others[1]]) then
+                    elseif glows[node] or (PIN_KINDS(pin) and glows[PIN_KINDS(pin)[1]]) then
                         want = a0
                         assert(not pin.ring:IsShown() or Ring(pin):find(GOLD, 1, true), what .. ": the ring of a plan node (" .. node.name .. ") is not gold: " .. Ring(pin))
                     elseif weak and weak[node.id] then
@@ -27451,12 +27509,12 @@ step("Farm for plan: the plan's nodes glow and the rest steps back - a factor wo
         Check("tin", { [tin] = true, [sharedC] = true, [sharedT] = true })
         -- a shared spot where only the SECOND kind is the plan's: it glows all the same
         local primary = shared.node
-        assert((primary == sharedC and shared.others[1] == sharedT) or (primary == sharedT and shared.others[1] == sharedC), "test setup: the shared pin")
+        assert((primary == sharedC and PIN_KINDS(shared)[1] == sharedT) or (primary == sharedT and PIN_KINDS(shared)[1] == sharedC), "test setup: the shared pin")
         Plan({ [COPPER] = { 60, primary == sharedC and 60 or 0 }, [TIN] = { 10, primary == sharedT and 10 or 0 } })
         Look()
         target = ns.run.target
-        assert(ns.PlanGlowFor(primary) == 0 and ns.PlanGlowFor(shared.others[1]) == 1, "test setup: only the second kind of the spot is wanted")
-        if shared.node ~= target and shared.others[1] ~= target then
+        assert(ns.PlanGlowFor(primary) == 0 and ns.PlanGlowFor(PIN_KINDS(shared)[1]) == 1, "test setup: only the second kind of the spot is wanted")
+        if shared.node ~= target and PIN_KINDS(shared)[1] ~= target then
             assert(math.abs(shared:GetAlpha() - alpha0[shared]) < 1e-6, "a shared spot whose second kind is the plan's is dimmed: " .. shared:GetAlpha())
         end
 
@@ -27501,7 +27559,7 @@ step("Farm for plan: the plan's nodes glow and the rest steps back - a factor wo
         local now = Alphas()
         for _, pin in ipairs(Pins()) do
             local node = pin.node
-            if node ~= ns.run.target and node.id == VEIN and not node.source and not pin.others then
+            if node ~= ns.run.target and node.id == VEIN and not node.source and not PIN_KINDS(pin) then
                 assert(math.abs(pin:GetAlpha() - (pin.isMini and 1 or 1)) < 1e-6, "after the pins were built anew a copper vein is dimmed: " .. pin:GetAlpha())
             end
         end
@@ -27715,6 +27773,7 @@ step("Farm for plan: the plan's nodes glow and the rest steps back - a factor wo
     W.Restore()
     advance(5)
     if not ok then error(err, 0) end
+    WORLDMAP.Back()
 end)
 step("Farm for plan: what you see - have / need under the run window, the window when everything is gathered, the buttons in the skill plan (v0.2 B3 T5)", function()
     -- Concept shopping list 3, 4.3, 4.8, tests 2, 4, 10, 12; Sven E8, V6.
@@ -30446,6 +30505,7 @@ step("Starter data 0.2.0: a fresh profile gets every spot of the new zones; an o
         assert(#ns.db.nodes[2548] == #data.nodes[2548] and Count(2482) == #data.nodes[2482], "a second login imported again")
         -- pins in Riverglades
         player.map, player.x, player.y = 2548, data.nodes[2548][1][3] / 10000, data.nodes[2548][1][4] / 10000
+        WORLDMAP.On(2548) -- (0.2.6 A1: our pins on the world map are the ones of the map it shows)
         ns.NotifyNodesChanged() advance(2)
         local pinned = 0
         for _, f in ipairs(allFrames) do
@@ -30482,6 +30542,7 @@ step("Starter data 0.2.0: a fresh profile gets every spot of the new zones; an o
     PROFS[1][2], PROFS[2][2] = saved.herb, saved.ore
     ns.ForgetSeenKinds() ns.NotifyNodesChanged() advance(1)
     if not ok then error(err, 0) end
+    WORLDMAP.Back()
 end)
 -- 0.2.1 (Sven, 21.11.2026): the 0.2.0 notes said a shipped spot nobody
 -- harvests, shares or sees on the minimap within 21 days leaves your map
@@ -31471,6 +31532,7 @@ step("World map pins 0.2.2: the tooltip always or only with Shift - without Shif
         local herb = { id = "o1617", name = "Silverleaf", type = "herb", x = 0.30, y = 0.40, count = 1, last = 1 }
         local ore = { id = "o1731", name = "Copper Vein", type = "ore", x = 0.60, y = 0.40, count = 1, last = 1 }
         ns.db.nodes[Z] = { herb }
+        WORLDMAP.On(Z) -- (0.2.6 A1: our pins on the world map are the ones of the map it shows)
         ns.NotifyNodesChanged() advance(1)
         -- the newest world map pin of a node (pins are made again and reused)
         local function World(n)
@@ -31593,6 +31655,11 @@ step("World map pins 0.2.2: the tooltip always or only with Shift - without Shif
         eventFrames.MODIFIER_STATE_CHANGED = nil
         fire("PLAYER_LOGIN") advance(2)
         assert(ns.db.worldPinTip == "shift" and Watching(), "after a login: With Shift is gone, or nothing watches Shift")
+        -- (0.2.6 A1: after a login none of our pins is on the world map until it is opened - opened again on Z, the
+        -- zone's pins come anew, from the pool)
+        WORLDMAP.On(Z) advance(11)
+        pin, orePin = World(herb), World(ore)
+        assert(pin and orePin, "the map opened again after the login: the zone's pins are not there")
 
         -- 9. back to Always: every pin takes the mouse, the shown, the hidden, the run target's; nothing watches Shift
         ns.ShowOptionsSection("map")
@@ -31628,6 +31695,7 @@ step("World map pins 0.2.2: the tooltip always or only with Shift - without Shif
     ns.NotifyNodesChanged() advance(1)
     ns.ShowOptionsSection(keep.section)
     if not ok then error(err, 0) end
+    WORLDMAP.Back()
 end)
 -- 0.2.2 P1 point 2 (a CurseForge user: "any way to hide or change the
 -- tooltips"): Options > Map & minimap, "Minimap tooltip < Always | With
@@ -33226,6 +33294,7 @@ step("World map pins 0.2.2: the pass every 3 s looks only at the shown ones - no
         end
         local A, B, C = Node(0.40), Node(0.50, { emptyUntil = time() + 600 }), Node(0.60, { emptyUntil = time() + 600 })
         ns.db.nodes[Z] = { A, B, C }
+        WORLDMAP.On(Z) -- (0.2.6 A1: our pins on the world map are the ones of the map it shows)
         player.map, player.x, player.y = Z, 0.5, 0.5
         fire("ZONE_CHANGED_NEW_AREA") advance(1)
         ns.NotifyNodesChanged() advance(1)
@@ -33323,6 +33392,7 @@ step("World map pins 0.2.2: the pass every 3 s looks only at the shown ones - no
     fire("ZONE_CHANGED_NEW_AREA") advance(1)
     ns.NotifyNodesChanged() advance(1)
     if not ok then error(err, 0) end
+    WORLDMAP.Back()
 end)
 step("World map pins 0.2.2 W-B1: the route line on the world map only while the map is open, the head taken off in one call before it is drawn again - riding adds no map pins (0.2.2 W5)", function()
     -- Sven, 22.11.2026 (the performance diagnosis, part A 1.5; his check L4:
@@ -33418,7 +33488,8 @@ step("World map pins 0.2.2 W-A: a rebuild takes our world map pins off in one ca
         for _, f in ipairs(allFrames) do
             if f.isWorld and f.node and not f.isTarget and (not mapID or f.mapID == mapID) then
                 n = n + 1
-                if f.others and #f.others > 0 then shared, kinds = shared + 1, kinds + #f.others end
+                local o = PIN_KINDS(f)
+                if o and #o > 0 then shared, kinds = shared + 1, kinds + #o end
             end
         end
         return n, shared, kinds
@@ -33444,6 +33515,7 @@ step("World map pins 0.2.2 W-A: a rebuild takes our world map pins off in one ca
     local saved = { world = ns.db.worldPinsHidden, mini = ns.db.miniPinsHidden, getMap = WorldMapFrame.GetMapID }
     ns.db.worldPinsHidden, ns.db.miniPinsHidden = nil, nil
     local ok, err = pcall(function()
+        WORLDMAP.On(1412) -- (0.2.6 A1: our pins on the world map are the ones of the map it shows)
         ns.NotifyNodesChanged() advance(2)
         Resync()
         -- W1: a rebuild - all pins off, then on again
@@ -33470,7 +33542,12 @@ step("World map pins 0.2.2 W-A: a rebuild takes our world map pins off in one ca
         s = Since(m)
         local n1 = InUse()
         for i = 1, 3 do assert(ns.db.nodes[fresh[i]] and #ns.db.nodes[fresh[i]] > 0, "zone " .. fresh[i] .. " of before not loaded at login") end
-        assert(n1 > n0, "the zones loaded at login got no world map pins")
+        -- (0.2.6 A1) after a login none of our pins is on the world map until it is opened (F2 §2 Nr. 5); opened on a
+        -- zone of before, its pins come - its own only
+        assert(n1 == 0, ("after a login %d world map pins before the world map was opened"):format(n1))
+        WORLDMAP.On(fresh[1]) advance(1)
+        n1 = InUse(fresh[1])
+        assert(n1 > 0 and InUse() == n1, "the world map opened on a zone loaded at login: not its pins alone")
         assert(s.all == 1 and s.one == 0, ("after a login the world map pins were taken off %d times in one call and %d one by one, want once in one call"):format(s.all, s.one))
         assert(s.adds <= n1, ("a login added %d world map pins for %d in use: it built more than once"):format(s.adds, n1))
         assert(s.dup == 0, s.dup .. " world map pins added while still registered (login)")
@@ -33482,7 +33559,9 @@ step("World map pins 0.2.2 W-A: a rebuild takes our world map pins off in one ca
         s = Since(m)
         local nz, sharedZ, kindsZ = InUse(Z)
         assert(ns.db.nodes[Z] and #ns.db.nodes[Z] > 0 and nz > 0, "the zone seen on the world map got no points or no pins")
-        assert(s.all == 0 and s.one == 0, ("a zone new on the world map rebuilt the pins (%d calls in one, %d one by one)"):format(s.all, s.one))
+        -- (0.2.6 A1: another map on the world map takes the pins of the one before off - in one call, never one by one)
+        assert(s.all <= 1 and s.one == 0, ("a zone new on the world map rebuilt the pins (%d calls in one, %d one by one)"):format(s.all, s.one))
+        assert(InUse() == nz, ("the world map on the new zone: %d pins registered, its own %d"):format(InUse(), nz))
         assert(s.adds == nz, ("a zone new on the world map added %d world map pins, its own are %d"):format(s.adds, nz))
         assert(s.dup == 0, s.dup .. " world map pins added while still registered (zone)")
         -- the same pins a rebuild gives them
@@ -33517,6 +33596,7 @@ step("World map pins 0.2.2 W-A: a rebuild takes our world map pins off in one ca
     end
     ns.db.worldPinsHidden, ns.db.miniPinsHidden = saved.world, saved.mini
     WorldMapFrame.GetMapID = saved.getMap
+    WORLDMAP.Back()
     ns.NotifyNodesChanged() advance(2)
     if not ok then error(err, 0) end
 end)
@@ -34149,7 +34229,7 @@ step("/gcr mapdiag: switches for a measurement - masks, rings, mouse, one source
         local function ShowMap(m)
             shownMap = m
             WorldMapFrame.GetMapID = function() return m or Z end
-            if m then WorldMapFrame:Show() else WorldMapFrame:Hide() end
+            if m then WORLDMAP.On(m) else WorldMapFrame:Hide() end -- (0.2.6 A1: our pins on the world map are the ones of the map it shows)
             for icon in pairs(onMap) do icon:Hide() end
             for icon, e in pairs(onMap) do if e.m == m then icon:Show() end end
         end
@@ -34262,7 +34342,8 @@ step("/gcr mapdiag: switches for a measurement - masks, rings, mouse, one source
         assert(S0["report.world"] and S0["q1.world"] and not S0["q2.world"] and S0["own1.mini"] and S0["far.mini"], "test setup: the pins")
         assert(S0["own1.mini"].reg == "true" and S0["far.mini"].reg == "false" and S0["sync1.mini"].reg == "true", "test setup: the minimap pins near you")
         assert(S0["own1.world"].masks == "1" and S0["own1.world"].ring == "true" and S0["report.world"].masks == "0", "test setup: rings and masks")
-        assert(S0["other.world"].shown == "false" and S0["other.world"].reg == "true", "test setup: the pin of another zone")
+        -- (0.2.6 A1: the map on Z - a pin of another zone is not registered at all; it comes with the map on that zone)
+        assert(not S0["other.world"], "the map on Z: the pin of another zone is registered")
         assert(S0["own1.world"].ringColor ~= S0["q3.world"].ringColor and S0["own1.world"].alpha ~= "1.000", "test setup: Peacebloom is not grey")
 
         -- 1. the short help, in English, names every command
@@ -41536,6 +41617,28 @@ for _, part in ipairs({
     step("Skip group 0.2.5 a10: " .. part[1] .. " - " .. part[2], function()
         assert(loadfile(ROOT .. "/tools/skip_group_test.lua"))()(part[1], { ns = ns, fire = fire, slash = slash, advance = advance, player = player,
             log = log, sent = sentMessages, root = ROOT, locale = LOCALE, setLoot = function(l) loot = l end })
+    end)
+end
+
+-- (0.2.6 A1) the world map pins of one map only, the spots, the shared OnLeave (concept "Speicher 0.2.6", Fassung 2
+-- A1 with Nachtrag 2.1; Codex rounds 1-3): tools/pins_a1_test.lua
+for _, part in ipairs({
+    { "login", "after the login, before the world map is opened: none of our pins on it, the minimap as before; opened while the login waits: right once it is done (F2 §2 Nr. 5)" },
+    { "maps", "the zone shown with its micro map and its floor (by the map group only); another zone; the continent and the world in one call; no map; closed - kept, opened again - nothing built; world map pins off (F2 §2 Nr. 1-4, F2.1 §1)" },
+    { "spots", "you in A, the map A -> B -> A, you to C with B open: one Copper/Tin pin in every view, both kinds in the tooltip, colour, plan ring, the route line's gap; world map pins off/on; its first kind moved and gone; each frame in one place (F2 §4, Codex M4)" },
+    { "grouping", "the rule of before: known Copper/Tin at one place one pin, an own Copper and a known Tin two, 12 yd apart two; the first kind filtered - Tin carries it (F2.1 §4)" },
+    { "partial", "closed with part of 100 built: nothing while closed, not complete; opened again exactly 100, the next warm opening adds 0; a node added during the build is in it (F2.1 §2, Codex R2-M2)" },
+    { "import", "an import done without the word zone: 0 -> 1 pin of the map below, twice still 1; a node deleted or switched off comes not back; A -> B -> C and closed during a build: nothing late (F2 §3, Codex M5)" },
+    { "grey", "a map below with only a grey report: its grey pin on the zone, gone with the report, back with it, gone on another continent; the floor by the map group only; the continent: none (F2.1 §1, Codex R2-M1)" },
+    { "minimap", "you in A, the world map on B open and closed: a node new or moved in A reaches the minimap of A (F2.1 §2)" },
+    { "held", "through four zones three times: spots only for the world map's maps and yours, the pool no bigger than the biggest zone (F2.1 §4)" },
+    { "budget", "a dense zone of 1,800 cold: at most 2 ms of A1 work a frame (HereBeDragons' calls in it), in portions; the continent in one call; two filter switches; the perf piece (F2 §3, F2.1 §3)" },
+    { "unchanged", "the run target's pin with its own ref: the world map's changes leave it (F2 §2)" },
+    { "diag", "/gcr mapdiag status and the perf piece: the map registered, its maps below, ours and the grey ones, the generation, the pool, dirty, complete; closed: the last shown map (F2 §6, F2.1 §5)" },
+    { "onleave", "one OnLeave function for all node pins (F2 §5)" },
+}) do
+    step("Pins 0.2.6 A1: " .. part[1] .. " - " .. part[2], function()
+        assert(loadfile(ROOT .. "/tools/pins_a1_test.lua"))()(part[1], { ns = ns, fire = fire, advance = advance, player = player, profs = PROFS })
     end)
 end
 
