@@ -710,6 +710,93 @@ return function(part, H)
             Exactly("the word twice", { [1] = true })
             cost.add = 0
 
+        elseif part == "regroup" then
+            -- Codex M5 (R1): after a single change the kinds sharing a spot are grouped anew where it was and where it is -
+            -- the rule of a build (known spawn points only, the same type, another name, within 10 yd of the spot's first
+            -- kind) - at once, without a rebuild, the same as a rebuild gives: Copper moved 12 yd and back, Copper harvested
+            -- (an own node now), Copper filtered, Tin moved 12 yd and back; on the world map and the minimap
+            local function PinOf(n) for icon in pairs(Reg()) do if icon.node == n then return icon end end end
+            local function MiniOf(n) for icon in pairs(HBD_MINI.reg[REF] or {}) do if icon.node == n then return icon end end end
+            -- what the pins are: first kind -> the others, on the world map and the minimap
+            local function Groups()
+                local out = {}
+                for what, reg in pairs({ world = Reg(), mini = HBD_MINI.reg[REF] or {} }) do
+                    for icon in pairs(reg) do
+                        if icon.node and icon.mapID == HERE then
+                            local names = {}
+                            for _, o in ipairs(Kinds(icon) or {}) do names[#names + 1] = o.name end
+                            table.sort(names)
+                            out[#out + 1] = what .. ":" .. icon.node.name .. "(" .. tostring(icon.node.source) .. ")+" .. table.concat(names, ",")
+                        end
+                    end
+                end
+                table.sort(out)
+                return table.concat(out, " ")
+            end
+            local cu, tin
+            local function Pair()
+                cu, tin = N("o1731", "Copper Vein", "ore", 0.50, 0.50, "questie"), N("o1732", "Tin Vein", "ore", 0.50, 0.50, "questie")
+                ns.db.nodes[HERE] = { cu, tin }
+                Stand(HERE, 0.50, 0.5005) Rebuild()
+                Show(HERE) Done()
+                assert(Count(HERE) == 1 and PinOf(cu) and Kinds(PinOf(cu)) and Kinds(PinOf(cu))[1] == tin, "test setup: one pin for Copper and Tin")
+            end
+            -- a change the usual way, then at once: the pins, no rebuild, and the same as a rebuild after it
+            local function Change(what, node, want, check)
+                local gen = State().gen
+                ns.NotifyNodesChanged("update", HERE, node) advance(0.1)
+                assert(State().gen == gen, what .. ": a rebuild")
+                assert(Count(HERE) == want, ("%s: %d world map pins at once, want %d"):format(what, Count(HERE), want))
+                if check then check(what) end
+                local now = Groups()
+                Rebuild() Done()
+                assert(Groups() == now, ("%s: not what a rebuild gives - at once %s, rebuilt %s"):format(what, now, Groups()))
+            end
+            local function Alone(n)
+                return function(what)
+                    for _, pin in ipairs({ PinOf(n), MiniOf(n) }) do
+                        assert(pin and not (Kinds(pin) and #Kinds(pin) > 0), ("%s: %s has no pin of its own"):format(what, n.name))
+                    end
+                end
+            end
+            local function Both(what) Alone(cu)(what) Alone(tin)(what) end
+            -- 1. Copper, the spot's first kind, 12 yd away: two pins at once; back: one again, Copper first
+            Pair()
+            cu.x = 0.50 + 12 / 5000
+            Change("Copper moved 12 yd", cu, 2, Both)
+            cu.x = 0.50
+            Change("Copper moved back", cu, 1, function(what)
+                local pin = PinOf(cu)
+                assert(pin and Kinds(pin) and Kinds(pin)[1] == tin and not PinOf(tin), what .. ": not one pin, Copper first")
+                assert(MiniOf(cu) and Kinds(MiniOf(cu)) and Kinds(MiniOf(cu))[1] == tin, what .. ": the minimap pin is not the spot of both")
+            end)
+            -- 2. Copper harvested: an own node now (it never shares a spot) - Tin carries its spot alone, its colour Tin's
+            profs[2][2], profs[2][3] = 110, 150 -- (Mining 110/150: Copper grey, Tin yellow)
+            Pair()
+            cu.source, cu.count = nil, cu.count + 1
+            Change("Copper harvested", cu, 2, function(what)
+                Both(what)
+                assert(PinOf(tin).level == "yellow" and PinOf(cu).level ~= "yellow", what .. ": the pins' colours are not their own kinds'")
+            end)
+            -- 3. Copper filtered (a filter of its own, the usual word): Tin carries the spot alone
+            Pair()
+            local hide = ns.HiddenByProfession
+            ns.HiddenByProfession = function(n) return n == cu or hide(n) end
+            local ok3, err3 = pcall(Change, "Copper filtered", cu, 1, function(what)
+                assert(PinOf(tin) and not PinOf(cu) and not (Kinds(PinOf(tin)) and #Kinds(PinOf(tin)) > 0), what .. ": Tin does not carry the spot alone")
+                assert(MiniOf(tin) and not MiniOf(cu), what .. ": the minimap does not show Tin alone")
+            end)
+            ns.HiddenByProfession = hide
+            assert(ok3, err3)
+            -- 4. Tin, a kind sharing the spot, 12 yd away and back
+            Pair()
+            tin.x = 0.50 + 12 / 5000
+            Change("Tin moved 12 yd", tin, 2, Both)
+            tin.x = 0.50
+            Change("Tin moved back", tin, 1, function(what)
+                assert(PinOf(cu) and Kinds(PinOf(cu)) and Kinds(PinOf(cu))[1] == tin, what .. ": not one pin, Copper first")
+            end)
+
         elseif part == "onleave" then
             -- F2 §5: one OnLeave for all node pins (not one function a pin)
             ns.db.nodes[C] = { N("o1618", "Peacebloom", "herb", 0.30, 0.30), N("o1617", "Silverleaf", "herb", 0.40, 0.40) }

@@ -1137,29 +1137,87 @@ end
 local RequestRebuild -- forward declaration
 local rebuilding = false
 
-local function RemoveNodePins(n, quiet)
-    local spot = pinsByNode[n]
-    if not spot then return end
-    if spot.node ~= n then
-        -- a kind sharing the spot: the spot stays
-        local others = spot.others or {}
-        for i = #others, 1, -1 do
-            if others[i] == n then table.remove(others, i) end
-        end
-        pinsByNode[n] = nil
-        -- the spot's colour may have come from this kind
-        if spot.world then Tint(spot.world) SetAlpha(spot.world) end
-        if spot.mini then Tint(spot.mini) SetAlpha(spot.mini) end
-        return
+-- (0.2.6 A1 R1, Codex M5) The kinds sharing spots after a single change: as a build puts them, at once, no rebuild.
+local group = {}
+-- a spot goes with its pins (its world map pin waits on the map, hidden - Codex M4); its kinds have no spot then
+function group.Drop(spot)
+    if pinsByNode[spot.node] == spot then pinsByNode[spot.node] = nil end
+    for _, o in ipairs(spot.others or {}) do
+        if pinsByNode[o] == spot then pinsByNode[o] = nil end
     end
-    if spot.others and #spot.others > 0 and RequestRebuild and not rebuilding and not quiet then
-        RequestRebuild() -- another kind takes over this spot
-    end
-    -- (0.2.6 A1 R1, Codex M4: its world map pin waits on the map, hidden - off it with the next work of the open map)
+    spot.others = nil
     if spot.world then world.Orphan(spot.world) end
     DropMini(spot, rebuilding)
     if not rebuilding then Unlist(spot) end
+end
+-- kinds (node -> true) into their spots again in the zone's order - the order a build takes them in, so the first kind
+-- of a spot is the same; one alone needs no order
+function group.InOrder(mapID, kinds)
+    local one = next(kinds)
+    if one == nil then return end
+    if next(kinds, one) == nil then
+        AddNodePins(mapID, one)
+        return
+    end
+    for _, n in ipairs(ns.db.nodes[mapID] or {}) do
+        if kinds[n] then
+            kinds[n] = nil
+            AddNodePins(mapID, n)
+        end
+    end
+    for n in pairs(kinds) do AddNodePins(mapID, n) end -- (not in the zone's list: as before, last)
+end
+-- a kind leaves the spot it shares (the spot stays: its first kind is the same)
+function group.Leave(spot, n)
+    local others = spot.others or {}
+    for i = #others, 1, -1 do
+        if others[i] == n then table.remove(others, i) end
+    end
     pinsByNode[n] = nil
+    -- the spot's colour may have come from this kind
+    if spot.world then Tint(spot.world) SetAlpha(spot.world) end
+    if spot.mini then Tint(spot.mini) SetAlpha(spot.mini) end
+end
+-- One node new or changed (moved, harvested - an own node now -, filtered...): where it was and where it is the spots
+-- are made anew - its own spot with every kind of it, and for a known spawn point the spots of its type within reach of
+-- its place now (the ones it may share) -, their kinds go in again in the zone's order: the rule of a build (known spawn
+-- points only, the same type, another name, within 10 yd of the spot's first kind) holds after the change too
+function group.Change(mapID, node)
+    local kinds = { [node] = true }
+    local function Take(spot)
+        if not spot or spot.dead then return end
+        kinds[spot.node] = true
+        for _, o in ipairs(spot.others or {}) do kinds[o] = true end
+        group.Drop(spot)
+    end
+    local old = pinsByNode[node]
+    if old and old.node ~= node then group.Leave(old, node) else Take(old) end
+    local h = held[mapID]
+    if node.source == "questie" and h and node.x and node.y then
+        local near = {}
+        local cx, cy = Cell(node.x, node.y)
+        for dx = -1, 1 do
+            for dy = -1, 1 do
+                for _, spot in ipairs(h.grid[(cx + dx) .. ":" .. (cy + dy)] or {}) do
+                    if spot.node.type == node.type then near[#near + 1] = spot end
+                end
+            end
+        end
+        for _, spot in ipairs(near) do Take(spot) end
+    end
+    group.InOrder(mapID, kinds)
+end
+
+-- Removes the pins of one node (a grey report that went); the other kinds of its spot, if it was their first, into
+-- spots again as a build puts them (Codex M5: no rebuild)
+local function RemoveNodePins(n)
+    local spot = pinsByNode[n]
+    if not spot then return end
+    if spot.node ~= n then return group.Leave(spot, n) end
+    local kinds = {}
+    for _, o in ipairs(spot.others or {}) do kinds[o] = true end
+    group.Drop(spot)
+    if not rebuilding then group.InOrder(spot.mapID, kinds) end
 end
 
 ---------------------------------------------------------------------------
@@ -1261,7 +1319,7 @@ end
 local function RemovePendingPin(p)
     local proxy = p and proxies[p]
     if proxy then
-        RemoveNodePins(proxy, true)
+        RemoveNodePins(proxy)
         proxies[p] = nil
     end
 end
@@ -1823,24 +1881,11 @@ local function OnNodesChanged(kind, mapID, node)
     if not ns.db then return end
     if (kind == "add" or kind == "update") and mapID and node then
         -- "update": the position may have moved a bit. Only this node's pins
-        -- are redrawn (never all of them: that would stutter while looting);
-        -- other kinds sharing its spot stay attached to the new pin.
-        local old = pinsByNode[node]
-        local others = old and old.node == node and old.others
-        RemoveNodePins(node, true)
-        AddNodePins(mapID, node)
+        -- are redrawn (never all of them: that would stutter while looting).
+        -- (0.2.6 A1 R1, Codex M5) The kinds sharing a spot with it, where it was and where it is, are grouped anew as a
+        -- build puts them - also when it moved away, became an own node with the harvest or is filtered now.
+        group.Change(mapID, node)
         if node == target.node then PlaceTarget() end -- the gold ring moves with it
-        local new = pinsByNode[node]
-        if others and #others > 0 and new and new.node == node then
-            new.others = others
-            for _, o in ipairs(others) do pinsByNode[o] = new end
-            if new.world then Tint(new.world) SetAlpha(new.world) end
-            if new.mini then Tint(new.mini) SetAlpha(new.mini) end
-        elseif others and #others > 0 then
-            -- the node got no pin now (hidden: grey, chests off, ...): the
-            -- other kinds of its spot need one of their own
-            RequestRebuild()
-        end
         RemovePendingNear(mapID, node)
         world.Settle() -- (0.2.6 A1 R1: the map open and done - a pin that lost its spot off it now)
     elseif kind == "zone" and mapID then
