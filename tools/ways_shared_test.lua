@@ -475,6 +475,49 @@ return function(part, env)
             end }
             set = build(own5(), twice)
             assert(set.foreign == 2 and WAYS.Edge(set, 60, 10, 61, 10) == 1 and WAYS.Edge(set, 61, 10, 60, 10) == 1, ("a key given twice: one piece, one edge each way: %d pieces"):format(set.foreign))
+
+            -- 9. (0.2.6-s4a4-4, Codex R3-M1) the candidates' squares: one list a stage. The squares' list and the
+            -- three lists of the choice are written in four stages - no step of the phase makes two lists longer
+            -- (in new lists every step makes exactly one longer)
+            fresh()
+            for x = 30, 69 do put(x, 300, 1, 0) end
+            local SQ = Core.BUILD_FOREIGN + 5
+            local ctx9 = Core.New()
+            local S9 = ctx9.S
+            local function stepped(bite, new)
+                local job = Core.BuildStart(ctx9, own5(), given())
+                local stages, steps, bad = {}, 0, nil
+                while not job.done do
+                    local at, stage = job.phase == SQ, job.stage
+                    local l1, l2, l3, l4 = #S9.gs, #S9.gnew, #S9.gb, #S9.gacc
+                    Core.BuildStep(ctx9, bite)
+                    if at then
+                        steps = steps + 1
+                        stages[stage] = (stages[stage] or 0) + 1
+                        local grew = (#S9.gs > l1 and 1 or 0) + (#S9.gnew > l2 and 1 or 0) + (#S9.gb > l3 and 1 or 0) + (#S9.gacc > l4 and 1 or 0)
+                        if grew > 1 then bad = ("stage %d: %d lists longer in one step"):format(stage, grew) end
+                        if new and grew ~= 1 then bad = ("stage %d: %d lists longer in a step in new lists"):format(stage, grew) end
+                    end
+                end
+                return ctx9.sets[ctx9.active], stages, steps, bad
+            end
+            local set9, stages9, steps9, bad9 = stepped(7, true)
+            assert(not bad9, bad9)
+            assert(stages9[0] == 6 and stages9[1] == 6 and stages9[2] == 6 and stages9[3] == 6 and steps9 == 24,
+                ("40 candidates in bites of 7: four stages of 6 steps each: %s/%s/%s/%s, %d steps"):format(tostring(stages9[0]), tostring(stages9[1]), tostring(stages9[2]), tostring(stages9[3]), steps9))
+            assert(#S9.gs == 80 and #S9.gnew == 40 and #S9.gb == 40 and #S9.gacc == 40, ("the lists' lengths: 80 squares' places, 40 each for the choice: %d, %d, %d, %d"):format(#S9.gs, #S9.gnew, #S9.gb, #S9.gacc))
+            assert(set9.foreign == 40 and set9.fleft == 0 and text(set9) == text((build(own5()))), ("the net of the build in bites is the net of a build in one go: %d shared pieces"):format(set9.foreign))
+            -- ... and every build starts the three lists of the choice at 0: a second build in the same lists, with
+            -- other candidates before the 40 (theirs are other places now) and limits that leave most of them out
+            for x = 30, 35 do put(x, 290, 1, 0) end
+            put(14, 10, 1, 0)
+            put(22, 10, 1, 0)
+            Core.SetLimits(24, 1000)
+            local setB, stagesB, _, badB = stepped(7)
+            local fine = not badB and stagesB[3] and setB.foreign == 12 and setB.fleft == 36 and text(setB) == text((build(own5())))
+            local got = ("%d shared pieces, %d left out"):format(setB.foreign, setB.fleft)
+            Core.SetLimits()
+            assert(fine, "a second build in the same lists, 24 squares at the most: the net of a build in new lists (12 pieces, 36 left out): " .. (badB or got))
         end)
 
     elseif part == "priority" then

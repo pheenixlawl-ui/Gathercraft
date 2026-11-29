@@ -759,26 +759,37 @@ Phase(function(ctx, job, budget)
     return last - i + 1
 end)
 -- both squares of every candidate with the candidate's number, sorted by the square
+-- (0.2.6-s4a4-4, Codex R3-M1) One list a stage: the squares' list first (two places a candidate), then the three
+-- lists of the choice - each candidate's two square numbers and whether it is taken - set to 0, each list in a stage
+-- of its own. A list whose length passes a power of two is moved by Lua as a whole; written in one loop, the step
+-- that came to candidate 16,384 moved all four lists at once (the squares' list at 32,768 places) - up to 0.5 ms in
+-- a cold build of 25,000 candidates. Now such a step moves one list.
 Phase(function(ctx, job, budget)
     local S = ctx.S
-    local gk, gs, ga, gb, gacc = S.gk, S.gs, S.gnew, S.gb, S.gacc
     local n = job.fcand
-    local i = job.i
+    local i, stage = job.i, job.stage
     local last = i + budget
     if last > n then last = n end
-    for j = i + 1, last do
-        local k = gk[j]
-        local dir = k % 9
-        local sq = (k - dir) / 9
-        gs[2 * j - 1] = sq * 65536 + j
-        gs[2 * j] = (sq + ((dir - dir % 3) / 3 - 1) * GRID + dir % 3 - 1) * 65536 + j
-        ga[j], gb[j], gacc[j] = 0, 0, 0
+    if stage == 0 then
+        local gk, gs = S.gk, S.gs
+        for j = i + 1, last do
+            local k = gk[j]
+            local dir = k % 9
+            local sq = (k - dir) / 9
+            gs[2 * j - 1] = sq * 65536 + j
+            gs[2 * j] = (sq + ((dir - dir % 3) / 3 - 1) * GRID + dir % 3 - 1) * 65536 + j
+        end
+    else
+        local list = stage == 1 and S.gnew or (stage == 2 and S.gb or S.gacc)
+        for j = i + 1, last do list[j] = 0 end
     end
-    if last == n then
+    if last < n then
+        job.i = last
+    elseif stage < 3 then
+        job.stage, job.i = stage + 1, 0
+    else
         job.fsq = 2 * n
         Next(job)
-    else
-        job.i = last
     end
     return last - i + 1
 end)
