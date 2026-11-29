@@ -1064,6 +1064,15 @@ function world.Orphan(w)
         w.selfHide = nil
     end
 end
+-- (R3, Sven's live test of pins3: after the chest box the first opening missed the pins) does the library hold the pin
+-- on the map? Its pin of the map's canvas is the pin's parent (HereBeDragons' OnAcquired; OnReleased parents it back
+-- to UIParent). The flag "held" alone is not enough: the map closing hides every pin (OnHide) and so forgets it - a pin
+-- hidden by a rebuild while the map was closed was then never shown again where the library does not acquire anew
+function world.Held(w)
+    if w.held then return true end
+    local p = w:GetParent()
+    return p ~= nil and p ~= UIParent and p.icon == w
+end
 -- where a world map pin is to be (the map open): off the map while /gcr mapdiag keeps its source off, else on it where
 -- its node is - left as it is when it is registered there (a pin taken again shows again if the library holds it)
 function world.Place(w)
@@ -1075,7 +1084,7 @@ function world.Place(w)
     end
     if w.diagOff then w.diagOff = nil end
     if w.reg and w.regMap == w.mapID and w.regX == n.x and w.regY == n.y and w.regGrey == (n.pendingReport and true or nil) then
-        if w.held and not w:IsShown() then w:Show() end
+        if not w:IsShown() and world.Held(w) then w:Show() end
         return
     end
     if not w.reg and w.refused and w.refX == n.x and w.refY == n.y then return end -- (the library said no there)

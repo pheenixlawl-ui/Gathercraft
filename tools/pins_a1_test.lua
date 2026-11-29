@@ -92,6 +92,105 @@ return function(part, H)
         fire("ZONE_CHANGED_NEW_AREA") advance(1)
     end
     local function Rebuild() ns.NotifyNodesChanged() advance(1) end
+    -- (R3) HereBeDragons and the world map's canvas as in the game (HereBeDragons-Pins-2.0.lua, Blizzard's MapCanvas): a
+    -- registered pin of the map shown is acquired - its icon parented to a pin of the library and shown (the library
+    -- does it also while the map is hidden); taken off: hidden, parented back. The map hidden: every icon seen loses its
+    -- sight (OnHide, its own shown flag stays); shown: they are seen again (OnShow), and the library's refresh lets go of
+    -- all and acquires them again - before our work of the opening ("before"), after it ("after") or not ("none").
+    function H.Canvas(order)
+        local c = { reg = {}, acq = {}, map = nil, open = false, calls = { add = 0, rem = 0, all = 0 } }
+        local add, rem, all, getMap = P.AddWorldMapIconMap, P.RemoveWorldMapIcon, P.RemoveAllWorldMapIcons, rawget(WorldMapFrame, "GetMapID")
+        local function Show(icon)
+            if icon.__shown then return end
+            if c.open then icon:Show() else rawset(icon, "__shown", true) end
+        end
+        local function Hide(icon)
+            if not icon.__shown then return end
+            if c.open then icon:Hide() else rawset(icon, "__shown", false) end
+        end
+        local function Acquire(icon)
+            local pin = { icon = icon }
+            c.acq[icon] = pin
+            icon:SetParent(pin)
+            Show(icon)
+        end
+        local function Release(icon)
+            local pin = c.acq[icon]
+            if not pin then return end
+            c.acq[icon], pin.icon = nil, nil
+            Hide(icon)
+            icon:SetParent(UIParent)
+        end
+        local function Handle(icon) if c.map and c.reg[icon] == c.map then Acquire(icon) end end
+        local function Refresh()
+            for icon in pairs(c.acq) do Release(icon) end
+            for icon in pairs(c.reg) do Handle(icon) end
+        end
+        P.AddWorldMapIconMap = function(self, ref, icon, m, ...)
+            local r = add(self, ref, icon, m, ...)
+            if ref == REF and r ~= false then
+                c.calls.add = c.calls.add + 1
+                c.reg[icon] = m
+                Handle(icon)
+            end
+            return r
+        end
+        P.RemoveWorldMapIcon = function(self, ref, icon, ...)
+            if ref == REF and c.reg[icon] then
+                c.calls.rem = c.calls.rem + 1
+                c.reg[icon] = nil
+                Release(icon)
+            end
+            return rem(self, ref, icon, ...)
+        end
+        P.RemoveAllWorldMapIcons = function(self, ref, ...)
+            if ref == REF then
+                c.calls.all = c.calls.all + 1
+                for icon in pairs(c.reg) do Release(icon) end
+                c.reg = {}
+            end
+            return all(self, ref, ...)
+        end
+        function c.Close()
+            if not WorldMapFrame:IsShown() then return end
+            c.open = false
+            for icon in pairs(c.acq) do
+                if icon.__shown and icon.__scripts.OnHide then icon.__scripts.OnHide(icon) end -- (out of sight, still "shown")
+            end
+            WorldMapFrame:Hide()
+        end
+        function c.Open(m)
+            c.map = m
+            WorldMapFrame.GetMapID = function() return m end
+            c.open = true
+            for icon in pairs(c.acq) do
+                if icon.__shown and icon.__scripts.OnShow then icon.__scripts.OnShow(icon) end -- (in sight again)
+            end
+            if order == "before" then Refresh() end
+            if WorldMapFrame:IsShown() then
+                if WorldMapFrame.OnMapChanged then WorldMapFrame:OnMapChanged() end
+            else
+                WorldMapFrame:Show()
+            end
+            if order == "after" then Refresh() end
+        end
+        function c.Seen(n)
+            for icon, pin in pairs(c.acq) do
+                if icon.node == n and pin.icon == icon and icon.__shown and c.open then return true end
+            end
+            return false
+        end
+        function c.Count(list)
+            local k = 0
+            for _, n in ipairs(list) do if c.Seen(n) then k = k + 1 end end
+            return k
+        end
+        function c.Restore()
+            P.AddWorldMapIconMap, P.RemoveWorldMapIcon, P.RemoveAllWorldMapIcons = add, rem, all
+            WorldMapFrame.GetMapID = getMap
+        end
+        return c
+    end
 
     local ok, err = pcall(function()
         for _, m in ipairs(maps) do
@@ -1182,6 +1281,66 @@ return function(part, H)
             for _, icon in ipairs(costly) do rawset(icon, "Hide", nil) end
             if ns.PinsPerfStop then ns.PinsPerfStop() end
             assert(ok2, err2)
+
+        elseif part == "reopen" then
+            -- R3 (Sven's live test of pins3, 29.11.: "after the chest box I have to open the map twice for the pins to
+            -- load"): after every filter switch the FIRST opening shows all pins that are wanted - with the map closed and
+            -- open, opened, closed and opened again; the library and the map's canvas as in the game, the library's
+            -- refresh at the opening before our work, after it or not at all
+            local Canvas = H.Canvas
+            for _, order in ipairs({ "before", "after", "none" }) do
+                Show(CONTINENT) Done() Close() -- (none of ours registered before the canvas is there)
+                local c = Canvas(order)
+                local ok, err = pcall(function()
+                    local herbs, chests, list = {}, {}, {}
+                    for i = 1, 30 do herbs[i] = N("o1618", "Peacebloom", "herb", 0.40 + (i % 6) * 0.03, 0.40 + math.floor(i / 6) * 0.03) list[#list + 1] = herbs[i] end
+                    for i = 1, 5 do chests[i] = N("o2843", "Battered Chest", "chest", 0.60 + i * 0.02, 0.60) list[#list + 1] = chests[i] end
+                    ns.db.nodes[HERE] = list
+                    ns.db.chestsHidden = nil
+                    Stand(HERE, 0.5, 0.5) Rebuild()
+                    c.Close() c.Open(HERE) Done()
+                    local function Seen(what, wantChests)
+                        for _, n in ipairs(herbs) do
+                            assert(c.Seen(n), ("%s, refresh %s: a herb not seen (%d of 30 herbs seen)"):format(what, order, c.Count(herbs)))
+                        end
+                        local sc = c.Count(chests)
+                        assert(sc == (wantChests and 5 or 0), ("%s, refresh %s: %d chests seen, want %d"):format(what, order, sc, wantChests and 5 or 0))
+                    end
+                    Seen("test setup", true)
+                    -- 1. the chest box off with the map closed, then the first opening
+                    c.Close()
+                    ns.db.chestsHidden = true
+                    ns.NotifyNodesChanged() advance(1)
+                    c.Open(HERE) Done()
+                    Seen("chests off with the map closed, the first opening", false)
+                    c.Close() c.Open(HERE) Done()
+                    Seen("... closed and opened again", false)
+                    -- 2. back on with the map closed
+                    c.Close()
+                    ns.db.chestsHidden = nil
+                    ns.NotifyNodesChanged() advance(1)
+                    c.Open(HERE) Done()
+                    Seen("chests on with the map closed, the first opening", true)
+                    -- 3. with the map open
+                    ns.db.chestsHidden = true
+                    ns.NotifyNodesChanged() advance(1) Done()
+                    Seen("chests off with the map open", false)
+                    c.Close() c.Open(HERE) Done()
+                    Seen("chests off with the map open, closed and opened", false)
+                    ns.db.chestsHidden = nil
+                    ns.NotifyNodesChanged() advance(1) Done()
+                    Seen("chests on with the map open", true)
+                    -- 4. opened within the rebuild's 0.3 s
+                    c.Close()
+                    ns.db.chestsHidden = true
+                    ns.NotifyNodesChanged() advance(0.1)
+                    c.Open(HERE) Done()
+                    Seen("chests off, opened within the wait", false)
+                    ns.db.chestsHidden = nil
+                end)
+                c.Restore()
+                assert(ok, err)
+            end
 
         elseif part == "onleave" then
             -- F2 §5: one OnLeave for all node pins (not one function a pin)
