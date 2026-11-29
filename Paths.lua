@@ -75,9 +75,10 @@ local function Dir(dx, dy) return (dy + 1) * 3 + (dx + 1) end
 --   jumps), 1 an unsure fall (ridden once, with a fall), 2 a sure fall
 --   (ridden twice or more, every time with a fall).
 ---------------------------------------------------------------------------
+-- (0.2.6, S4a-4) With a new piece its key is told: Ways.lua asks whether a shared piece is fit for the net there.
 local listener
-local function Changed(mapID, kind)
-    if listener then listener(mapID, kind) end
+local function Changed(mapID, kind, key)
+    if listener then listener(mapID, kind, key) end
 end
 local function FallClass(count, falls)
     if falls == 0 or falls < count then return 0 end
@@ -309,7 +310,7 @@ local function Record(p, mapID, tx, ty, dx, dy, cost, fell, swam)
     if ns.WaysTouched then ns.WaysTouched(mapID, key) end
     z.n = z.n + 1
     p.total = p.total + 1
-    Changed(mapID, "new")
+    Changed(mapID, "new", key)
     return true, key
 end
 

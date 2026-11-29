@@ -40,8 +40,8 @@ local floor = math.floor
 --   drops the new one and pushes out nothing elsewhere), then the limit of all; the oldest day first, then
 --   the smallest zone, then the smallest key. Pieces not reported for 90 days expire, in bites - only with
 --   Sync on and Use or the collector on; after every change of the switches, a login and at a new day the
---   whole store is looked through first: until then nothing is taken in and R.Usable() says no (S4a-4
---   asks it before it uses foreign pieces).
+--   whole store is looked through first: until then nothing is taken in and R.Usable() says no. (0.2.6,
+--   S4a-4: the route's net has its own release, R.Free - see "The reading side for the route's net".)
 --   Changes (F4 §F): every message waiting and the one being taken in carry the generation of W.State()
 --   they came in; after any change of it they are dropped - what was written of a message half taken in
 --   is taken back (the pieces, the pieces pushed out, the codes), its steps are given back.
@@ -75,6 +75,32 @@ local REASONS = { "busy", "other", "unknown", "identity", "unwanted", "quota", "
 local RESULT = { waiting = "waiting", taken = "taken in" }
 for _, reason in ipairs(REASONS) do RESULT[reason] = "dropped (" .. reason .. ")" end
 R.stats, R.dropped = stats, dropped
+
+-- (0.2.6, S4a-4; F3 §8, Nachtrag 1 N1/N2) The route's net (Ways.lua) uses the pieces fit for the net - two sender
+-- codes or more - through the narrow reading side further down (R.Net, R.Copy, R.Fit): it gives only what is BOOKED.
+-- What a message being taken in has written so far is not seen there - the pieces it touched read as they were
+-- before it, until its last step is done and it is booked (or it is taken back, and nothing was ever seen).
+-- While a farm run listens (R.Listen) it is told:
+--   "new", n   a message is booked, and n of its steps made a piece fit for the first time (its second code),
+--              normal, or dearer: one change for the net, with all of the message's pieces. A repeat, a later
+--              day, a further code or a list cut from 8 codes to 2 tells nothing.
+--   "gone"     pieces are gone (the store cleared, something that was no piece taken out): nothing found with
+--              them counts.
+--   "old"      a piece fit for the net has expired and is taken out: nothing found with it counts - in a net
+--              built on an earlier day (R.Copy gives no piece older than 90 days: a net of today never had it).
+--   "free"     the net is released for the shared pieces (see R.Free) - told when it was not before.
+-- With nobody listening this is one empty check each. Nothing of the store, of what is taken in, of what is
+-- counted or of the rules changes for it.
+local listen
+local function Tell(zoneID, kind, n)
+    if not listen then return end
+    -- (an error in the listener never stops the receiver's own work half done: it is shown, not thrown)
+    local ok, err = pcall(listen, zoneID, kind, n)
+    if not ok then
+        if geterrorhandler then geterrorhandler()(err) else error(err, 0) end
+    end
+end
+function R.Listen(fn) listen = fn end
 
 -- a message is dropped: counted by its reason; /gcr ways heard says it with the message
 local function Drop(reason, entry)
@@ -167,6 +193,10 @@ local function More(z, b, key)
     if type(t) == "table" then return t[key] end
 end
 -- a value into a part of e or i (`all`); nil takes it out, and a part left empty is no table
+-- ((0.2.6, S4a-4) reading: the part the net's reader, R.Copy, stopped in - a new key in that table and it has to
+-- read the part from its start again (going on through a table that got a new key is not defined in Lua; a value
+-- changed or taken out is no trouble))
+local reading, readingNew = nil, false
 local function Set(all, b, key, v)
     local t = all[b]
     if v == nil then
@@ -178,6 +208,8 @@ local function Set(all, b, key, v)
         if type(t) ~= "table" then
             t = {}
             all[b] = t
+        elseif t == reading and t[key] == nil then
+            readingNew = true
         end
         t[key] = v
     end
@@ -488,6 +520,11 @@ local function Merge(s, zoneID, key, id, stage, normal, today, collector, job)
     Log(job, zoneID, key, meta, More(z, b, key))
     Set(z.e, b, key, now)
     if changed then Set(z.i, b, key, IdsValue(n)) end
+    -- (S4a-4, F3 §8) for the net: fit for the first time, normal now, or dearer - counted with the message and
+    -- told when it is booked (N1); a report put in directly (R.Put) is booked as it is written
+    if n >= 2 and (had < 2 or normal ~= normal0 or stage ~= stage0) then
+        if job then job.fit = (job.fit or 0) + 1 else Tell(zoneID, "new", 1) end
+    end
     if n == 1 and day ~= day0 then
         local ix = indexes[zoneID]
         if ix and ix.z == z and ix.ready then Push(ix, day * KEYS + key) end
@@ -727,6 +764,8 @@ local function JobStep(job, budget, st, today)
         stats.full, stats.evicted = stats.full + job.full, stats.evicted + job.evicted
         if job.entry then job.entry.result = RESULT.taken end
         Tidy()
+        -- ((S4a-4, N1) booked: the net hears of the message's pieces that count for it - once, all of them)
+        if job.fit then Tell(zoneID, "new", job.fit) end
     end
     return used + units + 1
 end
@@ -736,6 +775,20 @@ end
 -- its key says), what is no part goes; the zones' counts are set right. Zone by zone, part by part: run.b the
 -- part being read (run.t its table, run.more its codes' table, run.key the last key read); then the zone's i.
 local pass = { db = nil, gen = nil, day = nil, run = nil }
+-- (0.2.6, S4a-4, Nachtrag 1 N2) The release of the shared pieces for the route's net - its own, not R.Usable:
+-- given when a look through the whole store ends with Sync and Use on, for the saved data it looked through and
+-- the usage count of then (WaysSharing.lua: it moves with every change of "Sync on and Use on" and of the saved
+-- data). It holds while both stay - also through a channel lost, Share off or on, the collector on or off and the
+-- public sharing off, which start a new look but take nothing from the net; what such a look finds expired is told
+-- piece by piece ("gone"). Use off, Sync off or other saved data end it at once; on again it is given only by the
+-- next look's end. In memory only.
+local free = { db = nil, usage = nil }
+local function Release(st, db)
+    if not st.useForeign then return end
+    local was = free.db == db and free.usage == st.usage
+    free.db, free.usage = db, st.usage
+    if not was then Tell(nil, "free") end
+end
 local function IsPart(b)
     return type(b) == "number" and b >= 0 and b <= 255 and b == floor(b)
 end
@@ -749,6 +802,7 @@ local function PassStep(budget, st, today, db)
     if not run then
         if not s then
             pass.db, pass.gen, pass.day, pass.run = db, st.generation, today, nil
+            Release(st, db) -- ((S4a-4) nothing stored: nothing can be too old)
             return 1
         end
         run = { gen = st.generation, db = db, s = s, day = today, zones = {}, zi = 1, key = nil, seen = 0, gone = 0 }
@@ -780,6 +834,7 @@ local function PassStep(budget, st, today, db)
             end
             countedFor = s
             Tidy()
+            Release(st, db) -- (S4a-4)
             return used + 1
         end
         used = used + 1
@@ -852,11 +907,13 @@ local function PassStep(budget, st, today, db)
                     t[key] = nil
                     if more then more[key] = nil end
                     run.gone = run.gone + 1
+                    Tell(zoneID, "gone") -- ((S4a-4) whatever it was)
                 elseif today - day > LIMITS.expire then
                     t[key] = nil
                     if more then more[key] = nil end
                     run.gone = run.gone + 1
                     stats.expired = stats.expired + 1
+                    if n >= 2 then Tell(zoneID, "old") end -- ((S4a-4) a piece fit for the net has expired)
                 elseif n > limit and more then
                     -- (F4 §F, the collector off: the lists are cut to the smallest codes; normal and the cost stay)
                     ReadIds(z, b, key, id1, n)
@@ -924,6 +981,120 @@ function R.Usable()
         and pass.day == ns.PathsToday()
 end
 
+---------------------------------------------------------------------------
+-- (0.2.6, S4a-4, Nachtrag 1 N1/N2) The reading side for the route's net. Ways.lua reads the store through these
+-- and through nothing else; the store's layout and the numbers stay this file's.
+---------------------------------------------------------------------------
+-- Is the net released for the shared pieces? (see `free` above; the state is read anew)
+function R.Free()
+    local st = W.State()
+    return st.useForeign == true and free.db ~= nil and free.db == ns.db and free.usage == st.usage
+end
+-- The pieces the message being taken in has written so far, as they were before it: { [zone * 2^24 + key] = the
+-- number of before, false: there was none } - nil when no message has written into the store read now. Made from
+-- the message's own list of what to take back, as far as it has grown (the first entry of a piece is the booked one).
+local booked = { job = nil, p = 0, t = nil }
+local function Before(s)
+    local job = current
+    if not (job and job.s == s and job.log and job.log[1] ~= nil) then
+        booked.job, booked.t = nil, nil
+        return
+    end
+    if booked.job ~= job then booked.job, booked.p, booked.t = job, 0, {} end
+    local log, t = job.log, booked.t
+    for p = booked.p + 1, #log, 4 do
+        local k = log[p] * KEYS + log[p + 1]
+        if t[k] == nil then t[k] = log[p + 2] end
+    end
+    booked.p = #log
+    return t
+end
+-- The usage count the release goes by, as W.State() left it last (nothing read anew): a net with shared pieces holds
+-- only while it stays what it was at the net's build.
+function R.Usage()
+    return W.Usage()
+end
+-- May a build take the zone's shared pieces now? Released, and the zone has pieces.
+function R.Net(zoneID)
+    if not R.Free() then return false end
+    local s = Store()
+    local z = s and Zone(s, zoneID)
+    return z ~= nil and z.n > 0
+end
+-- The pieces fit for the net out of one part (0-255) of the zone, as they are booked: behind place `c` of the two
+-- lists the key and cost (100, 150, 200 or 300) * 2 + normal (1 or 0). Two sender codes or more, and not older than
+-- 90 days (a piece too old is never given, also before the look through the store has taken it out).
+-- `cur`: the reader's place in the part, a table of its own (empty at the first part); `most`: entries to look at
+-- in this bite. A part too long for one bite is gone on with at the next call - when no new key came into it in
+-- between (see Set) and it is the same table, read by the same reader; else the part is read from its start again
+-- and what was read of it is dropped, and at the third time it is read in one go. Returns the lists' new end, how
+-- many entries were looked at, and whether the part is done.
+local COSTS = { 100, 150, 200, 300 }
+function R.Copy(zoneID, b, keys, vals, c, cur, most)
+    local s = Store()
+    local z = s and Zone(s, zoneID)
+    local t = z and z.e[b]
+    if type(t) ~= "table" then
+        if cur.t ~= nil then
+            c = cur.at -- (the part went while it was read: nothing of it)
+            if reading == cur.t then reading = nil end
+        end
+        cur.t, cur.key, cur.tries = nil, nil, nil
+        return c, 1, true
+    end
+    if cur.t ~= nil and (cur.t ~= t or cur.b ~= b or reading ~= t or readingNew) then
+        c = cur.at
+        if reading == cur.t then reading = nil end
+        cur.t, cur.key = nil, nil
+        cur.tries = (cur.tries or 0) + 1
+    end
+    if cur.t == nil then cur.t, cur.b, cur.key, cur.at = t, b, nil, c end
+    if cur.tries and cur.tries >= 2 then most = math.huge end
+    local before = Before(s)
+    local zk = zoneID * KEYS
+    local today, expire = ns.PathsToday(), LIMITS.expire
+    local key, looked = cur.key, 1
+    while looked <= most do
+        local meta
+        key, meta = next(t, key)
+        if key == nil then
+            if reading == t then reading = nil end
+            cur.t, cur.key, cur.tries = nil, nil, nil
+            return c, looked, true
+        end
+        looked = looked + 1
+        if before then
+            local was = before[zk + key]
+            if was ~= nil then meta = was end
+        end
+        if type(key) == "number" and type(meta) == "number" then
+            local _, n, normal, stage, day = Unpack(meta)
+            if n >= 2 and today - day <= expire then
+                c = c + 1
+                keys[c], vals[c] = key, COSTS[stage + 1] * 2 + normal
+            end
+        end
+    end
+    cur.key = key
+    reading, readingNew = t, false
+    return c, looked, false
+end
+-- Is the piece with this key fit for the net, as it is booked?
+function R.Fit(zoneID, key)
+    local s = Store()
+    local z = s and Zone(s, zoneID)
+    if not z then return false end
+    local meta = Find(z, key)
+    local before = Before(s)
+    if before then
+        local was = before[zoneID * KEYS + key]
+        if was ~= nil then meta = was end
+    end
+    if type(meta) ~= "number" then return false end
+    local _, n = Unpack(meta)
+    return n >= 2
+end
+
 -- /gcr ways clear: the foreign store goes; what waits and what is being taken in is dropped. Returns the pieces
 -- that went.
 function R.Clear()
@@ -947,6 +1118,7 @@ function R.Clear()
     pass.run = nil
     -- (a message that came before and is not looked at yet never writes)
     epoch = epoch + 1
+    Tell(nil, "gone") -- ((S4a-4) every zone's pieces)
     return n
 end
 
@@ -963,6 +1135,8 @@ function R.Reset()
     countedFor, total = nil, 0
     indexes, building = {}, nil
     pass.db, pass.gen, pass.day, pass.run = nil, nil, nil, nil
+    free.db, free.usage = nil, nil -- ((S4a-4) the release is given by the first look through the store)
+    reading, readingNew = nil, false
     seenGen = nil
     epoch, lastGen, stampAt = epoch + 1, nil, nil
 end
@@ -1007,10 +1181,14 @@ function R.Status()
     if dropped.burst > 0 then
         ns.Print((L["Ways not looked at, more than %d in one frame: %d."]):format(LIMITS.burst, dropped.burst))
     end
+    -- (0.2.6, S4a-4) the route's net of the farm run going on: the shared pieces in it, those left out at its limits
+    -- (8,000 squares, 20,000 edges), and those your own pieces stand for (pieces, not edges)
+    local inNet, left, own = 0, 0, 0
+    if ns.WaysShared then inNet, left, own = ns.WaysShared() end
+    ns.Print((L["Shared pieces in the network: %d (left out: %d, covered by your own: %d)."]):format(inNet, left, own))
 end
 
 -- (the tests) a piece as it is stored: { ids, normal, cost, day } - nil when there is none
-local COSTS = { 100, 150, 200, 300 }
 function R.Read(zoneID, key)
     local s = Store()
     local z = s and Zone(s, zoneID)

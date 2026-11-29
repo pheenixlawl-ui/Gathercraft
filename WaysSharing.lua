@@ -23,7 +23,9 @@ function W.WasTouched(mapID,key)
 end
 
 local L = ns.L
-local state = { generation = 0 }
+-- (0.2.6, S4a-4) usage: counts every change of "Sync on and Use on" and of the saved data W.State() comes to see -
+-- the route's net is released for the shared pieces at one count and holds only while it stays (WaysReceive.lua)
+local state = { generation = 0, usage = 0 }
 -- Dropping all own paths invalidates even packets encoded before the clear.
 function W.OwnPathsCleared()
     state.generation = state.generation + 1
@@ -43,6 +45,7 @@ function W.State()
         or state.share~=share or state.use~=use or state.collector~=collector then
         state.generation=state.generation+1
     end
+    if owner~=db or state.useForeign~=(enabled and use) then state.usage=state.usage+1 end
     owner=db
     state.enabled,state.public,state.joined=enabled,public,joined
     state.share,state.use,state.collector=share,use,collector
@@ -60,6 +63,10 @@ end
 -- (0.2.5 a6) The generation as W.State() left it last - nothing read anew.
 function W.Generation()
     return state.generation
+end
+-- (0.2.6, S4a-4) The usage count as W.State() left it last - nothing read anew.
+function W.Usage()
+    return state.usage
 end
 
 -- The real first notice and its timestamp belong to the transport in S4a-2.
