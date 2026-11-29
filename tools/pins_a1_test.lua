@@ -722,6 +722,70 @@ return function(part, H)
             Exactly("the word twice", { [1] = true })
             cost.add = 0
 
+        elseif part == "pendinggap" then
+            -- Codex R2-M1: a report removed from the list while the build reads it, one that never became a spot - kept off
+            -- by a node found there (FindNode) or by the profession filter. The build reads the list on from where it was:
+            -- the report behind it must not be skipped. 100 grey reports on a map below the zone, the first kept off, the
+            -- search 0.25 ms on the test's clock (a few reports a frame); after five read, the first removed the usual way:
+            -- exactly the 99 others as grey pins (and the node found, if there is one)
+            local reports, searches = {}, 0
+            local find, hide = ns.FindNode, ns.HiddenByProfession
+            local function Fill(found)
+                for i = 1, 100 do
+                    reports[i] = { id = "o1622", type = "herb", x = 0.05 + (i % 10) * 0.09, y = 0.05 + math.floor(i / 10) * 0.09,
+                        item = 2453, rc = 1, n = i }
+                end
+                local list = {}
+                for i = 1, 100 do list[i] = reports[i] end
+                ns.db.sync.pending[E1] = list
+                ns.db.nodes[E] = {}
+                -- (the node found where report 1 is: one of your own, the same kind)
+                ns.db.nodes[E1] = found and { N("o1622", "Bruiseweed", "herb", reports[1].x, reports[1].y) } or nil
+            end
+            local function Probe(what, found)
+                Show(CONTINENT) Done() Close()
+                Fill(found)
+                ns.FindNode = function(...)
+                    searches = searches + 1
+                    fake = fake + 0.25
+                    return find(...)
+                end
+                if not found then
+                    -- (report 1 kept off by the profession filter: its pin node has no spot)
+                    ns.HiddenByProfession = function(n) return (n.pendingReport == reports[1]) or hide(n) end
+                end
+                local ok, err = pcall(function()
+                    Rebuild()
+                    searches = 0
+                    Show(E)
+                    assert(searches >= 3 and searches < 100, ("%s: the first portion read %d of the 100 reports"):format(what, searches))
+                    local p = table.remove(ns.db.sync.pending[E1], 1)
+                    ns.OnPendingChanged(E1, p, "remove")
+                    Done()
+                    local seen, grey, other = {}, 0, 0
+                    for icon in pairs(Reg()) do
+                        local r = icon.node and icon.node.pendingReport
+                        if r then
+                            assert(not seen[r], what .. ": two pins for report " .. tostring(r.n))
+                            seen[r], grey = true, grey + 1
+                        else
+                            other = other + 1
+                        end
+                    end
+                    for i = 2, 100 do
+                        assert(seen[reports[i]], ("%s: report %d has no pin (%d grey, %d found)"):format(what, i, grey, other))
+                    end
+                    assert(not seen[reports[1]], what .. ": the removed report has its pin")
+                    assert(grey == 99 and other == (found and 1 or 0) and State().grey == 99 and State().complete,
+                        ("%s: %d grey and %d found, %d counted grey, complete %s - want 99 and %d"):format(what, grey, other, State().grey,
+                            tostring(State().complete), found and 1 or 0))
+                end)
+                ns.FindNode, ns.HiddenByProfession = find, hide
+                assert(ok, err)
+            end
+            Probe("report 1 kept off by a node found there", true)
+            Probe("report 1 kept off by the profession filter", false)
+
         elseif part == "regroup" then
             -- Codex M5 (R1): after a single change the kinds sharing a spot are grouped anew where it was and where it is -
             -- the rule of a build (known spawn points only, the same type, another name, within 10 yd of the spot's first

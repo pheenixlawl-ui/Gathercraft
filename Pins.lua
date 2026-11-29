@@ -1109,6 +1109,13 @@ function world.Sweep(Over)
     end
     return true
 end
+-- (0.2.6 A1 R2, Codex R2-M1) a list of the map changed while a build of it reads it (a grey report came or went - also
+-- one that never became a spot: a node found there, the filters): the build goes over the map once more
+function world.Touched(mapID)
+    local a, b = world.job, world.zjob
+    if a and a.map == mapID then a.again = true end
+    if b and b.map == mapID then b.again = true end
+end
 -- (Codex M1) the pins of a map on the library that are no live spot's pin and do not wait to go yet: they wait now
 function world.Recount(map)
     for w in pairs(world.on) do
@@ -1647,6 +1654,8 @@ local function WorkMap(job, Over)
     end
     if job.phase == 2 then
         local pending = ns.db.sync and ns.db.sync.pending and ns.db.sync.pending[map]
+        -- (Codex R2-M1: the list read and its length, so that a change without a word is seen too)
+        if job.i == 1 then job.plist, job.plen = pending, pending and #pending or 0 end
         if pending and PendingEligible(map) then
             while job.i <= #pending do
                 if Over() then return false end
@@ -1675,6 +1684,10 @@ local function WorkMap(job, Over)
             a1.Unit(MakeMini, spot) -- (spots the world map made before you came here have no minimap pin yet)
         end
     end
+    -- (Codex R2-M1) the reports' list is still the one read, as long as when it was read: else once more (a report
+    -- behind one that went may not have been read)
+    local pending = ns.db.sync and ns.db.sync.pending and ns.db.sync.pending[map]
+    if job.plist ~= pending or job.plen ~= (pending and #pending or 0) then job.again = true end
     -- (0.2.6 A1 R1, Codex M1) what the map really has before it counts as done: the pins of its spots on the library,
     -- against all of ours of this map there but the ones that wait to go. Not the same: the ones without a spot wait to
     -- go now, and the map is gone over once more.
@@ -2087,6 +2100,7 @@ table.insert(ns.nodeListeners, Wrap("Pins", OnNodesChanged))
 -- (0.2.6 A1) in a map whose spots are held: the zone you are in, a map of the world map's zone
 ns.OnPendingChanged = function(mapID, p, what)
     Timed("node", function() -- (0.2.6 A1 R1, Codex M3)
+        world.Touched(mapID) -- (Codex R2-M1: a build reading the list goes over it once more, whatever became of the report)
         if what == "remove" then
             RemovePendingPin(p)
         elseif what == "add" and IsHeld(mapID) and PendingEligible(mapID) then
