@@ -797,6 +797,80 @@ return function(part, H)
                 assert(PinOf(cu) and Kinds(PinOf(cu)) and Kinds(PinOf(cu))[1] == tin, what .. ": not one pin, Copper first")
             end)
 
+        elseif part == "framesum" then
+            -- Codex M3 (R1): every A1 entry point is in the frame's A1 work, a larger loop goes in portions. Codex' probe:
+            -- the zone you are in open on the world map, 50 nodes, the profession filter 0.25 ms a call on the test's
+            -- clock, a rebuild - every check counted, in portions (no frame over 2 ms); with the minimap pins off and on
+            -- (then the zone you are in in portions too). /gcr perf on besides: HereBeDragons' refresh of the world map by
+            -- a hook, the frame time, the time until complete; the hook goes with the end of the minute.
+            local list = {}
+            for i = 1, 50 do list[i] = N("o1618", "Peacebloom", "herb", 0.02 + (i % 10) * 0.09, 0.05 + math.floor(i / 10) * 0.09) end
+            ns.db.nodes[HERE] = list
+            local hide, checks = ns.HiddenByProfession, 0
+            local function Probe(what, mini)
+                ns.db.miniPinsHidden = (not mini) or nil
+                Stand(HERE, 0.5, 0.5) Rebuild() Show(HERE) Done()
+                assert(Count(HERE) == 50, ("%s, test setup: %d pins of 50"):format(what, Count(HERE)))
+                ns.HiddenByProfession = function(n)
+                    checks = checks + 1
+                    fake = fake + 0.25
+                    return hide(n)
+                end
+                ns.PinsPerf(true)
+                checks = 0
+                local ok, err = pcall(function() Rebuild() Done() end)
+                ns.HiddenByProfession = hide
+                if ns.PinsPerfStop then ns.PinsPerfStop() end
+                assert(ok, err)
+                local st = ns.PinsPerfStats()
+                assert(checks >= 50, ("%s: %d checks of the filter, want 50 or more"):format(what, checks))
+                assert(st.total >= checks * 0.25 - 1e-6, ("%s: the filter took %.2f ms, A1 counted %.2f ms (largest frame %.2f, %d over)")
+                    :format(what, checks * 0.25, st.total, st.peak, st.over))
+                assert(st.over == 0 and st.peak <= 2.0 + 1e-9, ("%s: largest frame %.2f ms, %d over 2 ms - not in portions"):format(what, st.peak, st.over))
+                assert(st.frames >= 7, ("%s: %.2f ms of work in %d frames - not in portions"):format(what, st.total, st.frames))
+                assert(Count(HERE) == 50 and State().complete, ("%s: %d pins after the rebuild, want 50"):format(what, Count(HERE)))
+                if mini then
+                    local _, zone = ns.MiniPinCounts()
+                    assert(zone == 50, ("%s: %d minimap pins in the zone, want 50"):format(what, zone))
+                end
+            end
+            Probe("the minimap pins off", false)
+            Probe("the minimap pins on", true)
+            -- /gcr perf on's other fields (the library's provider as HereBeDragons has it: RefreshAllData(fromOnShow))
+            local keepProv = rawget(P, "worldmapProvider")
+            local prov = {}
+            function prov.RefreshAllData() fake = fake + 3 end
+            local orig = prov.RefreshAllData
+            P.worldmapProvider = prov
+            local ok, err = pcall(function()
+                ns.PinsPerf(true)
+                assert(prov.RefreshAllData ~= orig, "perf on: no hook on HereBeDragons' refresh of the world map")
+                Close() advance(1)
+                Rebuild() -- (closed: the map's work waits for the opening)
+                prov:RefreshAllData(true) -- (the map's own refresh when it opens, before our work)
+                Show(HERE) advance(0.5) Done() -- (a frame goes by after the opening)
+                local line = ns.PinsPerf()
+                assert(line:find("HereBeDragons' refresh of the world map: 1 times, largest 3.00 ms, 3.0 ms in all, at the last opening 3.00 ms", 1, true),
+                    "the refresh in the perf piece: " .. line)
+                local st = ns.PinsPerfStats()
+                local ft = st.frameTime
+                assert(ft and ft.n > 0 and ft.max >= 3 - 1e-9 and ft.mapMax >= 3 - 1e-9, "the frame time: " .. line)
+                assert(ft.open and ft.open >= 3 - 1e-9, "the frame of the opening: " .. line)
+                assert(line:find("frame time: largest ", 1, true) and line:find("the frame of the last opening ", 1, true), "the frame time in the piece: " .. line)
+                assert(st.doneMs and line:find("the last build complete after ", 1, true), "the time until complete: " .. line)
+                -- the minute's end takes the hook away (Perf.lua)
+                ns.Print = function() end
+                ns.PerfCommand("on")
+                assert(prov.RefreshAllData ~= orig, "/gcr perf on: no hook")
+                ns.PerfCommand("off")
+                ns.Print = keep.print
+                assert(prov.RefreshAllData == orig, "/gcr perf off: the hook on HereBeDragons' refresh stayed")
+            end)
+            ns.Print = keep.print
+            if ns.PinsPerfStop then ns.PinsPerfStop() end
+            P.worldmapProvider = keepProv
+            assert(ok, err)
+
         elseif part == "onleave" then
             -- F2 §5: one OnLeave for all node pins (not one function a pin)
             ns.db.nodes[C] = { N("o1618", "Peacebloom", "herb", 0.30, 0.30), N("o1617", "Silverleaf", "herb", 0.40, 0.40) }

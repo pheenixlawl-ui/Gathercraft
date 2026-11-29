@@ -41654,6 +41654,7 @@ for _, part in ipairs({
     { "unchanged", "the run target's pin with its own ref: the world map's changes leave it (F2 §2)" },
     { "diag", "/gcr mapdiag status and the perf piece: the map registered, its maps below, ours and the grey ones, the generation, the pool, dirty, complete; closed: the last shown map (F2 §6, F2.1 §5)" },
     { "onleave", "one OnLeave function for all node pins (F2 §5)" },
+    { "framesum", "every A1 entry point in the frame's sum: the zone you are in open, 50 nodes, the filter 0.25 ms a call, a rebuild - every check counted, in portions, minimap pins off and on; /gcr perf on: HereBeDragons' refresh by a hook, the frame time, the time until complete, the hook gone at the end (Codex M3, R1)" },
     { "regroup", "after a single change the kinds of a spot grouped anew at once, no rebuild, the same as a rebuild: Copper moved 12 yd and back, harvested (an own node), filtered; Tin moved 12 yd and back; world map and minimap (Codex M5, R1)" },
     { "removal", "100 grey reports on a map below, the first removed after the first portion: exactly the 99 others; also closed and opened again after the removal, and the word given twice (Codex M1, R1)" },
     { "closed", "the map closed: a filter switch, a node moved, new or deleted, another continent - no call to the library for our world map pins, the minimap at once; opened: exactly the filtered pins by the difference, the unchanged one kept, nothing of the old state seen; the continent none at once (Codex M4, R1)" },

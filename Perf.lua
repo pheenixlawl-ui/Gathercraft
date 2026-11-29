@@ -204,6 +204,8 @@ local function Finish()
     if run.ticker then run.ticker:Cancel() end
     local seconds = math.max(1, math.floor(GetTime() - run.start + 0.5))
     local line = Result(seconds, AddonKB(), LuaKB(), WorldPinsInUse())
+    -- (0.2.6 A1 R1: the world map pins' watching - the hook on HereBeDragons' refresh, the frame time - ends here)
+    if ns.PinsPerfStop then ns.PinsPerfStop() end
     run = nil
     if ns.Print then ns.Print(line) end
     ShowCopy(line)

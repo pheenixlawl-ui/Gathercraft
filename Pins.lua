@@ -603,10 +603,14 @@ local function Unlist(spot)
             -- (0.2.6 A1 R1, Codex M1) a build of this map going on: the spots behind this one moved up - its next one
             -- is the one that is now where it was going on; and the map is looked at once more before it is done
             -- (the lists it read may have lost an entry before where it is too)
-            local job = world and world.job
-            if job and job.map == spot.mapID then
-                if job.phase == 3 and i < job.i then job.i = job.i - 1 end
-                job.again = true
+            local a, b = world and world.job, world and world.zjob
+            if a and a.map == spot.mapID then
+                if a.phase == 3 and i < a.i then a.i = a.i - 1 end
+                a.again = true
+            end
+            if b and b.map == spot.mapID then -- (the zone you are in, in portions: Codex M3)
+                if b.phase == 3 and i < b.i then b.i = b.i - 1 end
+                b.again = true
             end
             break
         end
@@ -856,6 +860,11 @@ local function Clock() return (ns.PinsClock or debugprofilestop)() end
 -- what A1 did, for /gcr perf on (PinsPerf below): the A1 work of a frame summed up
 local a1 = { at = nil, sum = 0, peak = 0, frames = 0, over = 0, overWhere = {}, total = 0, overThis = false,
     depth = 0, unit = 0.02, wantAt = nil, doneIn = nil, doneFrames = nil, workFrames = 0, builds = 0, removeAll = 0 }
+-- (0.2.6 A1 R1, Codex M3) for /gcr perf on besides the A1 work: HereBeDragons' refresh of the world map (timed by a
+-- hook on it while it measures), the frame time (the clock between two frames), the time until a build was complete
+a1.open0, a1.measuring = 0, false
+a1.rf = { n = 0, max = 0, total = 0, open = nil }
+a1.ft = { n = 0, max = 0, over = 0, mapMax = 0, mapOver = 0, open = nil }
 local function Spend(what, ms)
     local now = GetTime()
     if a1.at ~= now then
@@ -876,11 +885,29 @@ local function Timed(what, fn, ...)
     if a1.depth > 0 then return fn(...) end
     a1.depth = 1
     local t0 = Clock()
+    a1.open0 = t0
     local ok, r = pcall(fn, ...)
     a1.depth = 0
     Spend(what, Clock() - t0)
     if not ok then error(r, 0) end
     return r
+end
+-- (0.2.6 A1 R1, Codex M3) the A1 work of this frame up to now: what was booked, and what the work going on took so far
+function a1.Spent()
+    local s = a1.at == GetTime() and a1.sum or 0
+    if a1.depth > 0 then s = s + (Clock() - a1.open0) end
+    return s
+end
+-- the plan of a portion: the frame's A1 work so far and the largest unit of the last frames below the 2 ms less a
+-- reserve of 0.5 ms for what is not foreseen - a step of the garbage collector, a frame made new (measured 29.11.2026 in
+-- the mock with Sven's data: The Barrens cold, planned up to the 2 ms, took 2.78 ms in its largest frame)
+function a1.Over() return a1.Spent() + a1.unit >= BUDGET_MS - 0.5 end
+-- one unit of a portion (a node into its spot - the filters, the grouping -, a pin), its time learned for the plan
+function a1.Unit(fn, ...)
+    local u0 = Clock()
+    fn(...)
+    local u = Clock() - u0
+    if u > a1.unit then a1.unit = u end
 end
 
 -- The map's type (a zone or below, or a continent and above), by the game's map info; HereBeDragons' table else
@@ -941,12 +968,14 @@ end
 
 local driver -- (below: the frame that works on the dirty maps, frame by frame, while the world map is open)
 local function ShowDriver()
-    if driver and not driver:IsShown() and WorldOpen() and (next(world.dirty) or #world.orphans > 0) then driver:Show() end
+    if driver and not driver:IsShown() and (world.zjob or (WorldOpen() and (next(world.dirty) or #world.orphans > 0))) then
+        driver:Show()
+    end
 end
 -- a map of the world map's zone has work to do (also while it is worked on: then it stays dirty after)
 local function MarkDirty(mapID)
     if not world.maps[mapID] then return end
-    if not next(world.dirty) then a1.wantAt = a1.wantAt or GetTime() end
+    if not next(world.dirty) and not a1.wantAt then a1.wantAt, a1.wantClock = GetTime(), Clock() end
     world.dirty[mapID] = true
     if world.job and world.job.map == mapID then world.job.again = true end
     ShowDriver()
@@ -1105,10 +1134,11 @@ end
 -- is open and has no work left, else its map is dirty (built in portions, or when the map is opened). noWorld: the
 -- portions make the world map pins themselves.
 local function AddNodePins(mapID, n, noWorld)
-    if not IsHeld(mapID) or not Kept(mapID, n) then return end
+    if not IsHeld(mapID) then return end
     local showWorld = WorldPinsShown() and world.maps[mapID] and not noWorld
     local showMini = MiniPinsShown() and mapID == playerMap
     if not ((WorldPinsShown() and world.maps[mapID]) or showMini) then return end
+    if not Kept(mapID, n) then return end -- (0.2.6 A1 R1: the filters, the dear part, only for what shows somewhere)
     if n.source == "questie" then
         local shared = FindSharedSpot(mapID, n)
         if shared then
@@ -1596,43 +1626,20 @@ local function ReleaseMap(mapID)
     held[mapID] = nil
 end
 
--- The zone you are in: its nodes into their spots and its minimap pins, now (as before); its world map pins, if it
--- is one of the world map's maps, in portions
-local function BuildSpotsNow(mapID)
-    if not IsHeld(mapID) then return end
-    for _, n in ipairs(ns.db.nodes[mapID] or {}) do
-        if not pinsByNode[n] then AddNodePins(mapID, n, true) end
-    end
-    -- grey pins: what another player reported in a new zone (see above)
-    local pending = ns.db.sync and ns.db.sync.pending
-    if pending and pending[mapID] and PendingEligible(mapID) then
-        for _, p in ipairs(pending[mapID]) do AddPendingPin(mapID, p, true) end
-    end
-    -- (spots the world map made before you came here have no minimap pin yet)
-    if mapID == playerMap and MiniPinsShown() and held[mapID] then
-        for _, spot in ipairs(held[mapID].list) do
-            if not spot.mini then MakeMini(spot) end
-        end
-    end
-    MarkDirty(mapID)
-end
-
--- One dirty map worked on until the frame's time is up: true when it is done. Its phases: 1 its nodes into spots
--- (the ones that have none, in the zone's order), 2 its grey reports, 3 a world map pin for every spot: the one it has
--- where it is to be, its node's pin taken again where that waits on the map, else a pin from the pool.
-local function WorkMap(map, Over)
-    local job = world.job
-    if not (job and job.map == map and job.gen == world.gen) then
-        job = { map = map, gen = world.gen, phase = 1, i = 1 }
-        world.job = job
-    end
+-- One map worked on until the frame's time is up: true when it is done. A job: { map, gen, phase, i, again, world }.
+-- Its phases: 1 its nodes into spots (the ones that have none, in the zone's order), 2 its grey reports, 3 for a map of
+-- the world map (job.world) a world map pin for every spot - the one it has where it is to be, its node's pin taken
+-- again where that waits on the map, else a pin from the pool - and what the map has counted against the library
+-- (Codex M1); for the zone you are in a minimap pin for every spot without one. Every unit's time goes into the plan.
+local function WorkMap(job, Over)
+    local map = job.map
     if job.phase == 1 then
         local list = ns.db.nodes[map] or {}
         while job.i <= #list do
             if Over() then return false end
             local n = list[job.i]
             job.i = job.i + 1
-            if not pinsByNode[n] then AddNodePins(map, n, true) end
+            if not pinsByNode[n] then a1.Unit(AddNodePins, map, n, true) end
         end
         job.phase, job.i = 2, 1
     end
@@ -1641,73 +1648,105 @@ local function WorkMap(map, Over)
         if pending and PendingEligible(map) then
             while job.i <= #pending do
                 if Over() then return false end
-                AddPendingPin(map, pending[job.i], true)
+                local p = pending[job.i]
                 job.i = job.i + 1
+                a1.Unit(AddPendingPin, map, p, true)
             end
         end
-        job.phase, job.i = 3, 1
+        job.phase, job.i, job.n = 3, 1, 0
     end
-    if job.phase == 3 then
-        local h = held[map]
-        local list = h and h.list or {}
-        while job.i <= #list do
-            if Over() then return false end
-            local spot = list[job.i]
-            job.i = job.i + 1
-            if not spot.dead and WorldPinsShown() then
+    local h = held[map]
+    local list = h and h.list or {}
+    while job.i <= #list do
+        if Over() then return false end
+        local spot = list[job.i]
+        job.i = job.i + 1
+        if spot.dead then
+            -- (gone meanwhile: nothing to do)
+        elseif job.world then
+            if WorldPinsShown() then
                 -- (a pin of its own; one that is there already: where it is to be - Codex M4)
-                local u0 = Clock()
-                if spot.world then world.Place(spot.world) else world.Attach(spot) end
-                local u = Clock() - u0
-                if u > a1.unit then a1.unit = u end
-                if spot.world and spot.world.reg then job.n = (job.n or 0) + 1 end
+                if spot.world then a1.Unit(world.Place, spot.world) else a1.Unit(world.Attach, spot) end
+                if spot.world and spot.world.reg then job.n = job.n + 1 end
             end
+        elseif not spot.mini and map == playerMap and MiniPinsShown() then
+            a1.Unit(MakeMini, spot) -- (spots the world map made before you came here have no minimap pin yet)
         end
-        -- (0.2.6 A1 R1, Codex M1) what the map really has before it counts as done: the pins of its spots on the
-        -- library, against all of ours of this map there but the ones that wait to go. Not the same: the ones without a
-        -- spot wait to go now, and the map is gone over once more.
-        if not job.again and (job.n or 0) ~= (world.regBy[map] or 0) - (world.orphBy[map] or 0) then
-            world.Recount(map)
-            job.again = true
-        end
+    end
+    -- (0.2.6 A1 R1, Codex M1) what the map really has before it counts as done: the pins of its spots on the library,
+    -- against all of ours of this map there but the ones that wait to go. Not the same: the ones without a spot wait to
+    -- go now, and the map is gone over once more.
+    if job.world and not job.again and job.n ~= (world.regBy[map] or 0) - (world.orphBy[map] or 0) then
+        world.Recount(map)
+        job.again = true
     end
     return true
 end
 
--- The work of this frame on the dirty maps: within BUDGET_MS of all A1 work of the frame
+-- The work of this frame (0.2.6 A1 R1, Codex M3): the zone you are in - its spots and minimap pins, any time -, then,
+-- the world map open, its dirty maps and the pins that wait to go; all of it within BUDGET_MS of the frame's A1 work
 local function WorldWork()
-    if not (WorldOpen() and (next(world.dirty) or #world.orphans > 0)) then
+    local open = WorldOpen()
+    if not (world.zjob or (open and (next(world.dirty) or #world.orphans > 0))) then
         if driver then driver:Hide() end
         return
     end
-    -- (the A1 work done in this frame already: a change of the map, a single pin)
-    local spent = a1.at == GetTime() and a1.sum or 0
     a1.unit = math.max(0.02, a1.unit * 0.5) -- (the largest unit of the last frames, fading)
     Timed("build", function()
-        local t0 = Clock()
-        -- (a reserve of 0.5 ms for what is not foreseen - a step of the garbage collector, a frame made new: measured
-        -- 29.11.2026 in the mock with Sven's data, The Barrens cold, planned up to the 2 ms the largest frame took 2.78 ms)
-        local function Over() return spent + (Clock() - t0) + a1.unit >= BUDGET_MS - 0.5 end
+        local Over = a1.Over
+        local z = world.zjob
+        if z then
+            if z.gen ~= world.gen or z.map ~= playerMap or not MiniPinsShown() then
+                world.zjob = nil -- (a rebuild, another zone, the minimap pins off: started anew there, or none)
+            elseif WorkMap(z, Over) then
+                -- (a spot went while it was worked on: once more from the start)
+                if z.again then z.phase, z.i, z.again = 1, 1, nil else world.zjob = nil end
+            else
+                return
+            end
+        end
+        if not open then return end
         for _, map in ipairs(world.order) do
             if world.dirty[map] then
-                if not WorkMap(map, Over) then return end
-                local again = world.job and world.job.again
+                local job = world.job
+                if not (job and job.map == map and job.gen == world.gen) then
+                    job = { map = map, gen = world.gen, phase = 1, i = 1, world = true }
+                    world.job = job
+                end
+                if not WorkMap(job, Over) then return end
                 world.job = nil
                 -- (a change came while it was worked on: it stays dirty, the next frame looks at it again)
-                if not again then world.dirty[map] = nil end
+                if not job.again then world.dirty[map] = nil end
             end
         end
         -- (Codex M4) the maps done: the pins that wait on the map and were not taken again go off it
         if not next(world.dirty) then world.Sweep(Over) end
     end)
+    if not open then
+        if driver and not world.zjob then driver:Hide() end
+        return
+    end
     a1.workFrames = a1.workFrames + 1
     if not next(world.dirty) and #world.orphans == 0 then
         if a1.wantAt then
             a1.doneIn, a1.doneFrames = GetTime() - a1.wantAt, a1.workFrames
-            a1.wantAt = nil
+            a1.doneMs = Clock() - (a1.wantClock or Clock())
+            a1.wantAt, a1.wantClock = nil, nil
         end
         a1.workFrames = 0
-        if driver then driver:Hide() end
+        if driver and not world.zjob then driver:Hide() end
+    end
+end
+
+-- The zone you are in: its nodes into their spots with their minimap pins - in portions, the first one now (Codex M3:
+-- a dense zone is not done in one frame); a map of the world map's zone is dirty, its world map pins come with its work
+local function BuildSpotsNow(mapID)
+    if not IsHeld(mapID) then return end
+    MarkDirty(mapID)
+    if mapID == playerMap and MiniPinsShown() then
+        world.zjob = { map = mapID, gen = world.gen, phase = 1, i = 1 }
+        WorldWork()
+        ShowDriver()
     end
 end
 
@@ -1749,7 +1788,7 @@ local function SetRoot(m)
                 world.order[#world.order + 1] = map
                 world.dirty[map] = true
             end
-            a1.wantAt, a1.workFrames = GetTime(), 0
+            a1.wantAt, a1.wantClock, a1.workFrames = GetTime(), Clock(), 0
         end
         for map in pairs(old) do
             if not world.maps[map] and map ~= playerMap then ReleaseMap(map) end
@@ -1774,27 +1813,71 @@ ns.PinsReconcile = Reconcile -- (the tests)
 -- took since the minute began - the most of it in one frame (all of it summed up: the portions, the single pins, the
 -- one call that takes them all off), how many frames went over the 2 ms and by what work, the time until the last
 -- build was complete. PinsPerf(true) starts the count anew.
+-- (0.2.6 A1 R1, Codex M3) Besides, while it measures: HereBeDragons' refresh of the world map - the library goes over all
+-- the pins it holds when the map opens or changes, outside our work - by a hook on it (where the library has one), the
+-- frame time (the clock between two frames: all of the game's work, the drawing too), the time from the change until
+-- the build was complete. PinsPerfStop ends the watching (Perf.lua, at the end of the minute).
+function a1.Watch(on)
+    a1.measuring = on
+    local prov = HBDPins and HBDPins.worldmapProvider
+    if on then
+        if prov and type(prov.RefreshAllData) == "function" and not a1.hookFn then
+            local keep = prov.RefreshAllData
+            a1.keepRefresh = keep
+            a1.hookFn = function(self, ...)
+                if not a1.measuring then return keep(self, ...) end
+                local t0 = Clock()
+                keep(self, ...)
+                local ms = Clock() - t0
+                local rf = a1.rf
+                rf.n, rf.total = rf.n + 1, rf.total + ms
+                if ms > rf.max then rf.max = ms end
+                if (...) then rf.open = ms end -- (fromOnShow: the refresh of an opening)
+            end
+            prov.RefreshAllData = a1.hookFn
+        end
+        a1.lastFrame = nil
+        if a1.watch then a1.watch:Show() end
+    else
+        if a1.hookFn and prov and prov.RefreshAllData == a1.hookFn then
+            prov.RefreshAllData = a1.keepRefresh
+            a1.hookFn, a1.keepRefresh = nil, nil
+        end
+        -- (another addon hooked it after us: ours stays in its chain and passes the call on while nothing is measured)
+        if a1.watch then a1.watch:Hide() end
+    end
+end
+ns.PinsPerfStop = function() a1.Watch(false) end
 ns.PinsPerf = function(reset)
     if reset then
         a1.peak, a1.over, a1.overWhere, a1.total, a1.frames, a1.builds, a1.removeAll = 0, 0, {}, 0, 0, 0, 0
-        a1.doneIn, a1.doneFrames = nil, nil
+        a1.doneIn, a1.doneFrames, a1.doneMs = nil, nil, nil
+        a1.rf = { n = 0, max = 0, total = 0, open = nil }
+        a1.ft = { n = 0, max = 0, over = 0, mapMax = 0, mapOver = 0, open = nil }
+        a1.Watch(true)
         return
     end
     local s = ns.PinsWorldState()
     local where = {}
-    for _, k in ipairs({ "build", "change", "node", "rebuild" }) do
+    for _, k in ipairs({ "build", "open", "change", "node", "zone", "rebuild", "diag" }) do
         if a1.overWhere[k] then where[#where + 1] = k .. " " .. a1.overWhere[k] end
     end
-    local done = a1.doneIn and ("%.1f s (%d frames)"):format(a1.doneIn, a1.doneFrames or 0) or "-"
-    return ("world map pins: ours %d (grey %d)%s, map %s with %d maps below, %d free frames, %d dirty maps, complete: %s, generation %d; A1 work: largest frame %.2f ms (limit %.1f), %d frames over (%s), %.1f ms in %d frames, %d pins built, %d times all taken off in one call, the last build complete after %s")
+    local done = a1.doneMs and ("%.1f ms (%d frames)"):format(a1.doneMs, a1.doneFrames or 0) or "-"
+    local rf, ft = a1.rf, a1.ft
+    local refresh = a1.hookFn and ("%d times, largest %.2f ms, %.1f ms in all, at the last opening %s"):format(rf.n, rf.max, rf.total,
+        rf.open and ("%.2f ms"):format(rf.open) or "-") or "not measurable (the library has no hook for it)"
+    local frames = ("largest %.1f ms, %d of %d frames over 33 ms; the world map open: largest %.1f ms, %d over 33 ms; the frame of the last opening %s")
+        :format(ft.max, ft.over, ft.n, ft.mapMax, ft.mapOver, ft.open and ("%.1f ms"):format(ft.open) or "-")
+    return ("world map pins: ours %d (grey %d)%s, map %s with %d maps below, %d free frames, %d dirty maps, %d waiting to go, complete: %s, generation %d; A1 work: largest frame %.2f ms (limit %.1f), %d frames over (%s), %.1f ms in %d frames, %d pins built, %d times all taken off in one call, the last build complete after %s; HereBeDragons' refresh of the world map: %s; frame time: %s")
         :format(s.reg, s.grey, (not s.open and s.root) and " (last shown map)" or "", tostring(s.root or "none"), s.below, s.free, s.dirty,
-            s.complete and "yes" or "no", s.gen, a1.peak, BUDGET_MS, a1.over, #where > 0 and table.concat(where, ", ") or "none",
-            a1.total, a1.frames, a1.builds, a1.removeAll, done)
+            s.waiting, s.complete and "yes" or "no", s.gen, a1.peak, BUDGET_MS, a1.over, #where > 0 and table.concat(where, ", ") or "none",
+            a1.total, a1.frames, a1.builds, a1.removeAll, done, refresh, frames)
 end
 -- (the tests) the same as numbers
 ns.PinsPerfStats = function()
     return { peak = a1.peak, over = a1.over, total = a1.total, frames = a1.frames, builds = a1.builds, removeAll = a1.removeAll,
-        doneIn = a1.doneIn, doneFrames = a1.doneFrames, overWhere = a1.overWhere }
+        doneIn = a1.doneIn, doneFrames = a1.doneFrames, doneMs = a1.doneMs, overWhere = a1.overWhere, refresh = a1.rf,
+        hooked = a1.hookFn ~= nil, frameTime = a1.ft }
 end
 
 -- (0.2.6 A1, F2.1 §5) what the world map has now: for /gcr mapdiag status, /gcr perf and the tests
@@ -1816,53 +1899,73 @@ end
 driver = CreateFrame("Frame")
 driver:Hide()
 driver:SetScript("OnUpdate", Wrap("Pins", function() WorldWork() end))
+-- (Codex M3, /gcr perf on) the time between two frames, shown only while it measures
+a1.watch = CreateFrame("Frame")
+a1.watch:Hide()
+a1.watch:SetScript("OnUpdate", function()
+    local now = Clock()
+    local last = a1.lastFrame
+    a1.lastFrame = now
+    if not last then return end
+    local d, ft = now - last, a1.ft
+    ft.n = ft.n + 1
+    if d > ft.max then ft.max = d end
+    if d > 33.3 then ft.over = ft.over + 1 end
+    if WorldOpen() then
+        if d > ft.mapMax then ft.mapMax = d end
+        if d > 33.3 then ft.mapOver = ft.mapOver + 1 end
+    end
+    if ft.openPending then ft.open, ft.openPending = d, nil end
+end)
 
 -- Everything anew (the filters, the pin size, the switches, another continent...): our world map pins off in one
 -- call, every pin back into its pool, every spot gone; the zone you are in at once (minimap), the world map's maps
 -- in portions while it is open (0.2.6 A1)
 local function Rebuild()
     if not ns.db or not HBDPins then return end
-    rebuilding = true
-    -- (0.2.6 A1 R1, Codex M4) the world map pins leave their spots and wait on the map, hidden: the map's next work
-    -- takes each one again that is still wanted where it is - nothing for the library - and takes the rest off; while
-    -- the map is closed nothing goes to the library. (Up to the first A1 build all of ours went off in one call here,
-    -- the map open or not: 0.2.2 W1 - one by one HereBeDragons goes over every pin the map holds for each of them.)
+    -- (0.2.6 A1 R1, Codex M3) all of it is the frame's A1 work: the pins off their spots, the zone you are in (its
+    -- first portion), the world map's first portion
     Timed("rebuild", function()
+        rebuilding = true
+        -- (0.2.6 A1 R1, Codex M4) the world map pins leave their spots and wait on the map, hidden: the map's next work
+        -- takes each one again that is still wanted where it is - nothing for the library - and takes the rest off; while
+        -- the map is closed nothing goes to the library. (Up to the first A1 build all of ours went off in one call here,
+        -- the map open or not: 0.2.2 W1 - one by one HereBeDragons goes over every pin the map holds for each of them.)
         EachSpot(function(spot)
             if spot.world then world.Orphan(spot.world) end
             DropMini(spot, true)
         end)
-    end)
-    -- (a login is a new session: nothing on the world map before its first opening - in the game nothing is registered
-    -- at a login, here the tests' own logins; the maps of before are let go)
-    if not world.opened then
-        world.RemoveAll()
-        for _, w in ipairs(world.orphans) do
-            if w.orphan then world.Release(w, true) end
+        -- (a login is a new session: nothing on the world map before its first opening - in the game nothing is registered
+        -- at a login, here the tests' own logins; the maps of before are let go)
+        if not world.opened then
+            world.RemoveAll()
+            for _, w in ipairs(world.orphans) do
+                if w.orphan then world.Release(w, true) end
+            end
+            wipe(world.orphans)
+            world.root, world.maps, world.order, world.dirty = nil, {}, {}, {}
         end
-        wipe(world.orphans)
-        world.root, world.maps, world.order, world.dirty = nil, {}, {}, {}
-    end
-    wipe(pinsByNode)
-    wipe(held) -- (the spots and their grids)
-    rebuilding = false
-    wipe(miniCells) -- (the pins left the books above; the lists are dropped here in one go)
-    MiniHere(playerMap)
-    -- old reports (imported, expired) are let go here; a report still there keeps its pin node (Codex M4: its pin is
-    -- taken again where it is)
-    world.oldProxies, proxies = proxies, {}
-    if target.node then PlaceTarget() end -- the pin size may have changed
-    RestyleQuest()
-    -- the world map's maps: every one of them anew (another generation: a build going on stops)
-    world.gen = world.gen + 1
-    world.job = nil
-    for map in pairs(world.maps) do world.dirty[map] = true end
-    if next(world.dirty) then a1.wantAt, a1.workFrames = GetTime(), 0 end
-    if WorldPinsShown() or MiniPinsShown() then
-        CheckSkills()
-        if playerMap then BuildSpotsNow(playerMap) end
-    end
-    Reconcile()
+        wipe(pinsByNode)
+        wipe(held) -- (the spots and their grids)
+        rebuilding = false
+        wipe(miniCells) -- (the pins left the books above; the lists are dropped here in one go)
+        MiniHere(playerMap)
+        -- old reports (imported, expired) are let go here; a report still there keeps its pin node (Codex M4: its pin is
+        -- taken again where it is)
+        world.oldProxies, proxies = proxies, {}
+        if target.node then PlaceTarget() end -- the pin size may have changed
+        RestyleQuest()
+        -- the world map's maps: every one of them anew (another generation: a build going on stops)
+        world.gen = world.gen + 1
+        world.job = nil
+        for map in pairs(world.maps) do world.dirty[map] = true end
+        if next(world.dirty) then a1.wantAt, a1.wantClock, a1.workFrames = GetTime(), Clock(), 0 end
+        if WorldPinsShown() or MiniPinsShown() then
+            CheckSkills()
+            if playerMap then BuildSpotsNow(playerMap) end
+        end
+        Reconcile()
+    end)
 end
 
 local rebuildPending = false
@@ -1884,21 +1987,22 @@ local function OnNodesChanged(kind, mapID, node)
         -- are redrawn (never all of them: that would stutter while looting).
         -- (0.2.6 A1 R1, Codex M5) The kinds sharing a spot with it, where it was and where it is, are grouped anew as a
         -- build puts them - also when it moved away, became an own node with the harvest or is filtered now.
-        group.Change(mapID, node)
-        if node == target.node then PlaceTarget() end -- the gold ring moves with it
-        RemovePendingNear(mapID, node)
-        world.Settle() -- (0.2.6 A1 R1: the map open and done - a pin that lost its spot off it now)
+        -- (Codex M3: in the frame's A1 work, the filters and the grouping with it)
+        Timed("node", function()
+            group.Change(mapID, node)
+            if node == target.node then PlaceTarget() end -- the gold ring moves with it
+            RemovePendingNear(mapID, node)
+            world.Settle() -- (0.2.6 A1 R1: the map open and done - a pin that lost its spot off it now)
+        end)
     elseif kind == "zone" and mapID then
         -- (0.2.2 W3) the known spawn points of a zone came in (Starter.lua): in the zone you
-        -- are in its nodes without a spot get one now - in their order, the same a rebuild
+        -- are in its nodes without a spot get one - in their order, the same a rebuild
         -- gives them - with their minimap pins; (0.2.6 A1) a map of the world map's zone gets
         -- its world map pins in portions. Other zones: nothing (no spots held there).
-        if mapID == playerMap then
-            for _, n in ipairs(ns.db.nodes[mapID] or {}) do
-                if not pinsByNode[n] then AddNodePins(mapID, n, true) end
-            end
-        end
-        MarkDirty(mapID)
+        -- (0.2.6 A1 R1, Codex M3) the zone you are in in portions too, the first one now
+        Timed("zone", function()
+            if mapID == playerMap then BuildSpotsNow(mapID) else MarkDirty(mapID) end
+        end)
     else
         RequestRebuild()
     end
@@ -1916,23 +2020,25 @@ local function MovePlayerMap(old, new)
         RequestRebuild()
         return
     end
-    local moved = { off = 0, on = 0 }
-    if held[old] then
-        for _, spot in ipairs(held[old].list) do
-            if spot.mini then
-                DropMini(spot)
-                moved.off = moved.off + 1
+    Timed("zone", function() -- (0.2.6 A1 R1, Codex M3: in the frame's A1 work; the new zone in portions)
+        local moved = { off = 0, on = 0 }
+        if held[old] then
+            for _, spot in ipairs(held[old].list) do
+                if spot.mini then
+                    DropMini(spot)
+                    moved.off = moved.off + 1
+                end
             end
+            if not world.maps[old] then ReleaseMap(old) end
         end
-        if not world.maps[old] then ReleaseMap(old) end
-    end
-    if not MiniPinsShown() then return end
-    MiniHere(new)
-    local before = miniCount.zone
-    BuildSpotsNow(new)
-    moved.on = miniCount.zone - before
-    ns.Debug(("minimap pins: zone %s -> %s, %d off, %d on (world map pins kept)"):format(
-        tostring(old), tostring(new), moved.off, moved.on))
+        if not MiniPinsShown() then return end
+        MiniHere(new)
+        local before = miniCount.zone
+        BuildSpotsNow(new)
+        moved.on = miniCount.zone - before
+        ns.Debug(("minimap pins: zone %s -> %s, %d off, %d on (world map pins kept)"):format(
+            tostring(old), tostring(new), moved.off, moved.on))
+    end)
 end
 
 -- Minimap pins near you (see MiniLook): every half second, did you move far
@@ -1969,32 +2075,35 @@ table.insert(ns.nodeListeners, Wrap("Pins", OnNodesChanged))
 -- oldest dropped). Only that report's pin changes, nothing is rebuilt.
 -- (0.2.6 A1) in a map whose spots are held: the zone you are in, a map of the world map's zone
 ns.OnPendingChanged = function(mapID, p, what)
-    if what == "remove" then
-        RemovePendingPin(p)
-    elseif what == "add" and IsHeld(mapID) and PendingEligible(mapID) then
-        AddPendingPin(mapID, p)
-    end
-    world.Settle()
+    Timed("node", function() -- (0.2.6 A1 R1, Codex M3)
+        if what == "remove" then
+            RemovePendingPin(p)
+        elseif what == "add" and IsHeld(mapID) and PendingEligible(mapID) then
+            AddPendingPin(mapID, p)
+        end
+        world.Settle()
+    end)
 end
 
 -- (0.2.6 A1, F2 §3) Starter.lua: the import of a zone is done - also with no new point, a zone loaded already or
 -- one without known spawn points. A map of the world map's zone is dirty: what it lacks is added.
 ns.PinsZoneReady = function(mapID)
-    if mapID then MarkDirty(mapID) end
+    if mapID then Timed("zone", MarkDirty, mapID) end
 end
 
 -- The world map: opened, closed, another map shown - all of it goes to Reconcile, none of it builds itself
 if WorldMapFrame then
     WorldMapFrame:HookScript("OnShow", Wrap("Pins", function()
         world.opened = true
-        Reconcile()
+        if a1.measuring then a1.ft.openPending = true end -- (/gcr perf on: the frame of the opening)
+        Timed("open", Reconcile) -- (0.2.6 A1 R1, Codex M3: the opening's work in the frame's A1 work)
     end))
     WorldMapFrame:HookScript("OnHide", Wrap("Pins", function()
-        -- (no world map work while it is closed: what is left waits for the next opening)
-        if driver then driver:Hide() end
+        -- (no world map work while it is closed: what is left waits for the next opening; the zone you are in goes on)
+        if driver and not world.zjob then driver:Hide() end
     end))
     if WorldMapFrame.OnMapChanged and hooksecurefunc then
-        hooksecurefunc(WorldMapFrame, "OnMapChanged", Wrap("Pins", function() Reconcile() end))
+        hooksecurefunc(WorldMapFrame, "OnMapChanged", Wrap("Pins", function() Timed("change", Reconcile) end))
     end
 end
 
@@ -2198,11 +2307,13 @@ end
 -- leaves its spot and waits, hidden; the map's work takes it again - left where it is, or off the map while its source
 -- is off. The map closed: nothing for the library until it is opened.
 local function DiagPlace()
-    EachSpot(function(spot)
-        if spot.world then world.Orphan(spot.world) end
+    Timed("diag", function() -- (Codex M3: in the frame's A1 work; the pins in portions)
+        EachSpot(function(spot)
+            if spot.world then world.Orphan(spot.world) end
+        end)
+        for map in pairs(world.maps) do MarkDirty(map) end
+        Reconcile()
     end)
-    for map in pairs(world.maps) do MarkDirty(map) end
-    Reconcile()
 end
 
 local function DiagSet(word)
