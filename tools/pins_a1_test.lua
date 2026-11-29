@@ -1145,6 +1145,43 @@ return function(part, H)
             P.RemoveMinimapIcon = rem
             if ns.PinsPerfStop then ns.PinsPerfStop() end
             assert(ok, err)
+            -- the world map from a dense zone to the continent and to another zone: none of ours on the continent at once
+            -- (one call); the frames of the zone before go into the pool in portions too - each frame's work 0.02 ms on
+            -- the test's clock (its Hide): 300 frames, 6 ms, no frame over 2 ms
+            local big = {}
+            for i = 1, 300 do big[i] = N("o1618", "Peacebloom", "herb", 0.02 + (i % 20) * 0.045, 0.02 + math.floor(i / 20) * 0.06) end
+            ns.db.nodes[C] = big
+            ns.db.nodes[D] = { N("o1617", "Silverleaf", "herb", 0.40, 0.40) }
+            Show(C) Done()
+            assert(Count(C) == 300, ("test setup: %d pins of 300"):format(Count(C)))
+            local costly = {}
+            local ok2, err2 = pcall(function()
+                for _, to in ipairs({ CONTINENT, D }) do
+                    if Count(C) == 0 then Show(C) Done() end
+                    for icon in pairs(Reg()) do
+                        costly[#costly + 1] = icon
+                        icon.Hide = function(self)
+                            fake = fake + 0.02
+                            return getmetatable(self).__index(self, "Hide")(self)
+                        end
+                    end
+                    ns.PinsPerf(true)
+                    Show(to)
+                    assert(Count(C) == 0, ("the world map on %d: %d pins of the zone before on it at once"):format(to, Count(C)))
+                    Done() advance(2)
+                    local st = ns.PinsPerfStats()
+                    assert(st.total >= 300 * 0.02 - 1e-6, ("the world map on %d: the frames' work %.2f ms counted, want 6.00 or more"):format(to, st.total))
+                    assert(st.over == 0 and st.peak <= 2.0 + 1e-9,
+                        ("the world map on %d: largest frame %.2f ms, %d over 2 ms - the frames of the zone before not in portions"):format(to, st.peak, st.over))
+                    assert(State().complete and State().free >= 300, ("the world map on %d: %d frames in the pool, complete %s"):format(to, State().free, tostring(State().complete)))
+                    for _, icon in ipairs(costly) do rawset(icon, "Hide", nil) end
+                    costly = {}
+                end
+                assert(Count(D) == 1, "the other zone has not its pin")
+            end)
+            for _, icon in ipairs(costly) do rawset(icon, "Hide", nil) end
+            if ns.PinsPerfStop then ns.PinsPerfStop() end
+            assert(ok2, err2)
 
         elseif part == "onleave" then
             -- F2 §5: one OnLeave for all node pins (not one function a pin)

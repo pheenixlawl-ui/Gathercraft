@@ -859,7 +859,8 @@ world = {
     orphBy = {},    -- how many of them per map
     byNode = {},    -- node -> the world map pin made for it (on its spot, or waiting)
     -- (0.2.6 A1 R2, Codex R2-M2) what a rebuild or a zone change let go, taken down in portions before the new is built:
-    -- { held = the spots of before } (their world map pins wait to go), { minis = the minimap pins of before }
+    -- { held = spots of before, dead = a rebuild's: they go / forget = maps not held any more: they go out of the books }
+-- (their world map pins wait to go, or go into the pool when they are off the map), { minis = the minimap pins of before }
     down = {},
     reg = 0,        -- our node pins registered on the world map now
     proxies = 0,    -- of them grey reports
@@ -1142,10 +1143,20 @@ function world.DownMinis()
     miniAll, miniCells = {}, {}
     miniCount.zone = 0
 end
-function world.DownSpot(spot)
+function world.DownSpot(spot, d)
     local w = spot.world
-    if w and w.spot == spot then world.Orphan(w) end
-    spot.dead = true
+    if w and w.spot == spot then world.Orphan(w) end -- (off the map already: into the pool)
+    if d.forget then
+        -- (a map not held any more: its spots out of the books)
+        spot.dead = true
+        if pinsByNode[spot.node] == spot then pinsByNode[spot.node] = nil end
+        for _, o in ipairs(spot.others or {}) do
+            if pinsByNode[o] == spot then pinsByNode[o] = nil end
+        end
+        DropMini(spot)
+    elseif d.dead then
+        spot.dead = true
+    end
 end
 function world.DownMini(m)
     MiniOff(m) -- (the one call to the library that costs)
@@ -1169,7 +1180,7 @@ function world.Down(Over)
                     if Over() then return false end
                     local spot = d.list[d.i]
                     d.i = d.i + 1
-                    a1.Unit(world.DownSpot, spot)
+                    a1.Unit(world.DownSpot, spot, d)
                 end
                 d.list = nil
             end
@@ -1704,23 +1715,6 @@ end
 -- saw PLAYER_LOGIN first: the login's rebuild comes after, with everything in.
 local loginHold = true
 
--- A map whose spots are not needed any more (not the world map's, not the zone you are in): its pins go back into
--- the pools, its spots go
-local function ReleaseMap(mapID)
-    local h = held[mapID]
-    if not h then return end
-    for _, spot in ipairs(h.list) do
-        if spot.world then world.Release(spot.world) end
-        DropMini(spot)
-        spot.dead = true
-        if pinsByNode[spot.node] == spot then pinsByNode[spot.node] = nil end
-        for _, o in ipairs(spot.others or {}) do
-            if pinsByNode[o] == spot then pinsByNode[o] = nil end
-        end
-    end
-    held[mapID] = nil
-end
-
 -- One map worked on until the frame's time is up: true when it is done. A job: { map, gen, phase, i, again, world }.
 -- Its phases: 1 its nodes into spots (the ones that have none, in the zone's order), 2 its grey reports, 3 for a map of
 -- the world map (job.world) a world map pin for every spot - the one it has where it is to be, its node's pin taken
@@ -1873,18 +1867,9 @@ local function SetRoot(m)
         world.gen = world.gen + 1
         world.job = nil
         world.RemoveAll() -- (Codex M2: by the booking - what the library holds of ours, the diagnosis' too)
-        for map in pairs(world.maps) do
-            local h = held[map]
-            if h then
-                for _, spot in ipairs(h.list) do
-                    if spot.world then world.Release(spot.world, true) end
-                end
-            end
-        end
-        for _, w in ipairs(world.orphans) do
-            if w.orphan then world.Release(w, true) end
-        end
-        wipe(world.orphans)
+        -- (0.2.6 A1 R2, Codex R2-M2) the open continent is empty now; the frames of the maps before go into the pool in
+        -- portions (they are off the map: nothing to see), the spots of maps not held any more out of the books with them;
+        -- the pins that waited go with the sweep
         local old = world.maps
         world.root, world.maps, world.order, world.dirty = m, {}, {}, {}
         if m then
@@ -1895,9 +1880,19 @@ local function SetRoot(m)
             end
             a1.wantAt, a1.wantClock, a1.workFrames = GetTime(), Clock(), 0
         end
+        local gone, kept = {}, {}
         for map in pairs(old) do
-            if not world.maps[map] and map ~= playerMap then ReleaseMap(map) end
+            local h = held[map]
+            if h then
+                if not world.maps[map] and map ~= playerMap then
+                    gone[map], held[map] = h, nil
+                else
+                    kept[map] = h
+                end
+            end
         end
+        if next(gone) then world.down[#world.down + 1] = { held = gone, forget = true } end
+        if next(kept) then world.down[#world.down + 1] = { held = kept } end
     end)
 end
 
@@ -2054,7 +2049,7 @@ local function Rebuild()
                 end
             end
         end
-        if next(held) then world.down[#world.down + 1] = { held = held } end
+        if next(held) then world.down[#world.down + 1] = { held = held, dead = true } end
         held = {}
         world.DownMinis()
         -- (a login is a new session: nothing on the world map before its first opening - in the game nothing is registered
@@ -2155,7 +2150,10 @@ local function MovePlayerMap(old, new)
         -- (R2, Codex R2-M2) the minimap pins of the zone before are taken down in portions (the first ones now)
         local moved = { off = miniCount.zone, on = 0 }
         world.DownMinis()
-        if held[old] and not world.maps[old] then ReleaseMap(old) end
+        if held[old] and not world.maps[old] then
+            world.down[#world.down + 1] = { held = { [old] = held[old] }, forget = true }
+            held[old] = nil
+        end
         if not MiniPinsShown() then
             WorldWork()
             ShowDriver()
