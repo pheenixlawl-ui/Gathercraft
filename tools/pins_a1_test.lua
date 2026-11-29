@@ -452,10 +452,11 @@ return function(part, H)
             ns.HiddenByProfession = hide
             assert(Count(A2) == 0, "a node switched off came back with the next import word")
             Rebuild() Done()
-            -- A -> B -> C, and closed during a build: nothing late
+            -- A -> B -> C, and closed during a build: nothing late. (R3: 200 pins - 12.5 ms of work; the opening's first
+            -- portion may take up to 5.5 ms now, variant B: with 80 pins, 5 ms, there was no build left to close in)
             cost.add = 1 / 16
             local big = {}
-            for i = 1, 80 do big[i] = N("o1618", "Peacebloom", "herb", 0.05 + (i % 9) * 0.1, 0.05 + math.floor(i / 9) * 0.1) end
+            for i = 1, 200 do big[i] = N("o1618", "Peacebloom", "herb", 0.02 + (i % 15) * 0.065, 0.02 + math.floor(i / 15) * 0.07) end
             ns.db.nodes[C] = big
             ns.db.nodes[D] = { N("o1620", "Mageroyal", "herb", 0.40, 0.40) }
             Show(C)
@@ -465,7 +466,7 @@ return function(part, H)
             assert(Count(C) == 0, "a build of B registered late")
             Show(C) Close() advance(3)
             local closed = Count(C)
-            assert(closed < 80, "closed during the build: it went on")
+            assert(closed < #big, "closed during the build: it went on")
             Show(D) Done()
             assert(Count(C) == 0 and Count(D) == 1, "opened on another map after a build closed: pins of the old one")
             cost.add = 0
@@ -1281,6 +1282,129 @@ return function(part, H)
             for _, icon in ipairs(costly) do rawset(icon, "Hide", nil) end
             if ns.PinsPerfStop then ns.PinsPerfStop() end
             assert(ok2, err2)
+
+        elseif part == "window" then
+            -- R3, Sven's decision of 29.11. (variant B): after the opening of the world map, or another map on the open
+            -- one, the world map's work may take up to 6 ms of a frame for 0.5 s (planned to 5.5 ms), then 2 ms again;
+            -- all other work keeps its 2 ms - a filter (a rebuild, also one within the window: it ends it), an import in
+            -- the background, the zone you are in and its minimap pins. 600 pins, each registration 0.13 ms on the test's
+            -- clock (Sven's 890 pins live: 116.8 ms of work), 60 frames a second; /gcr perf counts the window apart.
+            local fps = C_Timer.NewTicker(1 / 60, function() end)
+            local madd, mcalls = P.AddMinimapIconMap, {}
+            local ok, err = pcall(function()
+                local function Frames(limit)
+                    for _ = 1, limit or 600 do
+                        if State().complete then return end
+                        advance(1 / 60)
+                    end
+                end
+                local function Field(n, x0, y0)
+                    local l = {}
+                    for i = 1, n do l[i] = N("o1618", "Peacebloom", "herb", x0 + (i % 30) * 0.03, y0 + math.floor(i / 30) * 0.03) end
+                    return l
+                end
+                ns.db.nodes[C] = Field(600, 0.01, 0.01)
+                ns.db.nodes[D] = Field(600, 0.02, 0.02)
+                ns.db.chestsHidden = true
+                Show(CONTINENT) Done() Close()
+                cost.add = 0.13
+                -- 1. the opening of a dense map: in the window, complete within its 0.5 s
+                ns.PinsPerf(true)
+                Show(C) Frames()
+                local st = ns.PinsPerfStats()
+                local w = st.win or { frames = 0, peak = 0, over = 0, total = 0 } -- (before R3 there is no window)
+                assert(Count(C) == 600 and State().complete, ("the opening: %d of 600 pins"):format(Count(C)))
+                assert(st.doneIn and st.doneIn <= 0.5 + 1e-9,
+                    ("the opening: 600 pins (78 ms of work) complete after %s s, want 0.5 s or less (the window: %d frames, largest %.2f ms)"):format(
+                        tostring(st.doneIn and ("%.3f"):format(st.doneIn)), w.frames, w.peak))
+                assert(w.frames >= 2 and w.peak > 2.0 and w.peak <= 6.0 + 1e-9 and w.over == 0,
+                    ("the opening's window: %d frames, largest %.2f ms, %d over 6 ms - want more than 2 ms, at most 6"):format(w.frames, w.peak, w.over))
+                assert(st.peak <= 2.0 + 1e-9 and st.over == 0, ("the opening, frames after the window: largest %.2f ms, %d over 2 ms"):format(st.peak, st.over))
+                local line = ns.PinsPerf()
+                assert(line:find("the opening's window: " .. w.frames .. " frames, largest ", 1, true) and line:find("(limit 6.0 for 0.5 s)", 1, true),
+                    "the perf piece without the window: " .. line)
+                -- 2. a filter on the open map after the window: 300 chests come, at 2 ms, no frame of a window
+                advance(1)
+                local chests = {}
+                for i = 1, 300 do chests[i] = N("o2843", "Battered Chest", "chest", 0.015 + (i % 30) * 0.03, 0.015 + math.floor(i / 30) * 0.03) end
+                for _, n in ipairs(chests) do table.insert(ns.db.nodes[C], n) end
+                ns.PinsPerf(true)
+                ns.db.chestsHidden = nil
+                ns.NotifyNodesChanged() advance(0.3) Frames()
+                st = ns.PinsPerfStats()
+                assert(Count(C) == 900 and st.win.frames == 0 and st.peak <= 2.0 + 1e-9 and st.over == 0,
+                    ("chests on, the map open: %d of 900 pins, %d frames of a window, largest %.2f ms, %d over 2 ms"):format(Count(C), st.win.frames, st.peak, st.over))
+                assert(st.doneFrames and st.doneFrames >= 20, ("chests on: 300 pins (39 ms) in %s frames - not at 2 ms"):format(tostring(st.doneFrames)))
+                -- 3. a rebuild within the window ends it: the map opened again, the chest box off at once
+                Close()
+                ns.db.chestsHidden = true
+                ns.NotifyNodesChanged()
+                Show(C) -- (the rebuild asked for is done at the opening: then the window)
+                advance(0.1)
+                ns.db.chestsHidden = nil
+                ns.NotifyNodesChanged() advance(0.3) -- (the rebuild, 0.4 s after the opening)
+                ns.PinsPerf(true)
+                Frames()
+                st = ns.PinsPerfStats()
+                assert(Count(C) == 900 and st.win.frames == 0 and st.peak <= 2.0 + 1e-9 and st.over == 0,
+                    ("a rebuild within the window: %d of 900 pins, then %d frames of a window, largest %.2f ms, %d over 2 ms"):format(Count(C), st.win.frames, st.peak, st.over))
+                -- 4. another map on the open one: a window of its own
+                advance(1)
+                ns.PinsPerf(true)
+                Show(D) Frames()
+                st = ns.PinsPerfStats()
+                assert(Count(D) == 600 and st.doneIn and st.doneIn <= 0.5 + 1e-9 and st.win.frames >= 2 and st.win.peak <= 6.0 + 1e-9 and st.win.over == 0,
+                    ("another map on the open one: %d of 600 pins, complete after %s s, window %d frames, largest %.2f ms, %d over"):format(
+                        Count(D), tostring(st.doneIn), st.win.frames, st.win.peak, st.win.over))
+                -- 5. an import in the background, the map open, after the window: at 2 ms
+                advance(1)
+                for _, n in ipairs(Field(200, 0.025, 0.025)) do table.insert(ns.db.nodes[D], n) end
+                ns.PinsPerf(true)
+                ns.PinsZoneReady(D) Frames()
+                st = ns.PinsPerfStats()
+                assert(Count(D) == 800 and st.win.frames == 0 and st.peak <= 2.0 + 1e-9 and st.over == 0,
+                    ("an import, the map open: %d of 800 pins, %d frames of a window, largest %.2f ms, %d over 2 ms"):format(Count(D), st.win.frames, st.peak, st.over))
+                -- 6. the zone you are in: into a zone with 120 nodes near you, the map opened while its minimap pins (0.08 ms
+                -- each on the test's clock) are made - they keep the 2 ms in the window too
+                Close()
+                ns.db.nodes[HERE] = {}
+                for i = 1, 120 do ns.db.nodes[HERE][i] = N("o1617", "Silverleaf", "herb", 0.495 + (i % 12) * 0.001, 0.495 + math.floor(i / 12) * 0.001) end
+                Stand(A, 0.5, 0.5)
+                P.AddMinimapIconMap = function(self, ref, ...)
+                    if ref == REF then
+                        fake = fake + 0.08
+                        local at = GetTime()
+                        mcalls[at] = (mcalls[at] or 0) + 1
+                    end
+                    return madd(self, ref, ...)
+                end
+                player.map, player.x, player.y = HERE, 0.5, 0.5
+                fire("ZONE_CHANGED_NEW_AREA")
+                for _ = 1, 120 do
+                    if next(mcalls) then break end
+                    advance(1 / 60)
+                end
+                assert(next(mcalls), "the zone you are in: no minimap pin made within 2 s")
+                local openAt = GetTime()
+                Show(C)
+                for _ = 1, 120 do advance(1 / 60) end
+                local most, total, inWindow = 0, 0, 0
+                for at, k in pairs(mcalls) do
+                    total = total + k
+                    if at >= openAt and at < openAt + 0.5 then -- (the frame of the opening with it)
+                        inWindow = inWindow + k
+                        if k > most then most = k end
+                    end
+                end
+                assert(total >= 120 and inWindow >= 50, ("the zone you are in: %d minimap pins registered, %d of them in the opening's window - want 120, 50 or more"):format(total, inWindow))
+                assert(most * 0.08 <= 2.0 + 0.08 + 1e-9, ("the zone you are in, in the opening's window: %d minimap pins in one frame (%.2f ms) - not at 2 ms"):format(most, most * 0.08))
+            end)
+            P.AddMinimapIconMap = madd
+            fps:Cancel()
+            cost.add = 0
+            ns.db.chestsHidden = keep.chests
+            if ns.PinsPerfStop then ns.PinsPerfStop() end
+            assert(ok, err)
 
         elseif part == "keep" then
             -- Codex R3-M1: a rebuild of the map shown keeps the pins still to be seen as they are - no Hide for them, no

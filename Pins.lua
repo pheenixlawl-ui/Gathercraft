@@ -877,14 +877,34 @@ local a1 = { at = nil, sum = 0, peak = 0, frames = 0, over = 0, overWhere = {}, 
 a1.open0, a1.measuring = 0, false
 a1.rf = { n = 0, max = 0, total = 0, open = nil }
 a1.ft = { n = 0, max = 0, over = 0, mapMax = 0, mapOver = 0, open = nil }
+-- (R3, Sven 29.11.2026: variant B) the opening of the world map, or another map on the open one: for 0.5 s the world map's
+-- work may take up to 6 ms of a frame (planned with the reserve to 5.5 ms); everything else keeps its 2 ms - the zone you
+-- are in and its minimap pins, the filters, the imports, the changes in the background (a rebuild ends the window).
+-- /gcr perf on counts the frames of the window apart (a1.win): largest, over 6 ms
+a1.openMs, a1.openFor, a1.openUntil = 6.0, 0.5, 0
+a1.win = { frames = 0, peak = 0, over = 0, total = 0 }
 local function Spend(what, ms)
     local now = GetTime()
     if a1.at ~= now then
-        a1.at, a1.sum, a1.overThis = now, 0, false
+        a1.at, a1.sum, a1.overThis, a1.winThis = now, 0, false, false
         a1.frames = a1.frames + 1
     end
     a1.sum = a1.sum + ms
     a1.total = a1.total + ms
+    local w = a1.win
+    if now < a1.openUntil and not a1.winThis then
+        a1.winThis = true -- (R3, variant B: a frame of the opening's window - counted apart, its limit 6 ms)
+        w.frames = w.frames + 1
+    end
+    if a1.winThis then
+        w.total = w.total + ms
+        if a1.sum > w.peak then w.peak = a1.sum end
+        if a1.sum > a1.openMs and not a1.overThis then
+            a1.overThis = true
+            w.over = w.over + 1
+        end
+        return
+    end
     if a1.sum > a1.peak then a1.peak = a1.sum end
     if a1.sum > BUDGET_MS and not a1.overThis then
         a1.overThis = true
@@ -914,6 +934,13 @@ end
 -- reserve of 0.5 ms for what is not foreseen - a step of the garbage collector, a frame made new (measured 29.11.2026 in
 -- the mock with Sven's data: The Barrens cold, planned up to the 2 ms, took 2.78 ms in its largest frame)
 function a1.Over() return a1.Spent() + a1.unit >= BUDGET_MS - 0.5 end
+-- (R3, variant B) the plan of the world map's work: in the opening's window up to its 6 ms less the same reserve
+function a1.OverOpen()
+    if GetTime() >= a1.openUntil then return a1.Over() end
+    return a1.Spent() + a1.unit >= a1.openMs - 0.5
+end
+-- the window begins (the opening, another map on the open one)
+function a1.OpenWindow() a1.openUntil = GetTime() + a1.openFor end
 -- one unit of a portion (a node into its spot - the filters, the grouping -, a pin), its time learned for the plan
 function a1.Unit(fn, ...)
     local u0 = Clock()
@@ -1182,7 +1209,7 @@ function world.DownMini(m)
     m.node, m.spot, m.cell = nil, nil, nil
     freeMini[#freeMini + 1] = m
 end
-function world.Down(Over)
+function world.Down(Over, OverW)
     local q = world.down
     while q[1] do
         local d = q[1]
@@ -1194,7 +1221,7 @@ function world.Down(Over)
                     d.key, d.list, d.i = k, d.held[k].list, 1
                 end
                 while d.i <= #d.list do
-                    if Over() then return false end
+                    if (OverW or Over)() then return false end
                     local spot = d.list[d.i]
                     d.i = d.i + 1
                     a1.Unit(world.DownSpot, spot, d)
@@ -1851,9 +1878,11 @@ local function WorldWork()
     end
     a1.unit = math.max(0.02, a1.unit * 0.5) -- (the largest unit of the last frames, fading)
     Timed("build", function()
-        local Over = a1.Over
+        -- (R3, variant B) the world map's work with the opening's plan (6 ms in its window, else 2 ms); the zone you are in
+        -- and its minimap pins always with the 2 ms
+        local Over, OverW = a1.Over, a1.OverOpen
         -- (R2-M2) what a rebuild or a zone change let go first: the new is built on it
-        if world.down[1] and not world.Down(Over) then return end
+        if world.down[1] and not world.Down(Over, OverW) then return end
         local z = world.zjob
         if z then
             -- (a rebuild, another zone, the minimap pins off: started anew there, or none - a change of the world map's map
@@ -1875,14 +1904,14 @@ local function WorldWork()
                     job = { map = map, gen = world.gen, phase = 1, i = 1, world = true }
                     world.job = job
                 end
-                if not WorkMap(job, Over) then return end
+                if not WorkMap(job, OverW) then return end
                 world.job = nil
                 -- (a change came while it was worked on: it stays dirty, the next frame looks at it again)
                 if not job.again then world.dirty[map] = nil end
             end
         end
         -- (Codex M4) the maps done: the pins that wait on the map and were not taken again go off it
-        if not next(world.dirty) then world.Sweep(Over) end
+        if not next(world.dirty) then world.Sweep(OverW) end
     end)
     if not open then
         if driver and not world.zjob and not world.down[1] then driver:Hide() end
@@ -2014,7 +2043,7 @@ ns.PinsPerfStop = function() a1.Watch(false) end
 -- (Codex' deviation 5) the fields of the piece stay English keys; a language that has them explained (German) gets the
 -- line before the result (Perf.lua: the result stays the last line, the one to copy)
 ns.PinsPerfExplain = function()
-    local key = "Gathercraft perf, the world map pins' fields (they stay English): ours = our node pins on the world map now; A1 work = what Gathercraft did for the world map pins, largest frame = the most of it in one frame, frames over = frames with more than 2 ms of it (by what work); pins built = registrations; the last build complete after = from the change until all pins were there; HereBeDragons' refresh = the library's own pass over all its pins when the map opens or changes; frame time = the time between two frames, all of the game's work and the drawing."
+    local key = "Gathercraft perf, the world map pins' fields (they stay English): ours = our node pins on the world map now; A1 work = what Gathercraft did for the world map pins, largest frame = the most of it in one frame, frames over = frames with more than 2 ms of it (by what work) - both without the opening's window; pins built = registrations; the last build complete after = from the change until all pins were there; the opening's window = the frames of the 0.5 s after the map opened or showed another map, when the work may take up to 6 ms of a frame; HereBeDragons' refresh = the library's own pass over all its pins when the map opens or changes; frame time = the time between two frames, all of the game's work and the drawing."
     local explain = L[key]
     if explain ~= key then return explain end
 end
@@ -2024,6 +2053,7 @@ ns.PinsPerf = function(reset)
         a1.doneIn, a1.doneFrames, a1.doneMs = nil, nil, nil
         a1.rf = { n = 0, max = 0, total = 0, open = nil }
         a1.ft = { n = 0, max = 0, over = 0, mapMax = 0, mapOver = 0, open = nil }
+        a1.win = { frames = 0, peak = 0, over = 0, total = 0 }
         a1.Watch(true)
         return
     end
@@ -2038,16 +2068,18 @@ ns.PinsPerf = function(reset)
         rf.open and ("%.2f ms"):format(rf.open) or "-") or "not measurable (the library has no hook for it)"
     local frames = ("largest %.1f ms, %d of %d frames over 33 ms; the world map open: largest %.1f ms, %d over 33 ms; the frame of the last opening %s")
         :format(ft.max, ft.over, ft.n, ft.mapMax, ft.mapOver, ft.open and ("%.1f ms"):format(ft.open) or "-")
-    return ("world map pins: ours %d (grey %d)%s, map %s with %d maps below, %d free frames, %d dirty maps, %d waiting to go, complete: %s, generation %d; A1 work: largest frame %.2f ms (limit %.1f), %d frames over (%s), %.1f ms in %d frames, %d pins built, %d times all taken off in one call, the last build complete after %s; HereBeDragons' refresh of the world map: %s; frame time: %s")
+    local w = a1.win
+    local window = ("%d frames, largest %.2f ms (limit %.1f for %.1f s), %d over, %.1f ms"):format(w.frames, w.peak, a1.openMs, a1.openFor, w.over, w.total)
+    return ("world map pins: ours %d (grey %d)%s, map %s with %d maps below, %d free frames, %d dirty maps, %d waiting to go, complete: %s, generation %d; A1 work: largest frame %.2f ms (limit %.1f), %d frames over (%s), %.1f ms in %d frames, %d pins built, %d times all taken off in one call, the last build complete after %s; the opening's window: %s; HereBeDragons' refresh of the world map: %s; frame time: %s")
         :format(s.reg, s.grey, (not s.open and s.root) and " (last shown map)" or "", tostring(s.root or "none"), s.below, s.free, s.dirty,
             s.waiting, s.complete and "yes" or "no", s.gen, a1.peak, BUDGET_MS, a1.over, #where > 0 and table.concat(where, ", ") or "none",
-            a1.total, a1.frames, a1.builds, a1.removeAll, done, refresh, frames)
+            a1.total, a1.frames, a1.builds, a1.removeAll, done, window, refresh, frames)
 end
 -- (the tests) the same as numbers
 ns.PinsPerfStats = function()
     return { peak = a1.peak, over = a1.over, total = a1.total, frames = a1.frames, builds = a1.builds, removeAll = a1.removeAll,
         doneIn = a1.doneIn, doneFrames = a1.doneFrames, doneMs = a1.doneMs, overWhere = a1.overWhere, refresh = a1.rf,
-        hooked = a1.hookFn ~= nil, frameTime = a1.ft }
+        hooked = a1.hookFn ~= nil, frameTime = a1.ft, win = a1.win }
 end
 
 -- (0.2.6 A1, F2.1 §5) what the world map has now: for /gcr mapdiag status, /gcr perf and the tests
@@ -2097,6 +2129,7 @@ local function Rebuild()
     -- first portion), the world map's first portion
     Timed("rebuild", function()
         rebuilding = true
+        a1.openUntil = 0 -- (R3, variant B: the work of a rebuild keeps the 2 ms; the opening's own comes after it)
         -- (0.2.6 A1 R1, Codex M4) the world map pins leave their spots and wait on the map, hidden: the map's next work
         -- takes each one again that is still wanted where it is - nothing for the library - and takes the rest off; while
         -- the map is closed nothing goes to the library. (Up to the first A1 build all of ours went off in one call here,
@@ -2301,6 +2334,7 @@ if WorldMapFrame then
         -- (0.2.6 A1 R1, Codex M3: the opening's work in the frame's A1 work; R2-M3: a rebuild asked for first)
         Timed("open", function()
             world.RebuildDue()
+            a1.OpenWindow() -- (R3, variant B: after the rebuild asked for, which keeps its 2 ms)
             Reconcile()
         end)
     end))
@@ -2309,7 +2343,10 @@ if WorldMapFrame then
         if driver and not world.zjob and not world.down[1] then driver:Hide() end
     end))
     if WorldMapFrame.OnMapChanged and hooksecurefunc then
-        hooksecurefunc(WorldMapFrame, "OnMapChanged", Wrap("Pins", function() Timed("change", Reconcile) end))
+        hooksecurefunc(WorldMapFrame, "OnMapChanged", Wrap("Pins", function()
+            if WorldOpen() then a1.OpenWindow() end -- (R3, variant B: another map on the open one)
+            Timed("change", Reconcile)
+        end))
     end
 end
 
