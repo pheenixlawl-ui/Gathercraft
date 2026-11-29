@@ -207,6 +207,10 @@ local function Finish()
     -- (0.2.6 A1 R1: the world map pins' watching - the hook on HereBeDragons' refresh, the frame time - ends here)
     if ns.PinsPerfStop then ns.PinsPerfStop() end
     run = nil
+    -- (0.2.6 A1 R1) the world map pins' fields explained where the language has it (German) - before the result, which
+    -- stays the last line (the one to copy)
+    local explain = ns.PinsPerfExplain and ns.PinsPerfExplain()
+    if explain and ns.Print then ns.Print(explain) end
     if ns.Print then ns.Print(line) end
     ShowCopy(line)
 end

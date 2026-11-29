@@ -41652,7 +41652,7 @@ for _, part in ipairs({
     { "held", "through four zones three times: spots only for the world map's maps and yours, the pool no bigger than the biggest zone (F2.1 §4)" },
     { "budget", "a dense zone of 1,800 cold: at most 2 ms of A1 work a frame (HereBeDragons' calls in it), in portions; the continent in one call; two filter switches; the perf piece (F2 §3, F2.1 §3)" },
     { "unchanged", "the run target's pin with its own ref: the world map's changes leave it (F2 §2)" },
-    { "diag", "/gcr mapdiag status and the perf piece: the map registered, its maps below, ours and the grey ones, the generation, the pool, dirty, complete; closed: the last shown map (F2 §6, F2.1 §5)" },
+    { "diag", "/gcr mapdiag status and the perf piece: the map registered, its maps below, ours and the grey ones, the generation, the pool, dirty, complete; closed: the last shown map; the fields English, in German a line that explains them (F2 §6, F2.1 §5; R1, Codex' deviation 5)" },
     { "onleave", "one OnLeave function for all node pins (F2 §5)" },
     { "framesum", "every A1 entry point in the frame's sum: the zone you are in open, 50 nodes, the filter 0.25 ms a call, a rebuild - every check counted, in portions, minimap pins off and on; /gcr perf on: HereBeDragons' refresh by a hook, the frame time, the time until complete, the hook gone at the end (Codex M3, R1)" },
     { "regroup", "after a single change the kinds of a spot grouped anew at once, no rebuild, the same as a rebuild: Copper moved 12 yd and back, harvested (an own node), filtered; Tin moved 12 yd and back; world map and minimap (Codex M5, R1)" },

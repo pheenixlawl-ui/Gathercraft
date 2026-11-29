@@ -508,6 +508,18 @@ return function(part, H)
             assert(all:find("(last shown map)", 1, true), "mapdiag status with the map closed: not the last shown map")
             local line = ns.PinsPerf()
             assert(line:find("world map pins: ours 2 (grey 1) (last shown map)", 1, true), "the perf piece: " .. line)
+            -- (R1, Codex' deviation 5) the fields stay English keys, also in German; there a line of its own says what
+            -- they are, for /gcr mapdiag status and for the perf piece - in no other language
+            assert(all:find("waiting to go 0", 1, true), "mapdiag status: the pins waiting to go: " .. all)
+            local german = all:find("die Felder (sie bleiben englisch)", 1, true)
+            local perf = ns.PinsPerfExplain and ns.PinsPerfExplain()
+            if GetLocale() == "deDE" then
+                assert(german, "deDE: no German line that explains the mapdiag fields: " .. all)
+                assert(perf and perf:find("die Felder der Weltkarten-Pins (sie bleiben englisch)", 1, true), "deDE: the perf piece's fields not explained")
+            else
+                assert(not german and not all:find("the fields (they stay English)", 1, true), "a line explaining the mapdiag fields in " .. GetLocale())
+                assert(not perf, "the perf piece's fields explained in " .. GetLocale())
+            end
 
         elseif part == "booking" then
             -- Codex M2 (R1): every way on and off the world map goes through one booking, and only what the library took

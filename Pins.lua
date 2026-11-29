@@ -1848,6 +1848,13 @@ function a1.Watch(on)
     end
 end
 ns.PinsPerfStop = function() a1.Watch(false) end
+-- (Codex' deviation 5) the fields of the piece stay English keys; a language that has them explained (German) gets the
+-- line before the result (Perf.lua: the result stays the last line, the one to copy)
+ns.PinsPerfExplain = function()
+    local key = "Gathercraft perf, the world map pins' fields (they stay English): ours = our node pins on the world map now; A1 work = what Gathercraft did for the world map pins, largest frame = the most of it in one frame, frames over = frames with more than 2 ms of it (by what work); pins built = registrations; the last build complete after = from the change until all pins were there; HereBeDragons' refresh = the library's own pass over all its pins when the map opens or changes; frame time = the time between two frames, all of the game's work and the drawing."
+    local explain = L[key]
+    if explain ~= key then return explain end
+end
 ns.PinsPerf = function(reset)
     if reset then
         a1.peak, a1.over, a1.overWhere, a1.total, a1.frames, a1.builds, a1.removeAll = 0, 0, {}, 0, 0, 0, 0
@@ -2363,9 +2370,14 @@ end
 local function DiagStatus()
     -- (0.2.6 A1, F2 §6) the map registered, its maps below, the generation, the pool - open or closed
     local s = ns.PinsWorldState()
-    ns.Print(("mapdiag A1: registered map %s (%s), %d maps below%s, ours %d (grey %d), generation %d, free frames %d, dirty maps %d, complete: %s"):format(
+    ns.Print(("mapdiag A1: registered map %s (%s), %d maps below%s, ours %d (grey %d), generation %d, free frames %d, dirty maps %d, waiting to go %d, complete: %s"):format(
         tostring(s.root or "none"), tostring(s.root and ns.GetZoneName and ns.GetZoneName(s.root) or "-"), s.below,
-        (not s.open and s.root) and " (last shown map)" or "", s.reg, s.grey, s.gen, s.free, s.dirty, s.complete and "yes" or "no"))
+        (not s.open and s.root) and " (last shown map)" or "", s.reg, s.grey, s.gen, s.free, s.dirty, s.waiting, s.complete and "yes" or "no"))
+    -- (0.2.6 A1 R1, Codex' deviation 5) the fields stay English keys for a copied line; a language that has the line
+    -- explained (German) says what they are below it
+    local key = "mapdiag A1, the fields (they stay English): registered map = the map whose node pins are on the world map; maps below = its micro maps and floors; ours = our node pins on the map, grey = of them grey reports; generation = counts every change of the map and every rebuild; free frames = pins kept for reuse; dirty maps = maps with work left; waiting to go = pins without a spot, hidden, still on the map; complete = nothing left to do."
+    local explain = L[key]
+    if explain ~= key then ns.Print(explain) end
     local map = WorldMapFrame and WorldMapFrame:IsShown() and WorldMapFrame:GetMapID()
     if not map then
         ns.Print("mapdiag: the world map is closed - open it on the zone, then /gcr mapdiag status again. Switches: " .. DiagState())
