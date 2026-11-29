@@ -808,6 +808,7 @@ ns.Locales.deDE = {
     ["Path: your ridden ways"] = "Weg: deine gerittenen Wege",
     ["Path: your ridden ways (%d%% guessed)"] = "Weg: deine gerittenen Wege (%d%% geraten)",
     ["Path: straight line"] = "Weg: Luftlinie",
+    ["Some shared ways left out."] = "Einige geteilte Wege ausgelassen.",
     ["Shared pieces in the network: %d (left out: %d, covered by your own: %d)."] = "Geteilte Stücke im Wegenetz: %d (ausgelassen: %d, von eigenen überdeckt: %d).",
 
     ["Ways"] = "Wege",

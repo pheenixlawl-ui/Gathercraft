@@ -5,10 +5,14 @@ local Wrap = ns.PerfWrap or function(_, fn) return fn end -- (/gcr perf on, Perf
 -- Ways (0.2.4, S1): the route line's head and the arrow follow the ways you
 -- have ridden yourself, instead of pointing straight over a cliff.
 --
---   The net is built from the path pieces of the zone you are in (Paths.lua)
---   and from nothing else: nothing of other players, nothing shipped, nothing
---   read from the game's files. It lives in memory only - nothing of it is
---   saved, nothing is sent.
+--   The net is built from the path pieces of the zone you are in (Paths.lua).
+--   Nothing shipped, nothing read from the game's files. It lives in memory
+--   only - nothing of it is saved, nothing is sent.
+--   (0.2.6, S4a-4) With "Use shared ways" on, the pieces other characters
+--   reported for the zone (WaysReceive.lua's store) are added - those with two
+--   sender codes or more, and only where your own pieces give no edge (see
+--   "Shared ways in the net" below). With it off the net is built from your
+--   own pieces and from nothing else, as before.
 --   Only the line's head, the arrow's angle and one line in the run window
 --   change. The planner, the choice of the next node, the distance, "Here!"
 --   and the arrival are what they were.
@@ -46,10 +50,20 @@ local CONNECTOR_FACTOR = 1.5 -- a guessed connector
 local MAX_FIELDS = 8000      -- squares in a net at the most ...
 local MAX_EDGES = 20000      -- ... and edges (ridden, ways back and connectors together)
 M.TILE, M.GRID, M.MAX_FIELDS, M.MAX_EDGES = TILE, GRID, MAX_FIELDS, MAX_EDGES
+-- (the tests of 0.2.6 S4a-4: a net at its limits without 8,000 squares; nil sets them back. The game never calls it.)
+function M.SetLimits(fields, edges)
+    MAX_FIELDS, MAX_EDGES = fields or 8000, edges or 20000
+    M.MAX_FIELDS, M.MAX_EDGES = MAX_FIELDS, MAX_EDGES
+end
 -- An edge's kind (flag % 8): ridden, the way back, a guessed connector, the
 -- guessed way back up a fall seen once. + 8: a sure fall, + 16: an unsure one.
-local OBS, REV, CON, GREV, FALL, UNSURE = 1, 2, 3, 4, 8, 16
-M.OBS, M.REV, M.CON, M.GREV, M.FALL, M.UNSURE = OBS, REV, CON, GREV, FALL, UNSURE
+-- (0.2.6, S4a-4) + 32: the edge comes from a shared piece, not from one of your own.
+local OBS, REV, CON, GREV, FALL, UNSURE, FOREIGN = 1, 2, 3, 4, 8, 16, 32
+M.OBS, M.REV, M.CON, M.GREV, M.FALL, M.UNSURE, M.FOREIGN = OBS, REV, CON, GREV, FALL, UNSURE, FOREIGN
+-- (S4a-4) a shared piece among the build's pieces: its number is above this (a saved piece of your own never is)
+local F_MARK = 281474976710656 -- 2^48
+local F_MOST = 65535           -- shared candidates looked at in a zone at the most
+local F_TRIES = 4              -- the choice made again for the connectors' edges at the most
 local POW = {}
 for d = 0, 8 do POW[d] = 2 ^ d end
 
@@ -70,6 +84,7 @@ function M.New()
             pk = {}, pv = {}, tk = {}, tv = {}, cnt = {}, fc = {}, ft = {},
             pf = {}, pt = {}, pr = {}, mask = {}, deg = {}, uf = {}, psz = {},
             cA = {}, cB = {}, cD = {},
+            gk = {}, gv = {}, gt = {}, gu = {}, gs = {}, gs2 = {}, gnew = {}, -- (S4a-4) the shared candidates
             cap = {}, -- how long the lists that are written out of order have been made
         },
         job = {},
@@ -115,6 +130,7 @@ end
 ---------------------------------------------------------------------------
 local BUILD = {}
 local function Phase(fn) BUILD[#BUILD + 1] = fn end
+local F_FIRST, F_BACK -- (S4a-4) the first phase of the shared pieces, and the phase the build goes on with after them
 
 local function Next(job)
     job.phase, job.i, job.stage = job.phase + 1, 0, 0
@@ -277,9 +293,15 @@ Phase(function(ctx, job, budget)
         end
     end
     job.n, job.prev = n, prev
-    if last == cands then Next(job) else job.i = last end
+    if last == cands then
+        -- (S4a-4) your own squares are known: now the shared pieces, when the build was given them
+        if job.f and not job.united then job.phase, job.i, job.stage = F_FIRST, 0, 0 else Next(job) end
+    else
+        job.i = last
+    end
     return last - i + 1
 end)
+F_BACK = #BUILD + 1
 
 -- Every piece gets the numbers of its two squares; which directions are
 -- ridden out of a square; what hangs together.
@@ -426,7 +448,22 @@ Phase(function(ctx, job, budget)
     if last == n then
         job.m = at - 1
         if job.m > MAX_EDGES then
-            job.over, job.done = "edges", true
+            if job.f and job.fadmit > 0 then
+                -- (S4a-4) with the connectors above the limit: the shared pieces are chosen again, with less room
+                -- for their edges - the room they had, cut by how far above the limit the net came (the connectors
+                -- come with the pieces: half the room, about half of them) - after F_TRIES times none is taken
+                if job.tries < F_TRIES then
+                    local own = job.eown
+                    job.tries = job.tries + 1
+                    job.fbudget = own + floor((job.fedges - own) * (MAX_EDGES - own) / (job.m - own))
+                else
+                    job.tries = job.tries + 1
+                    job.f, job.fdrop = nil, true
+                end
+                job.again = true
+            else
+                job.over, job.done = "edges", true
+            end
         else
             Next(job)
             job.i = set.cap
@@ -470,7 +507,7 @@ Phase(function(ctx, job, budget)
         to[e] = t
         cost[e] = ((pk[j] % 9) % 2 == 0 and DIAG or TILE) * c
         local class = floor(pr[j] / 4)
-        flag[e] = class == 2 and OBS + FALL or (class == 1 and OBS + UNSURE or OBS)
+        flag[e] = (class == 2 and OBS + FALL or (class == 1 and OBS + UNSURE or OBS)) + (v >= F_MARK and FOREIGN or 0)
         hasIn[t] = 1
     end
     if last == n then Next(job) else job.i = last end
@@ -497,7 +534,7 @@ Phase(function(ctx, job, budget)
             if back == 2 then
                 cost[e], flag[e] = c * UNSURE_FACTOR, GREV
             else
-                cost[e], flag[e] = c, REV
+                cost[e], flag[e] = c, pv[j] >= F_MARK and REV + FOREIGN or REV
             end
             hasIn[f] = 1
         end
@@ -560,6 +597,10 @@ Phase(function(ctx, job, budget)
         set.pieces, set.nRev, set.nFall, set.nCon = job.pieces, job.nRev, job.nFall, job.nCon
         set.nGrev, set.nUnsure, set.nJump = job.nGrev, job.nUnsure, job.nJump
         set.partsObs, set.parts, set.largest = job.partsObs, parts, largest
+        -- (S4a-4) the shared pieces in it, and those left out at the limits
+        set.foreign = job.united and job.fadmit or 0
+        set.fleft = job.fall - set.foreign
+        set.fown = job.fown
         ctx.active = job.target
         job.done = true
     else
@@ -569,18 +610,306 @@ Phase(function(ctx, job, budget)
 end)
 M.BUILD_PHASES = #BUILD
 
--- A new build of the pieces `e` ({ [key] = value }, as Paths keeps them) into the free set
-function M.BuildStart(ctx, e)
-    local job = ctx.job
-    job.e, job.k = e, nil
-    job.target = ctx.active == 1 and 2 or 1
-    job.set = ctx.sets[job.target]
+---------------------------------------------------------------------------
+-- (0.2.6, S4a-4; concept "Wege teilen" F3 §6.4, §8, F4 §G) Shared ways in the net.
+--   A build may be given the pieces other characters reported (`job.f`: the
+--   zone and the receiver's function that copies a part of its store - only
+--   pieces with two sender codes or more, "fit for the net", and only as they
+--   are booked, WaysReceive.lua). Without `job.f` none of the phases below is
+--   ever entered: the build is step for step what it was.
+--   (Nachtrag 1 N3) Your own net stays what it is, edge for edge - the edges
+--   it really has: the ridden ones, the ways back, the guessed ways back. A
+--   shared piece only adds an edge from a square to its neighbour where your
+--   own pieces give none. So the shared pieces are looked at with your own
+--   net's pieces already known, and only those are taken on that leave every
+--   edge of yours alone:
+--     - the same key ridden yourself: the shared piece is left alone (also its
+--       way back: where you fell, no shared piece makes a way up out of the
+--       same report);
+--     - your own piece the other way round with a way back (normal, or a fall
+--       seen once - a guessed way back): that way back is the edge, at your
+--       cost - the shared piece is left alone;
+--     - your own piece the other way round without a way back (a sure fall
+--       A -> B) and a shared piece B -> A: taken - two others rode up there
+--       (a square is 25 yd wide, the way up may lie beside the edge); it gets
+--       no way back (your fall goes that way).
+--   A shared piece reported as normal is taken as a normal piece of your own
+--   (ridden once, no fall): its way back at the same cost, unless a piece -
+--   yours or a shared one - goes that way itself. Any other shared piece is
+--   a sure fall: down only, in the direction it was reported. The cost is the
+--   reported one (1.0, 1.5, 2.0 or 3.0 times the length).
+--   What hangs together and the guessed connectors are worked out anew from
+--   all the pieces taken on (as S1 does for yours).
+--   The limits are the net's own (8,000 squares, 20,000 edges), for your
+--   pieces and the shared ones together. Yours come first, all of them (above
+--   the limits on their own there is no net, as before). Then the shared
+--   pieces in the order of their keys, as far as they fit - every one of them
+--   has two codes or more, the collector's further codes change nothing. The
+--   squares and the ridden edges with their ways back are counted piece by
+--   piece; the guessed connectors are known only once the net is put
+--   together: with them above 20,000 edges the choice is made again with
+--   less room for the shared pieces' edges (four times at the most, then
+--   without shared pieces).
+--   Counted are pieces, not edges: those in the net (set.foreign), those left
+--   out at the limits (set.fleft), those your own pieces stand for (set.fown).
+--   The phases: the pieces fit for the net copied out of the store's parts
+--   (the receiver's R.Copy: the store may change between two steps - a part
+--   it was stopped in is read again then); which of them count beside your
+--   own pieces (the candidates);
+--   sorted by their key; your own edges counted; the candidates' squares
+--   sorted; the squares each candidate brings; the choice; the chosen ones put
+--   behind your own pieces - and the build goes on from its second phase with
+--   all of them (or, with none chosen, where it left).
+---------------------------------------------------------------------------
+F_FIRST = #BUILD + 1
+M.BUILD_FOREIGN = F_FIRST
+-- the key of the piece that goes the other way
+local function Back(k)
+    local dir = k % 9
+    return ((k - dir) / 9 + ((dir - dir % 3) / 3 - 1) * GRID + dir % 3 - 1) * 9 + 8 - dir
+end
+-- has this piece of your own (its saved number) a way back?
+local function HasBack(v)
+    local falls = floor(v / 4294967296) % 256
+    return falls == 0 or Class(floor(v / 16384) % 256, falls) ~= 2
+end
+Phase(function(ctx, job, budget)
+    local S = ctx.S
+    local gk, gv = S.gk, S.gv
+    local zone, copy, cur = job.fzone, job.fcopy, job.fcur
+    local b, c, used = job.i, job.fcand, 0
+    while b <= 255 and used < budget and c < F_MOST do
+        -- (only the copy - what a piece is worth is looked at afterwards. A part longer than the bite is gone on
+        -- with at the next step; the receiver sees to it that the store was not written to in between)
+        local looked, done
+        c, looked, done = copy(zone, b, gk, gv, c, cur, budget - used)
+        used = used + looked
+        if done ~= false then b = b + 1 end
+    end
+    if c > F_MOST then c = F_MOST end
+    job.i, job.fcand = b, c
+    if b > 255 or c >= F_MOST then
+        job.fraw = c
+        job.fcand = 0
+        Next(job)
+    end
+    return used
+end)
+-- which of them count: a piece inside the grid, where no piece of your own gives the edge
+Phase(function(ctx, job, budget)
+    local S = ctx.S
+    local pk, pv, gk, gv = S.pk, S.pv, S.gk, S.gv
+    local n, own = job.fraw, job.pieces
+    local i = job.i
+    local last = i + budget
+    if last > n then last = n end
+    local c, covered = job.fcand, job.fown
+    for j = i + 1, last do
+        local key, v = gk[j], gv[j]
+        local dir = key % 9
+        local sq = (key - dir) / 9
+        local tx = sq % GRID
+        local dx = dir % 3 - 1
+        local ty = (sq - tx) / GRID + (dir - dir % 3) / 3 - 1
+        if dir ~= 4 and key == floor(key) and key >= 0 and tx + dx >= 0 and tx + dx < GRID and ty >= 0 and ty < GRID then
+            local o = not Find(pk, own, key) and Find(pk, own, Back(key))
+            if o == nil or (o and not HasBack(pv[o])) then
+                c = c + 1
+                gk[c] = key
+                -- (read as a piece of your own is: ridden once without a fall - or twice, with a fall each time)
+                local normal = v % 2
+                local cost = (v - normal) / 2
+                if normal == 1 then
+                    gv[c] = F_MARK + cost * 4194304 + 16384
+                else
+                    gv[c] = F_MARK + 2 * 4294967296 + cost * 4194304 + 2 * 16384
+                end
+            else
+                covered = covered + 1 -- (the same key is yours, or your way back is that edge)
+            end
+        end
+    end
+    job.fcand, job.fown = c, covered
+    if last == n then
+        job.fall = c
+        if c == 0 then
+            -- no shared piece to add: on with your own, where the build left
+            job.united = true
+            job.phase, job.i, job.stage = F_BACK, 0, 0
+        else
+            Next(job)
+        end
+    else
+        job.i = last
+    end
+    return last - i + 1
+end)
+Phase(Radix("gk", "gt", "gv", "gu", 1, 4096, "fcand"))
+Phase(Radix("gt", "gk", "gu", "gv", 4096, 4096, "fcand"))
+-- your own edges without the connectors: every piece, and its way back where it has one
+Phase(function(ctx, job, budget)
+    local S = ctx.S
+    local pk, pv = S.pk, S.pv
+    local n = job.pieces
+    local i = job.i
+    local last = i + budget
+    if last > n then last = n end
+    local edges = job.eown
+    for j = i + 1, last do
+        edges = edges + 1
+        if HasBack(pv[j]) and not Find(pk, n, Back(pk[j])) then edges = edges + 1 end
+    end
+    job.eown = edges
+    if last == n then Next(job) else job.i = last end
+    return last - i + 1
+end)
+-- both squares of every candidate with the candidate's number, sorted by the square
+Phase(function(ctx, job, budget)
+    local S = ctx.S
+    local gk, gs, gnew = S.gk, S.gs, S.gnew
+    local n = job.fcand
+    local i = job.i
+    local last = i + budget
+    if last > n then last = n end
+    for j = i + 1, last do
+        local k = gk[j]
+        local dir = k % 9
+        local sq = (k - dir) / 9
+        gs[2 * j - 1] = sq * 65536 + j
+        gs[2 * j] = (sq + ((dir - dir % 3) / 3 - 1) * GRID + dir % 3 - 1) * 65536 + j
+        gnew[j] = 0
+    end
+    if last == n then
+        job.fsq = 2 * n
+        Next(job)
+    else
+        job.i = last
+    end
+    return last - i + 1
+end)
+Phase(Radix("gs", "gs2", nil, nil, 65536, 1024, "fsq"))
+Phase(Radix("gs2", "gs", nil, nil, 67108864, 1024, "fsq"))
+-- a square that is none of yours is new with the first candidate that touches it
+Phase(function(ctx, job, budget)
+    local S, set = ctx.S, job.set
+    local gs, gnew, key = S.gs, S.gnew, set.key
+    local n, fields = job.fsq, job.n
+    local i = job.i
+    local last = i + budget
+    if last > n then last = n end
+    local prev = job.fprev
+    for j = i + 1, last do
+        local v = gs[j]
+        local at = v % 65536
+        local sq = (v - at) / 65536
+        if sq ~= prev then
+            prev = sq
+            if not Find(key, fields, sq) then gnew[at] = gnew[at] + 1 end
+        end
+    end
+    job.fprev = prev
+    if last == n then
+        job.ffields, job.fedges = fields, job.eown
+        Next(job)
+    else
+        job.i = last
+    end
+    return last - i + 1
+end)
+-- the choice: in the order of the keys, as long as the squares and the edges fit
+Phase(function(ctx, job, budget)
+    local S = ctx.S
+    local pk, gk, gv, gnew = S.pk, S.gk, S.gv, S.gnew
+    local n, own = job.fcand, job.pieces
+    local i = job.i
+    local last = i + budget
+    if last > n then last = n end
+    local fields, edges, room = job.ffields, job.fedges, job.fbudget
+    local stop = false
+    for j = i + 1, last do
+        local k = gk[j]
+        local normal = floor(gv[j] / 4294967296) % 256 == 0
+        local bk = Back(k)
+        local r = Find(gk, n, bk)
+        local before = r and r < j
+        local add = 0
+        -- its own edge - unless the shared piece the other way round, taken before it, is normal: its way back is that edge
+        if not (before and floor(gv[r] / 4294967296) % 256 == 0) then add = 1 end
+        -- its way back - unless a piece goes that way itself: the shared one taken before it, or a sure fall of yours
+        if normal and not before and not Find(pk, own, bk) then add = add + 1 end
+        if fields + gnew[j] > MAX_FIELDS or edges + add > room then
+            stop = true
+            last = j - 1
+            break
+        end
+        fields, edges = fields + gnew[j], edges + add
+    end
+    job.ffields, job.fedges = fields, edges
+    if stop or last == n then
+        job.fadmit = last
+        Next(job)
+    else
+        job.i = last
+    end
+    return last - i + 1
+end)
+-- the chosen ones behind your own pieces; then the build goes on with all of them
+Phase(function(ctx, job, budget)
+    local S = ctx.S
+    local pk, pv, gk, gv = S.pk, S.pv, S.gk, S.gv
+    local n, own = job.fadmit, job.pieces
+    local i = job.i
+    local last = i + budget
+    if last > n then last = n end
+    for j = i + 1, last do pk[own + j], pv[own + j] = gk[j], gv[j] end
+    if last == n then
+        job.united = true
+        if n == 0 then
+            job.phase, job.i, job.stage = F_BACK, 0, 0
+        else
+            job.pieces = own + n
+            job.n, job.prev, job.cands = 0, nil, 0
+            job.phase, job.i, job.stage = 2, 0, 0
+        end
+    else
+        job.i = last
+    end
+    return last - i + 1
+end)
+
+-- (the build from its first phase: at its start - and (S4a-4) when the shared pieces are chosen again)
+local function First(job)
+    job.k = nil
     job.phase, job.i, job.stage, job.opsKind = 1, 0, 0, nil
-    job.done, job.over, job.disturbed, job.restarts = false, nil, false, 0
+    job.done, job.over, job.disturbed = false, nil, false
     job.pieces, job.cands, job.n, job.m, job.prev = 0, 0, 0, 0, nil
     job.nRev, job.nFall, job.nCon = 0, 0, 0
     job.nGrev, job.nUnsure, job.nJump = 0, 0, 0
     job.partsObs, job.parts, job.largest = 0, 0, 0
+    job.united, job.again = false, false
+    job.fcand, job.fraw, job.fadmit, job.eown, job.fsq, job.fprev = 0, 0, 0, 0, 0, nil
+    local cur = job.fcur
+    if not cur then
+        cur = {}
+        job.fcur = cur
+    end
+    cur.t, cur.key, cur.tries = nil, nil, nil
+    if not job.fdrop then job.fown = 0 end
+end
+-- A new build of the pieces `e` ({ [key] = value }, as Paths keeps them) into the free set.
+-- (S4a-4) `f`: the shared pieces of the zone to add - { zone = the zone, copy = function(zone, part 0-255, keys,
+-- values, c, cur, most) -> c, looked, done: the part's pieces fit for the net written behind place c of the two
+-- lists, the key and cost in hundredths * 2 + normal (1 or 0); done false: the part goes on at the next call (cur:
+-- the reader's place, a table kept here); WaysReceive.lua's R.Copy } - or nil: your own pieces alone, as before.
+function M.BuildStart(ctx, e, f)
+    local job = ctx.job
+    job.e = e
+    job.target = ctx.active == 1 and 2 or 1
+    job.set = ctx.sets[job.target]
+    job.restarts = 0
+    job.f, job.fdrop, job.fall, job.fown, job.tries, job.fbudget = f, false, 0, 0, 0, MAX_EDGES
+    job.fzone, job.fcopy = f and f.zone or nil, f and f.copy or nil
+    First(job)
     return job
 end
 
@@ -588,7 +917,9 @@ end
 -- most. Returns the operations used.
 function M.BuildStep(ctx, budget)
     local job = ctx.job
-    return BUILD[job.phase](ctx, job, budget)
+    local used = BUILD[job.phase](ctx, job, budget)
+    if job.again then First(job) end
+    return used
 end
 
 -- A piece came or went in the table a build is copying: the copy starts again
@@ -599,8 +930,8 @@ function M.BuildDisturbed(ctx)
 end
 
 -- In one go (the tests; the game never does this)
-function M.Build(ctx, e)
-    local job = M.BuildStart(ctx, e)
+function M.Build(ctx, e, f)
+    local job = M.BuildStart(ctx, e, f)
     while not job.done do M.BuildStep(ctx, huge) end
     if job.over then return nil, job.over end
     return ctx.sets[ctx.active]
@@ -2624,6 +2955,7 @@ M.mark = nil
 -- The frame sum: what S1 took in the frame going on (a frame is one value of GetTime)
 local frameAt, frameSum = -1, 0
 local diag = { peak = 0, step = 0, requests = 0, cancelled = 0, late = 0, over = 0, builds = 0, invalid = 0, dropped = 0, ops = 0,
+    revisions = 0, -- (0.2.6, S4a-4) new builds asked for by the shared pieces (a message booked, the release)
     threads = 0, repaired = 0, fellCount = 0, fellGuard = 0, fellOther = 0, booked = 0, pubReads = 0, pubPeak = 0,
     -- (0.2.4 a9, F4.5 §5, F4.6 §5) ways of the net published, their threads shown; corners drawn round and left sharp by
     -- the check; ways with a corner to round, and of them the ones with an arc
@@ -2670,7 +3002,12 @@ local ctx        -- the net's lists (nil: none are held)
 local nav        -- the run's navigation (nil: no S1 work)
 local navRun     -- the run it belongs to
 local gen = 0    -- counts at every start and stop of a run
-local net = { mapID = nil, ready = false, building = false, over = nil, rev = 0, epoch = 0, fresh = 0, t0 = 0, w = 0, h = 0 }
+local net = { mapID = nil, ready = false, building = false, over = nil, rev = 0, epoch = 0, fresh = 0, t0 = 0, w = 0, h = 0,
+    -- (0.2.6, S4a-4) fz: the build going on or the net in use was given the shared pieces - of the saved data fdb,
+    -- its store fstore, the usage count fusage and the day fday; shared, left, covered: the shared pieces in the net
+    -- in use, those left out at its limits and those your own pieces stand for; again: a build to follow the one
+    -- going on (a message was booked meanwhile); tries: the choices made again in the build going on
+    fz = false, fdb = nil, fstore = nil, fusage = nil, fday = nil, shared = 0, left = 0, covered = 0, again = false, tries = 0 }
 local req = { active = false }
 local keeping = false -- the rest of the way shown is being looked at against a new net
 local read = { state = "none", n = 0, yards = 0, cost = 0, guessed = 0, percent = 0, seg = 1, pos = 0, serial = 0, pub = 0, straight = false }
@@ -2900,11 +3237,127 @@ end
 
 local BuildAnew, Rebuild
 
--- What changed in the pieces (Paths.lua tells it)
-local function OnPaths(mapID, kind)
+---------------------------------------------------------------------------
+-- (0.2.6, S4a-4; concept "Wege teilen" F3 §7, §8, F4 §F; Nachtrag 1 N1, N2) The shared pieces and the navigation.
+--   The store is WaysReceive.lua's: read only through R.Net, R.Copy and R.Fit, which give what is
+--   booked - never what a message being taken in has written so far.
+--   S1's own look at the switches: a build is given the zone's shared pieces only while the net
+--   is released for them (R.Net: Sync on, "Use shared ways" on, and a look through the whole
+--   store ended since both were last turned on, for the saved data of now - what has expired is
+--   gone before anything of it is used). Until then a net is built from your own pieces alone;
+--   when the release is given WaysReceive.lua says so ("free") and one ordinary new build follows.
+--   A net with shared pieces holds while Sync and Use stay on and the saved data and the store
+--   are the same (ForeignHolds below, asked by every reader and the head's tick, only while the
+--   net has shared pieces). Nothing of S1 changes when the Sync channel is lost, Share is turned
+--   off or on, the collector on or off, or the public sharing off.
+--   What WaysReceive.lua tells of a zone's pieces fit for the net:
+--     "new"    a message is booked that made pieces fit for the first time (their second sender
+--              code), normal, or dearer: one ordinary new build in the background for all of
+--              them - the net in use stays in use (messages booked while it goes on: one more).
+--     "gone"   pieces are gone (the store cleared): what was found is taken back in this frame -
+--              the search, the line, the arrow, what waits to be shown - the net built anew.
+--     "old"    one has expired and is taken out: the same, for a net built on an earlier day (a
+--              net of today never had it - the receiver gives no piece older than 90 days).
+--   And at once, in the same frame, whoever reads first: Use off, Sync off, another store or
+--   other saved data (a login, a profile); the first tick of a new day (a piece 91 days old is
+--   in no net, also before the look through the store has taken it out).
+--   A piece of your own that is new where a shared piece is fit for the net - the same key, or
+--   the other way round - changes whose edge it is: at once as well (the ordinary counting of
+--   your new pieces, 50 for a new build, is what it was).
+--   With "Use shared ways" off none of this does anything: no build is given shared pieces,
+--   the check is one comparison of a flag, the net is your own as before.
+---------------------------------------------------------------------------
+-- (one table for these helpers: the file's main part has room for 200 local names, Lua 5.1)
+local FS = { NONE = {} } -- (NONE: your own pieces of a zone you have none in - a net of shared pieces alone)
+do
+    local give = { zone = nil, copy = nil }
+    function FS.Shared(mapID)
+        local R = ns.WaysReceive
+        if R and R.Net and R.Net(mapID) then
+            give.zone, give.copy = mapID, R.Copy
+            return give
+        end
+    end
+    -- do the shared pieces the net was given still hold? (cheap: read from the saved data as it is now)
+    local function ForeignHolds()
+        local db = ns.db
+        local s = db and db.sync
+        return db ~= nil and db == net.fdb and db.waysForeign == net.fstore and s ~= nil and s.enabled == true and not db.waysUseOff
+            and ns.WaysReceive.Usage() == net.fusage
+    end
+    -- the net was given shared pieces: what it holds by
+    function FS.Watch()
+        net.fz, net.fdb, net.fstore, net.fusage = true, ns.db, ns.db.waysForeign, ns.WaysReceive.Usage()
+        net.fday = ns.PathsToday and ns.PathsToday() or nil
+    end
+    -- no build and no net has shared pieces (any more)
+    function FS.Unwatch()
+        net.fz, net.fdb, net.fstore, net.fusage, net.fday = false, nil, nil, nil, nil
+    end
+    function FS.Reset()
+        FS.Unwatch()
+        net.shared, net.left, net.covered, net.again, net.tries = 0, 0, 0, false, 0
+    end
+    -- nothing found in the net of before counts any more: the way is taken back in this frame, the net built anew
+    function FS.Invalid()
+        diag.invalid = diag.invalid + 1
+        net.epoch = net.epoch + 1
+        Withdraw()
+        CancelRequest()
+        nav.asked = false
+        if net.mapID then BuildAnew() end
+    end
+    -- asked by every reader and the head's tick: with shared pieces in the net that no longer hold, it is gone now
+    -- (a net that was given the store and took no piece of it is your own net: it stays, only the watch ends)
+    function FS.Foreign()
+        if net.fz and nav and not ForeignHolds() then
+            if net.shared > 0 or net.building then
+                FS.Invalid()
+            else
+                local hinted = net.left > 0
+                FS.Reset()
+                if hinted then Told() end
+            end
+        end
+    end
+    -- the key of the piece that goes the other way
+    function FS.BackKey(k)
+        local dir = k % 9
+        return ((k - dir) / 9 + ((dir - dir % 3) / 3 - 1) * GRID + dir % 3 - 1) * 9 + 8 - dir
+    end
+    -- What changed in the shared pieces (WaysReceive.lua tells it; zoneID nil: in every zone)
+    function FS.OnShared(zoneID, kind)
+        if not nav or not net.mapID or (zoneID and zoneID ~= net.mapID) then return end
+        local t0 = Enter()
+        if kind == "new" or kind == "free" then
+            -- one ordinary new build for what is booked (or released) - when the net is released and the zone has
+            -- shared pieces; your own pieces above the limits: no net, whatever is shared
+            if not net.over and FS.Shared(net.mapID) then
+                diag.revisions = diag.revisions + 1
+                if net.building then
+                    net.again = true
+                elseif net.ready then
+                    Rebuild()
+                else
+                    BuildAnew()
+                end
+            end
+        elseif net.fz and (kind ~= "old" or not ns.PathsToday or ns.PathsToday() ~= net.fday) then
+            FS.Invalid()
+        end
+        Leave(t0)
+    end
+end
+
+-- What changed in the pieces (Paths.lua tells it; (S4a-4) with the key of a piece that is new)
+local function OnPaths(mapID, kind, key)
     if not nav or (mapID and mapID ~= net.mapID) then return end
     local t0 = Enter()
-    if kind == "new" then
+    if kind == "new" and key and net.fz and mapID and ns.WaysReceive
+        and (ns.WaysReceive.Fit(mapID, key) or ns.WaysReceive.Fit(mapID, FS.BackKey(key))) then
+        -- (S4a-4) your own piece where a shared one is fit for the net: the edge is yours from now on
+        FS.Invalid()
+    elseif kind == "new" then
         -- a new piece: the copy of a build going on starts again; 50 of them: a new net
         net.fresh = net.fresh + 1
         if net.building then
@@ -2928,11 +3381,19 @@ end
 -- their direction or went. Whatever net was in use is not used any more.
 BuildAnew = function()
     net.ready, net.building, net.over, net.fresh = false, false, nil, 0
+    local hinted = net.left > 0
+    FS.Reset()
+    if hinted then Told() end -- ((S4a-4) the run window's hint goes with the net it was about)
     if ctx then M.Drop(ctx) end
     local e = ns.PathsZone and ns.PathsZone(net.mapID)
-    if not e then return end -- (no piece in this zone yet: no net; 50 new ones build it)
+    local f = FS.Shared(net.mapID)
+    if not e then
+        if not f then return end -- (no piece in this zone yet: no net; 50 new ones build it)
+        e = FS.NONE -- ((S4a-4) none of your own, but shared ones: a net of those)
+    end
     ctx = ctx or M.New()
-    M.BuildStart(ctx, e)
+    M.BuildStart(ctx, e, f)
+    if f then FS.Watch() end
     net.building, net.t0 = true, GetTime()
     diag.builds = diag.builds + 1
     work:Show()
@@ -2942,9 +3403,13 @@ end
 -- until the new one is done; it is written into the other set
 Rebuild = function()
     local e = ns.PathsZone and ns.PathsZone(net.mapID)
+    local f = FS.Shared(net.mapID)
+    if not e and f then e = FS.NONE end
     if not (e and ctx) then return BuildAnew() end
-    net.fresh = 0
-    M.BuildStart(ctx, e)
+    net.fresh, net.again, net.tries = 0, false, 0
+    M.BuildStart(ctx, e, f)
+    -- ((S4a-4) the net in use may have shared pieces, the new one too: both are watched)
+    if f then FS.Watch() end
     net.building, net.t0 = true, GetTime()
     diag.builds = diag.builds + 1
     work:Show()
@@ -2976,7 +3441,9 @@ local function Release()
         ctx = nil
     end
     net.mapID, net.ready, net.building, net.over, net.fresh = nil, false, false, nil, 0
+    FS.Reset()
     if ns.PathsListen then ns.PathsListen(nil) end
+    if ns.WaysReceive and ns.WaysReceive.Listen then ns.WaysReceive.Listen(nil) end
     Told()
     if not (drawer and drawer.Pending()) then work:Hide() end
 end
@@ -2985,8 +3452,10 @@ local function Begin(run)
     nav = { core = M.NewNav(), state = "none", asked = false, node = nil, nx = nil, ny = nil, tmap = nil, source = nil, stamp = -1 }
     navRun = run
     net.mapID, net.ready, net.building, net.over, net.fresh = nil, false, false, nil, 0
+    FS.Reset()
     req.active, keeping = false, false
     if ns.PathsListen then ns.PathsListen(OnPaths) end
+    if ns.WaysReceive and ns.WaysReceive.Listen then ns.WaysReceive.Listen(FS.OnShared) end
 end
 
 -- Does the run show its way at all? The option, a target, and the line's head or the arrow shown.
@@ -3015,6 +3484,7 @@ end
 
 -- Is the way shown the way to the run's target of now, from where you are now? (every reader asks this first)
 local function Valid(run)
+    if net.fz then FS.Foreign() end -- ((S4a-4) shared pieces that no longer hold: gone before anything is read)
     if not nav or nav.core.state ~= "net" then return false end
     local tp
     if run and run == navRun and run == ns.run then tp = run.targetPoint end
@@ -3078,6 +3548,11 @@ local function Tick(run, px, py, instance)
     end
     if nav and navRun ~= run then Release() end
     if not nav then Begin(run) end
+    if net.fz then
+        FS.Foreign() -- (S4a-4)
+        -- (a new day: what is 91 days old now is in no net - built anew at once, the receiver gives none of it)
+        if net.fz and net.shared > 0 and ns.PathsToday and ns.PathsToday() ~= net.fday then FS.Invalid() end
+    end
     local tp = run.targetPoint
     local node = tp.node
     -- readable first: nothing is compared, rounded or worked out before
@@ -3118,6 +3593,7 @@ local function Tick(run, px, py, instance)
         nav.asked = false
         if net.mapID and net.mapID ~= mapID then
             net.mapID, net.ready, net.building = nil, false, false
+            net.fz, net.fdb, net.fstore, net.shared, net.left, net.again = false, nil, nil, 0, 0, false
             if ctx then M.Drop(ctx) end
         end
         SetState("line")
@@ -3251,11 +3727,14 @@ local function Step()
         local stageStart = job.opsKind ~= kind
         job.opsKind = kind
         local used = M.BuildStep(ctx, Ops(kind, 400, stageStart))
+        -- ((S4a-4) the shared pieces chosen again at the edges' limit: the build begins anew, with its own 5 s)
+        if job.tries ~= net.tries then net.tries, net.t0 = job.tries, GetTime() end
         if job.done then
             net.building = false
             if job.over then
                 -- above the limits: no net, the straight line
                 net.ready, net.over = false, job.over
+                FS.Reset()
                 diag.over = diag.over + 1
                 M.Drop(ctx)
                 Withdraw()
@@ -3263,6 +3742,14 @@ local function Step()
             else
                 net.ready, net.rev = true, net.rev + 1
                 if nav then nav.asked = false end
+                -- (S4a-4) the shared pieces in the net in use, and those left out at its limits (the run window says so)
+                local set = ctx.sets[ctx.active]
+                local left = net.left
+                net.shared, net.left, net.covered = set.foreign or 0, set.fleft or 0, set.fown or 0
+                if not (job.f or job.fdrop) then FS.Unwatch() end
+                if (net.left > 0) ~= (left > 0) then Told() end
+                -- (the store was looked through while this build went on: one more, with its pieces)
+                if net.again then Rebuild() end
             end
         end
         return kind, used
@@ -3377,6 +3864,7 @@ local function Work()
     local now = GetTime()
     if net.building and now - net.t0 > BUILD_SECONDS then
         net.building, net.ready, net.over = false, false, "time"
+        FS.Reset()
         diag.late = diag.late + 1
         if ctx then M.Drop(ctx) end
         Withdraw()
@@ -3504,6 +3992,18 @@ ns.WaysSource = function(run)
     end
     Leave(t0)
     return text
+end
+
+-- (0.2.6, S4a-4) The run window's second line (UI.lua): shared pieces were left out of the net in use at its limits
+-- (8,000 squares, 20,000 edges) - only while a way of the net or the straight line is told for this run
+ns.WaysSharedLeft = function(run)
+    return nav ~= nil and run == navRun and run == ns.run and net.ready and net.left > 0 and not (ns.db and ns.db.routeWaysOff)
+end
+-- /gcr ways (WaysReceive.lua): the shared pieces in the net in use, those left out at its limits and those your own
+-- pieces stand for (0, 0, 0 without a net)
+ns.WaysShared = function()
+    if nav and net.ready then return net.shared, net.left, net.covered end
+    return 0, 0, 0
 end
 
 -- The option's switch (Options.lua). Off: everything of S1 ends in this

@@ -198,6 +198,17 @@ sourceText:SetJustifyH("LEFT")
 sourceText:SetWordWrap(false)
 sourceText:Hide()
 panel.sourceText = sourceText
+-- (0.2.6, S4a-4; concept "Wege teilen" F3 §8) A second small line right above it, only while the net of the run left
+-- shared pieces out at its limits (8,000 squares, 20,000 edges): "Some shared ways left out." It has the 11 px between
+-- the numbers' labels and the line above; shown only with that line.
+local sharedText = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+sharedText:SetPoint("BOTTOMLEFT", 10, 41)
+sharedText:SetPoint("RIGHT", panel, "RIGHT", -10, 0)
+sharedText:SetJustifyH("LEFT")
+sharedText:SetWordWrap(false)
+ns.LText(sharedText, "Some shared ways left out.")
+sharedText:Hide()
+panel.sharedText = sharedText
 local shownSource
 local function UpdateSource()
     local text
@@ -210,6 +221,8 @@ local function UpdateSource()
         sourceText:SetText(text or "")
         sourceText:SetShown(text ~= nil)
     end
+    local left = text ~= nil and ns.WaysSharedLeft ~= nil and ns.WaysSharedLeft(run) or false
+    if left ~= sharedText:IsShown() then sharedText:SetShown(left) end
 end
 ns.UpdateRunSource = UpdateSource
 

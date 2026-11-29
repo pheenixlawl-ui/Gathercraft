@@ -2035,7 +2035,9 @@ return function(part, env)
             assert(R.Count() == 3 and #R.Read(1434, key(1, 1, 5)).ids == 8, "test setup: pieces with eight codes")
             walk(db.waysForeign, "waysForeign")
 
-            -- 8. nothing of the store is used for a way or drawn yet (S4a-4): only the receiver's own files know it
+            -- 8. nothing of the store is drawn: only the receiver's own files know it - and (0.2.6, S4a-4) the route's
+            -- net, Ways.lua, which reads it through the receiver's reading side alone (R.Net, R.Copy, R.Fit, R.Listen;
+            -- the store's table itself only to see that it is still the same one) and never writes it
             local toc = source("Gathercraft.toc")
             local files = 0
             for file in toc:gmatch("[^\n]+") do
@@ -2043,10 +2045,23 @@ return function(part, env)
                     files = files + 1
                     -- (the code: a comment may name the store or the receiver)
                     local text = source((file:gsub("\\", "/"))):gsub("%-%-[^\n]*", "")
-                    if file ~= "WaysReceive.lua" then
+                    if file == "Ways.lua" then
+                        assert(not text:find("waysForeign%s*=[^=]") and not text:find("waysForeign%s*[%[%.]"), "Ways.lua writes the foreign store or reads into it")
+                        local asked = 0
+                        for call in text:gmatch("WaysReceive%.([%a_]+)") do
+                            asked = asked + 1
+                            assert(call == "Fit" or call == "Listen" or call == "Usage", "Ways.lua asks the receiver for " .. call)
+                        end
+                        -- (the one place that takes the receiver as R: the build's start)
+                        for call in text:gmatch("[^%w_%.]R%.([%a_]+)") do
+                            asked = asked + 1
+                            assert(call == "Net" or call == "Copy", "Ways.lua asks the receiver (R) for " .. call)
+                        end
+                        assert(asked >= 4, "test setup: Ways.lua's calls of the receiver are found: " .. asked)
+                    elseif file ~= "WaysReceive.lua" then
                         assert(not text:find("waysForeign", 1, true), file .. " reads the foreign store")
                     end
-                    if file ~= "WaysReceive.lua" and file ~= "WaysSend.lua" and file ~= "WaysSharing.lua" then
+                    if file ~= "WaysReceive.lua" and file ~= "WaysSend.lua" and file ~= "WaysSharing.lua" and file ~= "Ways.lua" then
                         assert(not text:find("WaysReceive", 1, true), file .. " asks the receiver")
                     end
                 end
