@@ -353,6 +353,7 @@ return function(part, env)
             local zrec = db.waysForeign[Z]
             local function partOf(k) return floor(k * zrec.m % 16777216 / 65536) end
             local keys3, vals3, c3, cur, came, gone, n3 = {}, {}, 0, {}, {}, {}, 0
+            local again = 0
             local done
             repeat
                 c3, _, done = R.Copy(Z, keys3, vals3, c3, cur, 7)
@@ -377,10 +378,15 @@ return function(part, env)
                         if zrec.i[b] then zrec.i[b][nextKey] = nil end
                         zrec.n = zrec.n - 1
                         gone[nextKey] = true
+                        -- (every second one comes again with one code - its key stands in the list still: not given)
+                        if n3 % 40 == 0 then
+                            R.Put(Z, nextKey, 4242, 100, true, today, false)
+                            again = again + 1
+                        end
                     end
                 end
             until done
-            assert(count(came) >= 5 and count(gone) >= 5, ("test setup: %d pieces came, %d were taken out during the read"):format(count(came), count(gone)))
+            assert(count(came) >= 5 and count(gone) >= 5 and again >= 2, ("test setup: %d pieces came, %d were taken out during the read, %d of them came again with one code"):format(count(came), count(gone), again))
             assert(sorted(keys3, c3) == sorted(keys, c, gone, came), "with writes between the bites: every booked piece once - those that came too, none of those taken out")
             -- a look through the whole store ends while a read goes on (the lists are made anew): the read begins
             -- anew - nothing twice, nothing lost
@@ -453,8 +459,14 @@ return function(part, env)
             sorted(keys7, c7)
             assert(all7 == 30 and capable7 == 25 and c7 == 25 and R.FitKeys(Z) == 25 and R.stats.evicted >= 15,
                 ("a zone at its limit, 15 pieces pushed out: 25 pieces fit for the net, each once in the list: %d of %d stored, %d read, %s in the list"):format(capable7, all7, c7, tostring(R.FitKeys(Z))))
+            -- the store cleared: the lists are empty, and filled anew
+            R.Clear()
+            assert(R.FitKeys(Z) == 0 and select(2, readAll()) == 0 and R.Free(), ("the store cleared: no key in the zone's list: %s"):format(tostring(R.FitKeys(Z))))
+            put(100, 200, 1, 0)
+            put(101, 200, 1, 0, { codes = 1 })
+            assert(R.FitKeys(Z) == 1 and select(2, readAll()) == 1, ("a piece fit for the net after it: one key in the list, one piece read: %s"):format(tostring(R.FitKeys(Z))))
             -- a key the reader gives twice is taken once
-            local twice ={ zone = Z, copy = function(zone, keys, vals, c)
+            local twice = { zone = Z, copy = function(zone, keys, vals, c)
                 for _, k in ipairs({ key(60, 10, 1, 0), key(62, 10, 1, 0), key(60, 10, 1, 0) }) do
                     c = c + 1
                     keys[c], vals[c] = k, 201
@@ -889,8 +901,8 @@ return function(part, env)
             advance(1)
             assert(W.Read().state == "line", "one code: the straight line")
             -- the second sender's message, taken in in small bites: stopped in its middle
-            local function half()
-                message(detour, B)
+            local function half(who, o)
+                message(detour, who or B, o)
                 local guard = 0
                 repeat
                     R.Work(1)
@@ -978,6 +990,28 @@ return function(part, env)
             message(fallen, "Dee-Forever")
             settle()
             assert(diag.revisions == revisions and diag.builds == builds, "cheaper, or one more sender: nothing for the net")
+            -- (R2-M1, the reader by the list) a message that makes pieces fit for the net dearer, stopped in its
+            -- middle: every piece is read as it is booked - with the cost of before - until the message is booked
+            advance(12)
+            local function costs()
+                local keys, vals, c, cur = {}, {}, 0, {}
+                local done
+                repeat c, _, done = R.Copy(Z, keys, vals, c, cur, 5) until done
+                local dear = 0
+                for i = 1, c do
+                    if vals[i] >= 400 then dear = dear + 1 end
+                end
+                return c, dear
+            end
+            local all0, dear0 = costs()
+            assert(all0 == 24 and dear0 == 6, ("test setup: 24 pieces fit for the net, the 6 of the fall at 2.0: %d, %d"):format(all0, dear0))
+            job = half(A, { stage = 2 })
+            assert(R.Read(Z, first).cost == 200 and R.Read(Z, key(30, 11, 0, -1)).cost == 100, "test setup: the first piece is written dearer, the last not yet")
+            local all1, dear1 = costs()
+            assert(all1 == all0 and dear1 == dear0, ("a message half taken in that makes pieces dearer: read as booked (%d pieces, %d at 2.0)"):format(all1, dear1))
+            settle()
+            local all2, dear2 = costs()
+            assert(R.Job() == nil and all2 == all0 and dear2 == dear0 + 18, ("booked: all 18 dearer at once: %d pieces, %d at 2.0"):format(all2, dear2))
         end)
         -- the store cleared, or other saved data, while a way is searched for and while it is drawn; a late word
         run(e, function(W)

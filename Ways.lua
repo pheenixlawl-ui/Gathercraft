@@ -947,7 +947,7 @@ end
 -- piece): false.
 function M.BuildTakes(ctx, key)
     local job = ctx.job
-    if not job.f or (job.phase == 1 and not job.done) then return false end
+    if not job.f or job.phase == 1 then return false end -- (a build is never done in its first phase)
     if not job.fchosen then return nil end
     local S = ctx.S
     local gk, gacc, n = S.gk, S.gacc, job.fcand
