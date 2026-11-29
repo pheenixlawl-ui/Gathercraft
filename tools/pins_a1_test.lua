@@ -190,7 +190,9 @@ return function(part, H)
             local function SaysBoth(pin, other)
                 for i = #tips, 1, -1 do tips[i] = nil end
                 pin.__scripts.OnEnter(pin)
-                for _, t in ipairs(tips) do if t:find(other, 1, true) and t:find(":", 1, true) then return true end end
+                -- (the line of the kinds sharing the spot, in the language of the test: zhCN and zhTW have a full-width colon)
+                local line = ns.L["Shared spawn point, can also be: "]
+                for _, t in ipairs(tips) do if t:find(other, 1, true) and t:find(line, 1, true) then return true end end
                 return false
             end
             local function MiniSaysBoth(node, other)
