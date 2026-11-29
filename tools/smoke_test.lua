@@ -41674,6 +41674,7 @@ for _, part in ipairs({
     { "unchanged", "the run target's pin with its own ref: the world map's changes leave it (F2 §2)" },
     { "diag", "/gcr mapdiag status and the perf piece: the map registered, its maps below, ours and the grey ones, the generation, the pool, dirty, complete; closed: the last shown map; the fields English, in German a line that explains them (F2 §6, F2.1 §5; R1, Codex' deviation 5)" },
     { "onleave", "one OnLeave function for all node pins (F2 §5)" },
+    { "keep", "a rebuild of the map shown keeps the pins still to be seen as they are (no Hide, no call to the library) and hides the rest in its frame; the map closed, the first opening shows them at once (R3, Codex R3-M1)" },
     { "reopen", "after every filter switch the first opening shows all wanted pins - map closed and open, closed and opened again, opened within the wait; the library's refresh before our work, after it, none (R3, Sven's live test)" },
     { "teardown", "a rebuild with 50 minimap pins near you and the world map open, 0.08 ms a call that takes one off: every call counted, no frame over 2 ms, then 50/50 and none twice; a zone change the same; the world map from a dense zone to the continent and to another zone: none on the continent at once, the frames of the zone before into the pool in portions (Codex R2-M2)" },
     { "zonejob", "the zone you are in in portions: the world map opened on another zone meanwhile stops only the world map's own work, the zone's minimap pins are all there (R1, Codex M3)" },

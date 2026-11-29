@@ -315,9 +315,11 @@ local function WorldPinShown(pin)
     pin.held = true -- (the library shows it: it holds the pin on the map)
     -- (R2, Codex R2-M2: a pin of a spot of before the last rebuild waits too, before the work that takes the old spots
     -- down has come to it)
-    if pin.orphan or (pin.sgen and world and pin.sgen ~= world.rgen) then
+    if (pin.orphan or (pin.sgen and world and pin.sgen ~= world.rgen)) and not (world and pin.okgen == world.rgen) then
         -- (0.2.6 A1 R1, Codex M4) a pin without a spot - it waits on the map to be taken again or taken off - is never
-        -- seen: the library shows every pin it holds when the map opens, before our work of the opening
+        -- seen: the library shows every pin it holds when the map opens, before our work of the opening. (R3, Codex
+        -- R3-M1) But one the last rebuild found still to be seen as it is (okgen): it stays in sight until its spot takes
+        -- it again
         pin.selfHide = true
         pin:Hide()
         pin.selfHide = nil
@@ -1044,11 +1046,12 @@ function world.Release(w, bulk)
     if w.spot and w.spot.world == w then w.spot.world = nil end
     if w.node and world.byNode[w.node] == w then world.byNode[w.node] = nil end
     w:Hide()
-    w.node, w.spot, w.refused, w.diagOff = nil, nil, nil, nil
+    w.node, w.spot, w.refused, w.diagOff, w.okgen = nil, nil, nil, nil, nil
     freeWorld[#freeWorld + 1] = w
 end
 -- a pin that lost its spot: hidden at once, it waits on the map (no call to the library); one not on the map goes into
--- the pool right away
+-- the pool right away. (R3, Codex R3-M1) One the rebuild found still to be seen as it is stays in sight: its spot of the
+-- new build takes it again where it is
 function world.Orphan(w)
     if w.spot and w.spot.world == w then w.spot.world = nil end
     w.spot = nil
@@ -1058,7 +1061,7 @@ function world.Orphan(w)
         world.orphBy[w.mapID] = (world.orphBy[w.mapID] or 0) + 1
         world.orphans[#world.orphans + 1] = w
     end
-    if w:IsShown() then
+    if w:IsShown() and w.okgen ~= world.rgen then
         w.selfHide = true
         w:Hide()
         w.selfHide = nil
@@ -1102,7 +1105,7 @@ function world.Attach(spot)
         w = table.remove(freeWorld) or CreatePin()
     end
     world.byNode[n] = w
-    w.sgen = world.rgen -- (the rebuild its spot is of: a pin of an older one waits - R2-M2)
+    w.sgen, w.okgen = world.rgen, nil -- (the rebuild its spot is of: a pin of an older one waits - R2-M2)
     local worldSize = Sizes(n)
     w.node, w.mapID, w.isMini, w.layer, w.isWorld, w.spot = n, mapID, nil, Layer(n), true, spot
     spot.world = w
@@ -1154,7 +1157,12 @@ function world.DownMinis()
 end
 function world.DownSpot(spot, d)
     local w = spot.world
-    if w and w.spot == spot then world.Orphan(w) end -- (off the map already: into the pool)
+    if w and w.spot == spot then
+        -- (R3, Codex R3-M1 and Sven's live test: "I see the pins build every time") a rebuild's pin the map does not show
+        -- now that is still to be seen as it is stays shown: the next opening shows it at once, before any work
+        if d.dead and w.okgen ~= world.rgen and not WorldOpen() and w:IsShown() and world.Valid(w) then w.okgen = world.rgen end
+        world.Orphan(w) -- (off the map already: into the pool)
+    end
     if d.forget then
         -- (a map not held any more: its spots out of the books)
         spot.dead = true
@@ -1204,6 +1212,7 @@ function world.Down(Over)
         end
         table.remove(q, 1)
     end
+    world.present = {} -- (R3-M1: the check's sets of the rebuild)
     return true
 end
 -- after a single change with the map open and no work left on it: what lost its spot goes off the map now
@@ -1445,6 +1454,49 @@ local function PendingEligible(mapID)
     return here ~= nil and ns.GetContinent(mapID) == here
 end
 
+-- (R3, Codex R3-M1) A rebuild keeps the world map pins still to be seen as they are: no Hide, no call to the library
+-- (the new build takes each one again where it is); only what is not to be seen any more is hidden. Still to be seen:
+-- on the library where its node is, with its grey look as its node has it, on a map of the world map's zone, its node
+-- still in the map's list (a grey report: still waiting there, the zone still showing reports), not kept off by the
+-- filters or /gcr mapdiag. (Whom a build makes the first kind of a spot of known spawn points is not looked at: a kind
+-- coming first after a filter is the build's; the old pin stays until the build of its map is done.)
+world.present = {}
+-- the nodes and grey reports of a map as a set (once per rebuild and map)
+function world.Present(map)
+    local s = world.present[map]
+    if not s then
+        s = {}
+        for _, n in ipairs(ns.db.nodes[map] or {}) do s[n] = true end
+        local pending = ns.db.sync and ns.db.sync.pending and ns.db.sync.pending[map]
+        for _, p in ipairs(pending or {}) do s[p] = true end
+        world.present[map] = s
+    end
+    return s
+end
+function world.Valid(w)
+    local n, map = w.node, w.mapID
+    if not (n and w.isWorld and not w.isTarget and w.reg and w.regMap == map and w.regX == n.x and w.regY == n.y) then return false end
+    local p = n.pendingReport
+    if w.regGrey ~= (p and true or nil) then return false end
+    if not (WorldPinsShown() and world.maps[map]) or (diagOn and DiagHides(n)) then return false end
+    if p and not (p.x == n.x and p.y == n.y and PendingEligible(map)) then return false end
+    if not world.Present(map)[p or n] then return false end
+    return Kept(map, n)
+end
+-- a node changed by itself after a rebuild: the pin kept for it is not sure any more - out of sight until its spot takes
+-- it again (moved, a node of ours where a grey report was, a report gone)
+function world.Unsure(n)
+    local w = n and world.byNode[n]
+    if w and w.okgen then
+        w.okgen = nil
+        if w:IsShown() and not (w.spot and w.sgen == world.rgen) then
+            w.selfHide = true
+            w:Hide()
+            w.selfHide = nil
+        end
+    end
+end
+
 local function AddPendingPin(mapID, p, noWorld)
     if not (p and p.x and p.y and p.type and p.type ~= "chest") then return end
     -- not where we know a node already (you picked it yourself meanwhile)
@@ -1473,9 +1525,11 @@ end
 local function RemovePendingNear(mapID, node)
     local list = ns.SyncPending and ns.SyncPending(mapID)
     if not list or not node or node.pendingReport then return end
+    local old = world.oldProxies
     for _, p in ipairs(list) do
-        if proxies[p] and p.id == node.id and ns.Distance(mapID, p.x, p.y, node.x, node.y) <= 10 then
-            RemovePendingPin(p)
+        if (proxies[p] or (old and old[p])) and p.id == node.id and ns.Distance(mapID, p.x, p.y, node.x, node.y) <= 10 then
+            if proxies[p] then RemovePendingPin(p) end
+            if old and old[p] then world.Unsure(old[p]) end -- (R3-M1: the pin kept over a rebuild for it)
         end
     end
 end
@@ -2048,13 +2102,22 @@ local function Rebuild()
         -- the map is closed nothing goes to the library. (Up to the first A1 build all of ours went off in one call here,
         -- the map open or not: 0.2.2 W1 - one by one HereBeDragons goes over every pin the map holds for each of them.)
         -- (R2, Codex R2-M2) not all of it in this frame: the old spots and the minimap pins are taken down in portions,
-        -- before the new is built (world.Down); the world map pins shown now are hidden at once
+        -- before the new is built (world.Down). (R3, Codex R3-M1) The world map pins shown now: the ones still to be seen
+        -- as they are stay (world.Valid - no Hide, the new build takes them again where they are), the rest is hidden at
+        -- once, before the frame is drawn
+        world.present = {}
         if WorldOpen() then
+            local ng = world.rgen + 1
             for pin in pairs(worldShown) do
                 if pin.node and not pin.isTarget then
-                    pin.selfHide = true
-                    pin:Hide()
-                    pin.selfHide = nil
+                    if world.Valid(pin) then
+                        pin.okgen = ng
+                    else
+                        pin.okgen = nil
+                        pin.selfHide = true
+                        pin:Hide()
+                        pin.selfHide = nil
+                    end
                 end
             end
         end
@@ -2124,6 +2187,7 @@ local function OnNodesChanged(kind, mapID, node)
         -- build puts them - also when it moved away, became an own node with the harvest or is filtered now.
         -- (Codex M3: in the frame's A1 work, the filters and the grouping with it)
         Timed("node", function()
+            world.Unsure(node) -- (R3-M1: a pin kept for it over a rebuild)
             group.Change(mapID, node)
             if node == target.node then PlaceTarget() end -- the gold ring moves with it
             RemovePendingNear(mapID, node)
@@ -2214,6 +2278,7 @@ ns.OnPendingChanged = function(mapID, p, what)
     Timed("node", function() -- (0.2.6 A1 R1, Codex M3)
         world.Touched(mapID) -- (Codex R2-M1: a build reading the list goes over it once more, whatever became of the report)
         if what == "remove" then
+            if world.oldProxies and world.oldProxies[p] then world.Unsure(world.oldProxies[p]) end -- (R3-M1)
             RemovePendingPin(p)
         elseif what == "add" and IsHeld(mapID) and PendingEligible(mapID) then
             AddPendingPin(mapID, p)

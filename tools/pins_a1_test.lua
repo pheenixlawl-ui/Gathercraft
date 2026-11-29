@@ -1282,6 +1282,137 @@ return function(part, H)
             if ns.PinsPerfStop then ns.PinsPerfStop() end
             assert(ok2, err2)
 
+        elseif part == "keep" then
+            -- Codex R3-M1: a rebuild of the map shown keeps the pins still to be seen as they are - no Hide for them, no
+            -- call to the library, the new build takes each one again where it is; what is not to be seen any more is
+            -- hidden in the frame of the rebuild, before it is drawn. Codex' probe: 300 Peacebloom pins on the map shown,
+            -- the chest box switched, each Hide 0.02 ms on the test's clock: no Hide, no frame over 2 ms, the same 300
+            -- registrations. The map closed: the first opening after the switch shows them at once, before any work.
+            Show(CONTINENT) Done() Close() -- (none of ours registered before the canvas is there)
+            Stand(HERE, 0.5, 0.5)
+            local c = H.Canvas("none")
+            local hid, costly = {}, {}
+            local ok, err = pcall(function()
+                local herbs, chests, list = {}, {}, {}
+                for i = 1, 300 do herbs[i] = N("o1618", "Peacebloom", "herb", 0.02 + (i % 20) * 0.045, 0.02 + math.floor(i / 20) * 0.06) list[i] = herbs[i] end
+                ns.db.nodes[C] = list
+                ns.db.chestsHidden = nil
+                c.Open(C) Done()
+                assert(c.Count(herbs) == 300, ("test setup: %d of 300 herbs seen"):format(c.Count(herbs)))
+                -- every Hide of a registered pin costs 0.02 ms on the test's clock and is written down
+                local function Costly()
+                    for icon in pairs(c.reg) do
+                        if not costly[icon] then
+                            costly[icon] = true
+                            icon.Hide = function(self)
+                                hid[self] = (hid[self] or 0) + 1
+                                fake = fake + 0.02
+                                return getmetatable(self).__index(self, "Hide")(self)
+                            end
+                        end
+                    end
+                end
+                local function HidOf(nodes)
+                    local want, k = {}, 0
+                    for _, n in ipairs(nodes) do want[n] = true end
+                    for icon, times in pairs(hid) do if icon.node and want[icon.node] then k = k + times end end
+                    return k
+                end
+                local function Regs()
+                    local s, k = {}, 0
+                    for icon in pairs(c.reg) do s[icon], k = true, k + 1 end
+                    return s, k
+                end
+                -- 1. the map open: the chest box off, and on again (no chest on the map: every herb is still to be seen)
+                for _, off in ipairs({ true, false }) do
+                    local what = off and "chests off" or "chests on"
+                    Costly()
+                    wipe(hid)
+                    local before = Regs()
+                    local adds, rems = c.calls.add, c.calls.rem
+                    ns.PinsPerf(true)
+                    ns.db.chestsHidden = off or nil
+                    ns.NotifyNodesChanged() advance(0.3) -- (the rebuild and its frame)
+                    assert(c.Count(herbs) == 300, ("%s, the map open: %d of 300 herbs seen in the frame of the rebuild"):format(what, c.Count(herbs)))
+                    Done() advance(2)
+                    local st = ns.PinsPerfStats()
+                    assert(HidOf(herbs) == 0, ("%s, the map open: %d Hide calls for the 300 herbs still to be seen, want none"):format(what, HidOf(herbs)))
+                    assert(st.over == 0 and st.peak <= 2.0 + 1e-9, ("%s, the map open: largest frame %.2f ms, %d over 2 ms"):format(what, st.peak, st.over))
+                    local after, k = Regs()
+                    for icon in pairs(before) do assert(after[icon], what .. ", the map open: a herb's registration went") end
+                    assert(k == 300 and c.calls.add == adds and c.calls.rem == rems,
+                        ("%s, the map open: %d registrations, %d calls to register, %d to take off - want 300, none, none"):format(what, k, c.calls.add - adds, c.calls.rem - rems))
+                    assert(c.Count(herbs) == 300 and State().complete, ("%s, the map open: %d of 300 herbs seen at the end"):format(what, c.Count(herbs)))
+                end
+                -- 2. what is not to be seen any more goes in the frame of the rebuild: 20 chests among them, chests off
+                for i = 1, 20 do chests[i] = N("o2843", "Battered Chest", "chest", 0.04 + i * 0.045, 0.97) list[#list + 1] = chests[i] end
+                ns.NotifyNodesChanged() advance(1) Done()
+                assert(c.Count(chests) == 20 and c.Count(herbs) == 300, ("test setup: %d of 20 chests, %d of 300 herbs seen"):format(c.Count(chests), c.Count(herbs)))
+                Costly()
+                wipe(hid)
+                ns.PinsPerf(true)
+                ns.db.chestsHidden = true
+                ns.NotifyNodesChanged() advance(0.3)
+                assert(c.Count(chests) == 0, ("chests off, the map open: %d of 20 chests seen in the frame of the rebuild, want none"):format(c.Count(chests)))
+                assert(c.Count(herbs) == 300, ("chests off, the map open: %d of 300 herbs seen in the frame of the rebuild"):format(c.Count(herbs)))
+                Done() advance(2)
+                local st = ns.PinsPerfStats()
+                assert(HidOf(herbs) == 0 and st.over == 0, ("chests off with 20 chests: %d Hide calls for herbs, %d frames over 2 ms"):format(HidOf(herbs), st.over))
+                for icon in pairs(c.reg) do assert(icon.node and icon.node.type ~= "chest", "a chest still registered at the end") end
+                assert(c.Count(herbs) == 300 and c.Count(chests) == 0, "chests off: not the 300 herbs alone at the end")
+                -- 3. a bigger change takes a node away and moves another: their pins go in the frame of the rebuild, the
+                -- other 298 stay as they are
+                local gone, moved = herbs[5], herbs[6]
+                local oldX = moved.x
+                for i = #list, 1, -1 do if list[i] == gone then table.remove(list, i) end end
+                moved.x = moved.x + 0.01
+                -- (the moved one's pin seen where it was: its frame registered there; the build may place it anew at once)
+                local function SeenWhere(n, x)
+                    for icon in pairs(c.acq) do
+                        if icon.node == n and icon.regX == x and c.Seen(n) then return true end
+                    end
+                    return false
+                end
+                local others = {}
+                for _, n in ipairs(herbs) do if n ~= gone and n ~= moved then others[#others + 1] = n end end
+                Costly()
+                wipe(hid)
+                ns.NotifyNodesChanged() advance(0.3)
+                assert(not c.Seen(gone) and not SeenWhere(moved, oldX), ("a node gone, one moved: in the frame of the rebuild the gone one seen %s, the moved one's pin seen where it was %s"):format(tostring(c.Seen(gone)), tostring(SeenWhere(moved, oldX))))
+                assert(c.Count(others) == 298, ("a node gone, one moved: %d of the other 298 seen in the frame of the rebuild"):format(c.Count(others)))
+                Done() advance(2)
+                assert(SeenWhere(moved, moved.x) and not c.Seen(gone) and c.Count(others) == 298 and HidOf(others) == 0,
+                    ("a node gone, one moved, at the end: moved seen %s, gone seen %s, %d of 298 others seen, %d Hide calls for them"):format(
+                        tostring(c.Seen(moved)), tostring(c.Seen(gone)), c.Count(others), HidOf(others)))
+                -- 4. the map closed: the chest box on, the first opening shows the herbs at once - before any work of ours -,
+                -- the chests with the work; off again: the herbs at once, no chest
+                c.Close()
+                ns.db.chestsHidden = nil
+                ns.NotifyNodesChanged() advance(1)
+                c.Open(C)
+                assert(c.Count(others) == 298 and c.Seen(moved),
+                    ("chests on with the map closed, the first opening before any work: %d of 299 herbs seen"):format(c.Count(others) + (c.Seen(moved) and 1 or 0)))
+                Done()
+                assert(c.Count(chests) == 20 and c.Count(others) == 298, ("chests on with the map closed, after the opening's work: %d of 20 chests, %d of 298 herbs"):format(c.Count(chests), c.Count(others)))
+                c.Close()
+                ns.db.chestsHidden = true
+                ns.NotifyNodesChanged() advance(1)
+                c.Open(C)
+                assert(c.Count(others) == 298 and c.Count(chests) == 0,
+                    ("chests off with the map closed, the first opening before any work: %d of 298 herbs, %d chests seen"):format(c.Count(others), c.Count(chests)))
+                Done()
+                assert(c.Count(others) == 298 and c.Count(chests) == 0, "chests off with the map closed: not the herbs alone after the work")
+                -- the continent: none of ours at once
+                c.Open(CONTINENT)
+                assert(c.Count(herbs) == 0, ("the world map on the continent: %d herbs seen at once"):format(c.Count(herbs)))
+                Done()
+            end)
+            for icon in pairs(costly) do rawset(icon, "Hide", nil) end
+            c.Restore()
+            if ns.PinsPerfStop then ns.PinsPerfStop() end
+            ns.db.chestsHidden = nil
+            assert(ok, err)
+
         elseif part == "reopen" then
             -- R3 (Sven's live test of pins3, 29.11.: "after the chest box I have to open the map twice for the pins to
             -- load"): after every filter switch the FIRST opening shows all pins that are wanted - with the map closed and
