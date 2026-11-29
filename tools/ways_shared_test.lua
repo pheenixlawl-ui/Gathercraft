@@ -930,6 +930,21 @@ return function(part, env)
             same("Share on", function() WS.Set("share", true) end, function() WS.Set("share", false) end)
             same("the collector on", function() WS.Set("collector", true) end, function() WS.Set("collector", false) end)
             same("the public sharing off", function() sync.public = false end, function() sync.public = true end)
+            -- the collector's codes: six more on every piece, then cut to the two smallest when it is off again -
+            -- the pieces are fit for the net as before: nothing for the net
+            WS.Set("collector", true)
+            advance(3)
+            local b8, r8, i8 = diag.builds, diag.revisions, diag.invalid
+            for i = 1, #detour - 1 do
+                local p, q = detour[i], detour[i + 1]
+                for c = 3, 8 do R.Put(Z, key(p[1], p[2], q[1] - p[1], q[2] - p[2]), 1000 + c, 100, true, today, true) end
+            end
+            assert(#R.Read(Z, key(20, 10, 0, 1)).ids == 8, "test setup: eight codes on a piece")
+            WS.Set("collector", false)
+            advance(3)
+            assert(#R.Read(Z, key(20, 10, 0, 1)).ids == 2, "test setup: cut to two codes by the look through the store")
+            assert(diag.builds == b8 and diag.revisions == r8 and diag.invalid == i8 and W.Read().state == "net" and W.Way() == way and net.shared == 18,
+                ("eight codes and back to two: nothing built (%d), told (%d) or taken back (%d)"):format(diag.builds - b8, diag.revisions - r8, diag.invalid - i8))
             -- a net built right after such a change, before the store is looked through again: with the shared pieces
             -- (the release holds - it is not R.Usable)
             R.Work = function() return 0 end
