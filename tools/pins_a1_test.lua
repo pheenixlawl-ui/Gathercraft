@@ -1283,6 +1283,81 @@ return function(part, H)
             if ns.PinsPerfStop then ns.PinsPerfStop() end
             assert(ok2, err2)
 
+        elseif part == "cost" then
+            -- R3 (cost per pin): /gcr perf counts what the pins of a build cost, by part; a pin its build gives colour and
+            -- alpha is not coloured a second time by its show hook; a pin taken again, or one from the pool, with the same
+            -- look keeps it - size, icon, ring set only for another look (another pin size: anew, another icon: anew). The
+            -- library and the map's canvas as in the game: a pin registered is shown at once (its show hook runs)
+            Show(CONTINENT) Done() Close() -- (none of ours registered before the canvas is there)
+            local cv = H.Canvas("none")
+            local list, mine = {}, {}
+            for i = 1, 50 do
+                list[i] = N("o1618", "Peacebloom", "herb", 0.05 + (i % 10) * 0.09, 0.05 + math.floor(i / 10) * 0.18)
+                mine[list[i]] = true
+            end
+            ns.db.nodes[C] = list
+            local glows, size, allPins = 0, ns.db.pinSize, ns.db.allGatherPins
+            local ok, err = pcall(function()
+                ns.PlanGlowFor = function(n)
+                    if mine[n] then glows = glows + 1 end
+                    return nil
+                end
+                ns.PinsPerf(true)
+                cv.Open(C) -- (50 pins, no time on the test's clock: all of them in the opening's first portion)
+                assert(Count(C) == 50, ("test setup: %d of 50 pins in the opening's first portion"):format(Count(C)))
+                -- the colour passes of a pin: its ring's colour (Tint, when it has a ring) and its alpha (SetAlpha) ask the
+                -- plan run once each
+                local one
+                for icon in pairs(Reg()) do one = icon break end
+                local k = (one.ring and one.ring:IsShown()) and 2 or 1
+                assert(glows == 50 * k, ("50 pins built: %d colour passes, want %d - colour and alpha once a pin (the show hook a second time?)"):format(glows, 50 * k))
+                Done()
+                local st = ns.PinsPerfStats()
+                local c = st.cost
+                assert(c and c.n == 50, ("the pins made: %s counted, want 50"):format(tostring(c and c.n)))
+                local line = ns.PinsPerf()
+                assert(line:find("the pins made: 50 pins, ", 1, true), "the perf piece without the pins made: " .. line)
+                -- a rebuild with the map open, nothing changed: every pin taken again with its look
+                ns.PinsPerf(true)
+                Rebuild() Done()
+                st = ns.PinsPerfStats()
+                assert(st.cost.n == 50 and st.cost.same == 50,
+                    ("a rebuild without a change: %d pins taken again, %d of them with their look kept - want 50, 50"):format(st.cost.n, st.cost.same))
+                -- another pin size: every look anew, the new size on every pin
+                ns.db.pinSize = 21
+                ns.PinsPerf(true)
+                Rebuild() Done()
+                st = ns.PinsPerfStats()
+                local sized = 0
+                for icon in pairs(Reg()) do if icon.node and mine[icon.node] and icon:GetWidth() == 21 then sized = sized + 1 end end
+                assert(st.cost.same == 0 and sized == 50, ("the pin size 21: %d looks kept, %d of 50 pins 21 wide"):format(st.cost.same, sized))
+                ns.db.pinSize = size
+                Rebuild() Done()
+                -- the frames into the pool, then another type (another icon - these nodes have no item): a frame from the
+                -- pool gets the new icon
+                local herbIcon = rawget(one.icon, "__tex")
+                cv.Open(CONTINENT) Done()
+                local other = {}
+                for i = 1, 50 do other[i] = N("o1731", "Copper Vein", "ore", 0.05 + (i % 10) * 0.09, 0.05 + math.floor(i / 10) * 0.18) end
+                ns.db.nodes[C] = other
+                ns.db.allGatherPins = true -- (whatever the professions of the test's player: every ore shown)
+                Rebuild()
+                cv.Open(C) Done()
+                local ores, wrong = 0, 0
+                for icon in pairs(Reg()) do
+                    if icon.node and icon.node.type == "ore" then
+                        ores = ores + 1
+                        if rawget(icon.icon, "__tex") == herbIcon then wrong = wrong + 1 end
+                    end
+                end
+                assert(ores == 50 and wrong == 0 and herbIcon ~= nil, ("another type from the pool: %d of 50 ore pins, %d with the herb's icon"):format(ores, wrong))
+            end)
+            ns.PlanGlowFor = keep.glow
+            cv.Restore()
+            ns.db.pinSize, ns.db.allGatherPins = size, allPins
+            if ns.PinsPerfStop then ns.PinsPerfStop() end
+            assert(ok, err)
+
         elseif part == "window" then
             -- R3, Sven's decision of 29.11. (variant B): after the opening of the world map, or another map on the open
             -- one, the world map's work may take up to 6 ms of a frame for 0.5 s (planned to 5.5 ms), then 2 ms again;

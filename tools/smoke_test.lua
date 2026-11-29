@@ -41674,6 +41674,7 @@ for _, part in ipairs({
     { "unchanged", "the run target's pin with its own ref: the world map's changes leave it (F2 §2)" },
     { "diag", "/gcr mapdiag status and the perf piece: the map registered, its maps below, ours and the grey ones, the generation, the pool, dirty, complete; closed: the last shown map; the fields English, in German a line that explains them (F2 §6, F2.1 §5; R1, Codex' deviation 5)" },
     { "onleave", "one OnLeave function for all node pins (F2 §5)" },
+    { "cost", "/gcr perf counts what the pins of a build cost by part; colour and alpha once a pin; the same look kept on a pin taken again, another size or icon set anew (R3, cost per pin)" },
     { "window", "after the opening or another map on the open one the world map's work may take up to 6 ms for 0.5 s, then 2 ms; a filter, a rebuild within the window, an import, the minimap pins keep 2 ms; /gcr perf counts the window apart (R3, Sven's variant B)" },
     { "keep", "a rebuild of the map shown keeps the pins still to be seen as they are (no Hide, no call to the library) and hides the rest in its frame; the map closed, the first opening shows them at once (R3, Codex R3-M1)" },
     { "reopen", "after every filter switch the first opening shows all wanted pins - map closed and open, closed and opened again, opened within the wait; the library's refresh before our work, after it, none (R3, Sven's live test)" },

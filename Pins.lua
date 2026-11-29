@@ -312,6 +312,9 @@ end
 local RefreshPin -- (below, once Tint and SetAlpha are there)
 local function WorldPinShown(pin)
     if not pin.isWorld then return end
+    -- (R3, /gcr perf on) the time of this hook apart: the part of ours in a pin's registration (world.cost)
+    local cost = world and world.cost
+    local c0 = cost and (ns.PinsClock or debugprofilestop)()
     pin.held = true -- (the library shows it: it holds the pin on the map)
     -- (R2, Codex R2-M2: a pin of a spot of before the last rebuild waits too, before the work that takes the old spots
     -- down has come to it)
@@ -323,12 +326,15 @@ local function WorldPinShown(pin)
         pin.selfHide = true
         pin:Hide()
         pin.selfHide = nil
+        if cost then cost.shown = cost.shown + (ns.PinsClock or debugprofilestop)() - c0 end
         return
     end
     worldShown[pin] = true
     pin:EnableMouse(WorldMouse())
     if diag.nomouse then DiagMouse(pin) end
-    if RefreshPin and pin.node and not pin.isTarget then RefreshPin(pin) end
+    -- (R3) a pin its build gives its colour and alpha now (world.Attach) is not coloured a second time
+    if RefreshPin and pin.node and not pin.isTarget and world.attaching ~= pin then RefreshPin(pin) end
+    if cost then cost.shown = cost.shown + (ns.PinsClock or debugprofilestop)() - c0 end
 end
 local function WorldPinHidden(pin)
     worldShown[pin] = nil
@@ -1122,36 +1128,81 @@ function world.Place(w)
 end
 -- The world map pin of a spot (the map open): its node's pin if that waits on the map - nothing for the library when it
 -- is where its node is -, else one from the pool; its look anew
+-- (R3, cost per pin) the look of a world map pin as one key, shared by all pins of the same look (no string, one field
+-- a pin): its icon, size, grey, ring
+world.looks = {}
+function world.LookKey(icon, size, grey, ring)
+    local a = world.looks[icon]
+    if not a then
+        a = {}
+        world.looks[icon] = a
+    end
+    local k = size * 4 + (grey and 1 or 0) + (ring and 2 or 0)
+    local key = a[k]
+    if not key then
+        key = {}
+        a[k] = key
+    end
+    return key
+end
 function world.Attach(spot)
+    local cost = world.cost
+    local c0 = cost and Clock()
     local n, mapID = spot.node, spot.mapID
     local w = world.byNode[n]
     if w and w.orphan and w.mapID == mapID then
         w.orphan = nil
         world.orphBy[mapID] = (world.orphBy[mapID] or 1) - 1
     else
-        w = table.remove(freeWorld) or CreatePin()
+        w = table.remove(freeWorld)
+        if not w then
+            w = CreatePin()
+            if cost then cost.new = cost.new + 1 end
+        end
     end
+    local c1 = cost and Clock()
     world.byNode[n] = w
     w.sgen, w.okgen = world.rgen, nil -- (the rebuild its spot is of: a pin of an older one waits - R2-M2)
     local worldSize = Sizes(n)
     w.node, w.mapID, w.isMini, w.layer, w.isWorld, w.spot = n, mapID, nil, Layer(n), true, spot
     spot.world = w
     w:EnableMouse(WorldMouse()) -- (see WorldMouse: always, or with Shift)
-    w:SetSize(worldSize, worldSize)
-    w.icon:SetTexture(NodeIcon(n))
-    w.icon:SetDesaturated(n.pendingReport and true or false)
-    Decorate(w, (RingedWorld() and not n.pendingReport) and RING_SILVER or nil)
+    -- (R3, cost per pin) size, icon, grey and ring only when the pin has another look: a pin taken again or from the pool
+    -- with the same look keeps it (with /gcr mapdiag on, or a pin it changed, all of it anew as before)
+    local icon, grey = NodeIcon(n), n.pendingReport and true or false
+    local ring = (RingedWorld() and not n.pendingReport) and RING_SILVER or nil
+    local look = world.LookKey(icon, worldSize, grey, ring)
+    if w.look ~= look or diagOn or w.diagRing or w.diagMask then
+        w:SetSize(worldSize, worldSize)
+        w.icon:SetTexture(icon)
+        w.icon:SetDesaturated(grey)
+        Decorate(w, ring)
+        w.look = look
+    elseif cost then
+        cost.same = cost.same + 1
+    end
+    local c2 = cost and Clock()
     Tint(w)
     SetAlpha(w)
+    local c3 = cost and Clock()
+    world.attaching = w -- (its colour is set: the show hook leaves it)
     world.Place(w)
+    world.attaching = nil
+    if cost then
+        local c4 = Clock()
+        cost.n = cost.n + 1
+        cost.take, cost.look, cost.colour, cost.place = cost.take + (c1 - c0), cost.look + (c2 - c1), cost.colour + (c3 - c2), cost.place + (c4 - c3)
+    end
     return w
 end
 -- the pins that wait on the map and were not taken again: off it (the map open; Over: the frame's time is up)
 function world.Sweep(Over)
     local list = world.orphans
     while #list > 0 do
-        if Over and Over() then return false end
         local w = list[#list]
+        -- (R3) one taken again meanwhile is no work: only a pin taken off asks the frame's plan (after a rebuild that kept
+        -- them the list holds all of them - the build's end was else counted a frame late)
+        if w.orphan and Over and Over() then return false end
         list[#list] = nil
         if w.orphan then world.Release(w) end
     end
@@ -2009,8 +2060,13 @@ ns.PinsReconcile = Reconcile -- (the tests)
 -- the pins it holds when the map opens or changes, outside our work - by a hook on it (where the library has one), the
 -- frame time (the clock between two frames: all of the game's work, the drawing too), the time from the change until
 -- the build was complete. PinsPerfStop ends the watching (Perf.lua, at the end of the minute).
+-- (R3, cost per pin) what the pins a build makes cost, by part (/gcr perf on): take = a frame from the pool or new (new:
+-- how many made), look = size, icon, ring and mask (same: how many kept their look), colour = colour and alpha, place =
+-- the registration with the library - its own work and our show hook (shown) in it
+function a1.NewCost() return { n = 0, new = 0, same = 0, take = 0, look = 0, colour = 0, place = 0, shown = 0 } end
 function a1.Watch(on)
     a1.measuring = on
+    world.cost = on and (world.cost or a1.NewCost()) or nil
     local prov = HBDPins and HBDPins.worldmapProvider
     if on then
         if prov and type(prov.RefreshAllData) == "function" and not a1.hookFn then
@@ -2043,7 +2099,7 @@ ns.PinsPerfStop = function() a1.Watch(false) end
 -- (Codex' deviation 5) the fields of the piece stay English keys; a language that has them explained (German) gets the
 -- line before the result (Perf.lua: the result stays the last line, the one to copy)
 ns.PinsPerfExplain = function()
-    local key = "Gathercraft perf, the world map pins' fields (they stay English): ours = our node pins on the world map now; A1 work = what Gathercraft did for the world map pins, largest frame = the most of it in one frame, frames over = frames with more than 2 ms of it (by what work) - both without the opening's window; pins built = registrations; the last build complete after = from the change until all pins were there; the opening's window = the frames of the 0.5 s after the map opened or showed another map, when the work may take up to 6 ms of a frame; HereBeDragons' refresh = the library's own pass over all its pins when the map opens or changes; frame time = the time between two frames, all of the game's work and the drawing."
+    local key = "Gathercraft perf, the world map pins' fields (they stay English): ours = our node pins on the world map now; A1 work = what Gathercraft did for the world map pins, largest frame = the most of it in one frame, frames over = frames with more than 2 ms of it (by what work) - both without the opening's window; pins built = registrations; the last build complete after = from the change until all pins were there; the opening's window = the frames of the 0.5 s after the map opened or showed another map, when the work may take up to 6 ms of a frame; the pins made = what a pin of a build costs, by part: a frame (new ones made), its look (kept: the same look, nothing set), colour and alpha, the library's registration (with our show hook in it); HereBeDragons' refresh = the library's own pass over all its pins when the map opens or changes; frame time = the time between two frames, all of the game's work and the drawing."
     local explain = L[key]
     if explain ~= key then return explain end
 end
@@ -2054,6 +2110,7 @@ ns.PinsPerf = function(reset)
         a1.rf = { n = 0, max = 0, total = 0, open = nil }
         a1.ft = { n = 0, max = 0, over = 0, mapMax = 0, mapOver = 0, open = nil }
         a1.win = { frames = 0, peak = 0, over = 0, total = 0 }
+        world.cost = a1.NewCost()
         a1.Watch(true)
         return
     end
@@ -2070,16 +2127,20 @@ ns.PinsPerf = function(reset)
         :format(ft.max, ft.over, ft.n, ft.mapMax, ft.mapOver, ft.open and ("%.1f ms"):format(ft.open) or "-")
     local w = a1.win
     local window = ("%d frames, largest %.2f ms (limit %.1f for %.1f s), %d over, %.1f ms"):format(w.frames, w.peak, a1.openMs, a1.openFor, w.over, w.total)
-    return ("world map pins: ours %d (grey %d)%s, map %s with %d maps below, %d free frames, %d dirty maps, %d waiting to go, complete: %s, generation %d; A1 work: largest frame %.2f ms (limit %.1f), %d frames over (%s), %.1f ms in %d frames, %d pins built, %d times all taken off in one call, the last build complete after %s; the opening's window: %s; HereBeDragons' refresh of the world map: %s; frame time: %s")
+    local c = world.cost or a1.NewCost()
+    local per = c.n > 0 and ("%.3f ms a pin"):format((c.take + c.look + c.colour + c.place) / c.n) or "-"
+    local parts = ("%d pins, %s: frame %.1f ms (%d new), look %.1f ms (%d kept), colour %.1f ms, library %.1f ms (our show hook %.1f ms)")
+        :format(c.n, per, c.take, c.new, c.look, c.same, c.colour, c.place, c.shown)
+    return ("world map pins: ours %d (grey %d)%s, map %s with %d maps below, %d free frames, %d dirty maps, %d waiting to go, complete: %s, generation %d; A1 work: largest frame %.2f ms (limit %.1f), %d frames over (%s), %.1f ms in %d frames, %d pins built, %d times all taken off in one call, the last build complete after %s; the opening's window: %s; the pins made: %s; HereBeDragons' refresh of the world map: %s; frame time: %s")
         :format(s.reg, s.grey, (not s.open and s.root) and " (last shown map)" or "", tostring(s.root or "none"), s.below, s.free, s.dirty,
             s.waiting, s.complete and "yes" or "no", s.gen, a1.peak, BUDGET_MS, a1.over, #where > 0 and table.concat(where, ", ") or "none",
-            a1.total, a1.frames, a1.builds, a1.removeAll, done, window, refresh, frames)
+            a1.total, a1.frames, a1.builds, a1.removeAll, done, window, parts, refresh, frames)
 end
 -- (the tests) the same as numbers
 ns.PinsPerfStats = function()
     return { peak = a1.peak, over = a1.over, total = a1.total, frames = a1.frames, builds = a1.builds, removeAll = a1.removeAll,
         doneIn = a1.doneIn, doneFrames = a1.doneFrames, doneMs = a1.doneMs, overWhere = a1.overWhere, refresh = a1.rf,
-        hooked = a1.hookFn ~= nil, frameTime = a1.ft, win = a1.win }
+        hooked = a1.hookFn ~= nil, frameTime = a1.ft, win = a1.win, cost = world.cost }
 end
 
 -- (0.2.6 A1, F2.1 §5) what the world map has now: for /gcr mapdiag status, /gcr perf and the tests
