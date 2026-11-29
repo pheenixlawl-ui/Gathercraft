@@ -716,12 +716,6 @@ end
 
 -- /gcr perf: how many minimap pins are registered, and how many the zone has
 ns.MiniPinCounts = function() return miniCount.near, miniCount.zone end
--- our world map pins registered with HereBeDragons (/gcr perf on)
-ns.WorldPinCount = function()
-    local n = 0
-    EachSpot(function(spot) if spot.world and not spot.world.diagOff then n = n + 1 end end) -- (diagOff: /gcr mapdiag)
-    return n
-end
 -- one look now, whatever the clock says (the tests measure it with this)
 ns.MiniPinLook = function()
     if here.map and MiniHere(here.map) then MiniLook() end
@@ -820,6 +814,10 @@ local world = {
     gen = 0,        -- counts every change of what is wanted and every full rebuild
     opened = false, -- the world map was opened since the login
     job = nil,      -- the map being worked on: { map, gen, phase, i, again }
+    -- (0.2.6 A1 R1, Codex M2) the one booking of our node pins on HereBeDragons' world map: Add, Remove, RemoveAll
+    -- below are the only ways on and off it - the build, the single pins, a change of the map, /gcr mapdiag
+    on = {},        -- the pins registered now (pin -> true): only registrations the library took
+    regBy = {},     -- how many of them per map
     reg = 0,        -- our node pins registered on the world map now
     proxies = 0,    -- of them grey reports
 }
@@ -924,6 +922,48 @@ local function MarkDirty(mapID)
     ShowDriver()
 end
 
+-- (0.2.6 A1 R1, Codex M2) a pin on HereBeDragons' world map where its node is. Only what the library took counts: it
+-- says false when it cannot place the pin (no coordinates for the map) and keeps nothing then. Never twice: a pin
+-- registered again holds one more map pin in the game - what was there goes first.
+function world.Add(w)
+    if w.reg then world.Remove(w) end
+    local n = w.node
+    w.refused = nil
+    if HBDPins:AddWorldMapIconMap(REF, w, w.mapID, n.x, n.y, HBD_PINS_WORLDMAP_SHOW_PARENT or 1) == false then
+        w.refused = true -- (not on the map: nothing to take off)
+        return false
+    end
+    w.reg, w.regMap, w.regX, w.regY, w.regGrey = true, w.mapID, n.x, n.y, n.pendingReport and true or nil
+    world.on[w] = true
+    world.regBy[w.mapID] = (world.regBy[w.mapID] or 0) + 1
+    world.reg = world.reg + 1
+    if w.regGrey then world.proxies = world.proxies + 1 end
+    return true
+end
+-- a pin off the world map (bulk: the library let go of all of ours in one call already)
+function world.Remove(w, bulk)
+    if not w.reg then return end
+    if not bulk then HBDPins:RemoveWorldMapIcon(REF, w) end
+    world.on[w] = nil
+    world.regBy[w.regMap] = (world.regBy[w.regMap] or 1) - 1
+    world.reg = world.reg - 1
+    if w.regGrey then world.proxies = world.proxies - 1 end
+    w.reg, w.regGrey = nil, nil
+end
+-- all of ours off the world map in one call (none registered: no call)
+function world.RemoveAll()
+    if next(world.on) then
+        HBDPins:RemoveAllWorldMapIcons(REF)
+        a1.removeAll = a1.removeAll + 1
+    end
+    for w in pairs(world.on) do w.reg, w.regGrey = nil, nil end
+    wipe(world.on)
+    wipe(world.regBy)
+    world.reg, world.proxies = 0, 0
+end
+-- our world map pins registered with HereBeDragons (/gcr perf on): what the booking holds (0.2.6 A1 R1, Codex M2)
+ns.WorldPinCount = function() return world.reg end
+
 -- The world map pin of a spot
 local function MakeWorld(spot)
     local n, mapID = spot.node, spot.mapID
@@ -942,23 +982,18 @@ local function MakeWorld(spot)
         w.diagOff = true -- (/gcr mapdiag: its source is off the map for this session)
     else
         if w.diagOff then w.diagOff = nil end
-        HBDPins:AddWorldMapIconMap(REF, w, mapID, n.x, n.y, HBD_PINS_WORLDMAP_SHOW_PARENT or 1)
-        world.reg = world.reg + 1
-        if n.pendingReport then world.proxies = world.proxies + 1 end
+        world.Add(w)
     end
     return w
 end
 
--- the world map pin of a spot goes back into the pool (bulk: taken off HereBeDragons in one call already)
--- (a pin /gcr mapdiag keeps off the map is not on it)
+-- the world map pin of a spot goes back into the pool, off HereBeDragons first - a pin in the pool is never on the map
+-- (bulk: taken off in one call already)
 local function DropWorld(spot, bulk)
     local w = spot.world
     if not w then return end
-    if not w.diagOff then
-        if not bulk then HBDPins:RemoveWorldMapIcon(REF, w) end
-        world.reg = world.reg - 1
-        if w.node and w.node.pendingReport then world.proxies = world.proxies - 1 end
-    end
+    world.Remove(w, bulk)
+    w.refused, w.diagOff = nil, nil
     w:Hide()
     w.node, w.spot = nil, nil
     freeWorld[#freeWorld + 1] = w
@@ -1535,17 +1570,13 @@ local function SetRoot(m)
     Timed("change", function()
         world.gen = world.gen + 1
         world.job = nil
-        if world.reg > 0 then
-            HBDPins:RemoveAllWorldMapIcons(REF)
-            a1.removeAll = a1.removeAll + 1
-        end
+        world.RemoveAll() -- (Codex M2: by the booking - what the library holds of ours, the diagnosis' too)
         for map in pairs(world.maps) do
             local h = held[map]
             if h then
                 for _, spot in ipairs(h.list) do DropWorld(spot, true) end
             end
         end
-        world.reg, world.proxies = 0, 0
         local old = world.maps
         world.root, world.maps, world.order, world.dirty = m, {}, {}, {}
         if m then
@@ -1629,11 +1660,9 @@ local function Rebuild()
     -- over every pin the map holds for each of them: 0.6-0.9 s with 19,472 pins
     -- (Sven's data, diagnosis of 22.11.2026). The reports' grey pins are ours too.
     Timed("rebuild", function()
-        HBDPins:RemoveAllWorldMapIcons(REF)
-        a1.removeAll = a1.removeAll + 1
+        world.RemoveAll()
         EachSpot(function(spot) DropWorld(spot, true) end)
     end)
-    world.reg, world.proxies = 0, 0
     -- (before the first opening after a login the world map has nothing: the maps of before are let go)
     if not world.opened then world.root, world.maps, world.order, world.dirty = nil, {}, {}, {} end
     EachSpot(function(spot) DropMini(spot, true) end)
@@ -1998,8 +2027,9 @@ end
 
 -- the world map pins of nodes: on HereBeDragons, or off it while their
 -- source is switched off (all off in one call and on again, as a rebuild)
+-- (0.2.6 A1 R1, Codex M2: through the one booking - counted, and off the map again with a change of the map)
 local function DiagPlace()
-    HBDPins:RemoveAllWorldMapIcons(REF)
+    world.RemoveAll()
     EachSpot(function(spot)
         local w = spot.world
         if w and w.node then
@@ -2007,7 +2037,7 @@ local function DiagPlace()
                 w.diagOff = true
             else
                 if w.diagOff then w.diagOff = nil end
-                HBDPins:AddWorldMapIconMap(REF, w, w.mapID, w.node.x, w.node.y, HBD_PINS_WORLDMAP_SHOW_PARENT or 1)
+                world.Add(w)
             end
         end
     end)

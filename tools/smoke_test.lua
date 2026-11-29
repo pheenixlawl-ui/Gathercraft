@@ -41637,6 +41637,7 @@ for _, part in ipairs({
     { "unchanged", "the run target's pin with its own ref: the world map's changes leave it (F2 §2)" },
     { "diag", "/gcr mapdiag status and the perf piece: the map registered, its maps below, ours and the grey ones, the generation, the pool, dirty, complete; closed: the last shown map (F2 §6, F2.1 §5)" },
     { "onleave", "one OnLeave function for all node pins (F2 §5)" },
+    { "booking", "one booking for every way on and off the world map: mapdiag noquestie, opened, off - on the map and counted, the continent none; the library refuses the fifth - four counted; no frame in the pool on the map (Codex M2, R1)" },
 }) do
     step("Pins 0.2.6 A1: " .. part[1] .. " - " .. part[2], function()
         assert(loadfile(ROOT .. "/tools/pins_a1_test.lua"))()(part[1], { ns = ns, fire = fire, advance = advance, player = player, profs = PROFS })

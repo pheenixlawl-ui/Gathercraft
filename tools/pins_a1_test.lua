@@ -26,7 +26,7 @@ return function(part, H)
     local keep = { nodes = {}, pending = {}, map = player.map, x = player.x, y = player.y, getMap = rawget(WorldMapFrame, "GetMapID"),
         shown = WorldMapFrame:IsShown(), mapData = rawget(HBDcore, "mapData"), info = C_Map.GetMapInfo, clock = ns.PinsClock,
         add = P.AddWorldMapIconMap, rem = P.RemoveWorldMapIcon, all = P.RemoveAllWorldMapIcons, world = ns.db.worldPinsHidden,
-        mini = ns.db.miniPinsHidden, ore = { profs[2][2], profs[2][3] }, glow = ns.PlanGlowFor, chests = ns.db.chestsHidden }
+        mini = ns.db.miniPinsHidden, ore = { profs[2][2], profs[2][3] }, glow = ns.PlanGlowFor, chests = ns.db.chestsHidden, print = ns.Print }
     for _, m in ipairs(maps) do
         keep.nodes[m] = ns.db.nodes[m]
         keep.pending[m] = ns.db.sync.pending[m]
@@ -509,6 +509,48 @@ return function(part, H)
             local line = ns.PinsPerf()
             assert(line:find("world map pins: ours 2 (grey 1) (last shown map)", 1, true), "the perf piece: " .. line)
 
+        elseif part == "booking" then
+            -- Codex M2 (R1): every way on and off the world map goes through one booking, and only what the library took
+            -- counts. 1. /gcr mapdiag noquestie before the map is opened, the zone opened complete, then off: the pin is on
+            -- the map and counted; the continent shown: none of ours on it, none counted (the frame is off it before it
+            -- goes into the pool)
+            local dup = HBD_WORLD.dup[REF] or 0
+            ns.db.nodes[C] = { N("o1731", "Copper Vein", "ore", 0.40, 0.40, "questie") }
+            ns.Print = function() end
+            ns.MapDiagCommand("noquestie")
+            Show(C) Done()
+            assert(Count(C) == 0 and State().reg == 0, ("noquestie: %d on the map, %d counted, want 0/0"):format(Count(C), State().reg))
+            ns.MapDiagCommand("off")
+            ns.Print = keep.print
+            assert(Count(C) == 1 and State().reg == 1 and ns.WorldPinCount() == 1,
+                ("mapdiag off: %d on the map, %d counted (%d for /gcr perf), want 1/1/1"):format(Count(C), State().reg, ns.WorldPinCount()))
+            Show(CONTINENT) Done()
+            assert(Count() == 0 and State().reg == 0, ("the continent after mapdiag off: %d of ours on the map, %d counted, want 0/0"):format(Count(), State().reg))
+            -- 2. the library refuses the fifth (it says false: no coordinates for the map): four on the map, four counted
+            local list = {}
+            for i = 1, 5 do list[i] = N("o1618", "Peacebloom", "herb", 0.10 * i, 0.50) end
+            ns.db.nodes[D] = list
+            local calls, inner = 0, P.AddWorldMapIconMap
+            P.AddWorldMapIconMap = function(self, ref, icon, ...)
+                if ref == REF then
+                    calls = calls + 1
+                    if calls == 5 then return false end -- (as the library does: nothing kept)
+                end
+                return inner(self, ref, icon, ...)
+            end
+            Show(D) Done()
+            assert(Count(D) == 4 and State().reg == 4 and ns.WorldPinCount() == 4,
+                ("the fifth refused: %d on the map, %d counted (%d for /gcr perf), want 4/4/4"):format(Count(D), State().reg, ns.WorldPinCount()))
+            -- the continent and back: none left, then all five (the library takes them now), none registered twice
+            Show(CONTINENT) Done()
+            assert(Count() == 0 and State().reg == 0, ("the continent: %d on the map, %d counted"):format(Count(), State().reg))
+            Show(D) Done()
+            assert(Count(D) == 5 and State().reg == 5, ("D again: %d on the map, %d counted, want 5/5"):format(Count(D), State().reg))
+            for icon in pairs(Reg()) do
+                assert(icon.spot and icon.spot.world == icon, "a frame on the map that is no spot's pin (in the pool?)")
+            end
+            assert((HBD_WORLD.dup[REF] or 0) == dup, "a pin registered again while it was on the map")
+
         elseif part == "onleave" then
             -- F2 §5: one OnLeave for all node pins (not one function a pin)
             ns.db.nodes[C] = { N("o1618", "Peacebloom", "herb", 0.30, 0.30), N("o1617", "Silverleaf", "herb", 0.40, 0.40) }
@@ -535,6 +577,9 @@ return function(part, H)
     ns.db.worldPinsHidden, ns.db.miniPinsHidden, ns.db.chestsHidden, ns.db.hideGreyNodes = keep.world, keep.mini, keep.chests, nil
     ns.PlanGlowFor = keep.glow
     P.AddWorldMapIconMap, P.RemoveWorldMapIcon, P.RemoveAllWorldMapIcons = keep.add, keep.rem, keep.all
+    ns.Print = function() end
+    if ns.MapDiagCommand then ns.MapDiagCommand("off") end -- (a step that switched /gcr mapdiag on)
+    ns.Print = keep.print
     ns.PinsClock = keep.clock
     C_Map.GetMapInfo = keep.info
     HBDcore.mapData = keep.mapData
