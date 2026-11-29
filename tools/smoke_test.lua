@@ -41677,7 +41677,7 @@ for _, part in ipairs({
     { "pendinggap", "a report that never became a spot (a node found there, the profession filter) removed while the build reads the list: the report behind it is not skipped - exactly the 99 others (Codex R2-M1)" },
     { "regroup", "after a single change the kinds of a spot grouped anew at once, no rebuild, the same as a rebuild: Copper moved 12 yd and back, harvested (an own node), filtered; Tin moved 12 yd and back; world map and minimap (Codex M5, R1)" },
     { "removal", "100 grey reports on a map below, the first removed after the first portion: exactly the 99 others; also closed and opened again after the removal, and the word given twice (Codex M1, R1)" },
-    { "closed", "the map closed: a filter switch, a node moved, new or deleted, another continent - no call to the library for our world map pins, the minimap at once; opened: exactly the filtered pins by the difference, the unchanged one kept, nothing of the old state seen; the continent none at once (Codex M4, R1)" },
+    { "closed", "the map closed: a filter switch, a node moved, new or deleted, another continent - no call to the library for our world map pins, the minimap at once; opened: exactly the filtered pins by the difference, the unchanged one kept, nothing of the old state seen; the continent none at once (Codex M4, R1); opened within the 0.3 s before the rebuild: the chest never seen, then exactly 3 (Codex R2-M3)" },
     { "booking", "one booking for every way on and off the world map: mapdiag noquestie, opened, off - on the map and counted, the continent none; the library refuses the fifth - four counted; no frame in the pool on the map (Codex M2, R1)" },
 }) do
     step("Pins 0.2.6 A1: " .. part[1] .. " - " .. part[2], function()

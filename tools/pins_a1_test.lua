@@ -652,6 +652,29 @@ return function(part, H)
             -- the continent open: none of ours at once (the one exception: the open map goes to none)
             Show(CONTINENT)
             assert(Count() == 0 and State().reg == 0, ("the continent opened: %d of ours left"):format(Count()))
+            -- Codex R2-M3: opened again within the 0.3 s before the rebuild comes - the chest is never seen, at 0.10 s and
+            -- at 0.15 s; complete with exactly the three others; the rebuild's timer after it changes nothing
+            ns.db.chestsHidden = nil
+            ns.NotifyNodesChanged() advance(1)
+            Open(HERE) Show(HERE) Done()
+            local fChest2 = PinOf(chest)
+            assert(Count(HERE) == 4 and fChest2 and fChest2:IsShown(), "R2-M3, test setup: the four pins, the chest shown")
+            Close() advance(1)
+            calls.add, calls.rem, calls.all = 0, 0, 0
+            ns.db.chestsHidden = true
+            ns.NotifyNodesChanged() advance(0.10)
+            assert(calls.add == 0 and calls.rem == 0 and calls.all == 0, "R2-M3: closed, before the rebuild: a call to the library")
+            Open(HERE) Show(HERE) -- (0.10 s after the word: the rebuild's 0.3 s are not over)
+            assert(not fChest2:IsShown(), "R2-M3: opened 0.10 s after the chest filter - the chest is seen")
+            advance(0.05)
+            assert(not fChest2:IsShown(), "R2-M3: 0.15 s after the chest filter - the chest is seen")
+            Done()
+            assert(Count(HERE) == 3 and not PinOf(chest) and State().complete,
+                ("R2-M3: opened within the wait: %d pins, the chest %s - want the three others"):format(Count(HERE), PinOf(chest) and "registered" or "gone"))
+            local adds = calls.add
+            advance(1) Done()
+            assert(Count(HERE) == 3 and not PinOf(chest) and not fChest2:IsShown() and calls.add == adds,
+                "R2-M3: the rebuild's timer after the opening changed the map")
             P.AddWorldMapIconMap, P.RemoveWorldMapIcon, P.RemoveAllWorldMapIcons = add, rem, all
 
         elseif part == "removal" then

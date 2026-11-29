@@ -1992,15 +1992,26 @@ local function Rebuild()
     end)
 end
 
+-- (0.2.6 A1 R2, Codex R2-M3) a rebuild asked for is pending at once: the world map opened before its 0.3 s are over
+-- does it then, before its first frame (the pins of the old filters hidden at once, the new ones in portions); the
+-- timer finds it done
 local rebuildPending = false
 RequestRebuild = function()
     if loginHold or rebuildPending then return end
     rebuildPending = true
     C_Timer.After(REBUILD_DELAY, function()
+        if not rebuildPending then return end -- (done when the world map was opened meanwhile)
         rebuildPending = false
         if loginHold then return end
         Rebuild()
     end)
+end
+-- (the opening of the world map) a rebuild asked for and not done yet: now
+function world.RebuildDue()
+    if rebuildPending and not loginHold then
+        rebuildPending = false
+        Rebuild()
+    end
 end
 
 -- Database changed (see NotifyNodesChanged in Core.lua)
@@ -2121,7 +2132,11 @@ if WorldMapFrame then
     WorldMapFrame:HookScript("OnShow", Wrap("Pins", function()
         world.opened = true
         if a1.measuring then a1.ft.openPending = true end -- (/gcr perf on: the frame of the opening)
-        Timed("open", Reconcile) -- (0.2.6 A1 R1, Codex M3: the opening's work in the frame's A1 work)
+        -- (0.2.6 A1 R1, Codex M3: the opening's work in the frame's A1 work; R2-M3: a rebuild asked for first)
+        Timed("open", function()
+            world.RebuildDue()
+            Reconcile()
+        end)
     end))
     WorldMapFrame:HookScript("OnHide", Wrap("Pins", function()
         -- (no world map work while it is closed: what is left waits for the next opening; the zone you are in goes on)
