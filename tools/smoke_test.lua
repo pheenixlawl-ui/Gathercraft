@@ -19718,9 +19718,12 @@ step("What's new: 0.2.4 after an update, in this language and all translations; 
     local sf = assert(io.open(ROOT .. "/Sync.lua"))
     local sync = sf:read("*a") sf:close()
     assert(sync:find("\nlocal JOIN_LATEST = 30 ", 1, true), "test setup: the login join waits 30 s at the latest")
-    for _, name in ipairs({ "Path: your ridden ways", "Path: straight line", "Route line and arrow follow your ridden paths", "Sharing", "Paths", "lowest offer", "Smart" }) do
+    -- (0.2.6-s4a4-2: the changelog of 0.2.4 says "Path: your ridden ways", as the line was then; it is "Path: ridden
+    -- ways" now - the way may lead over ways others rode. The released changelog keeps its wording.)
+    for _, name in ipairs({ "Path: ridden ways", "Path: straight line", "Route line and arrow follow your ridden paths", "Sharing", "Paths", "lowest offer", "Smart" }) do
         assert(ns.Locales.deDE[name], "the changelog quotes \"" .. name .. "\", which the addon does not show")
     end
+    assert(not ns.Locales.deDE["Path: your ridden ways"], "the old line is still in the German texts")
     local keepMeta, keepVersion, keepFresh = C_AddOns.GetAddOnMetadata, ns.db.lastVersion, ns.freshInstall
     local ok, err = pcall(function()
         C_AddOns.GetAddOnMetadata = function() return version end
@@ -35795,7 +35798,7 @@ step("Ways 0.2.4: a farm run asks for its way at one place and shows it only for
             assert(r.state == "net" and r.source == "net", "a way of the net is shown: " .. r.state)
             assert(W.Way() == "263,263 513,263 513,513 263,513", "you, the two corners, the node: " .. W.Way())
             assert(Near(r.yards, 750) and Near(r.cost, 750) and r.guessed == 0 and r.percent == 0 and r.n == 4, "750 yd, nothing guessed")
-            assert(ns.WaysSource(run) == ns.L["Path: your ridden ways"], "the run window's line: " .. tostring(ns.WaysSource(run)))
+            assert(ns.WaysSource(run) == ns.L["Path: ridden ways"], "the run window's line: " .. tostring(ns.WaysSource(run)))
             assert(W.Read() == r, "the same table every time")
             local nav, net, req, ctx = ns.WaysState()
             assert(nav and net.mapID == W.Z and net.ready and not req.active and ctx and ctx.active == 1, "one navigation, the net of the zone")
@@ -36015,7 +36018,7 @@ step("Ways 0.2.4: a piece that changes its fall class, removed pieces and other 
         local run = W.Run({ A })
         local r = W.Read()
         assert(r.state == "net" and r.percent == 10 and Near(r.guessed, 25), "up a fall seen once: 25 of 250 yd guessed (" .. r.state .. " " .. r.percent .. ")")
-        assert(ns.WaysSource(run) == (ns.L["Path: your ridden ways (%d%% guessed)"]):format(10), "the run window: " .. tostring(ns.WaysSource(run)))
+        assert(ns.WaysSource(run) == (ns.L["Path: ridden ways (%d%% guessed)"]):format(10), "the run window: " .. tostring(ns.WaysSource(run)))
         local nav, net, req = ns.WaysState()
         -- 1. the second ride falls too: a sure fall, downwards only. The way is gone in the same frame
         local builds, invalid, epoch = diag.builds, diag.invalid, net.epoch
@@ -36619,13 +36622,13 @@ step("Ways 0.2.4: a reader that comes before the head's tick - in another zone, 
             W.At(10, 10)
             advance(1)
             local r = W.Read()
-            assert(r.state == "net" and ns.WaysSource(run) == ns.L["Path: your ridden ways"], "test setup (" .. what .. "): a way of the net is shown: " .. r.state)
+            assert(r.state == "net" and ns.WaysSource(run) == ns.L["Path: ridden ways"], "test setup (" .. what .. "): a way of the net is shown: " .. r.state)
         end
         -- no time goes by after the change: the head's tick has not seen it yet, only the reader does
         local function Gone(what)
             local r = W.Read()
             assert(r.state ~= "net" and (r.n or 0) == 0, what .. ": the reader still gets the old way (" .. r.state .. ")")
-            assert(ns.WaysSource(run) ~= ns.L["Path: your ridden ways"], what .. ": the run window still names the old way")
+            assert(ns.WaysSource(run) ~= ns.L["Path: ridden ways"], what .. ": the run window still names the old way")
             local ax = ns.WaysArrow(run, W.Where())
             assert(ax == nil, what .. ": the arrow still follows the old way")
         end
@@ -37090,7 +37093,7 @@ step("Ways 0.2.4: the run window says what the line follows - your ridden ways, 
         "The run window shows the guessed share, without the first and last yards (always straight).",
         "Without height, a way may cross under a bridge or into a cave." }
     local SHORT = "Gaps are guessed. The run window shows the guessed share." -- (0.2.4 a16: the one line; HINTS its tooltip)
-    local LINES = { "Path: your ridden ways", "Path: your ridden ways (%d%% guessed)", "Path: straight line" }
+    local LINES = { "Path: ridden ways", "Path: ridden ways (%d%% guessed)", "Path: straight line" }
     -- two rides side by side (a connector between them: guessed) and a third far off
     local e = {}
     WAYS.Ride(e, { { 10, 10 }, { 11, 10 }, { 12, 10 }, { 13, 10 }, { 14, 10 } })
@@ -37233,8 +37236,11 @@ step("Ways 0.2.4: /gcr perf on has a part 'Ways' and, at the end of its line, th
                 "; (%d+) threads %((%d+) repaired%), (%d+) on the straight line %((%d+) counter, (%d+) guard, (%d+) other%), (%d+) booked; a change of what is shown read (%d+) distances at the most; ")
             assert(threads, "the line does not hold the threads' numbers: " .. line:sub(-400))
             local shown, ways, arcs, sharp, arcWays, roundWays = line:match(
-                "; (%d+) of (%d+) ways shown as a thread; corners: (%d+) drawn round, (%d+) left sharp by the check; (%d+) of (%d+) ways with a corner to round have an arc$")
-            assert(shown, "the line does not end with the a9 numbers: " .. line:sub(-200))
+                "; (%d+) of (%d+) ways shown as a thread; corners: (%d+) drawn round, (%d+) left sharp by the check; (%d+) of (%d+) ways with a corner to round have an arc; shared ways: ")
+            assert(shown, "the line does not hold the a9 numbers: " .. line:sub(-300))
+            -- (0.2.6-s4a4-2) its end: the shared ways' three counts
+            assert(line:match("; shared ways: (%d+) booked changes, (%d+) builds begun again or not used, (%d+) times your own net alone at the edges' limit$"),
+                "the line does not end with the shared ways' numbers: " .. line:sub(-200))
             return { peak = tonumber(peak), limit = tonumber(limit), step = tonumber(step), requests = tonumber(requests), given = tonumber(given),
                 late = tonumber(late), dropped = tonumber(dropped), builds = tonumber(builds), over = tonumber(over), back = tonumber(back),
                 threads = tonumber(threads), repaired = tonumber(repaired), fell = tonumber(fell), count = tonumber(count), guard = tonumber(guard),
@@ -37475,12 +37481,12 @@ step("Ways 0.2.4: with the option off the line, the arrow, the run window and th
         -- with the option on the picture differs (or the test would see nothing) - but not what the run decides
         assert(on ~= before and on:find("GathercraftRouteWays", 1, true), "option on: the line follows the way")
         assert(not off:find("GathercraftRouteWays", 1, true) and not before:find("GathercraftRouteWays", 1, true), "option off: not one dot of a way")
-        assert(not off:find("Path: ", 1, true) and on:find(ns.L["Path: your ridden ways"], 1, true), "option off: no line about the way in the window; on: there is one")
+        assert(not off:find("Path: ", 1, true) and on:find(ns.L["Path: ridden ways"], 1, true), "option off: no line about the way in the window; on: there is one")
         assert(onRun == beforeRun, "option on: the run picks the same nodes at the same moments, counts the same, plans the same number of points")
         -- the window with the option on is the window of before plus the one line
         local function WithoutPath(text)
             local t = {}
-            local p1 = " | " .. ns.L["Path: your ridden ways"]:gsub("%p", "%%%0") .. "[^|]*"
+            local p1 = " | " .. ns.L["Path: ridden ways"]:gsub("%p", "%%%0") .. "[^|]*"
             local p2 = " | " .. ns.L["Path: straight line"]:gsub("%p", "%%%0")
             for l in (text .. "\n"):gmatch("(.-)\n") do
                 if l:sub(1, 7) == "window " then t[#t + 1] = ((l .. " "):gsub(p1, " "):gsub(p2 .. " ", " "):gsub(" +", " ")) end
@@ -41508,9 +41514,9 @@ for _, part in ipairs({ "merge", "window", "quota", "origin", "validate", "store
     end)
 end
 -- (0.2.6, S4a-4) the shared ways in the route's net
-for _, part in ipairs({ "net", "priority", "limits", "booked", "switches", "changes", "route", "off", "status", "paths" }) do
+for _, part in ipairs({ "net", "priority", "limits", "booked", "switches", "stamps", "spacing", "timeout", "alone", "changes", "route", "off", "status", "paths" }) do
     step("S4a-4: " .. part, function()
-        assert(loadfile(ROOT .. "/tools/ways_shared_test.lua"))()(part, { ns = ns, fire = fire, advance = advance, slash = slash, root = ROOT, WAYS = WAYS, PathsWorld = PathsWorld })
+        assert(loadfile(ROOT .. "/tools/ways_shared_test.lua"))()(part, { ns = ns, fire = fire, advance = advance, slash = slash, root = ROOT, WAYS = WAYS, PathsWorld = PathsWorld, player = player })
     end)
 end
 -- (0.2.5 a9, the merge of the release 0.2.4 - Codex' points from the look at the probe merge) the node messages'

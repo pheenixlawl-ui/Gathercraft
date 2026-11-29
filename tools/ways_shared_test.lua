@@ -291,15 +291,17 @@ return function(part, env)
             assert(text(set2) == base and set2.foreign == 0 and set2.fleft == 0 and set2.fown == 0, "after a net with shared pieces: your own net, nothing left over")
             set2 = Core.Build(ctx, own5(), given())
             assert(text(set2) == whole, "and with them again")
-            -- 8. the store read in bites (R.Copy): a part longer than a bite is gone on with at the next call; when the
-            -- store was written to in between, the part is read from its start again - at the third time in one go
+            -- 8. the store read in bites (R.Copy; R1 M3): at a part's start its keys are taken in one go (512 at the
+            -- most), the pieces are read by those keys a bite at a time - no bite without a limit, no part read anew
             fresh()
             for y = 100, 139 do
                 for x = 100, 139 do put(x, y, 1, 0, { codes = (x + y) % 3 == 0 and 1 or 2 }) end
             end
-            local function sorted(keys, c)
+            local function sorted(keys, c, without)
                 local t = {}
-                for i = 1, c do t[i] = keys[i] end
+                for i = 1, c do
+                    if not (without and without[keys[i]]) then t[#t + 1] = keys[i] end
+                end
                 table.sort(t)
                 return table.concat(t, ",")
             end
@@ -307,24 +309,28 @@ return function(part, env)
             for b = 0, 255 do c = R.Copy(Z, b, keys, vals, c, {}, math.huge) end
             local want = sorted(keys, c)
             assert(c == 1067, "test setup: the pieces fit for the net: " .. c)
-            -- in bites of 2 entries
-            local keys2, vals2, c2, cur, calls, stopped = {}, {}, 0, {}, 0, 0
+            local zrec = db.waysForeign[Z]
+            local largest = 0
+            for _, part in pairs(zrec.e) do
+                local n = count(part)
+                if n > largest then largest = n end
+            end
+            -- in bites of 2: the same pieces; a bite looks at one piece - and at a part's start at its keys, a quarter each
+            local keys2, vals2, c2, cur, stopped, most = {}, {}, 0, {}, 0, 0
             for b = 0, 255 do
                 local done
                 repeat
                     local looked
                     c2, looked, done = R.Copy(Z, b, keys2, vals2, c2, cur, 2)
-                    calls = calls + 1
-                    assert(looked <= 3, "a bite of 2 entries looked at " .. looked)
+                    if looked > most then most = looked end
                     if not done then stopped = stopped + 1 end
                 until done
             end
             assert(sorted(keys2, c2) == want and stopped > 300, ("in bites of 2: the same pieces (%d bites stopped inside a part)"):format(stopped))
-            -- between two bites of a part: a value changed or taken out elsewhere is no trouble; a NEW key in the very
-            -- part being read - the part again from its start, nothing of it twice, nothing lost
-            local zrec = db.waysForeign[Z]
+            assert(most <= 2 + floor(largest / 4), ("a bite of 2 never looks at more than a piece and a part's keys: %d (the largest part has %d)"):format(most, largest))
+            -- between two bites of a part the store is written to: a new key in the very part being read, a value
+            -- changed, a key taken out - the part is never read anew; what is given is what is booked when it is read
             local function partOf(k) return floor(k * zrec.m % 16777216 / 65536) end
-            -- (pieces with one code to add, sorted by the part their key falls into)
             local spare, used = {}, 0
             for x = 300, 999 do
                 for y = 300, 303 do
@@ -334,38 +340,80 @@ return function(part, env)
                     spare[b][#spare[b] + 1] = k
                 end
             end
-            local keys3, vals3, c3, restarts, atOnce, calm = {}, {}, 0, 0, 0, 0
+            local keys3, vals3, c3, changed, taken, gone, late = {}, {}, 0, 0, 0, {}, {}
             cur = {}
             for b = 0, 255 do
                 local done, bites = nil, 0
                 repeat
-                    local looked
+                    local before, looked = c3, nil
                     c3, looked, done = R.Copy(Z, b, keys3, vals3, c3, cur, 2)
                     bites = bites + 1
-                    if looked > 3 then atOnce = atOnce + 1 end
-                    if not done then
-                        if cur.tries == 1 and bites == 2 then restarts = restarts + 1 end
-                        if b % 16 == 0 and bites <= 2 and spare[b] and #spare[b] > 0 then
-                            -- a new piece into this very part (one code: nothing for the net)
+                    assert(c3 >= before and looked <= 2 + floor(largest / 4) + 1, "no part is read anew, no bite is longer for a write")
+                    if not done and bites == 1 then
+                        local nextKey = cur.keys[cur.i + 1]
+                        if b % 16 == 0 and spare[b] and #spare[b] > 1 then
+                            -- new keys into this very part: one with one code, one fit for the net (told when it is booked -
+                            -- not part of this read)
                             R.Put(Z, table.remove(spare[b]), 2001, 100, true, today, false)
+                            local k2 = table.remove(spare[b])
+                            R.Put(Z, k2, 2001, 100, true, today, false)
+                            R.Put(Z, k2, 2002, 100, true, today, false)
+                            late[k2] = true
                             used = used + 1
-                        elseif b % 16 == 8 and bites == 1 then
-                            -- a new piece into another part, and a piece of this part changed (a later day)
-                            local other = spare[(b + 1) % 256]
-                            if other and #other > 0 then R.Put(Z, table.remove(other), 2001, 100, true, today, false) end
-                            local kk = cur.key
-                            local p = R.Read(Z, kk)
-                            R.Put(Z, kk, p.ids[1], p.cost, p.normal, today + 1, false)
-                            calm = calm + 1
-                            assert(cur.tries == nil, "test setup: no new start so far")
+                        elseif b % 16 == 8 then
+                            -- the piece read next gets a later day: it is given as it is
+                            local q = R.Read(Z, nextKey)
+                            R.Put(Z, nextKey, q.ids[1], q.cost, q.normal, today + 1, false)
+                            changed = changed + 1
+                        elseif b % 16 == 4 then
+                            -- the piece read next is taken out (as the look through the store takes an old one)
+                            zrec.e[b][nextKey] = nil
+                            if zrec.i[b] then zrec.i[b][nextKey] = nil end
+                            zrec.n = zrec.n - 1
+                            gone[nextKey] = true
+                            taken = taken + 1
                         end
-                    elseif b % 16 == 8 then
-                        assert(cur.tries == nil, "a write elsewhere and a changed value: the part is gone on with")
                     end
                 until done
             end
-            assert(sorted(keys3, c3) == want, "with new keys between the bites: the same pieces, each once")
-            assert(used >= 16 and restarts >= 8 and atOnce >= 8 and calm >= 8, ("test setup: %d new keys into the part being read, %d parts started again, %d read in one go at the third time, %d parts with writes that are no trouble"):format(used, restarts, atOnce, calm))
+            assert(sorted(keys3, c3) == sorted(keys, c, gone), "with writes between the bites: every booked piece once, none of those taken out, none of those that came")
+            for i = 1, c3 do assert(not late[keys3[i]], "a piece that came into the part after its keys were taken is in this read") end
+            assert(used >= 12 and changed >= 12 and taken >= 12, ("test setup: %d parts with new keys, %d with a changed value, %d with a key taken out"):format(used, changed, taken))
+            -- the next read has the pieces that came
+            local keys4, c4, found = {}, 0, 0
+            for b = 0, 255 do c4 = R.Copy(Z, b, keys4, {}, c4, {}, math.huge) end
+            for i = 1, c4 do
+                if late[keys4[i]] then found = found + 1 end
+            end
+            assert(found == used, ("the next read gives the %d pieces that came: %d"):format(used, found))
+            -- a part far longer than any real one (no sender can aim keys at a part; a full collector's zone has about
+            -- 200 pieces a part): its keys are taken up to 512, the rest is left out and counted - a bite stays a bite
+            fresh()
+            put(100, 100, 1, 0)
+            zrec = db.waysForeign[Z]
+            local sample
+            for _, part in pairs(zrec.e) do
+                for _, meta in pairs(part) do sample = meta end
+            end
+            assert(sample and floor(sample / 131072) % 16 == 2, "test setup: a piece with two codes as it is stored")
+            local big = {}
+            for i = 1, 2000 do big[key(100 + i % 800, 600 + floor(i / 800), 1, 0)] = sample end
+            zrec.e = { [7] = big }
+            local cut0 = R.CopyCut()
+            local keys5, c5, longest, bites5 = {}, 0, 0, 0
+            cur = {}
+            local done5
+            repeat
+                local looked
+                c5, looked, done5 = R.Copy(Z, 7, keys5, {}, c5, cur, 50)
+                bites5 = bites5 + 1
+                if looked > longest then longest = looked end
+            until done5
+            assert(R.COPY_KEYS == 512 and c5 == 512 and R.CopyCut() == cut0 + 1, ("a part of 2,000: 512 pieces given, the cut counted once: %d, %d"):format(c5, R.CopyCut() - cut0))
+            assert(longest <= 1 + 128 + 1 and bites5 >= 10, ("its bites: the keys once (512 at a quarter each), then 50 pieces at a time: the longest %d, %d bites"):format(longest, bites5))
+            fresh()
+            chain(bridge)
+            put(30, 30, 1, 0, { fall = true, cost = 200 })
             -- the build in small steps with the store written to all the time: the same net
             local ctx3 = Core.New()
             local job = Core.BuildStart(ctx3, own5(), given())
@@ -377,7 +425,7 @@ return function(part, env)
                 end
                 Core.BuildStep(ctx3, 2)
             end
-            assert(n3 > 500 and text(ctx3.sets[ctx3.active]) == text((build(own5()))), "a build in steps of 2 with a write before every step: the net of the booked pieces")
+            assert(n3 > 100 and text(ctx3.sets[ctx3.active]) == text((build(own5()))), "a build in steps of 2 with a write before every step: the net of the booked pieces")
         end)
 
     elseif part == "priority" then
@@ -534,19 +582,62 @@ return function(part, env)
             Core.SetLimits(1000, 17)
             none, over = build(e)
             assert(none == nil and over == "edges", "your own edges above the limit: no net, as before")
-            -- by the key, whatever fits later: the fourth normal (two edges), the fifth a fall (one edge)
+            -- (R1, Claude's decision) a piece that does not fit is left out and the next one in the order of the keys is
+            -- looked at: 24 of 25 edges are taken, the next normal piece needs two, the fall after it one - the fall is in
+            Core.SetLimits()
+            fresh()
+            for x = 19, 22 do put(x, 10, 1, 0) end                 -- four normal ones in a row
+            put(22, 10, 0, 1, { fall = true, cost = 300 })          -- a fall down from the row's fourth square (the next key)
+            assert(key(22, 10, 1, 0) < key(22, 10, 0, 1), "test setup: the fall's key comes after the fourth normal piece's")
+            Core.SetLimits(1000, 25)
+            set, over, ctx0 = build(e)
+            assert(set.foreign == 4 and set.fleft == 1 and set.m == 25 and ctx0.job.tries == 0,
+                ("25 edges: three normal pieces, the fourth left out, the fall after it taken: %d pieces, %d edges"):format(set.foreign, set.m))
+            assert(edge(set, 21, 10, 22, 10) ~= "none" and edge(set, 22, 10, 23, 10) == "none" and edge(set, 22, 10, 22, 11) == ("%.2f %d"):format(75, OBS + FALL + FOREIGN),
+                "the fall is in, the piece before it is not: " .. edge(set, 22, 10, 22, 11))
+            Core.SetLimits(1000, 26)
+            set = build(e)
+            assert(set.foreign == 4 and set.m == 26 and edge(set, 22, 10, 23, 10) ~= "none" and edge(set, 22, 10, 22, 11) == "none", "26 edges: the four normal ones, the fall has no room")
+            Core.SetLimits(1000, 27)
+            set = build(e)
+            assert(set.foreign == 5 and set.m == 27, "27: all five, the fall one edge")
+            -- the squares are booked only for the pieces taken: a piece that needs two squares is left out, the next
+            -- one, which needs one, takes the last square
+            Core.SetLimits()
+            fresh()
+            put(30, 5, 1, 0)                                        -- the smallest key: two squares of its own
+            for x = 19, 22 do put(x, 10, 1, 0) end
+            Core.SetLimits(11, 1000)                                -- (your ride has ten squares)
+            set, over, ctx0 = build(e)
+            assert(set.n == 11 and set.foreign == 1 and set.fleft == 4 and edge(set, 19, 10, 20, 10) ~= "none" and edge(set, 30, 5, 31, 5) == "none",
+                ("11 squares: the piece with two squares is left out, the next one takes the eleventh: %d squares, %d pieces"):format(set.n, set.foreign))
+            Core.SetLimits(12, 1000)
+            set = build(e)
+            assert(set.n == 12 and set.foreign == 1 and edge(set, 30, 5, 31, 5) ~= "none" and edge(set, 19, 10, 20, 10) == "none", "12 squares: the first piece takes both, nothing is left for the others")
+            -- a square of a piece left out is not in the net: the next piece that needs it has to bring it
+            Core.SetLimits()
+            fresh()
+            put(19, 9, 1, 0)     -- (19,9) -> (20,9): two squares of its own - left out
+            put(19, 10, 1, -1)   -- your (19,10) -> (20,9): the square (20,9) again - taken, with that square
+            put(19, 10, 1, 0)    -- your (19,10) -> (20,10): one square more - no room
+            assert(key(19, 9, 1, 0) < key(19, 10, 1, -1) and key(19, 10, 1, -1) < key(19, 10, 1, 0), "test setup: the keys' order")
+            Core.SetLimits(11, 1000)
+            set, over, ctx0 = build(e)
+            assert(set and set.n == 11 and set.foreign == 1 and set.fleft == 2 and edge(set, 19, 10, 20, 9) ~= "none" and edge(set, 19, 10, 20, 10) == "none",
+                ("the square of the piece left out is booked with the piece that is taken: %s squares, %s pieces"):format(tostring(set and set.n), tostring(set and set.foreign)))
+            -- a fall taken at the row's end starts a part of its own beside the row: a connector, two edges more than
+            -- counted - the choice is made again with less room. The result always fits; it is not the most that could.
             Core.SetLimits()
             fresh()
             for x = 19, 22 do put(x, 10, 1, 0) end
             put(23, 10, 1, 0, { fall = true, cost = 300 })
             Core.SetLimits(1000, 25)
-            set = build(e)
-            assert(set.foreign == 3 and set.fleft == 2, "the fourth does not fit: the fifth is not taken in its place: " .. set.foreign)
-            Core.SetLimits(1000, 26)
-            assert((build(e)).foreign == 4, "26: four")
+            set, over, ctx0 = build(e)
+            assert(set and set.m <= 25 and ctx0.job.tries == 1, ("the fall beside the row: chosen again once, within the limit: %d edges, %d times"):format(set.m, ctx0.job.tries))
+            assert(set.foreign == 3 and set.m == 23 and edge(set, 23, 10, 24, 10) ~= "none" and edge(set, 21, 10, 22, 10) == "none", ("two normal pieces and the fall, 23 edges: %d pieces, %d edges"):format(set.foreign, set.m))
             Core.SetLimits(1000, 27)
             set = build(e)
-            assert(set.foreign == 5 and set.m == 27, "27: all five, the fall one edge")
+            assert(set.foreign == 5 and set.m == 27, "27 edges: all five (the fall hangs on the row, no connector)")
             -- two shared pieces against each other count two edges, not four
             Core.SetLimits()
             fresh()
@@ -652,18 +743,20 @@ return function(part, env)
             put(50, 30, 0, 1)   -- between two squares of yours
             put(20, 98, 0, 1)   -- from your square (20, 98) to (20, 99): the 8,000th
             put(20, 99, 0, 1)   -- on to (20, 100): the 8,001st
-            put(22, 99, 1, -1)  -- between two squares of yours again - behind the one that does not fit
+            put(22, 99, 1, -1)  -- between two squares of yours again - behind the one that does not fit: taken (R1)
             assert(key(50, 30, 0, 1) < key(20, 98, 0, 1) and key(20, 98, 0, 1) < key(20, 99, 0, 1) and key(20, 99, 0, 1) < key(22, 99, 1, -1), "test setup: the keys' order")
             local set = build(e)
-            assert(set.n == 8000 and set.foreign == 2 and set.fleft == 2, ("8,000 squares: the piece that brings the 8,001st is left out, and what comes after it: %d squares, %d in, %d out"):format(set.n, set.foreign, set.fleft))
-            assert(edge(set, 50, 30, 50, 31) ~= "none" and edge(set, 20, 98, 20, 99) ~= "none" and edge(set, 20, 99, 20, 100) == "none" and edge(set, 22, 99, 23, 98) == "none", "the first two are in, the third and the fourth not")
+            assert(set.n == 8000 and set.foreign == 3 and set.fleft == 1, ("8,000 squares: the piece that brings the 8,001st is left out, the one after it between your squares is in: %d squares, %d in, %d out"):format(set.n, set.foreign, set.fleft))
+            assert(edge(set, 50, 30, 50, 31) ~= "none" and edge(set, 20, 98, 20, 99) ~= "none" and edge(set, 20, 99, 20, 100) == "none" and edge(set, 22, 99, 23, 98) ~= "none", "the first two and the fourth are in, the third not")
             -- your own 8,000: no room for a square more, a piece between your squares still fits
             fresh()
             e = field(8000, 0)
             put(50, 20, 0, 1)  -- between two squares of yours
             put(119, 20, 1, 0) -- out of your field: a square more (the larger key)
+            put(50, 30, 0, 1)  -- between two squares of yours, behind the one that does not fit
             set = build(e)
-            assert(set.n == 8000 and set.foreign == 1 and set.fleft == 1 and edge(set, 50, 20, 50, 21) ~= "none", ("8,000 of yours: the piece between your squares is in, the one beyond not: %d, %d"):format(set.foreign, set.fleft))
+            assert(set.n == 8000 and set.foreign == 2 and set.fleft == 1 and edge(set, 50, 20, 50, 21) ~= "none" and edge(set, 50, 30, 50, 31) ~= "none" and edge(set, 119, 20, 120, 20) == "none",
+                ("8,000 of yours: the pieces between your squares are in, the one beyond not: %d, %d"):format(set.foreign, set.fleft))
             e[key(119, 20, 1, 0)] = WAYS.Pack(1, 100, 0, 0, 300)
             local none, over = build(e)
             assert(none == nil and over == "fields", "8,001 squares of your own: no net, as before")
@@ -831,17 +924,19 @@ return function(part, env)
             message(fallen, A, { fall = true })
             message(fallen, B, { fall = true })
             settle()
-            advance(2)
+            advance(12)
             revisions, builds = diag.revisions, diag.builds
             message(fallen, "Cid-Forever") -- (normal: the way back comes; a third code that is not kept, or is)
             settle()
             assert(R.Read(Z, key(60, 60, 1, 0)).normal and diag.revisions == revisions + 1, "normal now: one change for the net")
-            advance(2)
-            revisions = diag.revisions
+            advance(12)
+            assert(diag.builds == builds + 1, "and one build for it")
+            revisions, builds = diag.revisions, diag.builds
             message(fallen, A, { stage = 2 })
             settle()
             assert(R.Read(Z, key(60, 60, 1, 0)).cost == 200 and diag.revisions == revisions + 1, "dearer: one change for the net")
-            advance(2)
+            advance(12)
+            assert(diag.builds == builds + 1, "and one build for it")
             revisions, builds = diag.revisions, diag.builds
             message(fallen, A, { stage = 1 })
             message(fallen, "Dee-Forever")
@@ -858,7 +953,7 @@ return function(part, env)
             assert(W.Read().state == "net" and net.shared == 18, "test setup: the way across the gap")
             local function refill()
                 chain(detour)
-                advance(3)
+                advance(12) -- ((R1) a build for booked pieces begins 10 s after the one before at the earliest)
                 assert(W.Read().state == "net" and net.shared == 18, "test setup: the way across the gap again: " .. W.Read().state .. " " .. net.shared)
             end
             -- while a search is on its way
@@ -971,7 +1066,7 @@ return function(part, env)
             assert(W.Read().state == "line" and diag.invalid == invalid + 1, "Use off: the way is taken back by the first read")
             assert(ns.WaysSource(ns.run) == L["Path: straight line"] and ns.WaysArrow(ns.run, W.World(W.Where())) == nil, "the run window and the arrow: the straight line")
             advance(2)
-            assert(net.ready and net.shared == 0 and not net.fz and W.Read().state == "line", "Use off: your own net")
+            assert(net.ready and net.shared == 0 and not net.pub.fz and W.Read().state == "line", "Use off: your own net")
             -- 3. Use on: not before the store is looked through; then one new build
             R.Work = function() return 0 end
             WS.Set("use", true)
@@ -1131,7 +1226,7 @@ return function(part, env)
             slash("ways clear")
             assert(diag.invalid == invalid + 1 and W.Read().state == "line" and R.Count() == 0, "clear: taken back in the same frame")
             advance(2)
-            assert(net.ready and net.shared == 0 and not net.fz and W.Read().state == "line", "your own net")
+            assert(net.ready and net.shared == 0 and not net.pub.fz and W.Read().state == "line", "your own net")
             -- 7. your own pieces above the limits: no net, whatever is booked - and no build for it
             Core.SetLimits(10, 1000)
             ns.PathsChanged(Z, "gone")
@@ -1141,6 +1236,125 @@ return function(part, env)
             chain(detour)
             advance(2)
             assert(diag.builds == builds and net.over == "fields", "above the limits: a booked message builds nothing")
+        end)
+        -- (R1 M2, Codex' check of the build) a new piece of yours takes the way back at once only where it takes the
+        -- place of a shared piece's edge in the net in use
+        local e2 = {}
+        WAYS.Ride(e2, line(10, 20, 10))
+        WAYS.Ride(e2, line(30, 40, 10))
+        run(e2, function(W)
+            chain(detour)
+            put(80, 80, 1, 0, { day = today - 91 })   -- far off: two codes, 91 days old - stored (the look has not come to it), in no net
+            put(90, 90, 1, 0)                           -- far off: fit for the net, left out at the limits (below)
+            put(11, 10, -1, 0, { cost = 300 })          -- where your way back is: your edge stands for it
+            Core.SetLimits(39, 1000)                    -- (your 22 squares and the detour's 17)
+            W.At(10, 10)
+            W.Run({ W.Node(40, 10) }, 2)
+            local nav, net, req, ctx = state()
+            assert(W.Read().state == "net" and net.shared == 18 and net.left == 1 and net.covered == 1, ("test setup: the detour in the net, one piece left out, one covered: %d, %d, %d"):format(net.shared, net.left, net.covered))
+            assert(R.Read(Z, key(80, 80, 1, 0)) and #R.Read(Z, key(80, 80, 1, 0)).ids == 2, "test setup: the old piece is stored with two codes")
+            local way = W.Way()
+            local zone = db.paths.zones[Z]
+            local function mine(k)
+                zone.n = zone.n + 1
+                W.e[k] = WAYS.Pack(1, 100, 0, 0, 300)
+                ns.PathsChanged(Z, "new", k)
+            end
+            -- (whatever the store says of the key: the net in use is what counts)
+            R.Fit = function() return true end
+            for _, c in ipairs({
+                { "a shared piece too old for any net", key(80, 80, 1, 0) },
+                { "a shared piece left out at the limits", key(90, 90, 1, 0) },
+                { "the piece against one left out", key(91, 90, -1, 0) },
+                { "a shared piece your own way back stands for", key(11, 10, -1, 0) },
+                { "no shared piece at all", key(70, 60, 1, 0) },
+            }) do
+                local invalid, fresh0, builds = diag.invalid, net.fresh, diag.builds
+                mine(c[2])
+                assert(diag.invalid == invalid and net.fresh == fresh0 + 1 and diag.builds == builds, ("your new piece on the key of %s: counted as any (%d taken back, %d builds)"):format(c[1], diag.invalid - invalid, diag.builds - builds))
+                assert(W.Read().state == "net" and W.Way() == way, c[1] .. ": the way stays")
+            end
+            R.Fit = keep.fit
+            -- (no limit from here on: all of the detour is in the net again, with your new pieces beside it - and a
+            -- shared fall, far off)
+            put(50, 50, 1, 0, { fall = true })
+            Core.SetLimits()
+            ns.PathsChanged(Z, "gone")
+            advance(2)
+            assert(W.Read().state == "net" and W.Way() == way and net.shared == 19 and net.left == 0, ("test setup: no limit any more: %d shared pieces"):format(net.shared))
+            -- the control: where the net in use has the shared piece's edge - at once (the store is not asked)
+            R.Fit = function() return false end
+            local invalid = diag.invalid
+            mine(key(20, 13, 0, 1))
+            assert(diag.invalid == invalid + 1 and W.Read().state == "line", "your new piece on a shared edge of the net in use: at once")
+            invalid = diag.invalid
+            advance(2)
+            mine(key(30, 12, 0, 1)) -- (against the shared 30,13 -> 30,12: your way back takes its place)
+            assert(diag.invalid == invalid + 1 and W.Read().state == "line", "your new piece against a shared edge of the net in use: at once")
+            advance(2)
+            -- ... and against a shared fall: it has the one edge, down - your way back would stand exactly there
+            assert(edge(inUse(), 50, 50, 51, 50) == ("%.2f %d"):format(25, OBS + FALL + FOREIGN) and edge(inUse(), 51, 50, 50, 50) == "none", "test setup: the shared fall is in the net, one way")
+            invalid = diag.invalid
+            mine(key(51, 50, -1, 0))
+            assert(diag.invalid == invalid + 1 and W.Read().state == "line", "your new piece against a shared fall of the net in use: at once")
+            R.Fit = keep.fit
+            advance(2)
+            assert(edge(inUse(), 50, 50, 51, 50) == ("%.2f %d"):format(25, REV) and edge(inUse(), 51, 50, 50, 50) == ("%.2f %d"):format(25, OBS), "the fall's place is your way back now: " .. edge(inUse(), 50, 50, 51, 50))
+            assert(W.Read().state == "net" and net.shared == 16, "test setup: the net again, three edges yours now")
+            way = W.Way()
+            -- a build going on that has taken a shared piece the net in use does not have: the build begins again,
+            -- the net in use and the way stay
+            advance(12) -- (the last build for a booked piece began less than 10 s ago: the next one would wait)
+            W.Clock("build")
+            local builds = diag.builds
+            put(95, 95, 1, 0)
+            assert(diag.builds == builds + 1 and net.building and net.ready, "test setup: a booked piece, its build in the background")
+            local guard = 0
+            while net.building and not ctx.job.fchosen and guard < 2000 do
+                advance(0.05)
+                guard = guard + 1
+            end
+            assert(net.building and ctx.job.fchosen and Core.BuildTakes(ctx, key(95, 95, 1, 0)) == true, "test setup: the build has made its choice and taken the piece")
+            local stale
+            stale, builds, invalid = diag.stale, diag.builds, diag.invalid
+            mine(key(95, 95, 1, 0))
+            assert(diag.stale == stale + 1 and diag.builds == builds + 1 and diag.invalid == invalid and net.building, "your new piece on a shared piece the build has taken: the build begins again")
+            assert(W.Read().state == "net" and W.Way() == way, "the net in use and the way stay")
+            -- your piece somewhere else while a build goes on: nothing begins again
+            guard = 0
+            while net.building and ctx.job.phase == 1 and guard < 2000 do
+                advance(0.05)
+                guard = guard + 1
+            end
+            assert(net.building and ctx.job.phase > 1, "test setup: the build is past its copy of your pieces")
+            stale, builds = diag.stale, diag.builds
+            mine(key(75, 60, 1, 0))
+            assert(diag.stale == stale and diag.builds == builds, "your piece elsewhere: the build goes on")
+            -- before the build has made its choice: the store says whether a piece fit for the net lies there
+            guard = 0
+            while net.building and (ctx.job.phase < Core.BUILD_FOREIGN or ctx.job.phase > Core.BUILD_FOREIGN + 3) and guard < 4000 do
+                advance(0.02)
+                guard = guard + 1
+            end
+            if not (net.building and not ctx.job.fchosen and ctx.job.phase >= Core.BUILD_FOREIGN) then
+                -- (the build ran past the place: one more, stopped earlier)
+                W.Clock("search")
+                ns.PathsChanged(Z, "gone")
+                guard = 0
+                while net.building and ctx.job.phase < Core.BUILD_FOREIGN and guard < 20000 do
+                    advance(0.02)
+                    guard = guard + 1
+                end
+            end
+            assert(net.building and not ctx.job.fchosen and ctx.job.phase >= Core.BUILD_FOREIGN and Core.BuildTakes(ctx, key(20, 11, 0, 1)) == nil,
+                ("test setup: a build reading the shared pieces, its choice not made yet (phase %d)"):format(ctx.job.phase))
+            stale, builds = diag.stale, diag.builds
+            mine(key(20, 12, 0, -1)) -- (against the shared 20,11 -> 20,12)
+            assert(diag.stale + diag.invalid > stale + invalid and diag.builds == builds + 1, "your piece where a piece fit for the net lies: the build begins again (or the net in use, which has its edge, is taken back)")
+            W.Clock("fast")
+            advance(2)
+            local set = inUse()
+            assert(net.ready and edge(set, 20, 11, 20, 12) == ("%.2f %d"):format(25, REV) and edge(set, 95, 95, 96, 95) == ("%.2f %d"):format(25, OBS), "the net at the end: the edges are yours")
         end)
 
     elseif part == "route" then
@@ -1176,7 +1390,7 @@ return function(part, env)
             assert(way.state == "net" and way.source == "net" and W.Way() == wantWay, "with the shared way: around the gap: " .. W.Way())
             assert(Near(way.yards, wantYards) and Near(way.cost, wantCost) and way.guessed == 0, "as long and as dear as the same pieces ridden yourself")
             assert(W.NavWay() == wantWay, "the navigation's way too")
-            assert(ns.WaysSource(run1) == L["Path: your ridden ways"], "the run window's line: " .. tostring(ns.WaysSource(run1)))
+            assert(ns.WaysSource(run1) == L["Path: ridden ways"], "the run window's line: " .. tostring(ns.WaysSource(run1)))
             assert(run1.target == target, "the run rides to the same node")
             -- the arrow: 30 yd ahead along the way - at the corner into the shared way it turns south, not to the node
             W.At(20, 10, -10, 0)
@@ -1239,7 +1453,7 @@ return function(part, env)
             advance(2)
             assert(net.ready and net.shared == 1 and diag.builds == builds + 1, "the first piece fit for the net: the net is built, without 50 pieces of your own")
             chain(line(10, 20, 10))
-            advance(2)
+            advance(12) -- ((R1) the build for the pieces booked after the first begins 10 s after it)
             assert(net.shared == 10 and W.Read().state == "net" and W.Way() == "263,263 513,263", "and the way: " .. tostring(W.Way()))
         end)
 
@@ -1284,7 +1498,7 @@ return function(part, env)
             -- (the operations S1 counts depend on how many frames the mock makes of the ride - its other timers set
             -- that; they are compared frame for frame by tools/ways_shared_sim.lua, which makes its own frames)
             out[#out + 1] = ("builds %d requests %d invalid %d revisions %d"):format(diag.builds - builds0, diag.requests - requests0, diag.invalid - invalid0, diag.revisions - revisions0)
-            local shared, fz = net.shared, net.fz
+            local shared, fz = net.shared, net.pub.fz
             ns.StopRun(true)
             R.Net, R.Fit, R.Copy = keep.net, keep.fit, keep.copy
             return table.concat(out, "\n"), { nets = nets, fits = fits, copies = copies, builds = diag.builds - builds0, shared = shared, fz = fz }
@@ -1329,9 +1543,8 @@ return function(part, env)
                 else
                     -- (the store is read at a build; everything shown and counted is the same)
                     assert(got == base, c[1] .. ": the ride is not what it is with nothing stored: " .. differ(got, base))
-                    -- (a net that was given the store asks for each of your 50 new pieces whether a shared piece fit
-                    -- for the net lies there or against it)
-                    assert(n.shared == 0 and n.fits == 100 and n.copies >= 256 * n.builds and n.copies <= 264 * n.builds, ("%s: nothing in the net; the store's parts read once a build: %d, %d asked"):format(c[1], n.copies, n.fits))
+                    -- ((R1 M2) your new pieces are looked up in the net in use, not in the store: nothing is asked)
+                    assert(n.shared == 0 and n.fits == 0 and n.copies >= 256 * n.builds and n.copies <= 264 * n.builds, ("%s: nothing in the net; the store's parts read once a build: %d, %d asked"):format(c[1], n.copies, n.fits))
                 end
             end)
         end
@@ -1349,6 +1562,12 @@ return function(part, env)
             local hint = GathercraftPanel.sharedText
             assert(hint and hint.__text == L["Some shared ways left out."], "the run window has the hint's line")
             assert(L["Some shared ways left out."] ~= nil and L["Shared pieces in the network: %d (left out: %d, covered by your own: %d)."] ~= nil, "the two texts")
+            -- (R1) the way's line names no owner: the way may lead over ways others rode
+            assert(ns.Locales.deDE["Path: ridden ways"] == "Weg: gerittene Wege" and ns.Locales.deDE["Path: ridden ways (%d%% guessed)"] == "Weg: gerittene Wege (%d%% geraten)",
+                "the German line of the way: " .. tostring(ns.Locales.deDE["Path: ridden ways"]))
+            for _, lang in ipairs({ "deDE", "esES", "frFR", "itIT", "koKR", "ptBR", "ruRU", "zhCN", "zhTW" }) do
+                assert(ns.Locales[lang]["Path: ridden ways"] and ns.Locales[lang]["Path: ridden ways (%d%% guessed)"] and not ns.Locales[lang]["Path: your ridden ways"], lang .. ": the way's line under its new key")
+            end
             local function says(a, b, c)
                 for i = #printed, 1, -1 do printed[i] = nil end
                 slash("ways")
@@ -1367,6 +1586,8 @@ return function(part, env)
             local run1 = W.Run({ W.Node(20, 10) }, 2)
             local nav, net = state()
             assert(net.shared == 10 and net.left == 0 and net.covered == 2 and not hint:IsShown(), "no limit in the way: ten in the net, two covered, no hint")
+            local shownLine = GathercraftPanel.sourceText:GetText()
+            assert(shownLine == L["Path: ridden ways"] and not shownLine:lower():find("your", 1, true) and not shownLine:lower():find("deine", 1, true), "the way's line: " .. tostring(shownLine))
             assert(says(10, 0, 2), "/gcr ways: 10, 0, 2")
             -- at the limit: the hint under the way's line, the numbers in /gcr ways
             Core.SetLimits(14, 1000) -- (your ride has 11 squares)
@@ -1427,6 +1648,298 @@ return function(part, env)
         db.language = keepLang
         ns.ApplyLanguage()
         if not ok then error(err, 0) end
+    elseif part == "stamps" then
+        -- (R1 M1, Codex' check of the build) the net in use and the build going on each have their own stamp: a build
+        -- begun after midnight never makes the net in use, built yesterday, a net of today
+        local e = {}
+        WAYS.Ride(e, line(10, 20, 10))
+        WAYS.Ride(e, line(30, 40, 10))
+        local detour = join(column(20, 10, 14), line(20, 30, 14), column(30, 14, 10))
+        for _, first in ipairs({ "the head's tick", "a reader" }) do
+            run(e, function(W)
+                -- Codex' probe: 18 pieces needed for the way, 90 days old; the way of the net is shown
+                chain(detour, { day = today - 90 })
+                W.At(10, 10)
+                local run1 = W.Run({ W.Node(40, 10) }, 2)
+                local nav, net = state()
+                assert(W.Read().state == "net" and net.shared == 18 and net.pub.fz and net.pub.day == today, "test setup: the way across the gap, the net stamped with today")
+                -- the look through the store is held; the day turns; before the first tick of the day another piece
+                -- is booked with two codes (as a message's last step books it)
+                R.Work = function() return 0 end
+                today = today + 1
+                local invalid, builds = diag.invalid, diag.builds
+                put(70, 70, 1, 0)
+                assert(diag.invalid == invalid and diag.builds == builds + 1 and net.building and net.ready, "test setup: the booking begins a build in the background")
+                assert(net.bld.day == today and net.pub.day == today - 1, ("the build has the new day, the net in use keeps its own: %s, %s"):format(tostring(net.bld.day), tostring(net.pub.day)))
+                local px, py = W.World(W.Where())
+                if first == "the head's tick" then
+                    -- the real tick, with a place and an instance that can be read
+                    ns.WaysTick(run1, px, py, run1.instance)
+                    assert(diag.invalid == invalid + 1, "the first tick of the day takes the net of yesterday back")
+                end
+                assert(W.Read().state == "line" and ns.WaysArrow(run1, px, py) == nil, first .. ": line and arrow of yesterday's net are gone")
+                assert(diag.invalid == invalid + 1 and ns.WaysSource(run1) == L["Path: straight line"], first .. ": taken back once, the run window says the straight line")
+                advance(2)
+                assert(net.ready and net.shared == 1 and net.pub.day == today and W.Read().state == "line" and R.Count() == 19,
+                    ("the net of today: the piece of today in it, none of the 18 that are 91 days old (still stored): %d"):format(net.shared))
+            end)
+        end
+        -- the night turns while the FIRST build goes on (no net in use yet)
+        for _, how in ipairs({ "only the work goes on", "a tick comes" }) do
+            run(e, function(W)
+                chain(detour, { day = today - 90 })
+                W.Clock("search") -- (a frame has room for one small step: the build goes over hundreds of frames)
+                W.At(10, 10)
+                local run1 = W.Run({ W.Node(40, 10) }, 0.3)
+                local nav, net, req, ctx = state()
+                assert(net.building and not net.ready and net.bld.fz and net.bld.day == today and not net.pub.fz, "test setup: the first build goes on, stamped with today")
+                R.Work = function() return 0 end
+                today = today + 1
+                local stale, builds, invalid = diag.stale, diag.builds, diag.invalid
+                if how == "a tick comes" then
+                    ns.WaysTick(run1, W.World(W.Where()), nil, run1.instance)
+                else
+                    -- no tick and no reader: the work frame alone, at times of its own (a frame is one value of the game's clock)
+                    local work = select(7, ns.WaysState())
+                    local step = work:GetScript("OnUpdate")
+                    local keepTime, clock = GetTime, GetTime()
+                    GetTime = function() return clock end
+                    local ok, err = pcall(function()
+                        local guard = 0
+                        repeat
+                            clock = clock + 1 / 4096
+                            step(work, 1 / 4096)
+                            guard = guard + 1
+                        until diag.stale > stale or not net.building or guard > 12000
+                    end)
+                    GetTime = keepTime
+                    if not ok then error(err, 0) end
+                end
+                assert(diag.stale == stale + 1 and not net.ready and diag.invalid == invalid, how .. ": the build of yesterday is never used")
+                assert(net.building and net.bld.day == today and diag.builds == builds + 1, how .. ": a build of today has begun in its place")
+                W.Clock("fast")
+                advance(2)
+                assert(net.ready and net.shared == 0 and net.pub.day == today and W.Read().state == "line" and R.Count() == 18, how .. ": its net has none of the pieces that are 91 days old")
+            end)
+        end
+        -- a build that ends when Use was turned off and on meanwhile (the release is another one): not used either
+        run(e, function(W)
+            chain(detour)
+            W.At(10, 10)
+            W.Run({ W.Node(40, 10) }, 2)
+            local nav, net = state()
+            assert(net.shared == 18, "test setup: the net with the shared way")
+            W.Clock("search")
+            ns.StopRun(true)
+            local run2 = W.Run({ W.Node(40, 10) }, 0.3)
+            nav, net = state()
+            assert(net.building and not net.ready and net.bld.fz, "test setup: a first build goes on")
+            R.Work = function() return 0 end
+            WS.Set("use", false)
+            WS.Set("use", true)
+            local stale = diag.stale
+            ns.WaysTick(run2, W.World(W.Where()), nil, run2.instance)
+            assert(diag.stale == stale + 1 and net.building and not net.bld.fz, "the build begun before Use off and on is begun again - without shared pieces, the release is not given yet")
+            W.Clock("fast")
+            advance(2)
+            assert(net.ready and net.shared == 0 and W.Read().state == "line", "its net is your own")
+            R.Work = keep.work
+            advance(3)
+            assert(net.shared == 18 and W.Read().state == "net", "after the look through the store: the shared way again")
+        end)
+
+    elseif part == "spacing" then
+        -- (R1, Claude's decision on Nr. 1) builds asked for by booked messages begin 10 s apart at the least
+        local e = {}
+        WAYS.Ride(e, line(10, 20, 10))
+        WAYS.Ride(e, line(30, 40, 10))
+        local detour = join(column(20, 10, 14), line(20, 30, 14), column(30, 14, 10))
+        assert(select(7, ns.WaysLimits()) == 10, "the least time between two such builds is 10 s")
+        run(e, function(W)
+            W.At(10, 10)
+            local run1 = W.Run({ W.Node(40, 10) }, 2)
+            local nav, net = state()
+            assert(W.Read().state == "line" and net.ready and net.sAt == nil, "test setup: a gap in your net, no build for a booked message yet")
+            -- 1. the first way fit for the net: its build at once; what is booked after it waits - and is read by that
+            -- build all the same (it reads the store as it is)
+            local builds = diag.builds
+            chain(detour)
+            assert(diag.builds == builds + 1 and net.building and net.pending, "the first booked piece: a build at once; the others wait")
+            advance(2)
+            assert(net.shared == 18 and W.Read().state == "net", "the first build has all that was booked when it read")
+            assert(diag.builds == builds + 1 and net.pending, "what waits: no build yet")
+            advance(7.5)
+            assert(diag.builds == builds + 1 and net.pending, "9.5 s after the first build began: still none")
+            advance(1)
+            assert(diag.builds == builds + 2 and not net.pending, "10 s after it: the one build for all that waited")
+            advance(12)
+            assert(diag.builds == builds + 2, "and no more")
+            -- 2. 30 s of bookings a second apart: builds 10 s apart, with what is booked by then; the last state arrives
+            local starts, shared, clock, last, was = {}, {}, 0, diag.builds, net.building
+            for s = 1, 30 do
+                put(100 + s, 100, 1, 0)
+                for _ = 1, 10 do
+                    if diag.builds ~= last then
+                        last = diag.builds
+                        starts[#starts + 1] = clock
+                    end
+                    if was and not net.building then shared[#shared + 1] = net.shared end
+                    was = net.building
+                    advance(0.1)
+                    clock = clock + 0.1
+                end
+            end
+            for _ = 1, 150 do
+                if diag.builds ~= last then
+                    last = diag.builds
+                    starts[#starts + 1] = clock
+                end
+                if was and not net.building then shared[#shared + 1] = net.shared end
+                was = net.building
+                advance(0.1)
+                clock = clock + 0.1
+            end
+            local said = ("builds began at %s s, their nets had %s shared pieces"):format(table.concat(starts, ", "), table.concat(shared, ", "))
+            assert(#starts == 4 and #shared == 4, "four builds for 30 bookings: " .. said)
+            assert(starts[1] < 0.15, "the first at once: " .. said)
+            for i = 2, 4 do
+                assert(starts[i] - starts[i - 1] >= 10 - 0.001 and starts[i] - starts[i - 1] < 10.3, "10 s apart: " .. said)
+            end
+            assert(starts[4] < 30.4, "no wait begins anew with a booking: the last build begins 30 s after the first: " .. said)
+            assert(shared[1] >= 19 and shared[2] >= 18 + 10 and shared[2] > shared[1] and shared[3] >= 18 + 20 and shared[3] > shared[2] and shared[4] == 48,
+                "the states in between arrive, and the last one: " .. said)
+            assert(not net.pending and net.shared == 48, "nothing waits at the end")
+            -- 3. what is at once stays at once, whatever was built a moment ago
+            put(139, 100, 1, 0)
+            advance(2)
+            put(140, 100, 1, 0)
+            assert(net.pending and net.shared == 49, "test setup: a booking waits (the last build began less than 10 s ago)")
+            local invalid = diag.invalid
+            WS.Set("use", false)
+            assert(W.Read().state == "line" and diag.invalid == invalid + 1, "Use off: at once")
+            -- the release is not a booking: its build does not wait
+            builds = diag.builds
+            WS.Set("use", true)
+            advance(3)
+            assert(net.shared == 50 and W.Read().state == "net" and diag.builds >= builds + 1, "Use on: after the look through the store, without 10 s more")
+            put(141, 100, 1, 0)
+            assert(net.pending, "test setup: a booking waits again")
+            invalid = diag.invalid
+            slash("ways clear")
+            assert(W.Read().state == "line" and diag.invalid == invalid + 1 and not net.pending, "clear: at once, and nothing waits")
+        end)
+        -- 4. the run's end and another zone drop what waits
+        run(e, function(W)
+            chain(detour)
+            W.At(10, 10)
+            local run1 = W.Run({ W.Node(40, 10) }, 2)
+            local nav, net = state()
+            put(100, 100, 1, 0)
+            advance(2)
+            put(101, 100, 1, 0)
+            assert(net.pending and net.sAt, "test setup: a booking waits for its build")
+            ns.StopRun(true)
+            assert(not net.pending and net.sAt == nil, "the run stopped: nothing waits")
+            local builds = diag.builds
+            run1 = W.Run({ W.Node(40, 10) }, 2)
+            nav, net = state()
+            advance(12)
+            assert(diag.builds == builds + 1 and net.shared == 20, ("the new run: its one build, with all that is booked: %d builds"):format(diag.builds - builds))
+            put(102, 100, 1, 0)
+            advance(2)
+            put(103, 100, 1, 0)
+            assert(net.pending, "test setup: a booking waits again")
+            -- you leave the zone (the node lies on another map now)
+            env.player.map = Z + 1
+            advance(0.5)
+            assert(net.mapID == nil and not net.pending and net.sAt == nil, "another zone: nothing waits")
+            builds = diag.builds
+            env.player.map = Z
+            advance(12)
+            assert(net.mapID == Z and diag.builds == builds + 1 and net.shared == 22, ("back in the zone: one build, with all that is booked: %d builds"):format(diag.builds - builds))
+        end)
+
+    elseif part == "timeout" then
+        -- (Codex' check, Nr. 9) a build gives up after 5 s - each choice of the shared pieces made again has its own 5 s
+        run(nil, function(W)
+            local e = {}
+            WAYS.Ride(e, line(100, 120, 10))
+            W.Pieces(e)
+            for x = 100, 118, 2 do put(x, 11, 0, 1) end
+            Core.SetLimits(1000, 60) -- (the connectors bring the net above the limit once: the choice is made again)
+            local _, _, _, _, BUILD_SECONDS = ns.WaysLimits()
+            assert(BUILD_SECONDS == 5, "a build gives up after 5 s")
+            W.Clock("search") -- (a frame has room for one small step: the build goes over hundreds of frames)
+            W.At(100, 10)
+            local run1 = W.Run({ W.Node(120, 10) }, 0.3)
+            local nav, net, req, ctx = state()
+            local job = ctx.job
+            assert(net.building and not net.ready and job.tries == 0, "test setup: the first choice is being worked on")
+            local work = select(7, ns.WaysState())
+            local step = work:GetScript("OnUpdate")
+            -- the game's clock is held from here on (no timer runs, only the work frame): t0 is when the build began
+            local keepTime, t0 = GetTime, net.t0
+            local clock = GetTime()
+            GetTime = function() return clock end
+            local ok, err = pcall(function()
+                local function frame(at)
+                    clock = at
+                    step(work, 0.001)
+                end
+                -- the first choice at 4.875 s: still within its 5 s
+                frame(t0 + 4.875)
+                assert(net.building and net.over == nil and job.tries == 0, "4.875 s: the build goes on")
+                -- frames a millionth of a second apart, until the choice is made again
+                local at, guard = t0 + 4.875, 0
+                repeat
+                    at = at + 1 / 1048576
+                    frame(at)
+                    guard = guard + 1
+                until job.tries > 0 or not net.building or guard > 20000
+                assert(job.tries == 1 and net.building, ("test setup: the choice was made again once (after %d frames)"):format(guard))
+                assert(at - t0 < 5 and net.t0 == at, "the choice made again begins its own 5 s: " .. net.t0 - t0)
+                local t1 = net.t0
+                -- 0.25 s later - more than 5 s after the build began: it goes on
+                frame(t1 + 0.25)
+                assert(net.building and net.over == nil and clock - t0 > 5, "5.125 s after the build began, 0.25 s after the new choice: the build goes on")
+                -- exactly 5 s after the new choice: still allowed
+                frame(t1 + 5)
+                assert(clock - t1 == 5 and net.building and net.over == nil and job.tries == 1, "5.0 s after the new choice: the build goes on")
+                -- a little more: given up
+                local late = diag.late
+                frame(t1 + 5 + 1 / 128)
+                assert(not net.building and not net.ready and net.over == "time" and diag.late == late + 1, "5.008 s after the new choice: the build is given up")
+            end)
+            GetTime = keepTime
+            if not ok then error(err, 0) end
+        end)
+
+    elseif part == "alone" then
+        -- (Nr. 3) the build that ends with your own net alone, after four more choices, is counted and said
+        run(nil, function(W)
+            local e = {}
+            for x = 100, 129 do WAYS.Piece(e, x, 10, 0, 1) end        -- 30 bits side by side: 60 edges, 29 connectors
+            W.Pieces(e)
+            for x = 100, 119 do put(x, 5, 0, 1, { fall = true }) end  -- 20 falls side by side
+            for x = 100, 128 do put(x, 10, 1, 0, { fall = true }) end -- 29 falls that join your bits
+            Core.SetLimits(1000, 118)
+            local alone = diag.alone
+            W.At(100, 10)
+            local run1 = W.Run({ W.Node(129, 11) }, 3)
+            local nav, net, req, ctx = state()
+            assert(net.ready and net.shared == 0 and net.left == 49 and ctx.job.tries == 5, ("your own net alone, 49 shared pieces left out: %d in, %d out"):format(net.shared, net.left))
+            assert(diag.alone == alone + 1, "counted once: " .. diag.alone - alone)
+            assert(GathercraftPanel.sharedText:IsShown(), "the run window says that shared ways were left out")
+            assert(ns.WaysPerf():find(("; shared ways: %d booked changes, %d builds begun again or not used, %d times your own net alone at the edges' limit"):format(diag.revisions, diag.stale, diag.alone), 1, true),
+                "/gcr perf on says it: " .. ns.WaysPerf():sub(-140))
+            assert(W.Read().state == "net", "your own way is shown")
+            -- with room for all of them: none left out, nothing counted
+            Core.SetLimits(1000, 147)
+            ns.PathsChanged(Z, "gone")
+            advance(2)
+            assert(net.shared == 49 and net.left == 0 and diag.alone == alone + 1 and not GathercraftPanel.sharedText:IsShown(), "147 edges: all 49 in")
+        end)
+
     elseif part == "paths" then
         -- (Nachtrag 1 N2) Paths tells the key of a piece that is new - a real ride, the real recording
         local P = env.PathsWorld()
