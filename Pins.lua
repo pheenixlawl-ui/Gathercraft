@@ -321,6 +321,8 @@ local function WorldPinHidden(pin) worldShown[pin] = nil end
 -- (/gcr perf on: the pins' own scripts, wrapped once - not once per pin)
 local KeepLayerW, WorldPinShownW, WorldPinHiddenW = Wrap("Pins", KeepLayer), Wrap("Pins", WorldPinShown), Wrap("Pins", WorldPinHidden)
 local ShowTooltipW = Wrap("Pins", ShowTooltip)
+-- (0.2.6 A1, F2 §5) one OnLeave for every pin, not one function a pin (0.97 MB for the 23,561 frames of 28.11.2026)
+local function HideTooltip() GameTooltip:Hide() end
 local function CreatePin()
     local pin = CreateFrame("Frame", nil, UIParent)
     pin:HookScript("OnShow", KeepLayerW)
@@ -331,7 +333,7 @@ local function CreatePin()
     pin.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92) -- crop the icon border
     pin:EnableMouse(true)
     pin:SetScript("OnEnter", ShowTooltipW)
-    pin:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    pin:SetScript("OnLeave", HideTooltip)
     pin:Hide()
     return pin
 end
