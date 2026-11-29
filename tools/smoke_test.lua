@@ -41506,6 +41506,12 @@ for _, part in ipairs({ "merge", "window", "quota", "origin", "validate", "store
         assert(loadfile(ROOT .. "/tools/ways_receive_test.lua"))()(part, { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note, timers = timers, eventFrames = eventFrames })
     end)
 end
+-- (0.2.6, S4a-4) the shared ways in the route's net
+for _, part in ipairs({ "net", "priority", "limits", "booked", "switches", "changes", "route", "off", "status" }) do
+    step("S4a-4: " .. part, function()
+        assert(loadfile(ROOT .. "/tools/ways_shared_test.lua"))()(part, { ns = ns, fire = fire, advance = advance, slash = slash, root = ROOT, WAYS = WAYS })
+    end)
+end
 -- (0.2.5 a9, the merge of the release 0.2.4 - Codex' points from the look at the probe merge) the node messages'
 -- sending of 0.2.4 and the ways' P and W through the one send tick, together; the login of 0.2.4 with the ways' sync on
 for _, m in ipairs({

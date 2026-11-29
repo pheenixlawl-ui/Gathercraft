@@ -1,0 +1,506 @@
+-- Ways (0.2.6, S4a-4): the route's net with and without shared pieces - a ride played frame by frame with the real
+-- addon code inside the mini WoW of tools/smoke_test.lua (mode sim), and what the shared pieces cost (mode measure).
+--
+-- Usage:
+--   luajit tools/ways_shared_sim.lua <Gathercraft folder> mode=sim [variant=own|off|on|relock|grow|all] [seed=1] [requests=40]
+--   luajit tools/ways_shared_sim.lua <Gathercraft folder> mode=measure [case=own|store|collector|limit|all] [requests=30]
+--
+-- sim: a made-up zone - two fields of ridden squares with a gap between them and a long ridden way around it; nodes
+-- by the seed, one after another. Every frame is made here (60 a second), the addon's clock goes by the operations
+-- it counts: the same input gives the same output, to the count of its work. The variants:
+--   own      nothing stored (it runs on a Gathercraft before S4a-4 as well: the comparison "before / after")
+--   off      the foreign store full, "Use shared ways" off (before S4a-4: the store full - it was never read)
+--   on       the store full, Use on: the way across the gap
+--   relock   as on; after half of the nodes Use off
+--   grow     the way across the gap has one sender code; after a quarter of the nodes the second sender's message
+-- own and off must give the same lines; on must not. Each line: the node, the way of the navigation (its corners,
+-- yards, cost, guessed share), the line shown and where the arrow points.
+--
+-- measure: the performance counter is the clock. What the numbers are worth: LuaJIT without its compiler is the
+-- nearest thing to the game's Lua on this computer, and several times faster than it; the maps are the mock's.
+-- The frame sums show that the rules hold (S1: no frame above 1.0 ms, no step above 0.25 ms by the addon's own
+-- count; the ways' sync: no frame above 0.5 ms), not what a frame costs in the game.
+local ROOT = arg[1]
+assert(ROOT, "usage: ways_shared_sim.lua <Gathercraft folder> mode=sim|measure [...]")
+local opts = { mode = "sim", variant = "all", case = "all", seed = 1, requests = 40 }
+for i = 2, #arg do
+    local k, v = arg[i]:match("^(%w+)=(.+)$")
+    if k and opts[k] ~= nil then opts[k] = tonumber(v) or v end
+end
+if jit then jit.off() end
+local out = io.write
+local floor, sqrt, max = math.floor, math.sqrt, math.max
+local GRID, Z, OFF = 1024, 1470, 100000
+local ZW, ZH = 12000, 8000
+
+local Clock
+do
+    local ok, ffi = pcall(require, "ffi")
+    if ok and ffi then
+        ffi.cdef("int QueryPerformanceCounter(int64_t *); int QueryPerformanceFrequency(int64_t *);")
+        local c = ffi.new("int64_t[1]")
+        ffi.C.QueryPerformanceFrequency(c)
+        local freq = tonumber(c[0])
+        Clock = function()
+            ffi.C.QueryPerformanceCounter(c)
+            return tonumber(c[0]) * 1000 / freq
+        end
+    else
+        Clock = function() return os.clock() * 1000 end
+    end
+end
+
+local function Pack(count, cost, falls) return ((falls * 1024 + cost) * 256 + count) * 16384 + 300 end
+local function Key(tx, ty, dx, dy) return (ty * GRID + tx) * 9 + (dy + 1) * 3 + (dx + 1) end
+local function Own(e, tx, ty, dx, dy, falls) e[Key(tx, ty, dx, dy)] = falls and Pack(2, 100, 2) or Pack(1, 100, 0) end
+-- a ride back and forth through w x h squares from (ox, oy)
+local function Field(e, ox, oy, w, h)
+    for y = 0, h - 1 do
+        for x = 0, w - 2 do
+            if y % 2 == 0 then Own(e, ox + x, oy + y, 1, 0) else Own(e, ox + x + 1, oy + y, -1, 0) end
+        end
+        if y < h - 1 then Own(e, y % 2 == 0 and ox + w - 1 or ox, oy + y, 0, 1) end
+    end
+    return e
+end
+
+-- A fresh mini WoW: logged in, in the zone, Sync on, in the public Sync channel, Share off (nothing is sent)
+local function World(e)
+    GathercraftDB, WoWFFarmDB = nil, nil
+    HARNESS_ONLY = true
+    arg = { ROOT }
+    local H = dofile(ROOT .. "/tools/smoke_test.lua")
+    local ns, player = H.ns, H.player
+    local HBD = LibStub("HereBeDragons-2.0")
+    HBD.GetZoneSize = function(_, map) if map >= Z and map <= Z + 9 then return ZW, ZH end return 0, 0 end
+    HBD.GetWorldCoordinatesFromZone = function(_, x, y) return x * ZW + OFF, y * ZH, 1 end
+    HBD.GetPlayerWorldPosition = function() return player.x * ZW + OFF, player.y * ZH, 1 end
+    H.profs[1][2], H.profs[1][3], H.profs[2][2], H.profs[2][3] = 300, 300, 300, 300
+    GetChannelName = function(name) if name == "GathercraftSync" then return 7, name end return 0 end
+    UnitFullName = function(u) if u == "player" then return "Test Player", "Forever" end end
+    H.fire("ADDON_LOADED", "Gathercraft")
+    player.map, player.x, player.y = Z, 0.5, 0.5
+    H.fire("PLAYER_LOGIN")
+    H.fire("PLAYER_ENTERING_WORLD")
+    H.advance(5)
+    local db = ns.db
+    db.sync.enabled, db.sync.public = true, true
+    db.waysShareOff, db.waysUseOff, db.waysCollector, db.waysForeign = true, nil, nil, nil
+    debugprofilestop = function() return 0 end -- (the planner always finishes its plan)
+    local pieces = 0
+    for _ in pairs(e) do pieces = pieces + 1 end
+    db.paths = { off = true, hinted = true, zones = { [Z] = { n = pieces, e = e } }, total = pieces }
+    ns.PathsCount()
+    WorldMapFrame:Show()
+    local P = LibStub("HereBeDragons-Pins-2.0")
+    for _, name in ipairs({ "AddMinimapIconWorld", "AddWorldMapIconWorld", "RemoveMinimapIcon", "RemoveWorldMapIcon", "RemoveAllWorldMapIcons", "RemoveAllMinimapIcons" }) do
+        P[name] = function() end
+    end
+    local T = { H = H, ns = ns, player = player, db = db, pieces = pieces, R = ns.WaysReceive, S = ns.WaysSend, WS = ns.WaysSync }
+    local work = select(7, ns.WaysState())
+    local workFn = work:GetScript("OnUpdate")
+    T.frames, T.over, T.syncOver, T.syncPeak = 0, 0, 0, 0
+    -- one frame of a sixtieth of a second: the ways' sync, S1's work, the arrow; returns what S1 took by its own count
+    function T.Frame()
+        H.advance(1 / 60)
+        if T.S and T.S.Frame then
+            local t0 = Clock()
+            T.S.Frame()
+            local ms = Clock() - t0
+            if ms > T.syncPeak then T.syncPeak = ms end
+            if ms > 0.5 then T.syncOver = T.syncOver + 1 end
+        end
+        if work:IsShown() then workFn(work, 1 / 60) end
+        GathercraftArrow:GetScript("OnUpdate")(GathercraftArrow, 1 / 60)
+        T.frames = T.frames + 1
+        local _, sum = ns.WaysDiag()
+        if sum > 1.0 then T.over = T.over + 1 end
+        return sum
+    end
+    function T.Place(tx, ty) player.x, player.y = (tx + 0.5) * 25 / ZW, (ty + 0.5) * 25 / ZH end
+    function T.Node(tx, ty)
+        return { id = "o1731", name = "Copper Vein", type = "ore", x = (tx + 0.5) * 25 / ZW, y = (ty + 0.5) * 25 / ZH, count = 3, last = 1 }
+    end
+    -- the run's node set by hand (as a plan does), frames until its way is found and drawn (or it is the straight line)
+    function T.Settle(limit)
+        local n, ms = 0, 0
+        local nav, net, req
+        repeat
+            ms = ms + T.Frame()
+            n = n + 1
+            nav, net, req = ns.WaysState()
+        until n >= (limit or 600) or (nav and ns.run and nav.node == ns.run.target and nav.asked and not req.active and not net.building
+            and not select(3, ns.RouteWaysHead()).job)
+        return n, ms
+    end
+    function T.Start(fx, fy, tx, ty)
+        T.Place(fx, fy)
+        db.nodes[Z] = { T.Node(tx, ty) }
+        ns.StartRun("ore", Z)
+        assert(ns.run and ns.run.target, "no run")
+        return ns.run
+    end
+    function T.Target(fx, fy, tx, ty)
+        local run = ns.run
+        T.Place(fx, fy)
+        local node = T.Node(tx, ty)
+        local wx, wy = HBD:GetWorldCoordinatesFromZone(node.x, node.y, Z)
+        db.nodes[Z][1] = node
+        run.target, run.targetPoint = node, { node = node, mapID = Z, wx = wx, wy = wy }
+        run.targetBest, run.progressBest, run.lastX = nil, nil, nil
+        run.path[1], run.pointsDirty = run.targetPoint, true
+    end
+    -- a shared piece put into the store as a message's step is, booked at once (codes: how many senders)
+    function T.Put(zone, tx, ty, dx, dy, codes, cost, fall, from)
+        local today = ns.PathsToday()
+        for c = 1, codes do
+            T.R.Put(zone, Key(tx, ty, dx, dy), 1000 + c + (from or 0), cost or 100, not fall, today, db.waysCollector == true)
+        end
+    end
+    -- frames until the look through the store is done (30 at the least; with Use and the collector off there is none)
+    function T.Looked(limit)
+        local n = 0
+        local resting = db.waysUseOff and db.waysCollector ~= true
+        repeat
+            T.Frame()
+            n = n + 1
+        until n >= (limit or 6000) or (n >= 30 and T.R.Pass().run == nil and (resting or T.R.Usable()))
+        return n
+    end
+    return T
+end
+
+---------------------------------------------------------------------------
+-- sim
+---------------------------------------------------------------------------
+local function SimPieces()
+    local e = {}
+    Field(e, 20, 20, 20, 10) -- field A: x 20-39, y 20-29
+    Field(e, 50, 20, 20, 10) -- field B: x 50-69, y 20-29
+    -- (every third column ridden down as well: ways across the rows)
+    for _, ox in ipairs({ 20, 50 }) do
+        for x = 1, 18, 3 do
+            for y = 20, 28 do Own(e, ox + x, y, 0, 1) end
+        end
+    end
+    -- the long way around the gap: from A's lower edge down, east, up to B's lower edge
+    for y = 29, 36 do Own(e, 35, y, 0, 1) end
+    for x = 35, 54 do Own(e, x, 37, 1, 0) end
+    for y = 37, 30, -1 do Own(e, 55, y, 0, -1) end
+    return e
+end
+local function SimStore(T, bridge)
+    -- the way across the gap, row 25: from A's edge (39, 25) to B's edge (50, 25)
+    for x = 39, 49 do T.Put(Z, x, 25, 1, 0, bridge) end
+    -- on your own pieces and against them (never in the net), a fall inside A (down only), pieces with one code
+    for x = 20, 30 do T.Put(Z, x, 20, 1, 0, 2, 300) end
+    for x = 21, 30 do T.Put(Z, x, 22, -1, 0, 2, 300) end
+    for y = 20, 28 do T.Put(Z, 25, y, 0, 1, 2, 150, true) end
+    for x = 39, 49 do T.Put(Z, x, 27, 1, 0, 1) end
+    -- another zone
+    for x = 10, 200 do T.Put(Z + 1, x, 10, 1, 0, 2) end
+end
+local function Sim(variant)
+    local T = World(SimPieces())
+    local ns, db = T.ns, T.db
+    local d = ns.WaysDiag()
+    local base = d.ops
+    ns.WaysClock = function() return (d.ops - base) * 0.0001 end
+    T.S.clock = function() return 0 end -- (the ways' sync does all it has to do in the frame it is asked)
+    if variant ~= "own" then SimStore(T, variant == "grow" and 1 or 2) end
+    if variant == "off" then
+        db.waysUseOff = true
+        T.WS.Refresh()
+    end
+    T.Looked()
+    local seed = opts.seed * 7919 + 17
+    local function Rand(n)
+        seed = (seed * 16807) % 2147483647
+        return seed % n
+    end
+    local function Square(inB)
+        return (inB and 50 or 20) + Rand(20), 20 + Rand(10)
+    end
+    local lines = {}
+    local function Line(i, run)
+        local nav = ns.WaysState()
+        local way = ns.WaysRead(run)
+        local t = { ("%s %s node %.5f,%.5f"):format(tostring(i), way.state, run.target.x, run.target.y) }
+        if way.state ~= "net" then
+            local ctx = select(4, ns.WaysState())
+            t[#t + 1] = "why " .. tostring(ctx and ctx.q.reason)
+        end
+        if nav and nav.core.state == "net" and way.state == "net" then
+            local b = nav.core.front
+            local p = {}
+            for j = 1, b.n do p[j] = ("%.1f,%.1f"):format(b.wx[j] - OFF, b.wy[j]) end
+            t[#t + 1] = ("way %s yards %.3f cost %.3f guessed %.3f %d%%"):format(table.concat(p, " "), b.yards, b.cost, b.guess, b.percent)
+            p = {}
+            for j = 1, way.n do p[j] = ("%.1f,%.1f"):format(way.points.wx[j] - OFF, way.points.wy[j]) end
+            t[#t + 1] = "line " .. table.concat(p, " ")
+        end
+        local px, py = T.player.x * ZW + OFF, T.player.y * ZH
+        local ax, ay = ns.WaysArrow(run, px, py)
+        t[#t + 1] = "arrow " .. (ax and ("%.1f,%.1f"):format(ax - OFF, ay) or "node")
+        t[#t + 1] = "says " .. tostring(ns.WaysSource(run))
+        lines[#lines + 1] = table.concat(t, " | ")
+    end
+    local fx, fy = Square(false)
+    local tx, ty = Square(true)
+    local run = T.Start(fx, fy, tx, ty)
+    T.Settle(3000)
+    Line(0, run)
+    for i = 1, opts.requests do
+        if variant == "relock" and i == floor(opts.requests / 2) + 1 then T.WS.Set("use", false) end
+        if variant == "grow" and i == floor(opts.requests / 4) + 1 then
+            for x = 39, 49 do T.Put(Z, x, 25, 1, 0, 2) end
+        end
+        -- (across the gap, inside field A, inside field B - in turn)
+        local kind = i % 3
+        fx, fy = Square(kind == 2)
+        tx, ty = Square(kind ~= 1)
+        T.Target(fx, fy, tx, ty)
+        T.Settle(600)
+        Line(i, run)
+        -- a few frames of riding towards the way's second corner
+        local nav = ns.WaysState()
+        if nav and nav.core.state == "net" and nav.core.front.n >= 2 then
+            local b = nav.core.front
+            for f = 1, 12 do
+                local k = f / 24
+                T.player.x = (b.wx[1] + (b.wx[2] - b.wx[1]) * k - OFF) / ZW
+                T.player.y = (b.wy[1] + (b.wy[2] - b.wy[1]) * k) / ZH
+                T.Frame()
+            end
+            Line(i + 0.5, run)
+        end
+    end
+    local _, net, _, ctx = ns.WaysState()
+    local set = ctx and ctx.active ~= 0 and ctx.sets[ctx.active]
+    out(("variant %s, seed %d, %d nodes\n"):format(variant, opts.seed, opts.requests))
+    out(table.concat(lines, "\n"), "\n")
+    out(("net %s squares %s edges %s parts\n"):format(tostring(set and set.n), tostring(set and set.m), tostring(set and set.parts)))
+    out(("work: %d operations, %d requests, %d given up, %d late, %d dropped, %d builds, %d over the limits, %d taken back at once; %d frames, %d above 1.0 ms\n")
+        :format(d.ops - base, d.requests, d.cancelled, d.late, d.dropped, d.builds, d.over, d.invalid, T.frames, T.over))
+    if set and set.foreign then
+        out(("shared pieces in the net: %d (left out: %d, covered by your own: %d)\n"):format(net.shared, net.left, net.covered))
+    end
+    ns.StopRun(true)
+end
+
+---------------------------------------------------------------------------
+-- measure
+---------------------------------------------------------------------------
+local function Stat(list)
+    local n = #list
+    if n == 0 then return 0, 0, 0 end
+    local s, sum = {}, 0
+    for i = 1, n do
+        s[i] = list[i]
+        sum = sum + list[i]
+    end
+    table.sort(s)
+    return sum / n, s[max(1, math.ceil(n * 0.9))], s[n]
+end
+-- a W of one chain east from (tx, ty), n steps, written here on its own
+local ALPHA = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+local function Sym(n) return ALPHA:sub(n + 1, n + 1) end
+local function Num(n, len)
+    local s = ""
+    for _ = 1, len do
+        s = Sym(n % 64) .. s
+        n = floor(n / 64)
+    end
+    return s
+end
+local function Wtext(tx, ty, n)
+    return "WA" .. Num(Z, 3) .. Num((tx * 1024 + ty) * 16, 4) .. Sym(32):rep(n)
+end
+local CASES = {
+    own = "your own net alone, nothing stored",
+    store = "30,000 shared pieces in four zones (8,000 in this one), half of them fit for the net",
+    collector = "the collector's store: 200,000 pieces in four zones (50,000 in this one), half of them fit for the net",
+    limit = "your own net at the limits (8,000 squares, about 19,000 edges) and 2,000 shared pieces between its squares",
+}
+local function Measure(case)
+    local e = {}
+    if case == "limit" then
+        Field(e, 20, 20, 100, 80)
+        for x = 0, 99, 5 do
+            for y = 0, 78 do if not ((x == 0 and y % 2 == 1)) then Own(e, 20 + x, 20 + y, 0, 1) end end
+        end
+    else
+        Field(e, 20, 20, 60, 40)
+        for x = 5, 55, 5 do
+            for y = 0, 38 do Own(e, 20 + x, 20 + y, 0, 1) end
+        end
+    end
+    local T = World(e)
+    local ns, db, R, S = T.ns, T.db, T.R, T.S
+    ns.WaysClock = Clock
+    S.clock = Clock
+    local d = ns.WaysDiag()
+    -- the build's steps by their phase: the longest of each, and how many took more than 0.25 ms
+    local Core = ns.WaysCore
+    local stepMax, stepOver, stepN = {}, {}, {}
+    local buildStep = Core.BuildStep
+    Core.BuildStep = function(ctx, budget)
+        local phase = ctx.job.phase
+        local t0 = Clock()
+        local used = buildStep(ctx, budget)
+        local ms = Clock() - t0
+        stepN[phase] = (stepN[phase] or 0) + 1
+        if ms > (stepMax[phase] or 0) then stepMax[phase] = ms end
+        if ms > 0.25 then stepOver[phase] = (stepOver[phase] or 0) + 1 end
+        return used
+    end
+    out(("\ncase %s: %s\n"):format(case, CASES[case]))
+    -- the store
+    local t0 = Clock()
+    local stored, fit = 0, 0
+    if case == "store" or case == "collector" then
+        local rowLen, rows = 100, 80
+        if case == "collector" then
+            db.waysCollector = true
+            T.WS.Refresh()
+            rowLen, rows = 200, 250
+        end
+        for zi = 0, 3 do
+            local n = (case == "store" and zi == 3) and 60 or rows
+            for y = 0, n - 1 do
+                local codes = y % 2 == 0 and (case == "collector" and (y % 4 == 0 and 8 or 2) or 2) or 1
+                for x = 0, rowLen - 1 do
+                    T.Put(Z + zi, 20 + x, 20 + y, 1, 0, codes)
+                    stored = stored + 1
+                    if codes >= 2 and zi == 0 then fit = fit + 1 end
+                end
+            end
+        end
+    elseif case == "limit" then
+        for y = 0, 78 do
+            for x = 1, 97, 4 do
+                if stored < 2000 then
+                    T.Put(Z, 20 + x, 20 + y, 1, 1, 2)
+                    stored, fit = stored + 1, fit + 1
+                end
+            end
+        end
+    end
+    local pieces, capable, zones = R.Count()
+    out(("  stored: %d shared pieces in %d zones, %d fit for the net (%d of them in this zone); %d pieces of your own (filling the store took %.0f ms here, not a frame's work)\n")
+        :format(pieces, zones, capable, fit, T.pieces, Clock() - t0))
+    -- the look through the store (a login, a change of the switches, a new day): until the net is released
+    db.sync.enabled = false
+    T.WS.Refresh()
+    T.Frame()
+    db.sync.enabled = true
+    T.WS.Refresh()
+    T.syncPeak, T.syncOver = 0, 0
+    local f0 = T.frames
+    T.Looked(200000)
+    out(("  the look through the store: %d frames (%.1f s at 60 frames a second); the ways' sync: largest frame %.3f ms, frames above 0.5 ms: %d\n")
+        :format(T.frames - f0, (T.frames - f0) / 60, T.syncPeak, T.syncOver))
+    -- cold: the run starts, the net is built, the first way found and drawn
+    collectgarbage("collect")
+    local kb0 = collectgarbage("count")
+    T.syncPeak, T.syncOver = 0, 0
+    local run = T.Start(25, 25, 60, 50)
+    d.peak, d.step = 0, 0
+    local buildFrames, buildMs = 0, 0
+    local _, net = ns.WaysState()
+    repeat
+        buildMs = buildMs + T.Frame()
+        buildFrames = buildFrames + 1
+        _, net = ns.WaysState()
+    until buildFrames >= 6000 or (net and (net.ready or net.over) and not net.building)
+    local buildPeak, buildStep = d.peak, d.step
+    local _, _, _, ctx = ns.WaysState()
+    local set = ctx and ctx.active ~= 0 and ctx.sets[ctx.active]
+    out(("  the net: %s\n"):format(set and ("%d squares, %d edges, %d parts; shared pieces in it: %d, left out at the limits: %d, covered by your own: %d; the shared pieces chosen again: %d times")
+        :format(set.n, set.m, set.parts, set.foreign or 0, set.fleft or 0, set.fown or 0, ctx.job.tries or 0) or ("none (" .. tostring(net.over) .. ")")))
+    out(("  cold, until the net can be used: %d frames (%.2f s), %.1f ms of S1 work; largest frame %.3f ms, longest step %.3f ms\n")
+        :format(buildFrames, buildFrames / 60, buildMs, buildPeak, buildStep))
+    d.peak, d.step = 0, 0
+    local n, ms = T.Settle(3000)
+    out(("  the first way found and drawn: %d frames more, %.1f ms; largest frame %.3f ms, longest step %.3f ms (%s)\n")
+        :format(n, ms, d.peak, d.step, ns.WaysRead(run).state))
+    collectgarbage("collect")
+    out(("  memory: %.0f KB more than before the run (the net's lists, the search's, the build's work lists)\n"):format(collectgarbage("count") - kb0))
+    -- warm: new nodes again and again
+    local seed = 4711
+    local function Rand(k)
+        seed = (seed * 16807) % 2147483647
+        return seed % k
+    end
+    local fw, fh = (case == "limit") and 100 or 60, (case == "limit") and 80 or 40
+    local msList, frameList, states = {}, {}, {}
+    d.peak, d.step = 0, 0
+    for _ = 1, opts.requests do
+        T.Target(20 + Rand(fw), 20 + Rand(fh), 20 + Rand(fw), 20 + Rand(fh))
+        local fr, m = T.Settle(600)
+        msList[#msList + 1], frameList[#frameList + 1] = m, fr
+        local s = ns.WaysRead(run).state
+        states[s] = (states[s] or 0) + 1
+    end
+    local mMean, mP90, mMax = Stat(msList)
+    local fMean, fP90, fMax = Stat(frameList)
+    out(("  warm, %d new nodes: %d ways of the net, %d straight lines; S1 work per node: mean %.2f ms, 9 of 10 under %.2f ms, at most %.2f ms; frames until the way is drawn: mean %.1f, at most %d; largest frame %.3f ms, longest step %.3f ms\n")
+        :format(opts.requests, states.net or 0, states.line or 0, mMean, mP90, mMax, fMean, fMax, d.peak, d.step))
+    -- a message of another character is taken in while the run goes on: 200 steps, twice (the second sender's makes
+    -- the pieces fit for the net: one new build in the background)
+    if case ~= "own" and case ~= "limit" then
+        local text = Wtext(150, 300, 200)
+        local builds, revisions = d.builds, d.revisions or 0
+        d.peak, d.step = 0, 0
+        T.syncPeak, T.syncOver = 0, 0
+        local f1 = T.frames
+        for _, who in ipairs({ "Ada-Forever", "Bea-Forever" }) do
+            T.H.fire("CHAT_MSG_ADDON", S.PREFIX, text, "CHANNEL", who, nil, nil, 7, "GathercraftSync")
+            local guard = 0
+            repeat
+                T.Frame()
+                guard = guard + 1
+            until guard > 3000 or (R.Waiting() == 0 and R.Job() == nil and S.Queued and S.Queued() == 0)
+        end
+        local taken = T.frames - f1
+        local _, net2 = ns.WaysState()
+        local guard = 0
+        repeat
+            T.Frame()
+            guard = guard + 1
+        until guard > 6000 or not net2.building
+        local p = R.Read(Z, Key(150, 300, 1, 0))
+        local why = {}
+        for k, v in pairs(R.dropped) do
+            if v > 0 then why[#why + 1] = k .. " " .. v end
+        end
+        table.sort(why)
+        out(("  (taken in: %d messages, %d steps; not stored at the limits: %d, pushed out: %d; dropped: %s)\n")
+            :format(R.stats.taken, R.stats.steps, R.stats.full, R.stats.evicted, #why > 0 and table.concat(why, ", ") or "none"))
+        out(("  two messages of 200 steps taken in (%s): %d frames; the ways' sync: largest frame %.3f ms, frames above 0.5 ms: %d; new builds for them: %d (told: %d), done %d frames later; S1 meanwhile: largest frame %.3f ms, longest step %.3f ms\n")
+            :format(p and (#p.ids .. " codes on the first piece") or "not stored", taken, T.syncPeak, T.syncOver, d.builds - builds, (d.revisions or 0) - revisions, guard, d.peak, d.step))
+    end
+    do
+        local t, total, over = {}, 0, 0
+        for phase = 1, 40 do
+            if stepN[phase] then
+                total = total + stepN[phase]
+                over = over + (stepOver[phase] or 0)
+                if stepOver[phase] then t[#t + 1] = ("phase %d: %d of %d, the longest %.3f ms"):format(phase, stepOver[phase], stepN[phase], stepMax[phase]) end
+            end
+        end
+        out(("  the build's steps: %d in all, above 0.25 ms: %d%s\n"):format(total, over, #t > 0 and (" (" .. table.concat(t, "; ") .. ")") or ""))
+    end
+    out(("  in all: %d frames, S1 above 1.0 ms: %d; counted by the addon: %d requests, %d given up, %d late, %d dropped, %d builds, %d over the limits\n")
+        :format(T.frames, T.over, d.requests, d.cancelled, d.late, d.dropped, d.builds, d.over))
+    ns.StopRun(true)
+end
+
+if opts.mode == "sim" then
+    local list = opts.variant == "all" and { "own", "off", "on", "relock", "grow" } or { opts.variant }
+    for _, v in ipairs(list) do Sim(v) end
+else
+    out(("Ways with shared pieces, measured %s with %s\n"):format(os.date("%Y-%m-%d %H:%M"), jit and (jit.version .. ", without its compiler") or _VERSION))
+    local list = opts.case == "all" and { "own", "store", "collector", "limit" } or { opts.case }
+    for _, c in ipairs(list) do Measure(c) end
+end
