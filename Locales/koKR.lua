@@ -776,8 +776,8 @@ ns.Locales.koKR = {
     ["Gaps are guessed. The run window shows the guessed share."] = "빈 곳은 추측입니다. 추측 비율은 채집 경로 창에 표시됩니다.",
     ["The run window shows the guessed share, without the first and last yards (always straight)."] = "채집 경로 창에 추측 비율이 표시됩니다. 처음과 마지막 몇 미터(항상 직선)는 제외됩니다.",
     ["Without height, a way may cross under a bridge or into a cave."] = "높이 정보가 없어 길이 다리 밑이나 동굴 안으로 이어질 수 있습니다.",
-    ["Path: your ridden ways"] = "길: 내가 다닌 길",
-    ["Path: your ridden ways (%d%% guessed)"] = "길: 내가 다닌 길 (%d%% 추측)",
+    ["Path: ridden ways"] = "길: 내가 다닌 길",
+    ["Path: ridden ways (%d%% guessed)"] = "길: 내가 다닌 길 (%d%% 추측)",
     ["Path: straight line"] = "길: 직선",
 
     ["Ways"] = "경로",

@@ -776,8 +776,8 @@ ns.Locales.frFR = {
     ["Gaps are guessed. The run window shows the guessed share."] = "Les trous sont devinés. La fenêtre de tournée montre la part devinée.",
     ["The run window shows the guessed share, without the first and last yards (always straight)."] = "La fenêtre de tournée montre la part devinée, sans les premiers et derniers mètres (toujours droits).",
     ["Without height, a way may cross under a bridge or into a cave."] = "Sans altitude, un chemin peut passer sous un pont ou entrer dans une grotte.",
-    ["Path: your ridden ways"] = "Chemin : tes chemins parcourus",
-    ["Path: your ridden ways (%d%% guessed)"] = "Chemin : tes chemins parcourus (%d%% deviné)",
+    ["Path: ridden ways"] = "Chemin : tes chemins parcourus",
+    ["Path: ridden ways (%d%% guessed)"] = "Chemin : tes chemins parcourus (%d%% deviné)",
     ["Path: straight line"] = "Chemin : ligne droite",
 
     ["Ways"] = "Chemins",

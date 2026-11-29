@@ -776,8 +776,8 @@ ns.Locales.zhTW = {
     ["Gaps are guessed. The run window shows the guessed share."] = "空隙是推測的。推測部分的比例顯示在採集路線視窗中。",
     ["The run window shows the guessed share, without the first and last yards (always straight)."] = "採集路線視窗顯示推測部分所佔比例，不含起點和終點的幾碼（始終為直線）。",
     ["Without height, a way may cross under a bridge or into a cave."] = "沒有高度資訊，路徑可能從橋下穿過或通往洞穴。",
-    ["Path: your ridden ways"] = "路徑：你走過的路",
-    ["Path: your ridden ways (%d%% guessed)"] = "路徑：你走過的路（%d%% 為推測）",
+    ["Path: ridden ways"] = "路徑：你走過的路",
+    ["Path: ridden ways (%d%% guessed)"] = "路徑：你走過的路（%d%% 為推測）",
     ["Path: straight line"] = "路徑：直線",
 
     ["Ways"] = "路徑",

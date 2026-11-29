@@ -776,8 +776,8 @@ ns.Locales.ruRU = {
     ["Gaps are guessed. The run window shows the guessed share."] = "Промежутки — догадка. Долю догадок показывает окно маршрута.",
     ["The run window shows the guessed share, without the first and last yards (always straight)."] = "Окно маршрута показывает долю догадок, без первых и последних метров (они всегда прямые).",
     ["Without height, a way may cross under a bridge or into a cave."] = "Без высоты путь может пройти под мостом или уйти в пещеру.",
-    ["Path: your ridden ways"] = "Путь: ваши пути",
-    ["Path: your ridden ways (%d%% guessed)"] = "Путь: ваши пути (%d%% — догадка)",
+    ["Path: ridden ways"] = "Путь: ваши пути",
+    ["Path: ridden ways (%d%% guessed)"] = "Путь: ваши пути (%d%% — догадка)",
     ["Path: straight line"] = "Путь: по прямой",
 
     ["Ways"] = "Пути",

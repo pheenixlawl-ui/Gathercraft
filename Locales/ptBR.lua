@@ -776,8 +776,8 @@ ns.Locales.ptBR = {
     ["Gaps are guessed. The run window shows the guessed share."] = "As lacunas são estimadas. A janela da rota mostra a parte estimada.",
     ["The run window shows the guessed share, without the first and last yards (always straight)."] = "A janela da rota mostra a parte estimada, sem os primeiros e últimos metros (sempre retos).",
     ["Without height, a way may cross under a bridge or into a cave."] = "Sem altura, um caminho pode passar sob uma ponte ou entrar em uma caverna.",
-    ["Path: your ridden ways"] = "Caminho: seus caminhos percorridos",
-    ["Path: your ridden ways (%d%% guessed)"] = "Caminho: seus caminhos percorridos (%d%% estimado)",
+    ["Path: ridden ways"] = "Caminho: seus caminhos percorridos",
+    ["Path: ridden ways (%d%% guessed)"] = "Caminho: seus caminhos percorridos (%d%% estimado)",
     ["Path: straight line"] = "Caminho: linha reta",
 
     ["Ways"] = "Caminhos",

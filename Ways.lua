@@ -2978,6 +2978,7 @@ local STEP_AIM_MS = 0.125
 local REQUEST_SECONDS = 2  -- a request not done by then is given up
 local BUILD_SECONDS = 5    -- ... a build
 local REBUILD_PIECES = 50  -- this many new pieces in the zone: the net is built anew
+local REVISE_SECONDS = 10  -- (0.2.6-s4a4-2) between the starts of two builds asked for by booked messages of shared ways
 local OPS_MIN, OPS_MAX = 16, 200000
 local STEPS_MAX = 64       -- steps in one frame at the most (a clock that stands still must not hold the frame)
 
@@ -2994,7 +2995,10 @@ M.mark = nil
 -- The frame sum: what S1 took in the frame going on (a frame is one value of GetTime)
 local frameAt, frameSum = -1, 0
 local diag = { peak = 0, step = 0, requests = 0, cancelled = 0, late = 0, over = 0, builds = 0, invalid = 0, dropped = 0, ops = 0,
-    revisions = 0, -- (0.2.6, S4a-4) new builds asked for by the shared pieces (a message booked, the release)
+    -- (0.2.6, S4a-4) revisions: booked messages (and releases) that asked for a new build; (R1) alone: builds that
+    -- ended with your own net alone because the shared pieces did not fit with their connectors after four more
+    -- choices; stale: builds begun again or not used because what they read no longer held
+    revisions = 0, alone = 0, stale = 0,
     threads = 0, repaired = 0, fellCount = 0, fellGuard = 0, fellOther = 0, booked = 0, pubReads = 0, pubPeak = 0,
     -- (0.2.4 a9, F4.5 §5, F4.6 §5) ways of the net published, their threads shown; corners drawn round and left sharp by
     -- the check; ways with a corner to round, and of them the ones with an arc
@@ -3042,11 +3046,13 @@ local nav        -- the run's navigation (nil: no S1 work)
 local navRun     -- the run it belongs to
 local gen = 0    -- counts at every start and stop of a run
 local net = { mapID = nil, ready = false, building = false, over = nil, rev = 0, epoch = 0, fresh = 0, t0 = 0, w = 0, h = 0,
-    -- (0.2.6, S4a-4) fz: the build going on or the net in use was given the shared pieces - of the saved data fdb,
-    -- its store fstore, the usage count fusage and the day fday; shared, left, covered: the shared pieces in the net
-    -- in use, those left out at its limits and those your own pieces stand for; again: a build to follow the one
-    -- going on (a message was booked meanwhile); tries: the choices made again in the build going on
-    fz = false, fdb = nil, fstore = nil, fusage = nil, fday = nil, shared = 0, left = 0, covered = 0, again = false, tries = 0 }
+    -- (0.2.6, S4a-4; R1 M1) pub: what the net in use holds by when it was given shared pieces - fz, the saved data db,
+    -- its store, the usage count and the day of its build's start; bld: the same of the build going on (two stamps:
+    -- a build begun today never makes the net in use, built yesterday, one of today). shared, left, covered: the
+    -- shared pieces in the net in use, those left out at its limits and those your own pieces stand for; tries: the
+    -- choices made again in the build going on; pending: a booked message waits for its build, sAt: when the last
+    -- build asked for by a booked message began (nil: none in this zone yet)
+    pub = { fz = false }, bld = { fz = false }, shared = 0, left = 0, covered = 0, tries = 0, pending = false, sAt = nil }
 local req = { active = false }
 local keeping = false -- the rest of the way shown is being looked at against a new net
 local read = { state = "none", n = 0, yards = 0, cost = 0, guessed = 0, percent = 0, seg = 1, pos = 0, serial = 0, pub = 0, straight = false }
@@ -3285,26 +3291,38 @@ local BuildAnew, Rebuild
 --   store ended since both were last turned on, for the saved data of now - what has expired is
 --   gone before anything of it is used). Until then a net is built from your own pieces alone;
 --   when the release is given WaysReceive.lua says so ("free") and one ordinary new build follows.
---   A net with shared pieces holds while Sync and Use stay on and the saved data and the store
---   are the same (ForeignHolds below, asked by every reader and the head's tick, only while the
---   net has shared pieces). Nothing of S1 changes when the Sync channel is lost, Share is turned
---   off or on, the collector on or off, or the public sharing off.
+--   A net with shared pieces holds while Sync and Use stay on, the saved data and the store are
+--   the same and the day is the day its build began (a piece 91 days old is in no net, also
+--   before the look through the store has taken it out). Asked by every reader and the head's
+--   tick, only while a net or a build has shared pieces. (0.2.6-s4a4-2, R1 M1) The net in use
+--   and the build going on are asked apart, each by its own stamp: a build begun after
+--   midnight leaves the net in use the net of yesterday - gone at the next read. A build that
+--   no longer holds is begun again; one that ends not holding is never used (asked right
+--   before its net would be).
+--   Nothing of S1 changes when the Sync channel is lost, Share is turned off or on, the
+--   collector on or off, or the public sharing off.
 --   What WaysReceive.lua tells of a zone's pieces fit for the net:
 --     "new"    a message is booked that made pieces fit for the first time (their second sender
---              code), normal, or dearer: one ordinary new build in the background for all of
---              them - the net in use stays in use (messages booked while it goes on: one more).
+--              code), normal, or dearer: an ordinary new build in the background - the net in
+--              use stays in use. (R1, Claude's decision) Such builds begin 10 s apart at the
+--              least: the first at once (also right after a build going on), every message
+--              booked before the next may begin waits, and then ONE build reads the store as
+--              it is - no wait begins anew with a message. Another zone or the run's end
+--              drops what waits.
+--     "free"   the release is given: an ordinary new build, at once.
 --     "gone"   pieces are gone (the store cleared): what was found is taken back in this frame -
 --              the search, the line, the arrow, what waits to be shown - the net built anew.
---     "old"    one has expired and is taken out: the same, for a net built on an earlier day (a
---              net of today never had it - the receiver gives no piece older than 90 days).
+--     "old"    one has expired and is taken out: the same, for a net of an earlier day.
 --   And at once, in the same frame, whoever reads first: Use off, Sync off, another store or
---   other saved data (a login, a profile); the first tick of a new day (a piece 91 days old is
---   in no net, also before the look through the store has taken it out).
---   A piece of your own that is new where a shared piece is fit for the net - the same key, or
---   the other way round - changes whose edge it is: at once as well (the ordinary counting of
---   your new pieces, 50 for a new build, is what it was).
+--   other saved data (a login, a profile), another day.
+--   (R1 M2) A piece of your own that is new takes the way back at once only where it takes the
+--   place of a shared piece's edge in the net in use - an edge from its square to the other or
+--   back. Where the net has no such edge (the shared piece there is too old, was left out at
+--   the limits, or stands behind an edge of yours) it is counted as any new piece of yours, 50
+--   for a new build. A build going on that has taken a shared piece there is begun again; the
+--   net in use stays.
 --   With "Use shared ways" off none of this does anything: no build is given shared pieces,
---   the check is one comparison of a flag, the net is your own as before.
+--   the check is one comparison of two flags, the net is your own as before.
 ---------------------------------------------------------------------------
 -- (one table for these helpers: the file's main part has room for 200 local names, Lua 5.1)
 local FS = { NONE = {} } -- (NONE: your own pieces of a zone you have none in - a net of shared pieces alone)
@@ -3317,25 +3335,36 @@ do
             return give
         end
     end
-    -- do the shared pieces the net was given still hold? (cheap: read from the saved data as it is now)
-    local function ForeignHolds()
+    local function Today() return ns.PathsToday and ns.PathsToday() or nil end
+    local function Clear(s) s.fz, s.db, s.store, s.usage, s.day = false, nil, nil, nil, nil end
+    -- does what a stamp was made by still hold? (cheap: read from the saved data as it is now; day: the day too)
+    local function Holds(s, day)
         local db = ns.db
-        local s = db and db.sync
-        return db ~= nil and db == net.fdb and db.waysForeign == net.fstore and s ~= nil and s.enabled == true and not db.waysUseOff
-            and ns.WaysReceive.Usage() == net.fusage
+        local sy = db and db.sync
+        return db ~= nil and db == s.db and db.waysForeign == s.store and sy ~= nil and sy.enabled == true and not db.waysUseOff
+            and ns.WaysReceive.Usage() == s.usage and (not day or Today() == s.day)
     end
-    -- the net was given shared pieces: what it holds by
-    function FS.Watch()
-        net.fz, net.fdb, net.fstore, net.fusage = true, ns.db, ns.db.waysForeign, ns.WaysReceive.Usage()
-        net.fday = ns.PathsToday and ns.PathsToday() or nil
+    -- a build begins: with the shared pieces (f) it gets its stamp. It reads whatever is booked by now (or, without
+    -- them, nothing of it): no booked message waits for a build any more
+    function FS.Building(f)
+        local s = net.bld
+        if f then
+            s.fz, s.db, s.store, s.usage, s.day = true, ns.db, ns.db.waysForeign, ns.WaysReceive.Usage(), Today()
+        else
+            Clear(s)
+        end
+        net.pending = false
     end
-    -- no build and no net has shared pieces (any more)
-    function FS.Unwatch()
-        net.fz, net.fdb, net.fstore, net.fusage, net.fday = false, nil, nil, nil, nil
-    end
+    -- no net in use and no build
     function FS.Reset()
-        FS.Unwatch()
-        net.shared, net.left, net.covered, net.again, net.tries = 0, 0, 0, false, 0
+        Clear(net.pub)
+        Clear(net.bld)
+        net.shared, net.left, net.covered, net.tries = 0, 0, 0, 0
+    end
+    -- another zone, another run: what waited for its build is dropped as well
+    function FS.Leave()
+        FS.Reset()
+        net.pending, net.sAt = false, nil
     end
     -- nothing found in the net of before counts any more: the way is taken back in this frame, the net built anew
     function FS.Invalid()
@@ -3346,43 +3375,91 @@ do
         nav.asked = false
         if net.mapID then BuildAnew() end
     end
-    -- asked by every reader and the head's tick: with shared pieces in the net that no longer hold, it is gone now
-    -- (a net that was given the store and took no piece of it is your own net: it stays, only the watch ends)
+    -- the build going on is begun again (or a build begins); the net in use is not touched
+    function FS.Again()
+        if net.ready then Rebuild() else BuildAnew() end
+    end
+    -- asked by every reader and the head's tick: a net in use with shared pieces that no longer holds is gone now (a
+    -- net that was given the store and took no piece of it is your own net: it stays, only its stamp goes); a build
+    -- going on that no longer holds is begun again
     function FS.Foreign()
-        if net.fz and nav and not ForeignHolds() then
-            if net.shared > 0 or net.building then
-                FS.Invalid()
-            else
-                local hinted = net.left > 0
-                FS.Reset()
-                if hinted then Told() end
-            end
+        if not nav then return end
+        local pub, bld = net.pub, net.bld
+        if pub.fz and not Holds(pub, net.shared > 0) then
+            if net.shared > 0 then return FS.Invalid() end
+            local hinted = net.left > 0
+            Clear(pub)
+            net.left, net.covered = 0, 0
+            if hinted then Told() end
         end
+        if bld.fz and net.building and not Holds(bld, true) then
+            diag.stale = diag.stale + 1
+            FS.Again()
+        end
+    end
+    -- a build is done: may its net be used? (asked right before it is)
+    function FS.Fresh()
+        return not net.bld.fz or Holds(net.bld, true)
+    end
+    -- the build's net is the net in use now: its stamp and its counts
+    function FS.Publish(job, set)
+        local left = net.left
+        net.shared, net.left, net.covered = set.foreign or 0, set.fleft or 0, set.fown or 0
+        local pub, bld = net.pub, net.bld
+        if bld.fz and (job.f or job.fdrop) then
+            pub.fz, pub.db, pub.store, pub.usage, pub.day = true, bld.db, bld.store, bld.usage, bld.day
+        else
+            Clear(pub)
+        end
+        Clear(bld)
+        if job.fdrop then diag.alone = diag.alone + 1 end
+        if (net.left > 0) ~= (left > 0) then Told() end
+    end
+    -- the build a booked message waits for: when none goes on and the last one asked for began 10 s ago or more
+    function FS.Revise()
+        if not (net.pending and nav and net.mapID) or net.building or net.over then return end
+        local now = GetTime()
+        if net.sAt and now - net.sAt < REVISE_SECONDS then return end
+        net.pending, net.sAt = false, now
+        FS.Again()
     end
     -- the key of the piece that goes the other way
     function FS.BackKey(k)
         local dir = k % 9
         return ((k - dir) / 9 + ((dir - dir % 3) / 3 - 1) * GRID + dir % 3 - 1) * 9 + 8 - dir
     end
+    -- (R1 M2) does a piece of yours with this key take the place of a shared piece's edge in the net in use?
+    function FS.Replaces(key)
+        if not (net.ready and net.shared > 0 and ctx and ctx.active ~= 0) then return false end
+        local set = ctx.sets[ctx.active]
+        local dir = key % 9
+        local a = (key - dir) / 9
+        local b = a + ((dir - dir % 3) / 3 - 1) * GRID + dir % 3 - 1
+        local flag = M.Edge(set, a, b)
+        if flag and flag >= FOREIGN then return true end
+        flag = M.Edge(set, b, a)
+        return flag ~= nil and flag >= FOREIGN
+    end
     -- What changed in the shared pieces (WaysReceive.lua tells it; zoneID nil: in every zone)
     function FS.OnShared(zoneID, kind)
         if not nav or not net.mapID or (zoneID and zoneID ~= net.mapID) then return end
         local t0 = Enter()
         if kind == "new" or kind == "free" then
-            -- one ordinary new build for what is booked (or released) - when the net is released and the zone has
-            -- shared pieces; your own pieces above the limits: no net, whatever is shared
+            -- a new build for what is booked (or released) - when the net is released and the zone has shared pieces;
+            -- your own pieces above the limits: no net, whatever is shared
             if not net.over and FS.Shared(net.mapID) then
                 diag.revisions = diag.revisions + 1
-                if net.building then
-                    net.again = true
-                elseif net.ready then
-                    Rebuild()
-                else
-                    BuildAnew()
-                end
+                net.pending = true
+                if kind == "free" then net.sAt = nil end
+                FS.Revise()
             end
-        elseif net.fz and (kind ~= "old" or not ns.PathsToday or ns.PathsToday() ~= net.fday) then
+        elseif kind == "old" then
+            FS.Foreign() -- (a net of an earlier day is gone by its day)
+        elseif net.pub.fz and net.shared > 0 then
             FS.Invalid()
+        elseif net.bld.fz and net.building then
+            diag.stale = diag.stale + 1
+            FS.Again()
         end
         Leave(t0)
     end
@@ -3392,15 +3469,24 @@ end
 local function OnPaths(mapID, kind, key)
     if not nav or (mapID and mapID ~= net.mapID) then return end
     local t0 = Enter()
-    if kind == "new" and key and net.fz and mapID and ns.WaysReceive
-        and (ns.WaysReceive.Fit(mapID, key) or ns.WaysReceive.Fit(mapID, FS.BackKey(key))) then
-        -- (S4a-4) your own piece where a shared one is fit for the net: the edge is yours from now on
+    if kind == "new" and key and mapID and FS.Replaces(key) then
+        -- (S4a-4; R1 M2) your own piece where the net in use has a shared piece's edge: the edge is yours from now on
         FS.Invalid()
     elseif kind == "new" then
         -- a new piece: the copy of a build going on starts again; 50 of them: a new net
         net.fresh = net.fresh + 1
         if net.building then
             M.BuildDisturbed(ctx)
+            -- (R1 M2) a build past its copy of your pieces that has taken a shared piece there - or may yet take
+            -- one: begun again, with your piece; the net in use stays
+            if key and mapID and net.bld.fz and ns.WaysReceive then
+                local takes = M.BuildTakes(ctx, key)
+                if takes == nil then takes = ns.WaysReceive.Fit(mapID, key) or ns.WaysReceive.Fit(mapID, FS.BackKey(key)) end
+                if takes then
+                    diag.stale = diag.stale + 1
+                    FS.Again()
+                end
+            end
         elseif net.fresh >= REBUILD_PIECES and net.mapID then
             if net.ready then Rebuild() else BuildAnew() end
         end
@@ -3432,7 +3518,7 @@ BuildAnew = function()
     end
     ctx = ctx or M.New()
     M.BuildStart(ctx, e, f)
-    if f then FS.Watch() end
+    FS.Building(f)
     net.building, net.t0 = true, GetTime()
     diag.builds = diag.builds + 1
     work:Show()
@@ -3445,10 +3531,10 @@ Rebuild = function()
     local f = FS.Shared(net.mapID)
     if not e and f then e = FS.NONE end
     if not (e and ctx) then return BuildAnew() end
-    net.fresh, net.again, net.tries = 0, false, 0
+    net.fresh, net.tries = 0, 0
     M.BuildStart(ctx, e, f)
-    -- ((S4a-4) the net in use may have shared pieces, the new one too: both are watched)
-    if f then FS.Watch() end
+    -- ((S4a-4; R1 M1) the net in use keeps its stamp, the build gets its own)
+    FS.Building(f)
     net.building, net.t0 = true, GetTime()
     diag.builds = diag.builds + 1
     work:Show()
@@ -3480,7 +3566,7 @@ local function Release()
         ctx = nil
     end
     net.mapID, net.ready, net.building, net.over, net.fresh = nil, false, false, nil, 0
-    FS.Reset()
+    FS.Leave()
     if ns.PathsListen then ns.PathsListen(nil) end
     if ns.WaysReceive and ns.WaysReceive.Listen then ns.WaysReceive.Listen(nil) end
     Told()
@@ -3491,7 +3577,7 @@ local function Begin(run)
     nav = { core = M.NewNav(), state = "none", asked = false, node = nil, nx = nil, ny = nil, tmap = nil, source = nil, stamp = -1 }
     navRun = run
     net.mapID, net.ready, net.building, net.over, net.fresh = nil, false, false, nil, 0
-    FS.Reset()
+    FS.Leave()
     req.active, keeping = false, false
     if ns.PathsListen then ns.PathsListen(OnPaths) end
     if ns.WaysReceive and ns.WaysReceive.Listen then ns.WaysReceive.Listen(FS.OnShared) end
@@ -3523,7 +3609,7 @@ end
 
 -- Is the way shown the way to the run's target of now, from where you are now? (every reader asks this first)
 local function Valid(run)
-    if net.fz then FS.Foreign() end -- ((S4a-4) shared pieces that no longer hold: gone before anything is read)
+    if net.pub.fz or net.bld.fz then FS.Foreign() end -- ((S4a-4) shared pieces that no longer hold: gone before anything is read)
     if not nav or nav.core.state ~= "net" then return false end
     local tp
     if run and run == navRun and run == ns.run then tp = run.targetPoint end
@@ -3553,8 +3639,9 @@ local function Follow(px, py)
 end
 
 local function SourceText(percent)
-    if percent > 0 then return (L["Path: your ridden ways (%d%% guessed)"]):format(percent) end
-    return L["Path: your ridden ways"]
+    -- (0.2.6-s4a4-2: "ridden ways", not "your ridden ways" - the way may lead over ways others rode)
+    if percent > 0 then return (L["Path: ridden ways (%d%% guessed)"]):format(percent) end
+    return L["Path: ridden ways"]
 end
 
 local function Ask(px, py, instance)
@@ -3587,11 +3674,8 @@ local function Tick(run, px, py, instance)
     end
     if nav and navRun ~= run then Release() end
     if not nav then Begin(run) end
-    if net.fz then
-        FS.Foreign() -- (S4a-4)
-        -- (a new day: what is 91 days old now is in no net - built anew at once, the receiver gives none of it)
-        if net.fz and net.shared > 0 and ns.PathsToday and ns.PathsToday() ~= net.fday then FS.Invalid() end
-    end
+    if net.pub.fz or net.bld.fz then FS.Foreign() end -- (S4a-4)
+    if net.pending then FS.Revise() end -- ((R1) the build a booked message waits for, 10 s after the one before)
     local tp = run.targetPoint
     local node = tp.node
     -- readable first: nothing is compared, rounded or worked out before
@@ -3632,7 +3716,7 @@ local function Tick(run, px, py, instance)
         nav.asked = false
         if net.mapID and net.mapID ~= mapID then
             net.mapID, net.ready, net.building = nil, false, false
-            net.fz, net.fdb, net.fstore, net.shared, net.left, net.again = false, nil, nil, 0, 0, false
+            FS.Leave()
             if ctx then M.Drop(ctx) end
         end
         SetState("line")
@@ -3645,6 +3729,7 @@ local function Tick(run, px, py, instance)
         CancelRequest()
         nav.asked = false
         net.mapID, net.w, net.h = mapID, w, h
+        FS.Leave() -- ((R1) what waited for a build in the zone you left is dropped)
         BuildAnew()
     end
     if nav.core.state == "net" then
@@ -3765,6 +3850,7 @@ local function Step()
         local kind = job.phase + 1000 * job.stage -- (0.2.4 a9 R1: each stage of a phase its own setting)
         local stageStart = job.opsKind ~= kind
         job.opsKind = kind
+        local before = ctx.active
         local used = M.BuildStep(ctx, Ops(kind, 400, stageStart))
         -- ((S4a-4) the shared pieces chosen again at the edges' limit: the build begins anew, with its own 5 s)
         if job.tries ~= net.tries then net.tries, net.t0 = job.tries, GetTime() end
@@ -3778,17 +3864,19 @@ local function Step()
                 M.Drop(ctx)
                 Withdraw()
                 CancelRequest()
+            elseif not FS.Fresh() then
+                -- (R1 M1) what the build read no longer holds (another day, Use off and on, another store): its net
+                -- is never used - the net in use, if there is one, stays the one it was; the build begins again
+                ctx.active = before
+                diag.stale = diag.stale + 1
+                FS.Again()
             else
                 net.ready, net.rev = true, net.rev + 1
                 if nav then nav.asked = false end
                 -- (S4a-4) the shared pieces in the net in use, and those left out at its limits (the run window says so)
-                local set = ctx.sets[ctx.active]
-                local left = net.left
-                net.shared, net.left, net.covered = set.foreign or 0, set.fleft or 0, set.fown or 0
-                if not (job.f or job.fdrop) then FS.Unwatch() end
-                if (net.left > 0) ~= (left > 0) then Told() end
-                -- (the store was looked through while this build went on: one more, with its pieces)
-                if net.again then Rebuild() end
+                FS.Publish(job, ctx.sets[ctx.active])
+                -- (a message booked while this build went on: its build, when it may begin)
+                FS.Revise()
             end
         end
         return kind, used
@@ -4100,6 +4188,9 @@ ns.WaysSpend = function(ms) if Outside() then Spend(ms) end end
 --   (0.2.4 a9, F4.5 §5, F4.6 §5) given up, the straight line stays (no longer the centre line); the ways of the net
 --   published and of them the ones shown as a thread; the corners drawn round and the ones the check left sharp;
 --   the ways with a corner to round and of them the ones with an arc (the two quotas of F4.6 §5).
+--   (0.2.6-s4a4-2) shared ways: the booked messages (and releases) that asked for a new build; the builds begun again
+--   or not used because what they had read no longer held; the builds that ended with your own net alone because the
+--   shared pieces did not fit with their connectors (after four more choices).
 ns.WaysPerf = function(reset)
     if reset then
         diag.peak, diag.step, diag.requests, diag.cancelled, diag.late = 0, 0, 0, 0, 0
@@ -4108,12 +4199,13 @@ ns.WaysPerf = function(reset)
         diag.pubPeak = 0
         diag.ways, diag.shown, diag.arcs, diag.sharp, diag.roundWays, diag.arcWays = 0, 0, 0, 0, 0, 0
         diag.wayGen, diag.shownGen, diag.roundGen, diag.arcGen = -1, -1, -1, -1
+        diag.revisions, diag.alone, diag.stale = 0, 0, 0
         return
     end
-    return ("ways: largest frame %.2f ms (limit %.1f), longest step %.2f ms, %d requests (%d given up, %d late, %d dropped), %d builds (%d over the limits), %d taken back at once; %d threads (%d repaired), %d on the straight line (%d counter, %d guard, %d other), %d booked; a change of what is shown read %d distances at the most; %d of %d ways shown as a thread; corners: %d drawn round, %d left sharp by the check; %d of %d ways with a corner to round have an arc")
+    return ("ways: largest frame %.2f ms (limit %.1f), longest step %.2f ms, %d requests (%d given up, %d late, %d dropped), %d builds (%d over the limits), %d taken back at once; %d threads (%d repaired), %d on the straight line (%d counter, %d guard, %d other), %d booked; a change of what is shown read %d distances at the most; %d of %d ways shown as a thread; corners: %d drawn round, %d left sharp by the check; %d of %d ways with a corner to round have an arc; shared ways: %d booked changes, %d builds begun again or not used, %d times your own net alone at the edges' limit")
         :format(diag.peak, FRAME_MS, diag.step, diag.requests, diag.cancelled, diag.late, diag.dropped, diag.builds, diag.over, diag.invalid,
             diag.threads, diag.repaired, diag.fellCount + diag.fellGuard + diag.fellOther, diag.fellCount, diag.fellGuard, diag.fellOther, diag.booked, diag.pubPeak,
-            diag.shown, diag.ways, diag.arcs, diag.sharp, diag.arcWays, diag.roundWays)
+            diag.shown, diag.ways, diag.arcs, diag.sharp, diag.arcWays, diag.roundWays, diag.revisions, diag.stale, diag.alone)
 end
 
 -- for /gcr perf and the tests: the counters, and what is going on
@@ -4121,4 +4213,4 @@ ns.WaysDiag = function() return diag, frameSum end
 ns.WaysState = function()
     return nav, net, req, ctx, ops, gen, work
 end
-ns.WaysLimits = function() return FRAME_MS, RESERVE_MS, STEP_MS, REQUEST_SECONDS, BUILD_SECONDS, REBUILD_PIECES end
+ns.WaysLimits = function() return FRAME_MS, RESERVE_MS, STEP_MS, REQUEST_SECONDS, BUILD_SECONDS, REBUILD_PIECES, REVISE_SECONDS end

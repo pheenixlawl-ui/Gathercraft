@@ -776,8 +776,8 @@ ns.Locales.itIT = {
     ["Gaps are guessed. The run window shows the guessed share."] = "I vuoti sono stimati. La finestra del giro mostra la parte stimata.",
     ["The run window shows the guessed share, without the first and last yards (always straight)."] = "La finestra del giro mostra la parte stimata, senza i primi e gli ultimi metri (sempre dritti).",
     ["Without height, a way may cross under a bridge or into a cave."] = "Senza altezza, una strada può passare sotto un ponte o entrare in una grotta.",
-    ["Path: your ridden ways"] = "Via: le strade che hai percorso",
-    ["Path: your ridden ways (%d%% guessed)"] = "Via: le strade che hai percorso (%d%% stimato)",
+    ["Path: ridden ways"] = "Via: le strade che hai percorso",
+    ["Path: ridden ways (%d%% guessed)"] = "Via: le strade che hai percorso (%d%% stimato)",
     ["Path: straight line"] = "Via: linea retta",
 
     ["Ways"] = "Percorsi",
