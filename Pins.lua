@@ -79,8 +79,14 @@ ns.RingedWorldMap = RingedWorld
 -- Pin frames
 ---------------------------------------------------------------------------
 local freeWorld, freeMini = {}, {}
-local pinsByNode = {}    -- node -> { world = pin, mini = pin }
+-- (0.2.6 A1, concept F2 §4) node -> its spot (see "Spots" below): its own, or the one it shares with other kinds
+local pinsByNode = {}
 local miniOn = {}        -- minimap pins in use (pin -> true)
+-- the other kinds at a pin's spot (Copper or Tin can spawn here), or nil
+local function Others(pin)
+    local spot = pin and pin.spot
+    return spot and spot.others
+end
 
 -- Your skill, read once per check (not once per pin: a continent has
 -- thousands), and each kind's colour for it
@@ -201,7 +207,7 @@ local function AddNodeLines(tt, n, pin, under)
     elseif n.source == "starter" then
         GameTooltip:AddLine(L["Gathercraft starter data (not harvested by you yet)"], 0.8, 0.7, 1)
     end
-    local others = pin and (pin.others or (pin.othersOf and pin.othersOf.others))
+    local others = Others(pin)
     if others and #others > 0 then
         local names, seen = {}, { [n.name] = true }
         for _, o in ipairs(others) do
@@ -234,9 +240,10 @@ local function ShowTooltip(pin)
     GameTooltip:Show()
 end
 
--- Core.lua fills its own minimap tooltip with this
+-- Core.lua fills its own minimap tooltip with this (the kinds sharing the spot: from the node's minimap pin, as before)
 function ns.AddNodeTooltipLines(tt, n, under)
-    AddNodeLines(tt, n, pinsByNode[n] and pinsByNode[n].mini, under)
+    local spot = pinsByNode[n]
+    AddNodeLines(tt, n, spot and spot.node == n and spot.mini or nil, under)
 end
 
 -- Pins on the same spot are drawn in a fixed order: your own finds on top,
@@ -390,7 +397,7 @@ local function PinLevel(pin)
     if not SkillColorsOn() then return nil end
     local best = NodeLevel(pin.node)
     local unknown = best == nil
-    local others = pin.others or (pin.othersOf and pin.othersOf.others)
+    local others = Others(pin)
     for _, o in ipairs(others or {}) do
         local c = NodeLevel(o)
         if not c then
@@ -419,14 +426,9 @@ local function PlanGlow(pin)
     if not glowFor then return nil end
     local glow = glowFor(pin.node)
     if glow == nil or glow == 1 then return glow end
-    local others = pin.others or (pin.othersOf and pin.othersOf.others)
-    for _, o in ipairs(others or {}) do
+    -- (0.2.6 A1: the spot's kinds; its first kind is pin.node, on the world map and the minimap alike)
+    for _, o in ipairs(Others(pin) or {}) do
         local g = glowFor(o)
-        if g == 1 then return 1 end
-        if g == 2 then glow = 2 end
-    end
-    if pin.othersOf and pin.othersOf.node then
-        local g = glowFor(pin.othersOf.node)
         if g == 1 then return 1 end
         if g == 2 then glow = 2 end
     end
@@ -511,42 +513,91 @@ RefreshPin = function(pin)
     SetAlpha(pin)
 end
 
--- Adds the two pins (world map + minimap) of one node
 -- Minimap pins only for the zone the player is in: with known spawn data a
 -- continent can hold thousands of nodes, and every minimap pin costs time
--- while moving. The world map still shows every zone.
+-- while moving.
 local playerMap
 
--- Known spawn points that share a spot (e.g. Copper OR Tin Vein can spawn
--- there) get one pin instead of icons stacked on top of each other.
--- Grid of known-spawn pins per zone: mapID -> "cx:cy" -> { pins }
+---------------------------------------------------------------------------
+-- Spots (0.2.6 A1, concept F2 §4 and F2.1 §4; Codex M4 of 29.11.2026)
+--   Known spawn points that share a spot (e.g. Copper OR Tin Vein can spawn
+--   there) get one pin instead of icons stacked on top of each other. The
+--   kinds of a spot are an object of their own, made per map, whatever
+--   frames there are: the world map's pin and the minimap's pin both point
+--   at it (pin.spot), never at each other - letting a world map pin go never
+--   touches the minimap, and the other way round.
+--     spot = { mapID, node = the kind it is drawn as (the first in the
+--              zone's order), others = { the other kinds } or nil,
+--              world = its world map pin or nil, mini = its minimap pin or nil }
+--     pinsByNode[node] = its spot, for every kind of it
+--   The rule of before, unchanged: first the filters, then the grouping -
+--   only known spawn points (Questie) of the same type and another name,
+--   within 10 yd of the spot's first kind. An own and a Questie point never
+--   go together for being close.
+--   held[mapID] = { list = { spot, ... } in their order, grid = "cx:cy" -> { spot, ... } (the Questie ones) }
+---------------------------------------------------------------------------
 local SHARED_YARDS = 10
-local grid = {}
+local held = {}
 local function Cell(x, y) return math.floor(x * 200), math.floor(y * 200) end
 
-local function FindSharedPin(mapID, n)
-    local g = grid[mapID]
-    if not g then return end
+local function Held(mapID)
+    local h = held[mapID]
+    if not h then
+        h = { list = {}, grid = {} }
+        held[mapID] = h
+    end
+    return h
+end
+
+local function FindSharedSpot(mapID, n)
+    local h = held[mapID]
+    if not h then return end
+    local g = h.grid
     local cx, cy = Cell(n.x, n.y)
     for dx = -1, 1 do
         for dy = -1, 1 do
-            for _, pin in ipairs(g[(cx + dx) .. ":" .. (cy + dy)] or {}) do
-                local p = pin.node
+            for _, spot in ipairs(g[(cx + dx) .. ":" .. (cy + dy)] or {}) do
+                local p = not spot.dead and spot.node
                 if p and p.type == n.type and p.name ~= n.name
                     and ns.Distance(mapID, n.x, n.y, p.x, p.y) <= SHARED_YARDS then
-                    return pin
+                    return spot
                 end
             end
         end
     end
 end
 
-local function AddToGrid(mapID, pin)
-    local cx, cy = Cell(pin.node.x, pin.node.y)
-    grid[mapID] = grid[mapID] or {}
+local function AddToGrid(mapID, spot)
+    local g = Held(mapID).grid
+    local cx, cy = Cell(spot.node.x, spot.node.y)
     local key = cx .. ":" .. cy
-    grid[mapID][key] = grid[mapID][key] or {}
-    table.insert(grid[mapID][key], pin)
+    g[key] = g[key] or {}
+    table.insert(g[key], spot)
+    spot.cell = key -- (where it went in: the node may move before it leaves)
+end
+
+-- a spot leaves its map's books (its first kind went)
+local function Unlist(spot)
+    spot.dead = true
+    local h = held[spot.mapID]
+    if not h then return end
+    local list = h.list
+    for i = #list, 1, -1 do
+        if list[i] == spot then table.remove(list, i) break end
+    end
+    local cell = spot.cell and h.grid[spot.cell]
+    if cell then
+        for i = #cell, 1, -1 do
+            if cell[i] == spot then table.remove(cell, i) break end
+        end
+        if #cell == 0 then h.grid[spot.cell] = nil end
+    end
+end
+-- every spot held, map by map (fn(spot))
+local function EachSpot(fn)
+    for _, h in pairs(held) do
+        for _, spot in ipairs(h.list) do fn(spot) end
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -666,7 +717,7 @@ ns.MiniPinCounts = function() return miniCount.near, miniCount.zone end
 -- our world map pins registered with HereBeDragons (/gcr perf on)
 ns.WorldPinCount = function()
     local n = 0
-    for _, pins in pairs(pinsByNode) do if pins.world and not pins.world.diagOff then n = n + 1 end end -- (diagOff: /gcr mapdiag)
+    EachSpot(function(spot) if spot.world and not spot.world.diagOff then n = n + 1 end end) -- (diagOff: /gcr mapdiag)
     return n
 end
 -- one look now, whatever the clock says (the tests measure it with this)
@@ -674,20 +725,20 @@ ns.MiniPinLook = function()
     if here.map and MiniHere(here.map) then MiniLook() end
 end
 
--- The minimap pin of a node (only nodes of the zone you are in have one, and
--- only the ones near you are registered: see above).
--- world: the node's world map pin, which holds the kinds sharing its spot;
--- linked before the colour is worked out (the spot shows its best kind)
-local function AddMiniPin(mapID, n, world)
+-- The minimap pin of a spot (only spots of the zone you are in have one, and
+-- only the ones near you are registered: see above). It points at the spot,
+-- which holds the kinds sharing it: linked before the colour is worked out
+-- (the spot shows its best kind).
+local function MakeMini(spot)
+    local n, mapID = spot.node, spot.mapID
     local _, miniSize = Sizes(n)
     local m = table.remove(freeMini) or CreatePin()
-    m.node, m.mapID, m.isMini, m.layer = n, mapID, true, Layer(n)
-    m.othersOf = world
+    m.node, m.mapID, m.isMini, m.layer, m.spot = n, mapID, true, Layer(n), spot
+    spot.mini = m
     m:EnableMouse(false) -- the game's blip below gets the mouse (Core.lua shows our tooltip)
     m:SetSize(miniSize, miniSize)
     m.icon:SetTexture(NodeIcon(n))
     m.icon:SetDesaturated(n.pendingReport and true or false)
-    m.others = nil
     -- grey report pins keep their own look, so they never pass for "subtle"
     local style = MiniStyle()
     m.subtle = style == "subtle" and not n.pendingReport
@@ -713,69 +764,94 @@ local function AddMiniPin(mapID, n, world)
     return m
 end
 
-local function RemoveMiniPin(pins)
-    local m = pins.mini
+-- the minimap pin of a spot goes back into the pool (bulk: a rebuild drops the zone's books in one go)
+local function DropMini(spot, bulk)
+    local m = spot.mini
     if not m then return end
-    MiniForget(m)
+    MiniForget(m, bulk)
     m:Hide()
-    m.node, m.othersOf = nil, nil
-    table.insert(freeMini, m)
-    pins.mini = nil
+    m.node, m.spot = nil, nil
+    freeMini[#freeMini + 1] = m
+    spot.mini = nil
 end
 
-local function AddNodePins(mapID, n)
+-- The world map pin of a spot
+local function MakeWorld(spot)
+    local n, mapID = spot.node, spot.mapID
+    local worldSize = Sizes(n)
+    local w = table.remove(freeWorld) or CreatePin()
+    w.node, w.mapID, w.isMini, w.layer, w.isWorld, w.spot = n, mapID, nil, Layer(n), true, spot
+    spot.world = w
+    w:EnableMouse(WorldMouse()) -- (see WorldMouse: always, or with Shift)
+    w:SetSize(worldSize, worldSize)
+    w.icon:SetTexture(NodeIcon(n))
+    w.icon:SetDesaturated(n.pendingReport and true or false)
+    Decorate(w, (RingedWorld() and not n.pendingReport) and RING_SILVER or nil)
+    Tint(w)
+    SetAlpha(w)
+    if diagOn and DiagHides(n) then
+        w.diagOff = true -- (/gcr mapdiag: its source is off the map for this session)
+    else
+        if w.diagOff then w.diagOff = nil end
+        HBDPins:AddWorldMapIconMap(REF, w, mapID, n.x, n.y, HBD_PINS_WORLDMAP_SHOW_PARENT or 1)
+    end
+    return w
+end
+
+-- the world map pin of a spot goes back into the pool (bulk: taken off HereBeDragons in one call already)
+-- (a pin /gcr mapdiag keeps off the map is not on it)
+local function DropWorld(spot, bulk)
+    local w = spot.world
+    if not w then return end
+    if not bulk and not w.diagOff then HBDPins:RemoveWorldMapIcon(REF, w) end
+    w:Hide()
+    w.node, w.spot = nil, nil
+    freeWorld[#freeWorld + 1] = w
+    spot.world = nil
+end
+
+-- what keeps a node off the maps altogether (the filters come before the grouping)
+local function Kept(mapID, n)
     -- the Zones tab picks what Start run farms; the map shows everything,
     -- unless the option says the map follows it too
-    if ns.db.mapFollowsZones and not ns.IsNodeEnabled(n, mapID) then return end
-    if ns.HiddenByProfession(n) then return end -- Options: only what you can gather
-    if n.type == "chest" and ns.db.chestsHidden then return end -- Options: chests off
-    if HideGrey() and NodeLevel(n) == "grey" then return end -- Options → Leveling
+    if ns.db.mapFollowsZones and not ns.IsNodeEnabled(n, mapID) then return false end
+    if ns.HiddenByProfession(n) then return false end -- Options: only what you can gather
+    if n.type == "chest" and ns.db.chestsHidden then return false end -- Options: chests off
+    if HideGrey() and NodeLevel(n) == "grey" then return false end -- Options → Leveling
+    return true
+end
+
+-- whether the world map pin of a spot of this map is made now (0.2.6 A1, step 3: only for the maps of the
+-- world map's zone); here: every map, as before
+local function WorldNow(mapID) return true end
+
+-- A node into its spot, and the spot's pins: a world map pin when the world map is to show it now, a minimap pin
+-- in the zone you are in
+local function AddNodePins(mapID, n)
+    if not Kept(mapID, n) then return end
     local showWorld = WorldPinsShown()
     local showMini = MiniPinsShown() and mapID == playerMap
     if not (showWorld or showMini) then return end
     if n.source == "questie" then
-        local shared = FindSharedPin(mapID, n)
+        local shared = FindSharedSpot(mapID, n)
         if shared then
             shared.others = shared.others or {}
             table.insert(shared.others, n)
-            pinsByNode[n] = { sharedWith = shared }
+            pinsByNode[n] = shared
             -- the spot's colour may change with the new kind
-            local spot = pinsByNode[shared.node]
-            if spot and spot.world then Tint(spot.world) SetAlpha(spot.world) end
-            if spot and spot.mini then Tint(spot.mini) SetAlpha(spot.mini) end
-            return
+            if shared.world then Tint(shared.world) SetAlpha(shared.world) end
+            if shared.mini then Tint(shared.mini) SetAlpha(shared.mini) end
+            return shared
         end
     end
-    local icon = NodeIcon(n)
-    local worldSize = Sizes(n)
-
-    local w, m
-    if showWorld then
-        w = table.remove(freeWorld) or CreatePin()
-        w.node, w.mapID, w.isMini, w.layer, w.isWorld = n, mapID, nil, Layer(n), true
-        w:EnableMouse(WorldMouse()) -- (see WorldMouse: always, or with Shift)
-        w:SetSize(worldSize, worldSize)
-        w.icon:SetTexture(icon)
-        w.icon:SetDesaturated(n.pendingReport and true or false)
-        w.others = nil
-        Decorate(w, (RingedWorld() and not n.pendingReport) and RING_SILVER or nil)
-        Tint(w)
-        SetAlpha(w)
-        if diagOn and DiagHides(n) then
-            w.diagOff = true -- (/gcr mapdiag: its source is off the map for this session)
-        else
-            if w.diagOff then w.diagOff = nil end
-            HBDPins:AddWorldMapIconMap(REF, w, mapID, n.x, n.y, HBD_PINS_WORLDMAP_SHOW_PARENT or 1)
-        end
-    end
-
-    if showMini then m = AddMiniPin(mapID, n, w) end
-
-    -- the world map pin holds the list of kinds sharing the spot; without
-    -- world map pins the minimap pin does
-    local primary = w or m
-    if n.source == "questie" then AddToGrid(mapID, primary) end
-    pinsByNode[n] = { world = w, mini = m } -- m.othersOf = w (set in AddMiniPin)
+    local spot = { mapID = mapID, node = n }
+    local h = Held(mapID)
+    h.list[#h.list + 1] = spot
+    pinsByNode[n] = spot
+    if n.source == "questie" then AddToGrid(mapID, spot) end
+    if showWorld and WorldNow(mapID) then MakeWorld(spot) end
+    if showMini then MakeMini(spot) end
+    return spot
 end
 
 -- Removes the pins of one node
@@ -783,33 +859,27 @@ local RequestRebuild -- forward declaration
 local rebuilding = false
 
 local function RemoveNodePins(n, quiet)
-    local pins = pinsByNode[n]
-    if not pins then return end
-    if pins.sharedWith then
-        local others = pins.sharedWith.others or {}
+    local spot = pinsByNode[n]
+    if not spot then return end
+    if spot.node ~= n then
+        -- a kind sharing the spot: the spot stays
+        local others = spot.others or {}
         for i = #others, 1, -1 do
             if others[i] == n then table.remove(others, i) end
         end
         pinsByNode[n] = nil
         -- the spot's colour may have come from this kind
-        local spot = pins.sharedWith.node and pinsByNode[pins.sharedWith.node]
-        if spot and spot.world then Tint(spot.world) SetAlpha(spot.world) end
-        if spot and spot.mini then Tint(spot.mini) SetAlpha(spot.mini) end
+        if spot.world then Tint(spot.world) SetAlpha(spot.world) end
+        if spot.mini then Tint(spot.mini) SetAlpha(spot.mini) end
         return
     end
-    local primary = pins.world or pins.mini
-    if primary and primary.others and #primary.others > 0 and RequestRebuild and not rebuilding and not quiet then
+    if spot.others and #spot.others > 0 and RequestRebuild and not rebuilding and not quiet then
         RequestRebuild() -- another kind takes over this spot
     end
     -- (0.2.2 W1: a rebuild has taken every world map pin off in one call already)
-    -- (a pin /gcr mapdiag keeps off the map is not on it)
-    if pins.world and not rebuilding and not pins.world.diagOff then HBDPins:RemoveWorldMapIcon(REF, pins.world) end
-    if pins.mini then MiniForget(pins.mini, rebuilding) end
-    for key, pin in pairs(pins) do
-        pin:Hide()
-        pin.node = nil
-        table.insert(key == "world" and freeWorld or freeMini, pin)
-    end
+    DropWorld(spot, rebuilding)
+    DropMini(spot, rebuilding)
+    if not rebuilding then Unlist(spot) end
     pinsByNode[n] = nil
 end
 
@@ -838,12 +908,12 @@ local function UpdateAlpha()
         end)
     end
     if changed then
-        for _, pins in pairs(pinsByNode) do
-            if pins.world then
-                Tint(pins.world)
-                SetAlpha(pins.world)
+        EachSpot(function(spot)
+            if spot.world then
+                Tint(spot.world)
+                SetAlpha(spot.world)
             end
-        end
+        end)
     else
         for pin in pairs(worldShown) do
             -- (the run target's pin keeps its own look: SetAlpha would hide it)
@@ -863,16 +933,16 @@ ns.PinsUpdateAlpha = UpdateAlpha -- (the tests)
 -- The plan run began, ended or needs other materials: every pin gets its
 -- ring and its alpha anew, now (not with the next round a few seconds on)
 ns.PlanPinsChanged = function()
-    for _, pins in pairs(pinsByNode) do
-        if pins.world then
-            Tint(pins.world)
-            SetAlpha(pins.world)
+    EachSpot(function(spot)
+        if spot.world then
+            Tint(spot.world)
+            SetAlpha(spot.world)
         end
-        if pins.mini then
-            Tint(pins.mini)
-            SetAlpha(pins.mini)
+        if spot.mini then
+            Tint(spot.mini)
+            SetAlpha(spot.mini)
         end
-    end
+    end)
 end
 -- a grey node the option "Hide grey nodes" keeps off the map (for the plan
 -- run's line "N plan nodes hidden": the plan switches nothing on)
@@ -960,15 +1030,12 @@ local function TargetPin()
 end
 
 -- normal pins of a node: alpha again (0 while it is the target)
+-- (0.2.6 A1: a kind sharing a spot - the spot's pins)
 local function RefreshNodeAlpha(n)
-    local pins = n and pinsByNode[n]
-    if not pins then return end
-    if pins.sharedWith then
-        SetAlpha(pins.sharedWith)
-        return
-    end
-    if pins.world then SetAlpha(pins.world) end
-    if pins.mini then SetAlpha(pins.mini) end
+    local spot = n and pinsByNode[n]
+    if not spot then return end
+    if spot.world then SetAlpha(spot.world) end
+    if spot.mini then SetAlpha(spot.mini) end
 end
 
 -- (0.2.3 P4) the run target in the search range of Find Herbs / Find
@@ -1176,13 +1243,15 @@ local function Rebuild()
     -- over every pin the map holds for each of them: 0.6-0.9 s with 19,472 pins
     -- (Sven's data, diagnosis of 22.11.2026). The reports' grey pins are ours too.
     HBDPins:RemoveAllWorldMapIcons(REF)
-    for n in pairs(pinsByNode) do
-        RemoveNodePins(n)
-    end
+    EachSpot(function(spot)
+        DropWorld(spot, true)
+        DropMini(spot, true)
+    end)
+    wipe(pinsByNode)
+    wipe(held) -- (the spots and their grids)
     rebuilding = false
     wipe(miniCells) -- (the pins left the books above; the lists are dropped here in one go)
     MiniHere(playerMap)
-    wipe(grid)
     wipe(proxies) -- old reports (imported, expired) are let go here
     if target.node then PlaceTarget() end -- the pin size may have changed
     RestyleQuest()
@@ -1226,16 +1295,14 @@ local function OnNodesChanged(kind, mapID, node)
         -- are redrawn (never all of them: that would stutter while looting);
         -- other kinds sharing its spot stay attached to the new pin.
         local old = pinsByNode[node]
-        local oldPrimary = old and (old.world or old.mini)
-        local others = oldPrimary and oldPrimary.others
+        local others = old and old.node == node and old.others
         RemoveNodePins(node, true)
         AddNodePins(mapID, node)
         if node == target.node then PlaceTarget() end -- the gold ring moves with it
         local new = pinsByNode[node]
-        local newPrimary = new and (new.world or new.mini)
-        if others and #others > 0 and newPrimary then
-            newPrimary.others = others
-            for _, o in ipairs(others) do pinsByNode[o] = { sharedWith = newPrimary } end
+        if others and #others > 0 and new and new.node == node then
+            new.others = others
+            for _, o in ipairs(others) do pinsByNode[o] = new end
             if new.world then Tint(new.world) SetAlpha(new.world) end
             if new.mini then Tint(new.mini) SetAlpha(new.mini) end
         elseif others and #others > 0 then
@@ -1277,16 +1344,16 @@ local function MovePlayerMap(old, new)
         end
     end
     Each(old, function(n)
-        local pins = pinsByNode[n]
-        if pins and pins.mini then
-            RemoveMiniPin(pins)
+        local spot = pinsByNode[n]
+        if spot and spot.node == n and spot.mini then
+            DropMini(spot)
             moved.off = moved.off + 1
         end
     end)
     Each(new, function(n)
-        local pins = pinsByNode[n]
-        if pins and pins.world and not pins.mini then
-            pins.mini = AddMiniPin(new, n, pins.world)
+        local spot = pinsByNode[n]
+        if spot and spot.node == n and spot.world and not spot.mini then
+            MakeMini(spot)
             moved.on = moved.on + 1
         end
     end)
@@ -1376,9 +1443,9 @@ local function ApplyWorldTip()
         modWatch:UnregisterEvent("MODIFIER_STATE_CHANGED")
     end
     local on = WorldMouse()
-    for _, pins in pairs(pinsByNode) do
-        if pins.world then pins.world:EnableMouse(on) end
-    end
+    EachSpot(function(spot)
+        if spot.world then spot.world:EnableMouse(on) end
+    end)
     if target.world then target.world:EnableMouse(on) end
     if diag.nomouse then DiagMouseShown() end
 end
@@ -1480,15 +1547,15 @@ ns.PinTest = function()
         s.total = s.total + 1
         if ns.IsNodeEnabled(n, mapID) then s.enabled = s.enabled + 1 end
         local p = pinsByNode[n]
-        if p and (p.world or p.mini) then s.pinned = s.pinned + 1 end
-        if p and p.sharedWith then s.shared = s.shared + 1 end
+        if p and p.node == n and (p.world or p.mini) then s.pinned = s.pinned + 1 end
+        if p and p.node ~= n then s.shared = s.shared + 1 end
         if not sample[t] then sample[t] = n end
     end
     for t, s in pairs(stats) do
         print(("  %s: %d nodes, %d enabled, %d with pin, %d shared"):format(t, s.total, s.enabled, s.pinned, s.shared))
         local n = sample[t]
         local p = pinsByNode[n]
-        local w = p and (p.world or p.mini or p.sharedWith)
+        local w = p and (p.world or p.mini)
         print(("    e.g. %s id=%s key=%s item=%s icon=%s shown=%s"):format(tostring(n.name), tostring(n.id), tostring(ns.KindKey(n)),
             tostring(n.item), tostring(NodeIcon(n)), tostring(w and w:IsShown())))
     end
@@ -1529,8 +1596,8 @@ end
 -- source is switched off (all off in one call and on again, as a rebuild)
 local function DiagPlace()
     HBDPins:RemoveAllWorldMapIcons(REF)
-    for _, pins in pairs(pinsByNode) do
-        local w = pins.world
+    EachSpot(function(spot)
+        local w = spot.world
         if w and w.node then
             if diagOn and DiagHides(w.node) then
                 w.diagOff = true
@@ -1539,7 +1606,7 @@ local function DiagPlace()
                 HBDPins:AddWorldMapIconMap(REF, w, w.mapID, w.node.x, w.node.y, HBD_PINS_WORLDMAP_SHOW_PARENT or 1)
             end
         end
-    end
+    end)
 end
 
 local function DiagSet(word)
@@ -1547,9 +1614,9 @@ local function DiagSet(word)
     diag[word] = true
     diagOn = true
     if word == "nomask" or word == "noring" then
-        for _, pins in pairs(pinsByNode) do
-            if pins.world then DiagLook(pins.world) end
-        end
+        EachSpot(function(spot)
+            if spot.world then DiagLook(spot.world) end
+        end)
     elseif word == "nomouse" then
         DiagMouseShown()
         local owner = GameTooltip:GetOwner()
@@ -1576,9 +1643,9 @@ local function DiagOff()
             w.diagMask = nil
         end
     end
-    for _, pins in pairs(pinsByNode) do
-        if pins.world then Back(pins.world) end
-    end
+    EachSpot(function(spot)
+        if spot.world then Back(spot.world) end
+    end)
     for _, w in ipairs(freeWorld) do Back(w) end
     for pin in pairs(diagMouse) do pin:EnableMouse(WorldMouse()) end
     wipe(diagMouse)
@@ -1607,10 +1674,10 @@ local function DiagStatus()
         end
     end
     local hidden = 0
-    for _, pins in pairs(pinsByNode) do
-        local w = pins.world
+    EachSpot(function(spot)
+        local w = spot.world
         if w and w.diagOff and w.mapID == map then hidden = hidden + 1 end
-    end
+    end)
     local pool = HBDPins.worldmapPinsPool
     local okPool, inUse = false, nil
     if pool and pool.GetNumActive then okPool, inUse = pcall(pool.GetNumActive, pool) end
