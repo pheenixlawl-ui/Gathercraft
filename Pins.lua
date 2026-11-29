@@ -1494,7 +1494,9 @@ local function WorldWork()
     a1.unit = math.max(0.02, a1.unit * 0.5) -- (the largest unit of the last frames, fading)
     Timed("build", function()
         local t0 = Clock()
-        local function Over() return spent + (Clock() - t0) + a1.unit >= BUDGET_MS end
+        -- (a reserve of 0.5 ms for what is not foreseen - a step of the garbage collector, a frame made new: measured
+        -- 29.11.2026 in the mock with Sven's data, The Barrens cold, planned up to the 2 ms the largest frame took 2.78 ms)
+        local function Over() return spent + (Clock() - t0) + a1.unit >= BUDGET_MS - 0.5 end
         for _, map in ipairs(world.order) do
             if world.dirty[map] then
                 if not WorkMap(map, Over) then return end
