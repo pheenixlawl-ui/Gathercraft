@@ -1979,11 +1979,16 @@ step("Leveling: pin rings in the trainer colour for your skill (v0.1.14)", funct
     ns.db.nodes[Z] = { peace, earth, mage, briar, bruise, odd, copper, tin }
     local pins = LibStub("HereBeDragons-Pins-2.0")
     local add = pins.AddWorldMapIconMap
-    local pinOf = {}
-    pins.AddWorldMapIconMap = function(self, ref, frame, mapID, ...)
-        if ref == "Gathercraft" and mapID == Z and frame.node then pinOf[frame.node] = frame end
-        return add(self, ref, frame, mapID, ...)
+    -- (0.2.6 A1 R1, Codex M4: a pin still wanted keeps its registration through a rebuild - pinOf is what is registered
+    -- on the map now, looked up at each use; "pinOf = Live()" where the step looked anew)
+    local function Live()
+        return setmetatable({}, { __index = function(_, n)
+            for icon in pairs(HBD_WORLD.reg.Gathercraft or {}) do
+                if icon.mapID == Z and icon.node == n then return icon end
+            end
+        end })
     end
+    local pinOf = Live()
     local function Ring(n)
         local pin = pinOf[n]
         assert(pin and pin.node == n, "no pin for " .. n.name)
@@ -2015,33 +2020,30 @@ step("Leveling: pin rings in the trainer colour for your skill (v0.1.14)", funct
     Expect({ [copper] = "green", [tin] = "orange" })
     -- skill goes up while you gather: the colours follow (same pins, no rebuild)
     local peacePin, before = pinOf[peace], pinOf[peace]:GetAlpha()
+    local gen = ns.PinsWorldState().gen -- (0.2.6 A1 R1: a rebuild counts the generation up, also when it keeps the pins)
     PROFS[1][2] = 130
     advance(4)
-    assert(pinOf[peace] == peacePin, "pins were rebuilt for a colour change")
+    assert(pinOf[peace] == peacePin and ns.PinsWorldState().gen == gen, "pins were rebuilt for a colour change")
     Expect({ [peace] = "grey", [earth] = "grey", [mage] = "green", [briar] = "green", [bruise] = "yellow" })
     assert(peacePin:GetAlpha() < before, "grey nodes do not step back")
     -- hide grey ones
     ns.db.hideGreyNodes = true
-    pinOf = {}
     ns.NotifyNodesChanged() advance(2)
     assert(not pinOf[peace] and not pinOf[earth], "grey nodes still on the map")
     assert(pinOf[mage] and pinOf[bruise] and pinOf[odd], "too many nodes hidden")
     -- a skill-up that makes a node grey: hidden a moment later (not while you loot)
     PROFS[1][2] = 150 -- Mageroyal (50) turns grey
     advance(4)
-    pinOf = {}
     advance(6)
     assert(not pinOf[mage] and pinOf[bruise], "Mageroyal not hidden after it turned grey")
     -- at 300 nothing levels you any more: silver rings, nothing hidden
     PROFS[1][2] = 300
-    pinOf = {}
     ns.NotifyNodesChanged() advance(2)
     assert(pinOf[peace], "at 300 grey nodes must not be hidden")
     Expect({ [peace] = "silver", [bruise] = "silver" })
     -- colours off
     PROFS[1][2] = 60
     ns.db.hideGreyNodes, ns.db.skillColorsOff = nil, true
-    pinOf = {}
     ns.NotifyNodesChanged() advance(2)
     Expect({ [mage] = "silver", [briar] = "silver" })
     ns.db.skillColorsOff = nil
@@ -2062,14 +2064,14 @@ step("Leveling: pin rings in the trainer colour for your skill (v0.1.14)", funct
     -- hide grey + 150/150: the cap hides nothing extra, Peacebloom (grey by skill) shows silver
     ns.db.hideGreyNodes = true
     PROFS[1][2], PROFS[1][3] = 150, 150
-    pinOf = {}
+    pinOf = Live()
     ns.NotifyNodesChanged() advance(2)
     assert(pinOf[peace] and pinOf[mage], "the rank cap hid nodes")
     Expect({ [peace] = "silver", [briar] = "silver" })
     -- trained to 150/225: grey again, hidden after the delayed rebuild
     PROFS[1][3] = 225
     advance(4)
-    pinOf = {}
+    pinOf = Live()
     advance(6)
     assert(not pinOf[peace] and not pinOf[mage] and pinOf[briar], "grey not hidden again after training")
     Expect({ [briar] = "green" })
@@ -2077,7 +2079,7 @@ step("Leveling: pin rings in the trainer colour for your skill (v0.1.14)", funct
     local gp, gn, gi = GetProfessions, GetNumSkillLines, GetSkillLineInfo
     GetProfessions = function() return nil, 2, nil, 4, nil, nil end
     advance(4)
-    pinOf = {}
+    pinOf = Live()
     advance(6)
     assert(pinOf[peace] and pinOf[mage], "unlearned: grey nodes still hidden")
     Expect({ [peace] = "silver", [briar] = "silver" })
@@ -2093,13 +2095,13 @@ step("Leveling: pin rings in the trainer colour for your skill (v0.1.14)", funct
     GetSkillLineInfo = function(i) return unpack(lines[i]) end
     lines = { { "Professions", true, true }, { "Herbalism", false, nil, 130, 0, 0, 150 } }
     ns.db.hideGreyNodes = nil
-    pinOf = {}
+    pinOf = Live()
     ns.NotifyNodesChanged() advance(2)
     Expect({ [mage] = "green", [briar] = "green" })
-    local magePin = pinOf[mage]
+    local magePin, gen2 = pinOf[mage], ns.PinsWorldState().gen
     lines = { { "Professions", true, false } } -- header collapsed: Herbalism not listed
     advance(4)
-    assert(pinOf[mage] == magePin, "collapsed header rebuilt the pins")
+    assert(pinOf[mage] == magePin and ns.PinsWorldState().gen == gen2, "collapsed header rebuilt the pins")
     Expect({ [mage] = "green", [briar] = "green" })
     lines = { { "Professions", true, true } } -- expanded, no Herbalism: unlearned
     advance(4)
@@ -2840,6 +2842,17 @@ step("Sync: parking or unparking one node changes only its pins and the route li
         return keep[3](self, ref, icon, ...)
     end
     pins.RemoveMinimapIcon = function(self, ref, icon, ...) if ref == "Gathercraft" then active[icon] = nil end return keep[4](self, ref, icon, ...) end
+    -- (0.2.6 A1 R1, Codex M4: a pin still wanted keeps its registration through a rebuild - what is registered when the
+    -- step begins is on the map, and all of ours taken off in one call go)
+    keep[5] = pins.RemoveAllWorldMapIcons
+    pins.RemoveAllWorldMapIcons = function(self, ref, ...)
+        if ref == "Gathercraft" then
+            for icon, where in pairs(active) do if where == "world" then active[icon] = nil end end
+        end
+        return keep[5](self, ref, ...)
+    end
+    for icon in pairs(HBD_WORLD.reg.Gathercraft or {}) do active[icon] = "world" end
+    for icon in pairs(HBD_MINI.reg.Gathercraft or {}) do active[icon] = "mini" end
     local notified = {}
     local Notify = ns.NotifyNodesChanged
     ns.NotifyNodesChanged = function(kind, ...) notified[#notified + 1] = tostring(kind) return Notify(kind, ...) end
@@ -2965,6 +2978,7 @@ step("Sync: parking or unparking one node changes only its pins and the route li
 
     ns.NotifyNodesChanged = Notify
     pins.AddWorldMapIconMap, pins.RemoveWorldMapIcon, pins.AddMinimapIconMap, pins.RemoveMinimapIcon = keep[1], keep[2], keep[3], keep[4]
+    pins.RemoveAllWorldMapIcons = keep[5]
     ns.db.nodes[Z] = keepNodes
     ns.NotifyNodesChanged() ns.ForgetSeenKinds()
     player.map, player.x, player.y = 1412, 0.45, 0.72
@@ -9652,22 +9666,19 @@ step("Sharing shows what it does; chests can be hidden", function()
     -- the Zones tab is for "Start run": an unticked zone stays on the map,
     -- unless the option says the map follows it (v0.1.13)
     local chest = ns.db.nodes[1450][1]
-    local pins = LibStub("HereBeDragons-Pins-2.0")
-    local add = pins.AddWorldMapIconMap
-    local chestPinned
-    pins.AddWorldMapIconMap = function(self, ref, frame, mapID, x, y, ...)
-        if mapID == 1450 and x == chest.x and y == chest.y then chestPinned = true end
-        return add(self, ref, frame, mapID, x, y, ...)
+    -- (0.2.6 A1 R1, Codex M4: a pin still wanted keeps its registration through a rebuild - is it registered after it)
+    local function Pinned()
+        for icon in pairs(HBD_WORLD.reg.Gathercraft or {}) do
+            if icon.mapID == 1450 and icon.node == chest then return true end
+        end
+        return false
     end
     ns.db.disabledZones[1450] = true
-    chestPinned = false
     ns.NotifyNodesChanged() advance(2)
-    assert(chestPinned, "an unticked zone hides its pins")
+    assert(Pinned(), "an unticked zone hides its pins")
     ns.db.mapFollowsZones = true
-    chestPinned = false
     ns.NotifyNodesChanged() advance(2)
-    assert(not chestPinned, "the option does not hide the unticked zone")
-    pins.AddWorldMapIconMap = add
+    assert(not Pinned(), "the option does not hide the unticked zone")
     ns.db.mapFollowsZones, ns.db.disabledZones[1450] = nil, nil
     ns.db.nodes[1450] = nil
     ns.NotifyNodesChanged() advance(1)
@@ -27446,6 +27457,11 @@ step("Farm for plan: the plan's nodes glow and the rest steps back - a factor wo
             W.Set(list)
             W.At(250)
             advance(4)
+            -- (0.2.6 A1 R1, Codex M4: a pin still wanted keeps its registration through a rebuild - the world map's pins
+            -- are what is registered after it)
+            for icon in pairs(HBD_WORLD.reg.Gathercraft or {}) do
+                if icon.mapID == Z and icon.node then worldPin[icon.node] = icon end
+            end
         end
         local ALL = { copper1, copper2, tin, herb, cold, sharedC, sharedT }
         Set({ copper1, copper2, tin, herb, cold, sharedC, sharedT })
