@@ -833,11 +833,15 @@ step("Pins: map and minimap apart, subtle style", function()
     local REF = "Gathercraft"
     player.map, player.x, player.y = 1412, 0.45, 0.72
     WORLDMAP.On(1412) -- (0.2.6 A1: our pins on the world map are the ones of the map it shows)
+    -- (0.2.6 A1 R1, Codex M4: a rebuild leaves a world map pin that is still wanted where it is - no new registration;
+    -- the world map's side is what is registered after it, the minimap's what the rebuild added)
     local function rebuild()
         HBD_ADDS[REF] = { world = 0, mini = 0 }
         MINI_ICONS = {}
         ns.NotifyNodesChanged() advance(1)
-        return HBD_ADDS[REF]
+        local reg = 0
+        for _ in pairs(HBD_WORLD.reg[REF] or {}) do reg = reg + 1 end
+        return { world = reg, mini = HBD_ADDS[REF].mini }
     end
     local all = rebuild()
     assert(all.world > 0 and all.mini > 0, ("both on: %d world, %d mini"):format(all.world, all.mini))
@@ -2401,10 +2405,11 @@ step("Pins: a zone change on the same continent moves only the minimap pins (v0.
     end
     PROFS[2][2], PROFS[2][3] = ore[1], ore[2]
     -- another continent: rebuilt as before (grey report pins depend on it)
-    -- (0.2.6 A1: with the world map closed a rebuild registers no world map pin - it takes them all off in one call)
-    local rmAll = HBD_WORLD.rmAll.Gathercraft or 0
+    -- (0.2.6 A1 R1, Codex M4: a rebuild takes our world map pins off only where they are not wanted any more - with
+    -- nothing changed on the map shown no call to the library: the rebuild shows in the generation)
+    local gen = ns.PinsWorldState().gen
     Go(1429)
-    assert(world.add > 0 or (HBD_WORLD.rmAll.Gathercraft or 0) > rmAll, "continent change: no rebuild")
+    assert(ns.PinsWorldState().gen > gen, "continent change: no rebuild")
     Go(map)
     pins.AddWorldMapIconMap, pins.RemoveWorldMapIcon, pins.AddMinimapIconMap, pins.RemoveMinimapIcon = keep[1], keep[2], keep[3], keep[4]
     advance(1)
@@ -21832,7 +21837,13 @@ step("Pins: only what your professions can gather (v0.1.16)", function()
     local fails = {}
     local function Check(ok, text) if not ok then fails[#fails + 1] = text end end
     local function Shows(what, h, o)
-        for name, seen in pairs({ map = world, minimap = mini }) do
+        -- (0.2.6 A1 R1, Codex M4: a world map pin still wanted stays registered through a rebuild - the map's side is
+        -- what is registered now, the minimap's what was added)
+        local onMap = {}
+        for icon in pairs(HBD_WORLD.reg.Gathercraft or {}) do
+            if icon.mapID == M and icon.node then onMap[icon.node.x] = true end
+        end
+        for name, seen in pairs({ map = onMap, minimap = mini }) do
             Check((seen[herb.x] or false) == h, ("%s: %s herb %s"):format(what, name, tostring(seen[herb.x])))
             Check((seen[ore.x] or false) == o, ("%s: %s ore %s"):format(what, name, tostring(seen[ore.x])))
             Check(seen[chest.x] == true, ("%s: %s chest gone"):format(what, name))
@@ -22164,7 +22175,13 @@ step("Professions: a find beats an old \"none\", without a new login (v0.1.16)",
         return c
     end
     local function Shows(what, h, o)
-        for name, seen in pairs({ map = world, minimap = mini }) do
+        -- (0.2.6 A1 R1, Codex M4: a world map pin still wanted stays registered through a rebuild - the map's side is
+        -- what is registered now, the minimap's what was added)
+        local onMap = {}
+        for icon in pairs(HBD_WORLD.reg.Gathercraft or {}) do
+            if icon.mapID == M and icon.node then onMap[icon.node.x] = true end
+        end
+        for name, seen in pairs({ map = onMap, minimap = mini }) do
             Check(Count(seen, "herb") == (h and 10 or 0), ("%s: %s herb %d"):format(what, name, Count(seen, "herb")))
             Check(Count(seen, "ore") == (o and 10 or 0), ("%s: %s ore %d"):format(what, name, Count(seen, "ore")))
         end
@@ -41637,6 +41654,7 @@ for _, part in ipairs({
     { "unchanged", "the run target's pin with its own ref: the world map's changes leave it (F2 §2)" },
     { "diag", "/gcr mapdiag status and the perf piece: the map registered, its maps below, ours and the grey ones, the generation, the pool, dirty, complete; closed: the last shown map (F2 §6, F2.1 §5)" },
     { "onleave", "one OnLeave function for all node pins (F2 §5)" },
+    { "closed", "the map closed: a filter switch, a node moved, new or deleted, another continent - no call to the library for our world map pins, the minimap at once; opened: exactly the filtered pins by the difference, the unchanged one kept, nothing of the old state seen; the continent none at once (Codex M4, R1)" },
     { "booking", "one booking for every way on and off the world map: mapdiag noquestie, opened, off - on the map and counted, the continent none; the library refuses the fifth - four counted; no frame in the pool on the map (Codex M2, R1)" },
 }) do
     step("Pins 0.2.6 A1: " .. part[1] .. " - " .. part[2], function()

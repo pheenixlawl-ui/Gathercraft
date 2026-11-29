@@ -311,12 +311,24 @@ end
 local RefreshPin -- (below, once Tint and SetAlpha are there)
 local function WorldPinShown(pin)
     if not pin.isWorld then return end
+    pin.held = true -- (the library shows it: it holds the pin on the map)
+    if pin.orphan then
+        -- (0.2.6 A1 R1, Codex M4) a pin without a spot - it waits on the map to be taken again or taken off - is never
+        -- seen: the library shows every pin it holds when the map opens, before our work of the opening
+        pin.selfHide = true
+        pin:Hide()
+        pin.selfHide = nil
+        return
+    end
     worldShown[pin] = true
     pin:EnableMouse(WorldMouse())
     if diag.nomouse then DiagMouse(pin) end
     if RefreshPin and pin.node and not pin.isTarget then RefreshPin(pin) end
 end
-local function WorldPinHidden(pin) worldShown[pin] = nil end
+local function WorldPinHidden(pin)
+    worldShown[pin] = nil
+    if not pin.selfHide then pin.held = nil end -- (the library let go of it, or the map closed)
+end
 
 -- (/gcr perf on: the pins' own scripts, wrapped once - not once per pin)
 local KeepLayerW, WorldPinShownW, WorldPinHiddenW = Wrap("Pins", KeepLayer), Wrap("Pins", WorldPinShown), Wrap("Pins", WorldPinHidden)
@@ -818,6 +830,12 @@ local world = {
     -- below are the only ways on and off it - the build, the single pins, a change of the map, /gcr mapdiag
     on = {},        -- the pins registered now (pin -> true): only registrations the library took
     regBy = {},     -- how many of them per map
+    -- (0.2.6 A1 R1, Codex M4) pins on the map whose spot went (a node gone, filtered, moved; a rebuild; the diagnosis):
+    -- hidden, they wait for a spot of their node to take them again (where they are: no call to the library) or for
+    -- the map's work to take them off. While the world map is closed nothing goes to the library.
+    orphans = {},   -- in the order they lost their spot (one taken again stays in it until the sweep passes)
+    orphBy = {},    -- how many of them per map
+    byNode = {},    -- node -> the world map pin made for it (on its spot, or waiting)
     reg = 0,        -- our node pins registered on the world map now
     proxies = 0,    -- of them grey reports
 }
@@ -911,7 +929,7 @@ end
 
 local driver -- (below: the frame that works on the dirty maps, frame by frame, while the world map is open)
 local function ShowDriver()
-    if driver and not driver:IsShown() and WorldOpen() and next(world.dirty) then driver:Show() end
+    if driver and not driver:IsShown() and WorldOpen() and (next(world.dirty) or #world.orphans > 0) then driver:Show() end
 end
 -- a map of the world map's zone has work to do (also while it is worked on: then it stays dirty after)
 local function MarkDirty(mapID)
@@ -930,9 +948,10 @@ function world.Add(w)
     local n = w.node
     w.refused = nil
     if HBDPins:AddWorldMapIconMap(REF, w, w.mapID, n.x, n.y, HBD_PINS_WORLDMAP_SHOW_PARENT or 1) == false then
-        w.refused = true -- (not on the map: nothing to take off)
+        w.refused, w.refX, w.refY = true, n.x, n.y -- (not on the map: nothing to take off; not asked again there)
         return false
     end
+    a1.builds = a1.builds + 1
     w.reg, w.regMap, w.regX, w.regY, w.regGrey = true, w.mapID, n.x, n.y, n.pendingReport and true or nil
     world.on[w] = true
     world.regBy[w.mapID] = (world.regBy[w.mapID] or 0) + 1
@@ -964,11 +983,66 @@ end
 -- our world map pins registered with HereBeDragons (/gcr perf on): what the booking holds (0.2.6 A1 R1, Codex M2)
 ns.WorldPinCount = function() return world.reg end
 
--- The world map pin of a spot
-local function MakeWorld(spot)
+-- (0.2.6 A1 R1, Codex M4) a world map pin back into the pool: off the map first (a pin in the pool is never on it)
+function world.Release(w, bulk)
+    world.Remove(w, bulk)
+    if w.orphan then
+        w.orphan = nil
+        world.orphBy[w.mapID] = (world.orphBy[w.mapID] or 1) - 1
+    end
+    if w.spot and w.spot.world == w then w.spot.world = nil end
+    if w.node and world.byNode[w.node] == w then world.byNode[w.node] = nil end
+    w:Hide()
+    w.node, w.spot, w.refused, w.diagOff = nil, nil, nil, nil
+    freeWorld[#freeWorld + 1] = w
+end
+-- a pin that lost its spot: hidden at once, it waits on the map (no call to the library); one not on the map goes into
+-- the pool right away
+function world.Orphan(w)
+    if w.spot and w.spot.world == w then w.spot.world = nil end
+    w.spot = nil
+    if not w.reg then return world.Release(w) end
+    if not w.orphan then
+        w.orphan = true
+        world.orphBy[w.mapID] = (world.orphBy[w.mapID] or 0) + 1
+        world.orphans[#world.orphans + 1] = w
+    end
+    if w:IsShown() then
+        w.selfHide = true
+        w:Hide()
+        w.selfHide = nil
+    end
+end
+-- where a world map pin is to be (the map open): off the map while /gcr mapdiag keeps its source off, else on it where
+-- its node is - left as it is when it is registered there (a pin taken again shows again if the library holds it)
+function world.Place(w)
+    local n = w.node
+    if diagOn and DiagHides(n) then
+        w.diagOff = true -- (/gcr mapdiag: its source is off the map for this session)
+        world.Remove(w)
+        return
+    end
+    if w.diagOff then w.diagOff = nil end
+    if w.reg and w.regMap == w.mapID and w.regX == n.x and w.regY == n.y and w.regGrey == (n.pendingReport and true or nil) then
+        if w.held and not w:IsShown() then w:Show() end
+        return
+    end
+    if not w.reg and w.refused and w.refX == n.x and w.refY == n.y then return end -- (the library said no there)
+    world.Add(w)
+end
+-- The world map pin of a spot (the map open): its node's pin if that waits on the map - nothing for the library when it
+-- is where its node is -, else one from the pool; its look anew
+function world.Attach(spot)
     local n, mapID = spot.node, spot.mapID
+    local w = world.byNode[n]
+    if w and w.orphan and w.mapID == mapID then
+        w.orphan = nil
+        world.orphBy[mapID] = (world.orphBy[mapID] or 1) - 1
+    else
+        w = table.remove(freeWorld) or CreatePin()
+    end
+    world.byNode[n] = w
     local worldSize = Sizes(n)
-    local w = table.remove(freeWorld) or CreatePin()
     w.node, w.mapID, w.isMini, w.layer, w.isWorld, w.spot = n, mapID, nil, Layer(n), true, spot
     spot.world = w
     w:EnableMouse(WorldMouse()) -- (see WorldMouse: always, or with Shift)
@@ -978,26 +1052,23 @@ local function MakeWorld(spot)
     Decorate(w, (RingedWorld() and not n.pendingReport) and RING_SILVER or nil)
     Tint(w)
     SetAlpha(w)
-    if diagOn and DiagHides(n) then
-        w.diagOff = true -- (/gcr mapdiag: its source is off the map for this session)
-    else
-        if w.diagOff then w.diagOff = nil end
-        world.Add(w)
-    end
+    world.Place(w)
     return w
 end
-
--- the world map pin of a spot goes back into the pool, off HereBeDragons first - a pin in the pool is never on the map
--- (bulk: taken off in one call already)
-local function DropWorld(spot, bulk)
-    local w = spot.world
-    if not w then return end
-    world.Remove(w, bulk)
-    w.refused, w.diagOff = nil, nil
-    w:Hide()
-    w.node, w.spot = nil, nil
-    freeWorld[#freeWorld + 1] = w
-    spot.world = nil
+-- the pins that wait on the map and were not taken again: off it (the map open; Over: the frame's time is up)
+function world.Sweep(Over)
+    local list = world.orphans
+    while #list > 0 do
+        if Over and Over() then return false end
+        local w = list[#list]
+        list[#list] = nil
+        if w.orphan then world.Release(w) end
+    end
+    return true
+end
+-- after a single change with the map open and no work left on it: what lost its spot goes off the map now
+function world.Settle()
+    if #world.orphans > 0 and WorldOpen() and not next(world.dirty) then Timed("node", world.Sweep) end
 end
 
 -- what keeps a node off the maps altogether (the filters come before the grouping)
@@ -1038,7 +1109,7 @@ local function AddNodePins(mapID, n, noWorld)
     pinsByNode[n] = spot
     if n.source == "questie" then AddToGrid(mapID, spot) end
     if showWorld then
-        if WorldOpen() and not world.dirty[mapID] then Timed("node", MakeWorld, spot) else MarkDirty(mapID) end
+        if WorldOpen() and not world.dirty[mapID] then Timed("node", world.Attach, spot) else MarkDirty(mapID) end
     end
     if showMini then MakeMini(spot) end
     return spot
@@ -1066,8 +1137,8 @@ local function RemoveNodePins(n, quiet)
     if spot.others and #spot.others > 0 and RequestRebuild and not rebuilding and not quiet then
         RequestRebuild() -- another kind takes over this spot
     end
-    -- (0.2.2 W1: a rebuild has taken every world map pin off in one call already)
-    if spot.world then Timed("node", DropWorld, spot, rebuilding) end
+    -- (0.2.6 A1 R1, Codex M4: its world map pin waits on the map, hidden - off it with the next work of the open map)
+    if spot.world then world.Orphan(spot.world) end
     DropMini(spot, rebuilding)
     if not rebuilding then Unlist(spot) end
     pinsByNode[n] = nil
@@ -1159,11 +1230,11 @@ local function AddPendingPin(mapID, p, noWorld)
     if ns.FindNode(mapID, p.id, p.x, p.y, 10) then return end
     local proxy = proxies[p]
     if not proxy then
-        proxy = {
-            id = p.id, type = p.type, x = p.x, y = p.y, source = "pending",
-            item = (p.item or 0) > 0 and p.item or nil, pendingReport = p,
-            name = ns.SyncDisplayName and ns.SyncDisplayName(p.id, p.item, p.type) or "?",
-        }
+        -- (0.2.6 A1 R1: the one of before a rebuild, so its world map pin is taken again; anew from the report)
+        proxy = world.oldProxies and world.oldProxies[p] or { source = "pending", pendingReport = p }
+        proxy.id, proxy.type, proxy.x, proxy.y = p.id, p.type, p.x, p.y
+        proxy.item = (p.item or 0) > 0 and p.item or nil
+        proxy.name = ns.SyncDisplayName and ns.SyncDisplayName(p.id, p.item, p.type) or "?"
         proxies[p] = proxy
     end
     if not pinsByNode[proxy] then AddNodePins(mapID, proxy, noWorld) end
@@ -1438,7 +1509,7 @@ local function ReleaseMap(mapID)
     local h = held[mapID]
     if not h then return end
     for _, spot in ipairs(h.list) do
-        if spot.world then DropWorld(spot) end
+        if spot.world then world.Release(spot.world) end
         DropMini(spot)
         spot.dead = true
         if pinsByNode[spot.node] == spot then pinsByNode[spot.node] = nil end
@@ -1471,7 +1542,8 @@ local function BuildSpotsNow(mapID)
 end
 
 -- One dirty map worked on until the frame's time is up: true when it is done. Its phases: 1 its nodes into spots
--- (the ones that have none, in the zone's order), 2 its grey reports, 3 a world map pin for every spot without one.
+-- (the ones that have none, in the zone's order), 2 its grey reports, 3 a world map pin for every spot: the one it has
+-- where it is to be, its node's pin taken again where that waits on the map, else a pin from the pool.
 local function WorkMap(map, Over)
     local job = world.job
     if not (job and job.map == map and job.gen == world.gen) then
@@ -1506,12 +1578,12 @@ local function WorkMap(map, Over)
             if Over() then return false end
             local spot = list[job.i]
             job.i = job.i + 1
-            if not spot.world and not spot.dead and WorldPinsShown() then
+            if not spot.dead and WorldPinsShown() then
+                -- (a pin of its own; one that is there already: where it is to be - Codex M4)
                 local u0 = Clock()
-                MakeWorld(spot)
+                if spot.world then world.Place(spot.world) else world.Attach(spot) end
                 local u = Clock() - u0
                 if u > a1.unit then a1.unit = u end
-                a1.builds = a1.builds + 1
             end
         end
     end
@@ -1520,7 +1592,7 @@ end
 
 -- The work of this frame on the dirty maps: within BUDGET_MS of all A1 work of the frame
 local function WorldWork()
-    if not (WorldOpen() and next(world.dirty)) then
+    if not (WorldOpen() and (next(world.dirty) or #world.orphans > 0)) then
         if driver then driver:Hide() end
         return
     end
@@ -1541,9 +1613,11 @@ local function WorldWork()
                 if not again then world.dirty[map] = nil end
             end
         end
+        -- (Codex M4) the maps done: the pins that wait on the map and were not taken again go off it
+        if not next(world.dirty) then world.Sweep(Over) end
     end)
     a1.workFrames = a1.workFrames + 1
-    if not next(world.dirty) then
+    if not next(world.dirty) and #world.orphans == 0 then
         if a1.wantAt then
             a1.doneIn, a1.doneFrames = GetTime() - a1.wantAt, a1.workFrames
             a1.wantAt = nil
@@ -1574,9 +1648,15 @@ local function SetRoot(m)
         for map in pairs(world.maps) do
             local h = held[map]
             if h then
-                for _, spot in ipairs(h.list) do DropWorld(spot, true) end
+                for _, spot in ipairs(h.list) do
+                    if spot.world then world.Release(spot.world, true) end
+                end
             end
         end
+        for _, w in ipairs(world.orphans) do
+            if w.orphan then world.Release(w, true) end
+        end
+        wipe(world.orphans)
         local old = world.maps
         world.root, world.maps, world.order, world.dirty = m, {}, {}, {}
         if m then
@@ -1594,13 +1674,15 @@ local function SetRoot(m)
 end
 
 -- The one place that decides what the world map has: while it is open, the wanted map against the registered one,
--- then the work that is left (its first portion now). Closed: nothing - what is registered stays, the marks wait.
+-- then the work that is left (its first portion now). Closed: nothing - what is registered stays, the marks wait
+-- (0.2.6 A1 R1, Codex M4: no call to the library while it is closed; the pins of the old state are hidden before
+-- anything is drawn - WorldPinShown -, the ones still wanted taken again where they are, the rest taken off).
 local function Reconcile()
     if not (ns.db and HBDPins) or loginHold then return end
     if not WorldOpen() then return end
     local m = WantedRoot()
     if m ~= world.root then SetRoot(m) end
-    if next(world.dirty) then WorldWork() end
+    if next(world.dirty) or #world.orphans > 0 then WorldWork() end
     ShowDriver()
 end
 ns.PinsReconcile = Reconcile -- (the tests)
@@ -1638,13 +1720,14 @@ ns.PinsWorldState = function()
         mapsHeld = mapsHeld + 1
         spots = spots + #h.list
     end
-    local dirty = 0
+    local dirty, waiting = 0, 0
     for _ in pairs(world.dirty) do dirty = dirty + 1 end
+    for _, c in pairs(world.orphBy) do waiting = waiting + c end
     local open = WorldOpen()
-    local complete = dirty == 0 and (not open or WantedRoot() == world.root)
+    local complete = dirty == 0 and waiting == 0 and (not open or WantedRoot() == world.root)
     return { root = world.root, maps = #world.order, below = math.max(0, #world.order - 1), reg = world.reg,
         grey = world.proxies, free = #freeWorld, freeMini = #freeMini, dirty = dirty, complete = complete, gen = world.gen,
-        opened = world.opened, open = open, held = mapsHeld, spots = spots }
+        opened = world.opened, open = open, held = mapsHeld, spots = spots, waiting = waiting }
 end
 driver = CreateFrame("Frame")
 driver:Hide()
@@ -1656,22 +1739,34 @@ driver:SetScript("OnUpdate", Wrap("Pins", function() WorldWork() end))
 local function Rebuild()
     if not ns.db or not HBDPins then return end
     rebuilding = true
-    -- (0.2.2 W1) our world map pins off in one call. One by one, HereBeDragons goes
-    -- over every pin the map holds for each of them: 0.6-0.9 s with 19,472 pins
-    -- (Sven's data, diagnosis of 22.11.2026). The reports' grey pins are ours too.
+    -- (0.2.6 A1 R1, Codex M4) the world map pins leave their spots and wait on the map, hidden: the map's next work
+    -- takes each one again that is still wanted where it is - nothing for the library - and takes the rest off; while
+    -- the map is closed nothing goes to the library. (Up to the first A1 build all of ours went off in one call here,
+    -- the map open or not: 0.2.2 W1 - one by one HereBeDragons goes over every pin the map holds for each of them.)
     Timed("rebuild", function()
-        world.RemoveAll()
-        EachSpot(function(spot) DropWorld(spot, true) end)
+        EachSpot(function(spot)
+            if spot.world then world.Orphan(spot.world) end
+            DropMini(spot, true)
+        end)
     end)
-    -- (before the first opening after a login the world map has nothing: the maps of before are let go)
-    if not world.opened then world.root, world.maps, world.order, world.dirty = nil, {}, {}, {} end
-    EachSpot(function(spot) DropMini(spot, true) end)
+    -- (a login is a new session: nothing on the world map before its first opening - in the game nothing is registered
+    -- at a login, here the tests' own logins; the maps of before are let go)
+    if not world.opened then
+        world.RemoveAll()
+        for _, w in ipairs(world.orphans) do
+            if w.orphan then world.Release(w, true) end
+        end
+        wipe(world.orphans)
+        world.root, world.maps, world.order, world.dirty = nil, {}, {}, {}
+    end
     wipe(pinsByNode)
     wipe(held) -- (the spots and their grids)
     rebuilding = false
     wipe(miniCells) -- (the pins left the books above; the lists are dropped here in one go)
     MiniHere(playerMap)
-    wipe(proxies) -- old reports (imported, expired) are let go here
+    -- old reports (imported, expired) are let go here; a report still there keeps its pin node (Codex M4: its pin is
+    -- taken again where it is)
+    world.oldProxies, proxies = proxies, {}
     if target.node then PlaceTarget() end -- the pin size may have changed
     RestyleQuest()
     -- the world map's maps: every one of them anew (another generation: a build going on stops)
@@ -1721,6 +1816,7 @@ local function OnNodesChanged(kind, mapID, node)
             RequestRebuild()
         end
         RemovePendingNear(mapID, node)
+        world.Settle() -- (0.2.6 A1 R1: the map open and done - a pin that lost its spot off it now)
     elseif kind == "zone" and mapID then
         -- (0.2.2 W3) the known spawn points of a zone came in (Starter.lua): in the zone you
         -- are in its nodes without a spot get one now - in their order, the same a rebuild
@@ -1807,6 +1903,7 @@ ns.OnPendingChanged = function(mapID, p, what)
     elseif what == "add" and IsHeld(mapID) and PendingEligible(mapID) then
         AddPendingPin(mapID, p)
     end
+    world.Settle()
 end
 
 -- (0.2.6 A1, F2 §3) Starter.lua: the import of a zone is done - also with no new point, a zone loaded already or
@@ -2026,21 +2123,15 @@ local function DiagState()
 end
 
 -- the world map pins of nodes: on HereBeDragons, or off it while their
--- source is switched off (all off in one call and on again, as a rebuild)
--- (0.2.6 A1 R1, Codex M2: through the one booking - counted, and off the map again with a change of the map)
+-- source is switched off. (0.2.6 A1 R1, Codex M2 and M4) Through the one booking, as a rebuild does it: every pin
+-- leaves its spot and waits, hidden; the map's work takes it again - left where it is, or off the map while its source
+-- is off. The map closed: nothing for the library until it is opened.
 local function DiagPlace()
-    world.RemoveAll()
     EachSpot(function(spot)
-        local w = spot.world
-        if w and w.node then
-            if diagOn and DiagHides(w.node) then
-                w.diagOff = true
-            else
-                if w.diagOff then w.diagOff = nil end
-                world.Add(w)
-            end
-        end
+        if spot.world then world.Orphan(spot.world) end
     end)
+    for map in pairs(world.maps) do MarkDirty(map) end
+    Reconcile()
 end
 
 local function DiagSet(word)

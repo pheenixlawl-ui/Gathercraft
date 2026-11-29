@@ -551,6 +551,97 @@ return function(part, H)
             end
             assert((HBD_WORLD.dup[REF] or 0) == dup, "a pin registered again while it was on the map")
 
+        elseif part == "closed" then
+            -- Codex M4 (R1): with the world map closed no call to the library for our world map pins - a filter switch, a
+            -- node moved, new or deleted, a rebuild, another continent only mark the maps; the minimap at once. Opened:
+            -- exactly what the filters let through, by the difference - an unchanged pin keeps its registration, a pin of
+            -- the old state is never seen (the library shows all it holds when the map opens, before our work).
+            -- The library as on the map: a registered pin of the map shown is held and shown; the opening lets go of all
+            -- it holds and shows them again; taken off: hidden.
+            local onMap, calls, per = {}, { add = 0, rem = 0, all = 0 }, {}
+            local shownMap
+            local add, rem, all = P.AddWorldMapIconMap, P.RemoveWorldMapIcon, P.RemoveAllWorldMapIcons
+            P.AddWorldMapIconMap = function(self, ref, icon, m, ...)
+                local r = add(self, ref, icon, m, ...)
+                if ref == REF then
+                    calls.add, per[icon] = calls.add + 1, (per[icon] or 0) + 1
+                    onMap[icon] = m
+                    if WorldMapFrame:IsShown() and shownMap == m then icon:Hide() icon:Show() end
+                end
+                return r
+            end
+            P.RemoveWorldMapIcon = function(self, ref, icon, ...)
+                if ref == REF then
+                    calls.rem, per[icon] = calls.rem + 1, (per[icon] or 0) + 1
+                    if onMap[icon] then onMap[icon] = nil icon:Hide() end
+                end
+                return rem(self, ref, icon, ...)
+            end
+            P.RemoveAllWorldMapIcons = function(self, ref, ...)
+                if ref == REF then
+                    calls.all = calls.all + 1
+                    for icon in pairs(onMap) do onMap[icon] = nil icon:Hide() end
+                end
+                return all(self, ref, ...)
+            end
+            local function Open(m)
+                shownMap = m
+                WorldMapFrame.GetMapID = function() return m end
+                for icon in pairs(onMap) do icon:Hide() end
+                for icon, mm in pairs(onMap) do if mm == m then icon:Show() end end
+            end
+            local herb, chest = N("o1618", "Peacebloom", "herb", 0.50, 0.50), N("o2843", "Battered Chest", "chest", 0.501, 0.50)
+            local ore, gone = N("o1731", "Copper Vein", "ore", 0.499, 0.50), N("o1617", "Silverleaf", "herb", 0.502, 0.50)
+            ns.db.nodes[HERE] = { herb, chest, ore, gone }
+            ns.db.chestsHidden = nil
+            Stand(HERE, 0.50, 0.5005) Rebuild()
+            Open(HERE) Show(HERE) Done()
+            local function PinOf(n) for icon in pairs(Reg()) do if icon.node == n then return icon end end end
+            local function Mini(n) for icon in pairs(HBD_MINI.reg[REF] or {}) do if icon.node == n then return icon end end end
+            assert(Count(HERE) == 4 and PinOf(chest) and Mini(chest), "test setup: the four pins of the zone")
+            local fHerb, fChest, fOre, fGone = PinOf(herb), PinOf(chest), PinOf(ore), PinOf(gone)
+            Close() advance(1)
+            calls.add, calls.rem, calls.all = 0, 0, 0
+            for k in pairs(per) do per[k] = nil end
+            -- Codex' probe: only the chest filter, and the usual word of a change
+            ns.db.chestsHidden = true
+            ns.NotifyNodesChanged() advance(1)
+            assert(calls.add == 0 and calls.rem == 0 and calls.all == 0,
+                ("closed, the chest filter: %d registered, %d taken off, %d all off in one call - want none"):format(calls.add, calls.rem, calls.all))
+            assert(PinOf(herb) == fHerb, "closed, the chest filter: the herb's registration went")
+            assert(not Mini(chest), "closed, the chest filter: the minimap kept the chest (it changes at once)")
+            -- a node moved 12 yd, a new one, one deleted (the word of a rebuild), another continent and back
+            ore.x = ore.x + 12 / 5000
+            ns.NotifyNodesChanged("update", HERE, ore) advance(1)
+            local new = N("o1620", "Mageroyal", "herb", 0.498, 0.50)
+            table.insert(ns.db.nodes[HERE], new)
+            ns.NotifyNodesChanged("add", HERE, new) advance(1)
+            table.remove(ns.db.nodes[HERE], 4) -- (Silverleaf)
+            ns.NotifyNodesChanged() advance(1)
+            Stand(1412) Stand(HERE, 0.50, 0.5005)
+            assert(calls.add == 0 and calls.rem == 0 and calls.all == 0,
+                ("closed, moved / new / deleted / another continent: %d registered, %d taken off, %d all off - want none"):format(calls.add, calls.rem, calls.all))
+            assert(Mini(new) and not Mini(gone) and not Mini(chest), "closed: the minimap did not follow at once")
+            -- opened: the library shows what it holds first - nothing of the old state is seen
+            Open(HERE)
+            for _, f in ipairs({ fChest, fGone, fOre }) do
+                assert(not f:IsShown(), ("opened: a pin of the old state is seen (%s)"):format(tostring(f.node and f.node.name)))
+            end
+            Show(HERE)
+            assert(not fChest:IsShown() and not fGone:IsShown(), "opened: a pin of the old state seen after the first portion")
+            Done()
+            assert(Count(HERE) == 3 and PinOf(herb) and PinOf(ore) and PinOf(new) and not PinOf(chest) and not PinOf(gone),
+                ("opened: %d pins, want exactly the herb, the moved ore and the new one"):format(Count(HERE)))
+            assert(PinOf(herb) == fHerb and not per[fHerb], "opened: the unchanged herb was registered anew")
+            assert(PinOf(herb):IsShown() and PinOf(new):IsShown() and PinOf(ore):IsShown(), "opened: a pin of the zone is not shown")
+            assert(calls.all == 0 and calls.add == 2 and calls.rem == 3,
+                ("opened, by the difference: %d registered (want 2: the ore where it is now, the new one), %d taken off (want 3), %d all off (want 0)"):format(calls.add, calls.rem, calls.all))
+            assert(State().complete and State().reg == 3 and State().waiting == 0, "opened: not complete, or a pin still waiting")
+            -- the continent open: none of ours at once (the one exception: the open map goes to none)
+            Show(CONTINENT)
+            assert(Count() == 0 and State().reg == 0, ("the continent opened: %d of ours left"):format(Count()))
+            P.AddWorldMapIconMap, P.RemoveWorldMapIcon, P.RemoveAllWorldMapIcons = add, rem, all
+
         elseif part == "onleave" then
             -- F2 §5: one OnLeave for all node pins (not one function a pin)
             ns.db.nodes[C] = { N("o1618", "Peacebloom", "herb", 0.30, 0.30), N("o1617", "Silverleaf", "herb", 0.40, 0.40) }
