@@ -28,6 +28,9 @@
 -- (0.2.6-s4a4-3) What counts is the thread's CPU time; the wall clock is shown beside it. The build's steps: 0.25 ms,
 -- single steps up to 0.30 ms - one in 1,000 at the most; S1's frame 1.0 ms and the sync's frame 0.5 ms without such
 -- a margin (the collector: 0.5 / 1.5 / 0.75 ms). The steps above 0.25 and above 0.30 ms are counted by each clock.
+-- (0.2.6-s4a4-4, Codex R3-M1) ... and those above 0.50 ms. For the longest step of a phase by the CPU time the tool
+-- says where it began: the place in the phase's list (job.i), the units it did, the phase's stage. The phase of the
+-- shared candidates' squares (BUILD_FOREIGN + 5) is always shown, with every one of its steps above 0.20 ms.
 local ROOT = arg[1]
 assert(ROOT, "usage: ways_shared_sim.lua <Gathercraft folder> mode=sim|measure [...]")
 local opts = { mode = "sim", variant = "all", case = "all", seed = 1, requests = 40, gc = "run" }
@@ -383,13 +386,22 @@ local function Measure(case)
     -- the build's steps by their phase: the longest of each, and how many took more than 0.25 ms
     local Core = ns.WaysCore
     local stepMax, stepOver, stepN, stepCpuMax, stepCpuOver = {}, {}, {}, {}, {}
-    local over30, cpuOver30 = 0, 0
+    local over30, cpuOver30, over50, cpuOver50 = 0, 0, 0, 0
+    local stepAt, sqSteps = {}, {}
+    local SQ = Core.BUILD_FOREIGN and Core.BUILD_FOREIGN + 5
     local buildStep = Core.BuildStep
     Core.BuildStep = function(ctx, budget)
         local phase = ctx.job.phase
+        local i0, stage0 = ctx.job.i or 0, ctx.job.stage or 0
         local c0, t0 = Cpu(), Clock()
         local used = buildStep(ctx, budget)
         local ms, cms = Clock() - t0, Cpu() - c0
+        if ms > 0.50 then over50 = over50 + 1 end
+        if cms > 0.50 then cpuOver50 = cpuOver50 + 1 end
+        if cms > (stepCpuMax[phase] or 0) then stepAt[phase] = ("stage %d, begun at %d, %d units"):format(stage0, i0, used - 1) end
+        if phase == SQ and cms > 0.20 then
+            sqSteps[#sqSteps + 1] = ("stage %d at %d, %d units: %.3f / %.3f ms"):format(stage0, i0, used - 1, ms, cms)
+        end
         stepN[phase] = (stepN[phase] or 0) + 1
         if ms > (stepMax[phase] or 0) then stepMax[phase] = ms end
         if ms > 0.25 then stepOver[phase] = (stepOver[phase] or 0) + 1 end
@@ -533,6 +545,7 @@ local function Measure(case)
     end
     do
         local t, total, over, cpuOver, longest, cpuLongest = {}, 0, 0, 0, 0, 0
+        local where = {}
         for phase = 1, 40 do
             if stepN[phase] then
                 total = total + stepN[phase]
@@ -542,6 +555,7 @@ local function Measure(case)
                 if stepCpuMax[phase] > cpuLongest then cpuLongest = stepCpuMax[phase] end
                 if stepOver[phase] or stepCpuOver[phase] then
                     t[#t + 1] = ("phase %d: wall %d, CPU %d of %d, the longest %.3f / %.3f ms"):format(phase, stepOver[phase] or 0, stepCpuOver[phase] or 0, stepN[phase], stepMax[phase], stepCpuMax[phase])
+                    where[#where + 1] = ("phase %d: %.3f ms CPU, %s"):format(phase, stepCpuMax[phase], stepAt[phase] or "?")
                 end
             end
         end
@@ -549,6 +563,12 @@ local function Measure(case)
             :format(total, over, longest, cpuOver, cpuLongest, #t > 0 and (" (" .. table.concat(t, "; ") .. ")") or ""))
         out(("  the steps' margin (0.25 ms; single steps to 0.30 ms, 1 in 1,000 at the most): by the thread's CPU time %d above 0.25 ms (%.2f in 1,000), %d above 0.30 ms; by the wall clock %d above 0.25 ms (%.2f in 1,000), %d above 0.30 ms\n")
             :format(cpuOver, total > 0 and cpuOver * 1000 / total or 0, cpuOver30, over, total > 0 and over * 1000 / total or 0, over30))
+        out(("  the steps above 0.50 ms: by the thread's CPU time %d, by the wall clock %d\n"):format(cpuOver50, over50))
+        if #where > 0 then out(("  where the longest step by the CPU time began, the phases with a step above 0.25 ms: %s\n"):format(table.concat(where, "; "))) end
+        if SQ and stepN[SQ] then
+            out(("  the candidates' squares (phase %d): %d steps, the longest %.3f ms wall, %.3f ms CPU (%s); its steps above 0.20 ms CPU: %s\n")
+                :format(SQ, stepN[SQ], stepMax[SQ], stepCpuMax[SQ], stepAt[SQ] or "?", #sqSteps > 0 and table.concat(sqSteps, "; ") or "none"))
+        end
         local Fz = Core.BUILD_FOREIGN
         if Fz and stepN[Fz] then
             out(("  the store's reader (phase %d): %d steps, the longest %.3f ms wall, %.3f ms CPU\n"):format(Fz, stepN[Fz], stepMax[Fz], stepCpuMax[Fz]))
