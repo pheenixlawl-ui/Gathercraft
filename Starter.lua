@@ -85,12 +85,25 @@ end
 ns.LocalizeNodeNames = LocalizeNodeNames
 table.insert(ns.languageListeners, Wrap("Questie", LocalizeNodeNames))
 
+-- (0.2.6 A1, concept F2 §3) the import of a zone is done - with new points or none, loaded already, or a zone
+-- without known spawn points: the world map's pins hear of it (Pins.lua), every time. The "zone" word below stays.
+local function ZoneReady(mapID)
+    if ns.PinsZoneReady then ns.PinsZoneReady(mapID) end
+end
+
 local function ImportQuestieZone(mapID, quiet, hold)
     local data = GathercraftQuestieData
-    if not (data and mapID and ns.db) or loaded[mapID] then return 0 end
+    if not (mapID and ns.db) then return 0 end
+    if not data or loaded[mapID] then
+        ZoneReady(mapID)
+        return 0
+    end
     loaded[mapID] = true
     local packed = data.zones[mapID]
-    if not packed then return 0 end
+    if not packed then
+        ZoneReady(mapID)
+        return 0
+    end
     ns.db.spawnZones = ns.db.spawnZones or {}
     local firstTime = not ns.db.spawnZones[mapID]
     ns.db.spawnZones[mapID] = true
@@ -144,6 +157,7 @@ local function ImportQuestieZone(mapID, quiet, hold)
             ns.Print((L["Loaded %d known spawn points for %s."]):format(added, ns.GetZoneName(mapID)))
         end
     end
+    ZoneReady(mapID)
     return added
 end
 
