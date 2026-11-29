@@ -3,7 +3,7 @@
 --
 -- Usage:
 --   luajit tools/ways_shared_sim.lua <Gathercraft folder> mode=sim [variant=own|off|on|relock|grow|all] [seed=1] [requests=40]
---   luajit tools/ways_shared_sim.lua <Gathercraft folder> mode=measure [case=own|store|collector|limit|all] [requests=30]
+--   luajit tools/ways_shared_sim.lua <Gathercraft folder> mode=measure [case=own|store|collector|limit|copy|all] [requests=30] [gc=run|stop]
 --
 -- sim: a made-up zone - two fields of ridden squares with a gap between them and a long ridden way around it; nodes
 -- by the seed, one after another. Every frame is made here (60 a second), the addon's clock goes by the operations
@@ -20,9 +20,14 @@
 -- nearest thing to the game's Lua on this computer, and several times faster than it; the maps are the mock's.
 -- The frame sums show that the rules hold (S1: no frame above 1.0 ms, no step above 0.25 ms by the addon's own
 -- count; the ways' sync: no frame above 0.5 ms), not what a frame costs in the game.
+-- (0.2.6-s4a4-2) Every build step, every S1 work frame and every sync frame is timed by two clocks: the wall clock
+-- (what the addon itself counts by) and the thread's CPU time (Windows' QueryThreadCycleTime, set by a busy loop).
+-- A step long by the wall clock and short by the CPU time is one the computer did not run the thread in. gc=stop
+-- holds the garbage collector after the store is filled: what is long with gc=run and not with gc=stop is its work.
+-- case=copy times the store's reader alone (R.Copy) on parts of 31, 200, 512 and 5,000 pieces.
 local ROOT = arg[1]
 assert(ROOT, "usage: ways_shared_sim.lua <Gathercraft folder> mode=sim|measure [...]")
-local opts = { mode = "sim", variant = "all", case = "all", seed = 1, requests = 40 }
+local opts = { mode = "sim", variant = "all", case = "all", seed = 1, requests = 40, gc = "run" }
 for i = 2, #arg do
     local k, v = arg[i]:match("^(%w+)=(.+)$")
     if k and opts[k] ~= nil then opts[k] = tonumber(v) or v end
@@ -33,7 +38,7 @@ local floor, sqrt, max = math.floor, math.sqrt, math.max
 local GRID, Z, OFF = 1024, 1470, 100000
 local ZW, ZH = 12000, 8000
 
-local Clock
+local Clock, Cpu
 do
     local ok, ffi = pcall(require, "ffi")
     if ok and ffi then
@@ -45,9 +50,27 @@ do
             ffi.C.QueryPerformanceCounter(c)
             return tonumber(c[0]) * 1000 / freq
         end
+        -- the thread's CPU time in ms: its cycles, by the most cycles a wall-clock ms of a busy loop gave in 10 tries
+        -- (a try the thread was not run in gives fewer)
+        if opts.mode == "measure" and pcall(ffi.cdef, "void *GetCurrentThread(void); int QueryThreadCycleTime(void *, uint64_t *);") then
+            local cyc, me = ffi.new("uint64_t[1]"), ffi.C.GetCurrentThread()
+            local function Cycles()
+                ffi.C.QueryThreadCycleTime(me, cyc)
+                return tonumber(cyc[0])
+            end
+            local perMs = 0
+            for _ = 1, 10 do
+                local w0, c0 = Clock(), Cycles()
+                while Clock() - w0 < 20 do end
+                local r = (Cycles() - c0) / (Clock() - w0)
+                if r > perMs then perMs = r end
+            end
+            Cpu = function() return Cycles() / perMs end
+        end
     else
         Clock = function() return os.clock() * 1000 end
     end
+    Cpu = Cpu or Clock
 end
 
 local function Pack(count, cost, falls) return ((falls * 1024 + cost) * 256 + count) * 16384 + 300 end
@@ -100,17 +123,31 @@ local function World(e)
     local work = select(7, ns.WaysState())
     local workFn = work:GetScript("OnUpdate")
     T.frames, T.over, T.syncOver, T.syncPeak = 0, 0, 0, 0
+    -- (the thread's CPU time of the same: the sync frames above 0.5 ms and the longest; S1's work frames above 1.0 ms)
+    T.syncCpuOver, T.syncCpuPeak, T.workOver, T.workPeak, T.workCpuOver, T.workCpuPeak, T.workFrames, T.syncFrames = 0, 0, 0, 0, 0, 0, 0, 0
     -- one frame of a sixtieth of a second: the ways' sync, S1's work, the arrow; returns what S1 took by its own count
     function T.Frame()
         H.advance(1 / 60)
         if T.S and T.S.Frame then
-            local t0 = Clock()
+            local c0, t0 = Cpu(), Clock()
             T.S.Frame()
-            local ms = Clock() - t0
+            local ms, cms = Clock() - t0, Cpu() - c0
+            T.syncFrames = T.syncFrames + 1
             if ms > T.syncPeak then T.syncPeak = ms end
             if ms > 0.5 then T.syncOver = T.syncOver + 1 end
+            if cms > T.syncCpuPeak then T.syncCpuPeak = cms end
+            if cms > 0.5 then T.syncCpuOver = T.syncCpuOver + 1 end
         end
-        if work:IsShown() then workFn(work, 1 / 60) end
+        if work:IsShown() then
+            local c0, t0 = Cpu(), Clock()
+            workFn(work, 1 / 60)
+            local ms, cms = Clock() - t0, Cpu() - c0
+            T.workFrames = T.workFrames + 1
+            if ms > T.workPeak then T.workPeak = ms end
+            if ms > 1.0 then T.workOver = T.workOver + 1 end
+            if cms > T.workCpuPeak then T.workCpuPeak = cms end
+            if cms > 1.0 then T.workCpuOver = T.workCpuOver + 1 end
+        end
         GathercraftArrow:GetScript("OnUpdate")(GathercraftArrow, 1 / 60)
         T.frames = T.frames + 1
         local _, sum = ns.WaysDiag()
@@ -342,16 +379,18 @@ local function Measure(case)
     local d = ns.WaysDiag()
     -- the build's steps by their phase: the longest of each, and how many took more than 0.25 ms
     local Core = ns.WaysCore
-    local stepMax, stepOver, stepN = {}, {}, {}
+    local stepMax, stepOver, stepN, stepCpuMax, stepCpuOver = {}, {}, {}, {}, {}
     local buildStep = Core.BuildStep
     Core.BuildStep = function(ctx, budget)
         local phase = ctx.job.phase
-        local t0 = Clock()
+        local c0, t0 = Cpu(), Clock()
         local used = buildStep(ctx, budget)
-        local ms = Clock() - t0
+        local ms, cms = Clock() - t0, Cpu() - c0
         stepN[phase] = (stepN[phase] or 0) + 1
         if ms > (stepMax[phase] or 0) then stepMax[phase] = ms end
         if ms > 0.25 then stepOver[phase] = (stepOver[phase] or 0) + 1 end
+        if cms > (stepCpuMax[phase] or 0) then stepCpuMax[phase] = cms end
+        if cms > 0.25 then stepCpuOver[phase] = (stepCpuOver[phase] or 0) + 1 end
         return used
     end
     out(("\ncase %s: %s\n"):format(case, CASES[case]))
@@ -386,6 +425,10 @@ local function Measure(case)
             end
         end
     end
+    if opts.gc == "stop" then
+        collectgarbage("collect")
+        collectgarbage("stop")
+    end
     local pieces, capable, zones = R.Count()
     out(("  stored: %d shared pieces in %d zones, %d fit for the net (%d of them in this zone); %d pieces of your own (filling the store took %.0f ms here, not a frame's work)\n")
         :format(pieces, zones, capable, fit, T.pieces, Clock() - t0))
@@ -400,10 +443,10 @@ local function Measure(case)
     T.Looked(200000)
     out(("  the look through the store: %d frames (%.1f s at 60 frames a second); the ways' sync: largest frame %.3f ms, frames above 0.5 ms: %d\n")
         :format(T.frames - f0, (T.frames - f0) / 60, T.syncPeak, T.syncOver))
+    local lookPeak, lookOver = T.syncPeak, T.syncOver
     -- cold: the run starts, the net is built, the first way found and drawn
-    collectgarbage("collect")
+    if opts.gc ~= "stop" then collectgarbage("collect") end
     local kb0 = collectgarbage("count")
-    T.syncPeak, T.syncOver = 0, 0
     local run = T.Start(25, 25, 60, 50)
     d.peak, d.step = 0, 0
     local buildFrames, buildMs = 0, 0
@@ -424,8 +467,8 @@ local function Measure(case)
     local n, ms = T.Settle(3000)
     out(("  the first way found and drawn: %d frames more, %.1f ms; largest frame %.3f ms, longest step %.3f ms (%s)\n")
         :format(n, ms, d.peak, d.step, ns.WaysRead(run).state))
-    collectgarbage("collect")
-    out(("  memory: %.0f KB more than before the run (the net's lists, the search's, the build's work lists)\n"):format(collectgarbage("count") - kb0))
+    if opts.gc ~= "stop" then collectgarbage("collect") end
+    out(("  memory: %.0f KB more than before the run (the net's lists, the search's, the build's work lists%s)\n"):format(collectgarbage("count") - kb0, opts.gc == "stop" and "; the collector held: with all that was let go" or ""))
     -- warm: new nodes again and again
     local seed = 4711
     local function Rand(k)
@@ -452,6 +495,7 @@ local function Measure(case)
         local text = Wtext(150, 300, 200)
         local builds, revisions = d.builds, d.revisions or 0
         d.peak, d.step = 0, 0
+        local peak0, over0 = T.syncPeak, T.syncOver
         T.syncPeak, T.syncOver = 0, 0
         local f1 = T.frames
         for _, who in ipairs({ "Ada-Forever", "Bea-Forever" }) do
@@ -479,21 +523,87 @@ local function Measure(case)
             :format(R.stats.taken, R.stats.steps, R.stats.full, R.stats.evicted, #why > 0 and table.concat(why, ", ") or "none"))
         out(("  two messages of 200 steps taken in (%s): %d frames; the ways' sync: largest frame %.3f ms, frames above 0.5 ms: %d; new builds for them: %d (told: %d), done %d frames later; S1 meanwhile: largest frame %.3f ms, longest step %.3f ms\n")
             :format(p and (#p.ids .. " codes on the first piece") or "not stored", taken, T.syncPeak, T.syncOver, d.builds - builds, (d.revisions or 0) - revisions, guard, d.peak, d.step))
+        T.syncPeak, T.syncOver = max(T.syncPeak, peak0), T.syncOver + over0
     end
     do
-        local t, total, over = {}, 0, 0
+        local t, total, over, cpuOver, longest, cpuLongest = {}, 0, 0, 0, 0, 0
         for phase = 1, 40 do
             if stepN[phase] then
                 total = total + stepN[phase]
                 over = over + (stepOver[phase] or 0)
-                if stepOver[phase] then t[#t + 1] = ("phase %d: %d of %d, the longest %.3f ms"):format(phase, stepOver[phase], stepN[phase], stepMax[phase]) end
+                cpuOver = cpuOver + (stepCpuOver[phase] or 0)
+                if stepMax[phase] > longest then longest = stepMax[phase] end
+                if stepCpuMax[phase] > cpuLongest then cpuLongest = stepCpuMax[phase] end
+                if stepOver[phase] or stepCpuOver[phase] then
+                    t[#t + 1] = ("phase %d: wall %d, CPU %d of %d, the longest %.3f / %.3f ms"):format(phase, stepOver[phase] or 0, stepCpuOver[phase] or 0, stepN[phase], stepMax[phase], stepCpuMax[phase])
+                end
             end
         end
-        out(("  the build's steps: %d in all, above 0.25 ms: %d%s\n"):format(total, over, #t > 0 and (" (" .. table.concat(t, "; ") .. ")") or ""))
+        out(("  the build's steps: %d in all; above 0.25 ms by the wall clock: %d (the longest %.3f ms), by the thread's CPU time: %d (the longest %.3f ms)%s\n")
+            :format(total, over, longest, cpuOver, cpuLongest, #t > 0 and (" (" .. table.concat(t, "; ") .. ")") or ""))
+        local Fz = Core.BUILD_FOREIGN
+        if Fz and stepN[Fz] then
+            out(("  the store's reader (phase %d): %d steps, the longest %.3f ms wall, %.3f ms CPU\n"):format(Fz, stepN[Fz], stepMax[Fz], stepCpuMax[Fz]))
+        end
+        out(("  S1's work frames: %d; above 1.0 ms by the wall clock: %d (the longest %.3f ms), by the thread's CPU time: %d (the longest %.3f ms)\n")
+            :format(T.workFrames, T.workOver, T.workPeak, T.workCpuOver, T.workCpuPeak))
+        out(("  the sync's frames: %d; above 0.5 ms by the wall clock: %d (the longest %.3f ms), by the thread's CPU time: %d (the longest %.3f ms)\n")
+            :format(T.syncFrames, T.syncOver, T.syncPeak, T.syncCpuOver, T.syncCpuPeak))
     end
+    if opts.gc == "stop" then collectgarbage("restart") end
     out(("  in all: %d frames, S1 above 1.0 ms: %d; counted by the addon: %d requests, %d given up, %d late, %d dropped, %d builds, %d over the limits\n")
         :format(T.frames, T.over, d.requests, d.cancelled, d.late, d.dropped, d.builds, d.over))
     ns.StopRun(true)
+end
+
+-- The store's reader alone (R.Copy) on one part of n pieces, each with two sender codes: the bite that takes the part's
+-- keys, and the bites after it of `most` pieces (the build's steps ask for 32 at first and for what fits 0.125 ms then).
+local function CopyCase()
+    local T = World({})
+    local R, db = T.R, T.db
+    out("\ncase copy: the store's reader alone, one part of n pieces (two sender codes each)\n")
+    if not R.Copy then
+        out("  (this Gathercraft has no reader for the net)\n")
+        return
+    end
+    T.Put(Z, 100, 100, 1, 0, 2)
+    local zrec = db.waysForeign[Z]
+    local sample
+    for _, part in pairs(zrec.e) do
+        for _, meta in pairs(part) do sample = meta end
+    end
+    for _, n in ipairs({ 31, 200, 512, 5000 }) do
+        local big = {}
+        for i = 1, n do big[Key(100 + i % 800, 600 + floor(i / 800), 1, 0)] = sample end
+        zrec.e = { [7] = big }
+        for _, most in ipairs({ 32, 128, 400 }) do
+            local first, firstCpu, rest, restCpu, bites, given = 0, 0, 0, 0, 0, 0
+            for round = 1, 200 do
+                local keys, vals, c, cur, done = {}, {}, 0, {}, nil
+                local b = 0
+                repeat
+                    local c0, t0 = Cpu(), Clock()
+                    local looked
+                    c, looked, done = R.Copy(Z, 7, keys, vals, c, cur, most)
+                    local ms, cms = Clock() - t0, Cpu() - c0
+                    b = b + 1
+                    if b == 1 then
+                        if round > 1 then
+                            if ms > first then first = ms end
+                            if cms > firstCpu then firstCpu = cms end
+                        end
+                    elseif round > 1 then
+                        if ms > rest then rest = ms end
+                        if cms > restCpu then restCpu = cms end
+                    end
+                until done
+                bites, given = b, c
+            end
+            out(("  n = %4d, bites of %3d: %2d bites, %d pieces given; the first bite (the keys taken): the longest of 199 %.3f ms wall, %.3f ms CPU; a bite after it: %.3f / %.3f ms\n")
+                :format(n, most, bites, given, first, firstCpu, rest, restCpu))
+        end
+    end
+    if R.CopyCut then out(("  parts cut at %d keys: %d reads\n"):format(R.COPY_KEYS or 0, R.CopyCut())) end
 end
 
 if opts.mode == "sim" then
@@ -501,6 +611,9 @@ if opts.mode == "sim" then
     for _, v in ipairs(list) do Sim(v) end
 else
     out(("Ways with shared pieces, measured %s with %s\n"):format(os.date("%Y-%m-%d %H:%M"), jit and (jit.version .. ", without its compiler") or _VERSION))
-    local list = opts.case == "all" and { "own", "store", "collector", "limit" } or { opts.case }
-    for _, c in ipairs(list) do Measure(c) end
+    out(("clocks: the wall clock and the thread's CPU time; the garbage collector %s\n"):format(opts.gc == "stop" and "held after the store is filled" or "runs"))
+    local list = opts.case == "all" and { "own", "store", "collector", "limit", "copy" } or { opts.case }
+    for _, c in ipairs(list) do
+        if c == "copy" then CopyCase() else Measure(c) end
+    end
 end
