@@ -1569,6 +1569,33 @@ local function Reconcile()
     ShowDriver()
 end
 ns.PinsReconcile = Reconcile -- (the tests)
+-- (0.2.6 A1, F2 §6, F2.1 §3 and §5) /gcr perf on (Perf.lua): the world map pins as they are, and what the A1 work
+-- took since the minute began - the most of it in one frame (all of it summed up: the portions, the single pins, the
+-- one call that takes them all off), how many frames went over the 2 ms and by what work, the time until the last
+-- build was complete. PinsPerf(true) starts the count anew.
+ns.PinsPerf = function(reset)
+    if reset then
+        a1.peak, a1.over, a1.overWhere, a1.total, a1.frames, a1.builds, a1.removeAll = 0, 0, {}, 0, 0, 0, 0
+        a1.doneIn, a1.doneFrames = nil, nil
+        return
+    end
+    local s = ns.PinsWorldState()
+    local where = {}
+    for _, k in ipairs({ "build", "change", "node", "rebuild" }) do
+        if a1.overWhere[k] then where[#where + 1] = k .. " " .. a1.overWhere[k] end
+    end
+    local done = a1.doneIn and ("%.1f s (%d frames)"):format(a1.doneIn, a1.doneFrames or 0) or "-"
+    return ("world map pins: ours %d (grey %d)%s, map %s with %d maps below, %d free frames, %d dirty maps, complete: %s, generation %d; A1 work: largest frame %.2f ms (limit %.1f), %d frames over (%s), %.1f ms in %d frames, %d pins built, %d times all taken off in one call, the last build complete after %s")
+        :format(s.reg, s.grey, (not s.open and s.root) and " (last shown map)" or "", tostring(s.root or "none"), s.below, s.free, s.dirty,
+            s.complete and "yes" or "no", s.gen, a1.peak, BUDGET_MS, a1.over, #where > 0 and table.concat(where, ", ") or "none",
+            a1.total, a1.frames, a1.builds, a1.removeAll, done)
+end
+-- (the tests) the same as numbers
+ns.PinsPerfStats = function()
+    return { peak = a1.peak, over = a1.over, total = a1.total, frames = a1.frames, builds = a1.builds, removeAll = a1.removeAll,
+        doneIn = a1.doneIn, doneFrames = a1.doneFrames, overWhere = a1.overWhere }
+end
+
 -- (0.2.6 A1, F2.1 §5) what the world map has now: for /gcr mapdiag status, /gcr perf and the tests
 ns.PinsWorldState = function()
     local spots, mapsHeld = 0, 0
@@ -2027,6 +2054,11 @@ end
 
 -- what the world map shows now: our node pins by source and their parts
 local function DiagStatus()
+    -- (0.2.6 A1, F2 §6) the map registered, its maps below, the generation, the pool - open or closed
+    local s = ns.PinsWorldState()
+    ns.Print(("mapdiag A1: registered map %s (%s), %d maps below%s, ours %d (grey %d), generation %d, free frames %d, dirty maps %d, complete: %s"):format(
+        tostring(s.root or "none"), tostring(s.root and ns.GetZoneName and ns.GetZoneName(s.root) or "-"), s.below,
+        (not s.open and s.root) and " (last shown map)" or "", s.reg, s.grey, s.gen, s.free, s.dirty, s.complete and "yes" or "no"))
     local map = WorldMapFrame and WorldMapFrame:IsShown() and WorldMapFrame:GetMapID()
     if not map then
         ns.Print("mapdiag: the world map is closed - open it on the zone, then /gcr mapdiag status again. Switches: " .. DiagState())

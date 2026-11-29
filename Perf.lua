@@ -148,17 +148,23 @@ local function Result(seconds, kb1, lua1, pins1)
     end
     local lua = ("Lua of all addons %s -> %s MB (rough: the game collects garbage meanwhile)"):format(MB(run.lua0), MB(lua1))
     local ours = ns.WorldPinCount and ns.WorldPinCount() or 0
+    -- (0.2.6 A1, F2 §6) with the world map closed ours are the pins of the map shown last
+    local ws = ns.PinsWorldState and ns.PinsWorldState()
+    local last = (ws and not ws.open and ws.root) and ", last shown map" or ""
     local pins
     if pins1 then
-        pins = ("world map pins in HereBeDragons: %d now, at most %d (ours %d)"):format(pins1, math.max(run.peak or pins1, pins1), ours)
+        pins = ("world map pins in HereBeDragons: %d now, at most %d (ours %d%s)"):format(pins1, math.max(run.peak or pins1, pins1), ours, last)
     else
-        pins = ("world map pins in HereBeDragons: not readable (ours %d)"):format(ours)
+        pins = ("world map pins in HereBeDragons: not readable (ours %d%s)"):format(ours, last)
     end
     local near, inZone = 0, 0
     if ns.MiniPinCounts then near, inZone = ns.MiniPinCounts() end
     local ways = ns.WaysPerf and ns.WaysPerf() or "ways: not loaded"
-    return ("Gathercraft %s perf, %d s: %s | %s | not measured: the rest of the addon; %s; %s; %s; minimap pins %d near / %d in zone; %s"):format(
-        Version(), seconds, table.concat(parts, " | "), garbage, mem, lua, pins, near, inZone, ways)
+    -- (0.2.6 A1) the world map pins of one map: ours, the grey ones, the pool, the work of a frame summed up (before
+    -- the ways' piece, which ends the line)
+    local a1 = ns.PinsPerf and ns.PinsPerf() or "world map pins: not loaded"
+    return ("Gathercraft %s perf, %d s: %s | %s | not measured: the rest of the addon; %s; %s; %s; minimap pins %d near / %d in zone; %s; %s"):format(
+        Version(), seconds, table.concat(parts, " | "), garbage, mem, lua, pins, near, inZone, a1, ways)
 end
 
 local function ShowCopy(line)
@@ -219,6 +225,7 @@ local function Start()
     run = { start = GetTime(), kb0 = AddonKB(), lua0 = LuaKB() }
     run.peak = WorldPinsInUse()
     if ns.WaysPerf then ns.WaysPerf(true) end -- (its counters start with the minute)
+    if ns.PinsPerf then ns.PinsPerf(true) end -- (0.2.6 A1: so do the world map pins')
     on = true
     run.ticker = C_Timer.NewTicker(1, Sample)
     if ns.Print then ns.Print(L["Gathercraft perf: measuring for one minute. /gcr perf off stops it early."]) end
