@@ -1257,7 +1257,7 @@ return function(part, env)
             assert(net.over == "fields" and not net.ready, "test setup: your own pieces above the limit")
             builds = diag.builds
             chain(detour)
-            advance(2)
+            advance(12) -- (also when the 10 s since the last build for a booked message are over)
             assert(diag.builds == builds and net.over == "fields", "above the limits: a booked message builds nothing")
         end)
         -- (R1 M2, Codex' check of the build) a new piece of yours takes the way back at once only where it takes the
