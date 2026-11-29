@@ -1217,32 +1217,54 @@ function group.Leave(spot, n)
     if spot.world then Tint(spot.world) SetAlpha(spot.world) end
     if spot.mini then Tint(spot.mini) SetAlpha(spot.mini) end
 end
+-- a spot of known spawn points with a kind within reach of n (10 yd): a build decides about n and it together
+function group.Linked(mapID, n, spot)
+    if spot.node.type ~= n.type then return false end
+    if ns.Distance(mapID, n.x, n.y, spot.node.x, spot.node.y) <= SHARED_YARDS then return true end
+    for _, o in ipairs(spot.others or {}) do
+        if ns.Distance(mapID, n.x, n.y, o.x, o.y) <= SHARED_YARDS then return true end
+    end
+    return false
+end
 -- One node new or changed (moved, harvested - an own node now -, filtered...): where it was and where it is the spots
--- are made anew - its own spot with every kind of it, and for a known spawn point the spots of its type within reach of
--- its place now (the ones it may share) -, their kinds go in again in the zone's order: the rule of a build (known spawn
--- points only, the same type, another name, within 10 yd of the spot's first kind) holds after the change too
+-- are made anew, their kinds go in again in the zone's order - the rule of a build (known spawn points only, the same
+-- type, another name, within 10 yd of the spot's first kind) holds after the change too. (0.2.6 A1 R2, Codex R2-M4)
+-- Which spots: its own spot with every kind of it, and every spot of known spawn points linked to one of these kinds
+-- (a kind of it within 10 yd), and the ones linked to those - where it was and where it is. A build decides about
+-- such a group together (who comes first carries the spot); a kind set free could else go to a spot of the group that
+-- a build would have made differently (Copper, Tin, Silver at 0, 9, 18 yd: Copper away, a rebuild gives Tin with Silver).
 function group.Change(mapID, node)
-    local kinds = { [node] = true }
+    local kinds, queue = { [node] = true }, { node }
     local function Take(spot)
         if not spot or spot.dead then return end
         kinds[spot.node] = true
-        for _, o in ipairs(spot.others or {}) do kinds[o] = true end
+        queue[#queue + 1] = spot.node
+        for _, o in ipairs(spot.others or {}) do
+            kinds[o] = true
+            queue[#queue + 1] = o
+        end
         group.Drop(spot)
     end
     local old = pinsByNode[node]
     if old and old.node ~= node then group.Leave(old, node) else Take(old) end
     local h = held[mapID]
-    if node.source == "questie" and h and node.x and node.y then
-        local near = {}
-        local cx, cy = Cell(node.x, node.y)
-        for dx = -1, 1 do
-            for dy = -1, 1 do
-                for _, spot in ipairs(h.grid[(cx + dx) .. ":" .. (cy + dy)] or {}) do
-                    if spot.node.type == node.type then near[#near + 1] = spot end
+    local i = 1
+    while h and i <= #queue do
+        local k = queue[i]
+        i = i + 1
+        if k.source == "questie" and k.x and k.y then
+            -- (a kind of a spot is within 10 yd of its first one: the spots linked lie within 20 yd - two squares)
+            local near = {}
+            local cx, cy = Cell(k.x, k.y)
+            for dx = -2, 2 do
+                for dy = -2, 2 do
+                    for _, spot in ipairs(h.grid[(cx + dx) .. ":" .. (cy + dy)] or {}) do
+                        if not spot.dead and group.Linked(mapID, k, spot) then near[#near + 1] = spot end
+                    end
                 end
             end
+            for _, spot in ipairs(near) do Take(spot) end
         end
-        for _, spot in ipairs(near) do Take(spot) end
     end
     group.InOrder(mapID, kinds)
 end

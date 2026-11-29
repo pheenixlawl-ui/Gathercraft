@@ -999,6 +999,96 @@ return function(part, H)
             ns.HiddenByProfession = hide
             assert(ok, err)
 
+        elseif part == "regroup3" then
+            -- Codex R2-M4: after a single change every spot is what a full rebuild on the same data gives - its first kind and
+            -- its other kinds, on the world map and the minimap. Codex' probe: Copper, Tin, Silver in this order at 0, 9 and
+            -- 18 yd on a line (Copper carries Tin, Silver alone), Copper moved to 120 yd: Tin carries Silver, as a rebuild
+            -- does it. Then random places (a fixed seed; 30 rounds, 10 nodes in 24 x 8 yd: many of them within 10 yd of each
+            -- other): moved, harvested, filtered, back - each change against a rebuild.
+            local function Key(n) return ("%s(%s)@%.4f,%.4f"):format(n.name, tostring(n.source), n.x, n.y) end
+            local function Groups()
+                local out = {}
+                for what, reg in pairs({ world = Reg(), mini = HBD_MINI.reg[REF] or {} }) do
+                    for icon in pairs(reg) do
+                        if icon.node and icon.mapID == HERE then
+                            local names = {}
+                            for _, o in ipairs(Kinds(icon) or {}) do names[#names + 1] = Key(o) end
+                            table.sort(names)
+                            out[#out + 1] = what .. ":" .. Key(icon.node) .. "+" .. table.concat(names, ",")
+                        end
+                    end
+                end
+                table.sort(out)
+                return table.concat(out, " ")
+            end
+            local function Build(list)
+                ns.db.nodes[HERE] = list
+                Stand(HERE, 0.50, 0.50) Rebuild()
+                Show(HERE) Done()
+            end
+            local function Against(what)
+                local now = Groups()
+                Rebuild() Done()
+                local rebuilt = Groups()
+                assert(now == rebuilt, ("%s: not what a rebuild gives -\n  at once  %s\n  rebuilt  %s"):format(what, now, rebuilt))
+            end
+            local function Change(what, node)
+                local gen = State().gen
+                ns.NotifyNodesChanged("update", HERE, node) advance(0.1) Done()
+                assert(State().gen == gen, what .. ": a rebuild")
+                Against(what)
+            end
+            -- 1. Codex' probe
+            local cu = N("o1731", "Copper Vein", "ore", 0.50, 0.50, "questie")
+            local tin = N("o1732", "Tin Vein", "ore", 0.50 + 9 / 5000, 0.50, "questie")
+            local ag = N("o1733", "Silver Vein", "ore", 0.50 + 18 / 5000, 0.50, "questie")
+            Build({ cu, tin, ag })
+            assert(Groups():find("world:" .. Key(cu) .. "+" .. Key(tin), 1, true), "test setup: Copper does not carry Tin: " .. Groups())
+            cu.x = 0.50 + 120 / 5000
+            Change("Copper moved to 120 yd", cu)
+            assert(Groups():find("world:" .. Key(tin) .. "+" .. Key(ag), 1, true), "Copper moved to 120 yd: Tin does not carry Silver: " .. Groups())
+            -- 2. random places, a fixed seed (a generator of its own: math.random stays as the other steps have it)
+            local state = 20261129
+            local function Rand()
+                state = (state * 1103515245 + 12345) % 2147483648
+                return state / 2147483648
+            end
+            local NAMES = { { "o1731", "Copper Vein" }, { "o1732", "Tin Vein" }, { "o1733", "Silver Vein" } }
+            local hide, off = ns.HiddenByProfession, {}
+            ns.HiddenByProfession = function(n) return off[n] or hide(n) end
+            local ok, err = pcall(function()
+                for round = 1, 30 do
+                    local list = {}
+                    for i = 1, 10 do
+                        local k = NAMES[1 + math.floor(Rand() * 3)]
+                        list[i] = N(k[1], k[2], "ore", 0.50 + (Rand() * 24 - 12) / 5000, 0.50 + (Rand() * 8 - 4) / 3333, "questie")
+                    end
+                    for k in pairs(off) do off[k] = nil end
+                    Build(list)
+                    for step = 1, 6 do
+                        local n = list[1 + math.floor(Rand() * #list)]
+                        local r = Rand()
+                        local what
+                        if r < 0.5 then
+                            n.x = n.x + (Rand() * 30 - 15) / 5000
+                            what = "moved"
+                        elseif r < 0.65 then
+                            n.source, n.count = nil, n.count + 1
+                            what = "harvested"
+                        elseif r < 0.85 then
+                            off[n] = not off[n] or nil
+                            what = off[n] and "filtered" or "unfiltered"
+                        else
+                            n.y = n.y + (Rand() * 30 - 15) / 3333
+                            what = "moved north/south"
+                        end
+                        Change(("round %d, change %d: %s %s"):format(round, step, n.name, what), n)
+                    end
+                end
+            end)
+            ns.HiddenByProfession = hide
+            assert(ok, err)
+
         elseif part == "onleave" then
             -- F2 §5: one OnLeave for all node pins (not one function a pin)
             ns.db.nodes[C] = { N("o1618", "Peacebloom", "herb", 0.30, 0.30), N("o1617", "Silverleaf", "herb", 0.40, 0.40) }
