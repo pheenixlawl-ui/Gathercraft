@@ -77,7 +77,8 @@ for _, reason in ipairs(REASONS) do RESULT[reason] = "dropped (" .. reason .. ")
 R.stats, R.dropped = stats, dropped
 
 -- (0.2.6, S4a-4; F3 §8, Nachtrag 1 N1/N2) The route's net (Ways.lua) uses the pieces fit for the net - two sender
--- codes or more - through the narrow reading side further down (R.Net, R.Copy, R.Fit): it gives only what is BOOKED.
+-- codes or more, not older than 90 days - through the narrow reading side further down (R.Net, R.Copy, R.Fit): it
+-- gives only what is BOOKED.
 -- What a message being taken in has written so far is not seen there - the pieces it touched read as they were
 -- before it, until its last step is done and it is booked (or it is taken back, and nothing was ever seen).
 -- While a farm run listens (R.Listen) it is told:
@@ -193,10 +194,6 @@ local function More(z, b, key)
     if type(t) == "table" then return t[key] end
 end
 -- a value into a part of e or i (`all`); nil takes it out, and a part left empty is no table
--- ((0.2.6, S4a-4) reading: the part the net's reader, R.Copy, stopped in - a new key in that table and it has to
--- read the part from its start again (going on through a table that got a new key is not defined in Lua; a value
--- changed or taken out is no trouble))
-local reading, readingNew = nil, false
 local function Set(all, b, key, v)
     local t = all[b]
     if v == nil then
@@ -208,8 +205,6 @@ local function Set(all, b, key, v)
         if type(t) ~= "table" then
             t = {}
             all[b] = t
-        elseif t == reading and t[key] == nil then
-            readingNew = true
         end
         t[key] = v
     end
@@ -1024,62 +1019,77 @@ end
 -- The pieces fit for the net out of one part (0-255) of the zone, as they are booked: behind place `c` of the two
 -- lists the key and cost (100, 150, 200 or 300) * 2 + normal (1 or 0). Two sender codes or more, and not older than
 -- 90 days (a piece too old is never given, also before the look through the store has taken it out).
--- `cur`: the reader's place in the part, a table of its own (empty at the first part); `most`: entries to look at
--- in this bite. A part too long for one bite is gone on with at the next call - when no new key came into it in
--- between (see Set) and it is the same table, read by the same reader; else the part is read from its start again
--- and what was read of it is dropped, and at the third time it is read in one go. Returns the lists' new end, how
--- many entries were looked at, and whether the part is done.
+-- `cur`: the reader's place, a table of its own (empty at the first part); `most`: the work of this bite.
+-- (0.2.6-s4a4-2, R1 M3) In bites, and no bite without a limit: at a part's start its KEYS are taken into the
+-- reader's own list, in one go (going on through a table that got a new key meanwhile is not defined in Lua) - only
+-- the keys, COPY_KEYS of them at the most (a part of a full collector's zone has about 200; what a part should ever
+-- hold beyond that is left out and counted, R.CopyCut). The pieces are then read by their keys, `most` at a time: a
+-- key gone meanwhile gives nothing, a key that came meanwhile is told when its message is booked, a value is what is
+-- booked when it is read. Returns the lists' new end, the work done (a key taken: a quarter of a piece read), and
+-- whether the part is done.
 local COSTS = { 100, 150, 200, 300 }
+local COPY_KEYS = 512
+local copyCut = 0
+R.COPY_KEYS = COPY_KEYS
+function R.CopyCut() return copyCut end
 function R.Copy(zoneID, b, keys, vals, c, cur, most)
     local s = Store()
     local z = s and Zone(s, zoneID)
     local t = z and z.e[b]
     if type(t) ~= "table" then
-        if cur.t ~= nil then
-            c = cur.at -- (the part went while it was read: nothing of it)
-            if reading == cur.t then reading = nil end
-        end
-        cur.t, cur.key, cur.tries = nil, nil, nil
+        cur.b, cur.n = nil, nil
         return c, 1, true
     end
-    if cur.t ~= nil and (cur.t ~= t or cur.b ~= b or reading ~= t or readingNew) then
-        c = cur.at
-        if reading == cur.t then reading = nil end
-        cur.t, cur.key = nil, nil
-        cur.tries = (cur.tries or 0) + 1
+    local snap, n, looked = cur.keys, cur.n, 1
+    if cur.b ~= b or n == nil then
+        if not snap then
+            snap = {}
+            cur.keys = snap
+        end
+        n = 0
+        for key in next, t do
+            if n >= COPY_KEYS then
+                copyCut = copyCut + 1
+                break
+            end
+            n = n + 1
+            snap[n] = key
+        end
+        cur.b, cur.n, cur.i = b, n, 0
+        looked = looked + floor(n / 4)
     end
-    if cur.t == nil then cur.t, cur.b, cur.key, cur.at = t, b, nil, c end
-    if cur.tries and cur.tries >= 2 then most = math.huge end
+    local i = cur.i
+    local last = i + most - looked
+    if last <= i then last = i + 1 end
+    if last > n then last = n end
     local before = Before(s)
     local zk = zoneID * KEYS
     local today, expire = ns.PathsToday(), LIMITS.expire
-    local key, looked = cur.key, 1
-    while looked <= most do
-        local meta
-        key, meta = next(t, key)
-        if key == nil then
-            if reading == t then reading = nil end
-            cur.t, cur.key, cur.tries = nil, nil, nil
-            return c, looked, true
-        end
-        looked = looked + 1
+    for j = i + 1, last do
+        local key = snap[j]
+        local meta = t[key]
         if before then
             local was = before[zk + key]
             if was ~= nil then meta = was end
         end
         if type(key) == "number" and type(meta) == "number" then
-            local _, n, normal, stage, day = Unpack(meta)
-            if n >= 2 and today - day <= expire then
+            local _, codes, normal, stage, day = Unpack(meta)
+            if codes >= 2 and today - day <= expire then
                 c = c + 1
                 keys[c], vals[c] = key, COSTS[stage + 1] * 2 + normal
             end
         end
     end
-    cur.key = key
-    reading, readingNew = t, false
+    looked = looked + last - i
+    if last >= n then
+        cur.b, cur.n = nil, nil
+        return c, looked, true
+    end
+    cur.i = last
     return c, looked, false
 end
--- Is the piece with this key fit for the net, as it is booked?
+-- Is the piece with this key fit for the net, as it is booked - would R.Copy give it? (two sender codes or more, not
+-- older than 90 days)
 function R.Fit(zoneID, key)
     local s = Store()
     local z = s and Zone(s, zoneID)
@@ -1091,8 +1101,8 @@ function R.Fit(zoneID, key)
         if was ~= nil then meta = was end
     end
     if type(meta) ~= "number" then return false end
-    local _, n = Unpack(meta)
-    return n >= 2
+    local _, n, _, _, day = Unpack(meta)
+    return n >= 2 and ns.PathsToday() - day <= LIMITS.expire
 end
 
 -- /gcr ways clear: the foreign store goes; what waits and what is being taken in is dropped. Returns the pieces
@@ -1136,7 +1146,6 @@ function R.Reset()
     indexes, building = {}, nil
     pass.db, pass.gen, pass.day, pass.run = nil, nil, nil, nil
     free.db, free.usage = nil, nil -- ((S4a-4) the release is given by the first look through the store)
-    reading, readingNew = nil, false
     seenGen = nil
     epoch, lastGen, stampAt = epoch + 1, nil, nil
 end

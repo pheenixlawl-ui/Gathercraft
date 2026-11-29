@@ -85,6 +85,7 @@ function M.New()
             pf = {}, pt = {}, pr = {}, mask = {}, deg = {}, uf = {}, psz = {},
             cA = {}, cB = {}, cD = {},
             gk = {}, gv = {}, gt = {}, gu = {}, gs = {}, gs2 = {}, gnew = {}, -- (S4a-4) the shared candidates
+            gb = {}, gin = {}, gacc = {}, -- ((R1) their second square, the squares that are in, the candidates taken)
             cap = {}, -- how long the lists that are written out of order have been made
         },
         job = {},
@@ -643,19 +644,21 @@ M.BUILD_PHASES = #BUILD
 --   The limits are the net's own (8,000 squares, 20,000 edges), for your
 --   pieces and the shared ones together. Yours come first, all of them (above
 --   the limits on their own there is no net, as before). Then the shared
---   pieces in the order of their keys, as far as they fit - every one of them
---   has two codes or more, the collector's further codes change nothing. The
---   squares and the ridden edges with their ways back are counted piece by
---   piece; the guessed connectors are known only once the net is put
+--   pieces in the order of their keys - every one of them has two codes or
+--   more, the collector's further codes change nothing. (0.2.6-s4a4-2, R1:
+--   Claude's decision) Every piece that fits when its turn comes is taken; one
+--   that does not fit is left out and the next one is looked at. Squares and
+--   edges - the ridden one and the way back - are booked only for the pieces
+--   taken. The guessed connectors are known only once the net is put
 --   together: with them above 20,000 edges the choice is made again with
 --   less room for the shared pieces' edges (four times at the most, then
---   without shared pieces).
+--   without shared pieces - counted, see the navigation's diag.alone). The
+--   result always fits; it is not promised to be the most that could fit.
 --   Counted are pieces, not edges: those in the net (set.foreign), those left
 --   out at the limits (set.fleft), those your own pieces stand for (set.fown).
 --   The phases: the pieces fit for the net copied out of the store's parts
---   (the receiver's R.Copy: the store may change between two steps - a part
---   it was stopped in is read again then); which of them count beside your
---   own pieces (the candidates);
+--   (the receiver's R.Copy, in bites); which of them count beside your own
+--   pieces (the candidates);
 --   sorted by their key; your own edges counted; the candidates' squares
 --   sorted; the squares each candidate brings; the choice; the chosen ones put
 --   behind your own pieces - and the build goes on from its second phase with
@@ -680,7 +683,7 @@ Phase(function(ctx, job, budget)
     local b, c, used = job.i, job.fcand, 0
     while b <= 255 and used < budget and c < F_MOST do
         -- (only the copy - what a piece is worth is looked at afterwards. A part longer than the bite is gone on
-        -- with at the next step; the receiver sees to it that the store was not written to in between)
+        -- with at the next step: the receiver took the part's keys at its start and reads by them)
         local looked, done
         c, looked, done = copy(zone, b, gk, gv, c, cur, budget - used)
         used = used + looked
@@ -766,7 +769,7 @@ end)
 -- both squares of every candidate with the candidate's number, sorted by the square
 Phase(function(ctx, job, budget)
     local S = ctx.S
-    local gk, gs, gnew = S.gk, S.gs, S.gnew
+    local gk, gs, ga, gb, gacc = S.gk, S.gs, S.gnew, S.gb, S.gacc
     local n = job.fcand
     local i = job.i
     local last = i + budget
@@ -777,7 +780,7 @@ Phase(function(ctx, job, budget)
         local sq = (k - dir) / 9
         gs[2 * j - 1] = sq * 65536 + j
         gs[2 * j] = (sq + ((dir - dir % 3) / 3 - 1) * GRID + dir % 3 - 1) * 65536 + j
-        gnew[j] = 0
+        ga[j], gb[j], gacc[j] = 0, 0, 0
     end
     if last == n then
         job.fsq = 2 * n
@@ -789,85 +792,105 @@ Phase(function(ctx, job, budget)
 end)
 Phase(Radix("gs", "gs2", nil, nil, 65536, 1024, "fsq"))
 Phase(Radix("gs2", "gs", nil, nil, 67108864, 1024, "fsq"))
--- a square that is none of yours is new with the first candidate that touches it
+-- the squares that are none of yours get a number each; a candidate is given the numbers of its squares (0: yours)
 Phase(function(ctx, job, budget)
     local S, set = ctx.S, job.set
-    local gs, gnew, key = S.gs, S.gnew, set.key
+    local gs, ga, gb, gin, key = S.gs, S.gnew, S.gb, S.gin, set.key
     local n, fields = job.fsq, job.n
     local i = job.i
     local last = i + budget
     if last > n then last = n end
-    local prev = job.fprev
+    local prev, cur, nu = job.fprev, job.fsqn, job.fnu
     for j = i + 1, last do
         local v = gs[j]
         local at = v % 65536
         local sq = (v - at) / 65536
         if sq ~= prev then
             prev = sq
-            if not Find(key, fields, sq) then gnew[at] = gnew[at] + 1 end
+            if Find(key, fields, sq) then
+                cur = 0
+            else
+                nu = nu + 1
+                cur = nu
+                gin[nu] = 0
+            end
+        end
+        if cur ~= 0 then
+            if ga[at] == 0 then ga[at] = cur else gb[at] = cur end
         end
     end
-    job.fprev = prev
+    job.fprev, job.fsqn, job.fnu = prev, cur, nu
     if last == n then
-        job.ffields, job.fedges = fields, job.eown
+        job.ffields, job.fedges, job.fadmit = fields, job.eown, 0
         Next(job)
     else
         job.i = last
     end
     return last - i + 1
 end)
--- the choice: in the order of the keys, as long as the squares and the edges fit
+-- the choice: in the order of the keys, every piece whose squares and edges fit when its turn comes
 Phase(function(ctx, job, budget)
     local S = ctx.S
-    local pk, gk, gv, gnew = S.pk, S.gk, S.gv, S.gnew
+    local pk, gk, gv, ga, gb, gin, gacc = S.pk, S.gk, S.gv, S.gnew, S.gb, S.gin, S.gacc
     local n, own = job.fcand, job.pieces
     local i = job.i
     local last = i + budget
     if last > n then last = n end
-    local fields, edges, room = job.ffields, job.fedges, job.fbudget
-    local stop = false
+    local fields, edges, taken, room = job.ffields, job.fedges, job.fadmit, job.fbudget
     for j = i + 1, last do
         local k = gk[j]
         local normal = floor(gv[j] / 4294967296) % 256 == 0
         local bk = Back(k)
         local r = Find(gk, n, bk)
-        local before = r and r < j
+        local before = r and r < j and gacc[r] == 1
         local add = 0
         -- its own edge - unless the shared piece the other way round, taken before it, is normal: its way back is that edge
         if not (before and floor(gv[r] / 4294967296) % 256 == 0) then add = 1 end
         -- its way back - unless a piece goes that way itself: the shared one taken before it, or a sure fall of yours
         if normal and not before and not Find(pk, own, bk) then add = add + 1 end
-        if fields + gnew[j] > MAX_FIELDS or edges + add > room then
-            stop = true
-            last = j - 1
-            break
+        -- its squares that are not in yet
+        local a, b = ga[j], gb[j]
+        local need = 0
+        if a ~= 0 and gin[a] == 0 then need = 1 end
+        if b ~= 0 and gin[b] == 0 then need = need + 1 end
+        if fields + need <= MAX_FIELDS and edges + add <= room then
+            gacc[j] = 1
+            if a ~= 0 then gin[a] = 1 end
+            if b ~= 0 then gin[b] = 1 end
+            fields, edges, taken = fields + need, edges + add, taken + 1
         end
-        fields, edges = fields + gnew[j], edges + add
     end
-    job.ffields, job.fedges = fields, edges
-    if stop or last == n then
-        job.fadmit = last
+    job.ffields, job.fedges, job.fadmit = fields, edges, taken
+    if last == n then
+        job.fchosen = true
         Next(job)
     else
         job.i = last
     end
     return last - i + 1
 end)
--- the chosen ones behind your own pieces; then the build goes on with all of them
+-- the pieces taken behind your own; then the build goes on with all of them
 Phase(function(ctx, job, budget)
     local S = ctx.S
-    local pk, pv, gk, gv = S.pk, S.pv, S.gk, S.gv
-    local n, own = job.fadmit, job.pieces
+    local pk, pv, gk, gv, gacc = S.pk, S.pv, S.gk, S.gv, S.gacc
+    local n, own = job.fcand, job.pieces
     local i = job.i
     local last = i + budget
     if last > n then last = n end
-    for j = i + 1, last do pk[own + j], pv[own + j] = gk[j], gv[j] end
+    local put = job.fput
+    for j = i + 1, last do
+        if gacc[j] == 1 then
+            put = put + 1
+            pk[own + put], pv[own + put] = gk[j], gv[j]
+        end
+    end
+    job.fput = put
     if last == n then
         job.united = true
-        if n == 0 then
+        if put == 0 then
             job.phase, job.i, job.stage = F_BACK, 0, 0
         else
-            job.pieces = own + n
+            job.pieces = own + put
             job.n, job.prev, job.cands = 0, nil, 0
             job.phase, job.i, job.stage = 2, 0, 0
         end
@@ -888,12 +911,13 @@ local function First(job)
     job.partsObs, job.parts, job.largest = 0, 0, 0
     job.united, job.again = false, false
     job.fcand, job.fraw, job.fadmit, job.eown, job.fsq, job.fprev = 0, 0, 0, 0, 0, nil
+    job.fsqn, job.fnu, job.fput, job.fchosen = 0, 0, 0, false
     local cur = job.fcur
     if not cur then
         cur = {}
         job.fcur = cur
     end
-    cur.t, cur.key, cur.tries = nil, nil, nil
+    cur.b, cur.n = nil, nil
     if not job.fdrop then job.fown = 0 end
 end
 -- A new build of the pieces `e` ({ [key] = value }, as Paths keeps them) into the free set.
@@ -920,6 +944,21 @@ function M.BuildStep(ctx, budget)
     local used = BUILD[job.phase](ctx, job, budget)
     if job.again then First(job) end
     return used
+end
+
+-- (0.2.6-s4a4-2, R1 M2) Has the build going on taken the shared piece with this key, or the one against it? true or
+-- false once its choice is made (and until the choice is made again); nil before - not known yet. A build without
+-- shared pieces, or one still copying your own pieces (the copy starts again with a new piece): false.
+function M.BuildTakes(ctx, key)
+    local job = ctx.job
+    if not job.f or job.done or job.phase == 1 then return false end
+    if not job.fchosen then return nil end
+    local S = ctx.S
+    local gk, gacc, n = S.gk, S.gacc, job.fcand
+    local j = Find(gk, n, key)
+    if j and gacc[j] == 1 then return true end
+    j = Find(gk, n, Back(key))
+    return j ~= nil and gacc[j] == 1
 end
 
 -- A piece came or went in the table a build is copying: the copy starts again
