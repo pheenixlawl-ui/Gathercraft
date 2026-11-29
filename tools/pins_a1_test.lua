@@ -883,6 +883,35 @@ return function(part, H)
             P.worldmapProvider = keepProv
             assert(ok, err)
 
+        elseif part == "zonejob" then
+            -- R1 (Codex M3): the zone you are in is built in portions (its minimap pins); the world map opened on another
+            -- zone meanwhile stops only the world map's own work - the zone you are in is finished all the same
+            local list = {}
+            for i = 1, 50 do list[i] = N("o1618", "Peacebloom", "herb", 0.495 + (i % 10) * 0.001, 0.495 + math.floor(i / 10) * 0.002) end
+            ns.db.nodes[HERE] = list
+            ns.db.nodes[C] = { N("o1617", "Silverleaf", "herb", 0.40, 0.40) }
+            Close() Stand(HERE, 0.5, 0.5) Rebuild()
+            local _, zone0 = ns.MiniPinCounts()
+            assert(zone0 == 50, ("test setup: %d minimap pins in the zone, want 50"):format(zone0))
+            local hide = ns.HiddenByProfession
+            ns.HiddenByProfession = function(n)
+                fake = fake + 0.25 -- (the filter 0.25 ms a call: about 6 nodes a frame)
+                return hide(n)
+            end
+            local ok, err = pcall(function()
+                ns.NotifyNodesChanged() advance(0.35) -- (the rebuild and its first portion)
+                local _, part1 = ns.MiniPinCounts()
+                assert(part1 > 0 and part1 < 50, ("the zone's first portion: %d minimap pins of 50 - not in portions"):format(part1))
+                Show(C) -- (the world map on another zone: another map, another generation of its own work)
+                Done()
+                advance(10)
+                local _, zone = ns.MiniPinCounts()
+                assert(zone == 50, ("the world map opened on another zone during the zone's portions: %d minimap pins of 50"):format(zone))
+                assert(Count(C) == 1, "the world map's zone has not its pin")
+            end)
+            ns.HiddenByProfession = hide
+            assert(ok, err)
+
         elseif part == "onleave" then
             -- F2 §5: one OnLeave for all node pins (not one function a pin)
             ns.db.nodes[C] = { N("o1618", "Peacebloom", "herb", 0.30, 0.30), N("o1617", "Silverleaf", "herb", 0.40, 0.40) }

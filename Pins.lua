@@ -840,6 +840,8 @@ world = {
     order = {},     -- the same in order: root first
     dirty = {},     -- maps of root with work left (map -> true)
     gen = 0,        -- counts every change of what is wanted and every full rebuild
+    rgen = 0,       -- (R1) counts the full rebuilds only: the zone you are in is built anew with them, not with a change of
+                    -- the world map's map
     opened = false, -- the world map was opened since the login
     job = nil,      -- the map being worked on: { map, gen, phase, i, again }
     -- (0.2.6 A1 R1, Codex M2) the one booking of our node pins on HereBeDragons' world map: Add, Remove, RemoveAll
@@ -1696,8 +1698,10 @@ local function WorldWork()
         local Over = a1.Over
         local z = world.zjob
         if z then
-            if z.gen ~= world.gen or z.map ~= playerMap or not MiniPinsShown() then
-                world.zjob = nil -- (a rebuild, another zone, the minimap pins off: started anew there, or none)
+            -- (a rebuild, another zone, the minimap pins off: started anew there, or none - a change of the world map's map
+            -- stops only the world map's own work, never the zone you are in)
+            if z.gen ~= world.rgen or z.map ~= playerMap or not MiniPinsShown() then
+                world.zjob = nil
             elseif WorkMap(z, Over) then
                 -- (a spot went while it was worked on: once more from the start)
                 if z.again then z.phase, z.i, z.again = 1, 1, nil else world.zjob = nil end
@@ -1744,7 +1748,7 @@ local function BuildSpotsNow(mapID)
     if not IsHeld(mapID) then return end
     MarkDirty(mapID)
     if mapID == playerMap and MiniPinsShown() then
-        world.zjob = { map = mapID, gen = world.gen, phase = 1, i = 1 }
+        world.zjob = { map = mapID, gen = world.rgen, phase = 1, i = 1 }
         WorldWork()
         ShowDriver()
     end
@@ -1963,7 +1967,7 @@ local function Rebuild()
         if target.node then PlaceTarget() end -- the pin size may have changed
         RestyleQuest()
         -- the world map's maps: every one of them anew (another generation: a build going on stops)
-        world.gen = world.gen + 1
+        world.gen, world.rgen = world.gen + 1, world.rgen + 1
         world.job = nil
         for map in pairs(world.maps) do world.dirty[map] = true end
         if next(world.dirty) then a1.wantAt, a1.wantClock, a1.workFrames = GetTime(), Clock(), 0 end
