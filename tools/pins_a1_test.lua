@@ -552,7 +552,10 @@ return function(part, H)
         elseif part == "budget" then
             -- F2 §3, F2.1 §3: a cold dense zone in portions of at most 2 ms of A1 work a frame, HereBeDragons' calls in it;
             -- the zone -> the continent in one call; a filter switch; the measurement's numbers for /gcr perf
+            -- (R3, Sven's variant B: the opening's frames may take up to 6 ms for 0.5 s - the window; frames at 60 a second, so
+            -- that the window holds the frames it holds in the game)
             cost.add, cost.all = 1 / 16, 0.5
+            local fps = C_Timer.NewTicker(1 / 60, function() end)
             local list = {}
             for i = 1, 1800 do list[i] = N("o1618", "Peacebloom", "herb", (i % 45) / 45, math.floor(i / 45) / 45) end
             ns.db.nodes[C] = list
@@ -563,7 +566,9 @@ return function(part, H)
             local st = ns.PinsPerfStats()
             assert(st.peak <= 2.0 + 1e-9, ("a frame took %.3f ms of A1 work (limit 2.0)"):format(st.peak))
             assert(st.over == 0, st.over .. " frames over 2 ms")
-            assert(st.doneFrames and st.doneFrames >= 28, ("the dense zone was done in %s frames: not in portions"):format(tostring(st.doneFrames)))
+            local w = st.win or { frames = 0, peak = 0, over = 0 }
+            assert(w.peak <= 6.0 + 1e-9 and w.over == 0, ("a frame of the opening's window took %.3f ms of A1 work (limit 6.0), %d over"):format(w.peak, w.over))
+            assert(st.doneFrames and st.doneFrames >= 20, ("the dense zone was done in %s frames: not in portions"):format(tostring(st.doneFrames)))
             Show(CONTINENT) Done()
             assert(Count() == 0, "the continent after the dense zone: pins left")
             ns.db.chestsHidden = not keep.chests Rebuild() Done()
@@ -571,7 +576,12 @@ return function(part, H)
             st = ns.PinsPerfStats()
             assert(st.peak <= 2.0 + 1e-9 and st.over == 0, ("after the switches: largest frame %.3f ms, %d over"):format(st.peak, st.over))
             local line = ns.PinsPerf()
-            assert(line:find("largest frame 2.00 ms (limit 2.0)", 1, true) or line:find("largest frame 1.", 1, true), "the perf piece: " .. line)
+            -- (the build took its plan: of the 2 ms outside the window or of the 6 ms in it; the piece says both as counted)
+            w = st.win or { frames = 0, peak = 0, over = 0 }
+            assert(st.peak >= 1.0 or w.peak >= 5.0, ("the build did not take its plan: largest frame %.2f ms, in the window %.2f ms"):format(st.peak, w.peak))
+            assert(line:find(("largest frame %.2f ms (limit 2.0)"):format(st.peak), 1, true), "the perf piece: " .. line)
+            assert(line:find(("the opening's window: %d frames, largest %.2f ms (limit 6.0 for 0.5 s)"):format(w.frames, w.peak), 1, true), "the perf piece: " .. line)
+            fps:Cancel()
             cost.add, cost.all = 0, 0
 
         elseif part == "unchanged" then

@@ -41670,7 +41670,7 @@ for _, part in ipairs({
     { "grey", "a map below with only a grey report: its grey pin on the zone, gone with the report, back with it, gone on another continent; the floor by the map group only; the continent: none (F2.1 §1, Codex R2-M1)" },
     { "minimap", "you in A, the world map on B open and closed: a node new or moved in A reaches the minimap of A (F2.1 §2)" },
     { "held", "through four zones three times: spots only for the world map's maps and yours, the pool no bigger than the biggest zone (F2.1 §4)" },
-    { "budget", "a dense zone of 1,800 cold: at most 2 ms of A1 work a frame (HereBeDragons' calls in it), in portions; the continent in one call; two filter switches; the perf piece (F2 §3, F2.1 §3)" },
+    { "budget", "a dense zone of 1,800 cold: at most 2 ms of A1 work a frame (HereBeDragons' calls in it), in the opening's window at most 6 ms, in portions; the continent in one call; two filter switches; the perf piece (F2 §3, F2.1 §3, R3 variant B)" },
     { "unchanged", "the run target's pin with its own ref: the world map's changes leave it (F2 §2)" },
     { "diag", "/gcr mapdiag status and the perf piece: the map registered, its maps below, ours and the grey ones, the generation, the pool, dirty, complete; closed: the last shown map; the fields English, in German a line that explains them (F2 §6, F2.1 §5; R1, Codex' deviation 5)" },
     { "onleave", "one OnLeave function for all node pins (F2 §5)" },
