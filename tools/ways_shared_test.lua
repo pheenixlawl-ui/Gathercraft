@@ -196,6 +196,29 @@ return function(part, env)
         return ctx and ctx.active ~= 0 and ctx.sets[ctx.active] or nil
     end
     local diag = ns.WaysDiag()
+    -- S1's work frame alone, frame by frame at times of its own (no timer runs, no tick, no reader), until `stop()`
+    -- says so; returns the frames it took (nil: not within `limit`)
+    local function workUntil(stop, limit)
+        local work = select(7, ns.WaysState())
+        local step = work:GetScript("OnUpdate")
+        local keepTime, clock = GetTime, GetTime()
+        GetTime = function() return clock end
+        local frames
+        local ok, err = pcall(function()
+            for i = 1, limit or 20000 do
+                if stop() then
+                    frames = i - 1
+                    return
+                end
+                clock = clock + 1 / 65536
+                step(work, 1 / 65536)
+            end
+            if stop() then frames = limit or 20000 end
+        end)
+        GetTime = keepTime
+        if not ok then error(err, 0) end
+        return frames
+    end
 
     if part == "net" then
         -- (F3 §6.4) which shared pieces are in the net and as what
@@ -1331,30 +1354,31 @@ return function(part, env)
             mine(key(75, 60, 1, 0))
             assert(diag.stale == stale and diag.builds == builds, "your piece elsewhere: the build goes on")
             -- before the build has made its choice: the store says whether a piece fit for the net lies there
-            guard = 0
-            while net.building and (ctx.job.phase < Core.BUILD_FOREIGN or ctx.job.phase > Core.BUILD_FOREIGN + 3) and guard < 4000 do
-                advance(0.02)
-                guard = guard + 1
-            end
-            if not (net.building and not ctx.job.fchosen and ctx.job.phase >= Core.BUILD_FOREIGN) then
-                -- (the build ran past the place: one more, stopped earlier)
-                W.Clock("search")
-                ns.PathsChanged(Z, "gone")
-                guard = 0
-                while net.building and ctx.job.phase < Core.BUILD_FOREIGN and guard < 20000 do
-                    advance(0.02)
-                    guard = guard + 1
-                end
-            end
-            assert(net.building and not ctx.job.fchosen and ctx.job.phase >= Core.BUILD_FOREIGN and Core.BuildTakes(ctx, key(20, 11, 0, 1)) == nil,
+            W.Clock("fast")
+            advance(12) -- (the build goes to its end, and 10 s pass)
+            W.Clock("search")
+            builds = diag.builds
+            put(97, 97, 1, 0)
+            assert(diag.builds == builds + 1 and net.building and net.ready, "test setup: a booked piece, its build in the background")
+            workUntil(function() return not net.building or ctx.job.phase >= Core.BUILD_FOREIGN end)
+            assert(net.building and not ctx.job.fchosen and ctx.job.phase >= Core.BUILD_FOREIGN and Core.BuildTakes(ctx, key(97, 97, 1, 0)) == nil,
                 ("test setup: a build reading the shared pieces, its choice not made yet (phase %d)"):format(ctx.job.phase))
+            stale, builds, invalid = diag.stale, diag.builds, diag.invalid
+            way = W.Way()
+            mine(key(98, 97, -1, 0)) -- (against the booked piece 97,97 -> 98,97: the net in use has no edge there)
+            assert(diag.stale == stale + 1 and diag.builds == builds + 1 and diag.invalid == invalid, ("your piece where a piece fit for the net lies, the build's choice not made: the build begins again (%d, %d, %d)"):format(diag.stale - stale, diag.builds - builds, diag.invalid - invalid))
+            assert(W.Read().state == "net" and W.Way() == way, "the net in use and the way stay")
+            -- and where the store has no piece fit for the net: the build goes on
+            workUntil(function() return not net.building or ctx.job.phase >= Core.BUILD_FOREIGN end)
+            assert(net.building and not ctx.job.fchosen and ctx.job.phase >= Core.BUILD_FOREIGN, "test setup: the build reads the shared pieces again")
             stale, builds = diag.stale, diag.builds
-            mine(key(20, 12, 0, -1)) -- (against the shared 20,11 -> 20,12)
-            assert(diag.stale + diag.invalid > stale + invalid and diag.builds == builds + 1, "your piece where a piece fit for the net lies: the build begins again (or the net in use, which has its edge, is taken back)")
+            mine(key(76, 60, 1, 0))
+            assert(diag.stale == stale and diag.builds == builds, "your piece where nothing fit for the net lies: the build goes on")
             W.Clock("fast")
             advance(2)
             local set = inUse()
-            assert(net.ready and edge(set, 20, 11, 20, 12) == ("%.2f %d"):format(25, REV) and edge(set, 95, 95, 96, 95) == ("%.2f %d"):format(25, OBS), "the net at the end: the edges are yours")
+            assert(net.ready and edge(set, 97, 97, 98, 97) == ("%.2f %d"):format(25, REV) and edge(set, 98, 97, 97, 97) == ("%.2f %d"):format(25, OBS) and edge(set, 95, 95, 96, 95) == ("%.2f %d"):format(25, OBS),
+                "the net at the end: the edges are yours: " .. edge(set, 97, 97, 98, 97))
         end)
 
     elseif part == "route" then

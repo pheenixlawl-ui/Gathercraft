@@ -3445,9 +3445,9 @@ do
         if not nav or not net.mapID or (zoneID and zoneID ~= net.mapID) then return end
         local t0 = Enter()
         if kind == "new" or kind == "free" then
-            -- a new build for what is booked (or released) - when the net is released and the zone has shared pieces;
-            -- your own pieces above the limits: no net, whatever is shared
-            if not net.over and FS.Shared(net.mapID) then
+            -- a new build for what is booked (or released) - when the net is released and the zone has shared pieces
+            -- (your own pieces above the limits: no net, whatever is shared - FS.Revise begins none)
+            if FS.Shared(net.mapID) then
                 diag.revisions = diag.revisions + 1
                 net.pending = true
                 if kind == "free" then net.sAt = nil end
