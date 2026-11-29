@@ -552,6 +552,7 @@ local playerMap
 ---------------------------------------------------------------------------
 local SHARED_YARDS = 10
 local held = {}
+local world -- (0.2.6 A1: the world map's state, below - a spot that goes tells a build going on)
 local function Cell(x, y) return math.floor(x * 200), math.floor(y * 200) end
 
 local function Held(mapID)
@@ -597,7 +598,18 @@ local function Unlist(spot)
     if not h then return end
     local list = h.list
     for i = #list, 1, -1 do
-        if list[i] == spot then table.remove(list, i) break end
+        if list[i] == spot then
+            table.remove(list, i)
+            -- (0.2.6 A1 R1, Codex M1) a build of this map going on: the spots behind this one moved up - its next one
+            -- is the one that is now where it was going on; and the map is looked at once more before it is done
+            -- (the lists it read may have lost an entry before where it is too)
+            local job = world and world.job
+            if job and job.map == spot.mapID then
+                if job.phase == 3 and i < job.i then job.i = job.i - 1 end
+                job.again = true
+            end
+            break
+        end
     end
     local cell = spot.cell and h.grid[spot.cell]
     if cell then
@@ -818,7 +830,7 @@ local MAPTYPE = (function()
     return { continent = e.Continent or 2, zone = e.Zone or 3, dungeon = e.Dungeon or 4, micro = e.Micro or 5 }
 end)()
 local BUDGET_MS = 2.0 -- all A1 work of one frame, HereBeDragons' calls in it included (F2.1 §3)
-local world = {
+world = {
     root = nil,     -- the map whose pins are registered (nil: none)
     maps = {},      -- root and the maps below it (map -> true)
     order = {},     -- the same in order: root first
@@ -1065,6 +1077,12 @@ function world.Sweep(Over)
         if w.orphan then world.Release(w) end
     end
     return true
+end
+-- (Codex M1) the pins of a map on the library that are no live spot's pin and do not wait to go yet: they wait now
+function world.Recount(map)
+    for w in pairs(world.on) do
+        if w.regMap == map and not w.orphan and not (w.spot and w.spot.world == w and not w.spot.dead) then world.Orphan(w) end
+    end
 end
 -- after a single change with the map open and no work left on it: what lost its spot goes off the map now
 function world.Settle()
@@ -1584,7 +1602,15 @@ local function WorkMap(map, Over)
                 if spot.world then world.Place(spot.world) else world.Attach(spot) end
                 local u = Clock() - u0
                 if u > a1.unit then a1.unit = u end
+                if spot.world and spot.world.reg then job.n = (job.n or 0) + 1 end
             end
+        end
+        -- (0.2.6 A1 R1, Codex M1) what the map really has before it counts as done: the pins of its spots on the
+        -- library, against all of ours of this map there but the ones that wait to go. Not the same: the ones without a
+        -- spot wait to go now, and the map is gone over once more.
+        if not job.again and (job.n or 0) ~= (world.regBy[map] or 0) - (world.orphBy[map] or 0) then
+            world.Recount(map)
+            job.again = true
         end
     end
     return true

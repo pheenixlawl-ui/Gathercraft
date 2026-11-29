@@ -41654,6 +41654,7 @@ for _, part in ipairs({
     { "unchanged", "the run target's pin with its own ref: the world map's changes leave it (F2 §2)" },
     { "diag", "/gcr mapdiag status and the perf piece: the map registered, its maps below, ours and the grey ones, the generation, the pool, dirty, complete; closed: the last shown map (F2 §6, F2.1 §5)" },
     { "onleave", "one OnLeave function for all node pins (F2 §5)" },
+    { "removal", "100 grey reports on a map below, the first removed after the first portion: exactly the 99 others; also closed and opened again after the removal, and the word given twice (Codex M1, R1)" },
     { "closed", "the map closed: a filter switch, a node moved, new or deleted, another continent - no call to the library for our world map pins, the minimap at once; opened: exactly the filtered pins by the difference, the unchanged one kept, nothing of the old state seen; the continent none at once (Codex M4, R1)" },
     { "booking", "one booking for every way on and off the world map: mapdiag noquestie, opened, off - on the map and counted, the continent none; the library refuses the fifth - four counted; no frame in the pool on the map (Codex M2, R1)" },
 }) do

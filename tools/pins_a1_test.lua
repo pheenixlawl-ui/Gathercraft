@@ -642,6 +642,74 @@ return function(part, H)
             assert(Count() == 0 and State().reg == 0, ("the continent opened: %d of ours left"):format(Count()))
             P.AddWorldMapIconMap, P.RemoveWorldMapIcon, P.RemoveAllWorldMapIcons = add, rem, all
 
+        elseif part == "removal" then
+            -- Codex M1 (R1): a report removed while the build goes on - the build reads its list on and takes the one
+            -- that moved up; before "complete" the map's pins are counted against what the library holds. 100 grey
+            -- reports on a map below the zone (no node list), the zone opened, the first report removed the usual way
+            -- after the first portion: exactly the 99 others on the map; then closed and opened again in between, and
+            -- the word given twice
+            cost.add = 1 / 16 -- (about 23 pins a frame in the 1.5 ms planned)
+            local reports = {}
+            local function Fill()
+                for i = 1, 100 do
+                    reports[i] = { id = "o1622", type = "herb", x = 0.05 + (i % 10) * 0.09, y = 0.05 + math.floor(i / 10) * 0.09,
+                        item = 2453, rc = 1, n = i }
+                end
+                local list = {}
+                for i = 1, 100 do list[i] = reports[i] end
+                ns.db.sync.pending[E1] = list
+                ns.db.nodes[E], ns.db.nodes[E1] = {}, nil
+            end
+            local function Exactly(what, gone)
+                local seen, n = {}, 0
+                for icon in pairs(Reg()) do
+                    local p = icon.node and icon.node.pendingReport
+                    assert(p and icon.mapID == E1, what .. ": a pin on the map that is no report of the map below")
+                    assert(not seen[p], what .. ": two pins for report " .. tostring(p.n))
+                    seen[p] = true
+                    n = n + 1
+                end
+                for i = 1, 100 do
+                    local p = reports[i]
+                    if gone[i] then
+                        assert(not seen[p], ("%s: the removed report %d still has its pin"):format(what, i))
+                    else
+                        assert(seen[p], ("%s: report %d has no pin (%d pins of %d)"):format(what, i, n, 100 - #gone))
+                    end
+                end
+                assert(n == 99 and State().grey == 99 and State().reg == 99 and State().complete,
+                    ("%s: %d pins, %d grey, %d counted, complete %s - want 99"):format(what, n, State().grey, State().reg, tostring(State().complete)))
+            end
+            local function First(what)
+                local first = Count(E1)
+                assert(first >= 10 and first < 100, ("%s: the first portion registered %d of 100"):format(what, first))
+                local p = table.remove(ns.db.sync.pending[E1], 1)
+                ns.OnPendingChanged(E1, p, "remove")
+                return first
+            end
+            -- (opened from closed, as Codex did: a change of the map while it is open also brings the import's word for the
+            -- zone - Starter.lua - and the zone's new work starts the map below anew)
+            local function Start() Show(CONTINENT) Done() Close() Fill() Rebuild() Show(E) end
+            -- 1. removed after the first portion
+            Start()
+            local first = First("removed during the build")
+            Done()
+            Exactly(("removed after %d registered"):format(first), { [1] = true })
+            -- 2. the same, closed and opened again after the removal
+            Start()
+            First("closed after the removal")
+            Close() advance(2)
+            Show(E) Done()
+            Exactly("closed after the removal and opened again", { [1] = true })
+            -- 3. the word given twice
+            Start()
+            local p1 = reports[1]
+            First("the word twice")
+            ns.OnPendingChanged(E1, p1, "remove")
+            Done()
+            Exactly("the word twice", { [1] = true })
+            cost.add = 0
+
         elseif part == "onleave" then
             -- F2 §5: one OnLeave for all node pins (not one function a pin)
             ns.db.nodes[C] = { N("o1618", "Peacebloom", "herb", 0.30, 0.30), N("o1617", "Silverleaf", "herb", 0.40, 0.40) }
