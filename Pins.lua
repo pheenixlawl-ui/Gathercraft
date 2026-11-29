@@ -82,6 +82,7 @@ local freeWorld, freeMini = {}, {}
 -- (0.2.6 A1, concept F2 §4) node -> its spot (see "Spots" below): its own, or the one it shares with other kinds
 local pinsByNode = {}
 local miniOn = {}        -- minimap pins in use (pin -> true)
+local world -- (0.2.6 A1: the world map's state, below - a spot that goes tells a build going on, the pins' guard)
 -- the other kinds at a pin's spot (Copper or Tin can spawn here), or nil
 local function Others(pin)
     local spot = pin and pin.spot
@@ -312,7 +313,9 @@ local RefreshPin -- (below, once Tint and SetAlpha are there)
 local function WorldPinShown(pin)
     if not pin.isWorld then return end
     pin.held = true -- (the library shows it: it holds the pin on the map)
-    if pin.orphan then
+    -- (R2, Codex R2-M2: a pin of a spot of before the last rebuild waits too, before the work that takes the old spots
+    -- down has come to it)
+    if pin.orphan or (pin.sgen and world and pin.sgen ~= world.rgen) then
         -- (0.2.6 A1 R1, Codex M4) a pin without a spot - it waits on the map to be taken again or taken off - is never
         -- seen: the library shows every pin it holds when the map opens, before our work of the opening
         pin.selfHide = true
@@ -552,7 +555,6 @@ local playerMap
 ---------------------------------------------------------------------------
 local SHARED_YARDS = 10
 local held = {}
-local world -- (0.2.6 A1: the world map's state, below - a spot that goes tells a build going on)
 local function Cell(x, y) return math.floor(x * 200), math.floor(y * 200) end
 
 local function Held(mapID)
@@ -792,11 +794,13 @@ end
 local function DropMini(spot, bulk)
     local m = spot.mini
     if not m then return end
+    spot.mini = nil
+    -- (0.2.6 A1 R2, Codex R2-M2) a pin of before a rebuild or a zone change: the work that takes them down has it
+    if not miniAll[m] then return end
     MiniForget(m, bulk)
     m:Hide()
     m.node, m.spot = nil, nil
     freeMini[#freeMini + 1] = m
-    spot.mini = nil
 end
 
 ---------------------------------------------------------------------------
@@ -854,6 +858,9 @@ world = {
     orphans = {},   -- in the order they lost their spot (one taken again stays in it until the sweep passes)
     orphBy = {},    -- how many of them per map
     byNode = {},    -- node -> the world map pin made for it (on its spot, or waiting)
+    -- (0.2.6 A1 R2, Codex R2-M2) what a rebuild or a zone change let go, taken down in portions before the new is built:
+    -- { held = the spots of before } (their world map pins wait to go), { minis = the minimap pins of before }
+    down = {},
     reg = 0,        -- our node pins registered on the world map now
     proxies = 0,    -- of them grey reports
 }
@@ -970,7 +977,7 @@ end
 
 local driver -- (below: the frame that works on the dirty maps, frame by frame, while the world map is open)
 local function ShowDriver()
-    if driver and not driver:IsShown() and (world.zjob or (WorldOpen() and (next(world.dirty) or #world.orphans > 0))) then
+    if driver and not driver:IsShown() and (world.down[1] or world.zjob or (WorldOpen() and (next(world.dirty) or #world.orphans > 0))) then
         driver:Show()
     end
 end
@@ -1085,6 +1092,7 @@ function world.Attach(spot)
         w = table.remove(freeWorld) or CreatePin()
     end
     world.byNode[n] = w
+    w.sgen = world.rgen -- (the rebuild its spot is of: a pin of an older one waits - R2-M2)
     local worldSize = Sizes(n)
     w.node, w.mapID, w.isMini, w.layer, w.isWorld, w.spot = n, mapID, nil, Layer(n), true, spot
     spot.world = w
@@ -1119,8 +1127,64 @@ end
 -- (Codex M1) the pins of a map on the library that are no live spot's pin and do not wait to go yet: they wait now
 function world.Recount(map)
     for w in pairs(world.on) do
-        if w.regMap == map and not w.orphan and not (w.spot and w.spot.world == w and not w.spot.dead) then world.Orphan(w) end
+        if w.regMap == map and not w.orphan and not (w.spot and w.spot.world == w and not w.spot.dead and w.sgen == world.rgen) then
+            world.Orphan(w)
+        end
     end
+end
+-- (0.2.6 A1 R2, Codex R2-M2) A rebuild or a zone change lets go of the spots and minimap pins of before; they are
+-- taken down in portions within the frame's 2 ms, before the zone you are in and the world map are built anew: a world
+-- map pin of an old spot waits to go (the map's work takes it again or takes it off), a minimap pin comes off the library
+-- into the pool. What must not be seen is hidden at once by the rebuild itself (the world map pins shown) and by the
+-- pins' guard (an old one the library shows again).
+function world.DownMinis()
+    if next(miniAll) then world.down[#world.down + 1] = { minis = miniAll } end
+    miniAll, miniCells = {}, {}
+    miniCount.zone = 0
+end
+function world.DownSpot(spot)
+    local w = spot.world
+    if w and w.spot == spot then world.Orphan(w) end
+    spot.dead = true
+end
+function world.DownMini(m)
+    MiniOff(m) -- (the one call to the library that costs)
+    m:Hide()
+    if m.spot and m.spot.mini == m then m.spot.mini = nil end
+    m.node, m.spot, m.cell = nil, nil, nil
+    freeMini[#freeMini + 1] = m
+end
+function world.Down(Over)
+    local q = world.down
+    while q[1] do
+        local d = q[1]
+        if d.held then
+            while true do
+                if not d.list then
+                    local k = next(d.held, d.key)
+                    if k == nil then break end
+                    d.key, d.list, d.i = k, d.held[k].list, 1
+                end
+                while d.i <= #d.list do
+                    if Over() then return false end
+                    local spot = d.list[d.i]
+                    d.i = d.i + 1
+                    a1.Unit(world.DownSpot, spot)
+                end
+                d.list = nil
+            end
+        else
+            while true do
+                local m = next(d.minis, d.key)
+                if m == nil then break end
+                if Over() then return false end
+                d.key = m
+                a1.Unit(world.DownMini, m)
+            end
+        end
+        table.remove(q, 1)
+    end
+    return true
 end
 -- after a single change with the map open and no work left on it: what lost its spot goes off the map now
 function world.Settle()
@@ -1702,7 +1766,7 @@ local function WorkMap(job, Over)
                 if spot.world then a1.Unit(world.Place, spot.world) else a1.Unit(world.Attach, spot) end
                 if spot.world and spot.world.reg then job.n = job.n + 1 end
             end
-        elseif not spot.mini and map == playerMap and MiniPinsShown() then
+        elseif not (spot.mini and miniAll[spot.mini]) and map == playerMap and MiniPinsShown() then
             a1.Unit(MakeMini, spot) -- (spots the world map made before you came here have no minimap pin yet)
         end
     end
@@ -1724,13 +1788,15 @@ end
 -- the world map open, its dirty maps and the pins that wait to go; all of it within BUDGET_MS of the frame's A1 work
 local function WorldWork()
     local open = WorldOpen()
-    if not (world.zjob or (open and (next(world.dirty) or #world.orphans > 0))) then
+    if not (world.down[1] or world.zjob or (open and (next(world.dirty) or #world.orphans > 0))) then
         if driver then driver:Hide() end
         return
     end
     a1.unit = math.max(0.02, a1.unit * 0.5) -- (the largest unit of the last frames, fading)
     Timed("build", function()
         local Over = a1.Over
+        -- (R2-M2) what a rebuild or a zone change let go first: the new is built on it
+        if world.down[1] and not world.Down(Over) then return end
         local z = world.zjob
         if z then
             -- (a rebuild, another zone, the minimap pins off: started anew there, or none - a change of the world map's map
@@ -1762,7 +1828,7 @@ local function WorldWork()
         if not next(world.dirty) then world.Sweep(Over) end
     end)
     if not open then
-        if driver and not world.zjob then driver:Hide() end
+        if driver and not world.zjob and not world.down[1] then driver:Hide() end
         return
     end
     a1.workFrames = a1.workFrames + 1
@@ -1773,7 +1839,7 @@ local function WorldWork()
             a1.wantAt, a1.wantClock = nil, nil
         end
         a1.workFrames = 0
-        if driver and not world.zjob then driver:Hide() end
+        if driver and not world.zjob and not world.down[1] then driver:Hide() end
     end
 end
 
@@ -1937,10 +2003,10 @@ ns.PinsWorldState = function()
     for _ in pairs(world.dirty) do dirty = dirty + 1 end
     for _, c in pairs(world.orphBy) do waiting = waiting + c end
     local open = WorldOpen()
-    local complete = dirty == 0 and waiting == 0 and (not open or WantedRoot() == world.root)
+    local complete = dirty == 0 and waiting == 0 and not world.down[1] and (not open or WantedRoot() == world.root)
     return { root = world.root, maps = #world.order, below = math.max(0, #world.order - 1), reg = world.reg,
         grey = world.proxies, free = #freeWorld, freeMini = #freeMini, dirty = dirty, complete = complete, gen = world.gen,
-        opened = world.opened, open = open, held = mapsHeld, spots = spots, waiting = waiting }
+        opened = world.opened, open = open, held = mapsHeld, spots = spots, waiting = waiting, down = #world.down }
 end
 driver = CreateFrame("Frame")
 driver:Hide()
@@ -1977,10 +2043,20 @@ local function Rebuild()
         -- takes each one again that is still wanted where it is - nothing for the library - and takes the rest off; while
         -- the map is closed nothing goes to the library. (Up to the first A1 build all of ours went off in one call here,
         -- the map open or not: 0.2.2 W1 - one by one HereBeDragons goes over every pin the map holds for each of them.)
-        EachSpot(function(spot)
-            if spot.world then world.Orphan(spot.world) end
-            DropMini(spot, true)
-        end)
+        -- (R2, Codex R2-M2) not all of it in this frame: the old spots and the minimap pins are taken down in portions,
+        -- before the new is built (world.Down); the world map pins shown now are hidden at once
+        if WorldOpen() then
+            for pin in pairs(worldShown) do
+                if pin.node and not pin.isTarget then
+                    pin.selfHide = true
+                    pin:Hide()
+                    pin.selfHide = nil
+                end
+            end
+        end
+        if next(held) then world.down[#world.down + 1] = { held = held } end
+        held = {}
+        world.DownMinis()
         -- (a login is a new session: nothing on the world map before its first opening - in the game nothing is registered
         -- at a login, here the tests' own logins; the maps of before are let go)
         if not world.opened then
@@ -1992,9 +2068,7 @@ local function Rebuild()
             world.root, world.maps, world.order, world.dirty = nil, {}, {}, {}
         end
         wipe(pinsByNode)
-        wipe(held) -- (the spots and their grids)
         rebuilding = false
-        wipe(miniCells) -- (the pins left the books above; the lists are dropped here in one go)
         MiniHere(playerMap)
         -- old reports (imported, expired) are let go here; a report still there keeps its pin node (Codex M4: its pin is
         -- taken again where it is)
@@ -2078,17 +2152,15 @@ local function MovePlayerMap(old, new)
         return
     end
     Timed("zone", function() -- (0.2.6 A1 R1, Codex M3: in the frame's A1 work; the new zone in portions)
-        local moved = { off = 0, on = 0 }
-        if held[old] then
-            for _, spot in ipairs(held[old].list) do
-                if spot.mini then
-                    DropMini(spot)
-                    moved.off = moved.off + 1
-                end
-            end
-            if not world.maps[old] then ReleaseMap(old) end
+        -- (R2, Codex R2-M2) the minimap pins of the zone before are taken down in portions (the first ones now)
+        local moved = { off = miniCount.zone, on = 0 }
+        world.DownMinis()
+        if held[old] and not world.maps[old] then ReleaseMap(old) end
+        if not MiniPinsShown() then
+            WorldWork()
+            ShowDriver()
+            return
         end
-        if not MiniPinsShown() then return end
         MiniHere(new)
         local before = miniCount.zone
         BuildSpotsNow(new)
@@ -2162,7 +2234,7 @@ if WorldMapFrame then
     end))
     WorldMapFrame:HookScript("OnHide", Wrap("Pins", function()
         -- (no world map work while it is closed: what is left waits for the next opening; the zone you are in goes on)
-        if driver and not world.zjob then driver:Hide() end
+        if driver and not world.zjob and not world.down[1] then driver:Hide() end
     end))
     if WorldMapFrame.OnMapChanged and hooksecurefunc then
         hooksecurefunc(WorldMapFrame, "OnMapChanged", Wrap("Pins", function() Timed("change", Reconcile) end))

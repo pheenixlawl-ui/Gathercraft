@@ -41672,6 +41672,7 @@ for _, part in ipairs({
     { "unchanged", "the run target's pin with its own ref: the world map's changes leave it (F2 §2)" },
     { "diag", "/gcr mapdiag status and the perf piece: the map registered, its maps below, ours and the grey ones, the generation, the pool, dirty, complete; closed: the last shown map; the fields English, in German a line that explains them (F2 §6, F2.1 §5; R1, Codex' deviation 5)" },
     { "onleave", "one OnLeave function for all node pins (F2 §5)" },
+    { "teardown", "a rebuild with 50 minimap pins near you and the world map open, 0.08 ms a call that takes one off: every call counted, no frame over 2 ms, then 50/50 and none twice; a zone change the same (Codex R2-M2)" },
     { "zonejob", "the zone you are in in portions: the world map opened on another zone meanwhile stops only the world map's own work, the zone's minimap pins are all there (R1, Codex M3)" },
     { "framesum", "every A1 entry point in the frame's sum: the zone you are in open, 50 nodes, the filter 0.25 ms a call, a rebuild - every check counted, in portions, minimap pins off and on; /gcr perf on: HereBeDragons' refresh by a hook, the frame time, the time until complete, the hook gone at the end (Codex M3, R1)" },
     { "pendinggap", "a report that never became a spot (a node found there, the profession filter) removed while the build reads the list: the report behind it is not skipped - exactly the 99 others (Codex R2-M1)" },

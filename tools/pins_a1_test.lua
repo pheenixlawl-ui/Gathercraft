@@ -1089,6 +1089,63 @@ return function(part, H)
             ns.HiddenByProfession = hide
             assert(ok, err)
 
+        elseif part == "teardown" then
+            -- Codex R2-M2: what a rebuild lets go is taken down within the frame's 2 ms too - the old spots, the minimap
+            -- pins. Codex' probe: the zone you are in with 50 minimap pins near you, the world map open on it, a rebuild;
+            -- each call to the library that takes a minimap pin off 0.08 ms on the test's clock: every call counted, no
+            -- frame over 2 ms (in portions), afterwards 50 minimap pins and 50 world map pins, none of them twice. The
+            -- same with a zone change (the zone before's minimap pins)
+            local list = {}
+            for i = 1, 50 do list[i] = N("o1618", "Peacebloom", "herb", 0.495 + (i % 10) * 0.001, 0.495 + math.floor(i / 10) * 0.002) end
+            ns.db.nodes[HERE] = list
+            Stand(HERE, 0.5, 0.5) Rebuild()
+            Show(HERE) Done()
+            local near = ns.MiniPinCounts()
+            assert(near == 50 and Count(HERE) == 50, ("test setup: %d minimap pins near you, %d on the world map - want 50/50"):format(near, Count(HERE)))
+            local rem, calls = P.RemoveMinimapIcon, 0
+            P.RemoveMinimapIcon = function(self, ref, ...)
+                if ref == REF then
+                    calls = calls + 1
+                    fake = fake + 0.08
+                end
+                return rem(self, ref, ...)
+            end
+            local function Pool()
+                local seen = {}
+                for icon in pairs(HBD_MINI.reg[REF] or {}) do
+                    assert(not seen[icon], "a minimap pin registered twice")
+                    seen[icon] = true
+                end
+            end
+            local ok, err = pcall(function()
+                ns.PinsPerf(true)
+                calls = 0
+                Rebuild() Done() advance(2)
+                local st = ns.PinsPerfStats()
+                assert(calls >= 50, ("the rebuild took %d minimap pins off the library, want 50"):format(calls))
+                assert(st.total >= calls * 0.08 - 1e-6, ("%d calls of 0.08 ms, A1 counted %.2f ms"):format(calls, st.total))
+                assert(st.over == 0 and st.peak <= 2.0 + 1e-9, ("the rebuild's taking down: largest frame %.2f ms, %d over 2 ms - not in portions"):format(st.peak, st.over))
+                assert(st.frames >= 3, ("%.2f ms in %d frames - not in portions"):format(st.total, st.frames))
+                local n2, z2 = ns.MiniPinCounts()
+                assert(n2 == 50 and z2 == 50 and Count(HERE) == 50 and State().complete,
+                    ("after the rebuild: %d near, %d in the zone, %d on the world map, complete %s - want 50/50/50"):format(n2, z2, Count(HERE), tostring(State().complete)))
+                Pool()
+                -- a zone change on the same continent: the minimap pins of the zone before in portions too
+                ns.PinsPerf(true)
+                calls = 0
+                Stand(A, 0.5, 0.5) advance(2)
+                st = ns.PinsPerfStats()
+                assert(calls >= 50 and st.over == 0 and st.peak <= 2.0 + 1e-9,
+                    ("a zone change: %d minimap pins off, largest frame %.2f ms, %d over"):format(calls, st.peak, st.over))
+                Stand(HERE, 0.5, 0.5) advance(2)
+                n2, z2 = ns.MiniPinCounts()
+                assert(n2 == 50 and z2 == 50, ("back in the zone: %d near, %d in the zone"):format(n2, z2))
+                Pool()
+            end)
+            P.RemoveMinimapIcon = rem
+            if ns.PinsPerfStop then ns.PinsPerfStop() end
+            assert(ok, err)
+
         elseif part == "onleave" then
             -- F2 §5: one OnLeave for all node pins (not one function a pin)
             ns.db.nodes[C] = { N("o1618", "Peacebloom", "herb", 0.30, 0.30), N("o1617", "Silverleaf", "herb", 0.40, 0.40) }
