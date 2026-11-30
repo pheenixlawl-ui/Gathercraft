@@ -41557,6 +41557,23 @@ for _, part in ipairs({
     end)
 end
 
+-- (0.2.6 T1, Gelände) the terrain data and its loader (Data/Terrain.lua, Terrain.lua; tools/terrain_test.lua)
+for _, part in ipairs({
+    { "data", "the file: the sentence of its origin and the build, 44 zones and no city, each zone's header, Hyjal 2482, Zephras Isle 2665 -> 2521, at most 0.9 MB, in the TOC" },
+    { "decode", "every square of the 44 zones in all 8 directions as the generator wrote it" },
+    { "slots", "the directions are Paths.lua's (Dir through ns.PathsPiece), a step and the step back agree only with Paths' offsets, the grid is ns.PathsGrid's" },
+    { "bounds", "nil outside the grid, for dir 4 and wrong arguments, in cities, without data, for a zone not unpacked" },
+    { "alias", "Zephras Isle 2665 reads 2521's squares; asking for it unpacks nothing more" },
+    { "loader", "portions of at most 2 ms, the zone before let go, ready once, a zone change while unpacking, a city keeps the zone, another size refused, the player's zone" },
+    { "option", "Route around terrain (estimated): on, saved, in every language, on Alerts under Farm runs, read by nothing else" },
+    { "diag", "/gcr mapdiag terrain: data, mask, unpacked, bytes, load time" },
+}) do
+    step("Terrain T1: " .. part[1] .. " - " .. part[2], function()
+        assert(loadfile(ROOT .. "/tools/terrain_test.lua"))()(part[1], { ns = ns, fire = fire, slash = slash, advance = advance, player = player,
+            log = log, note = note, root = ROOT, allFrames = allFrames })
+    end)
+end
+
 -- (0.2.4 a2) how many collects of farm runs were compared with a full collect (see step)
 note("MEASURE collect check:", ns.RouteCollectCheck.checks, "collects compared with a full collect,", ns.RouteCollectCheck.partial,
     "of them by zones,", #ns.RouteCollectCheck.bad, "differed")
