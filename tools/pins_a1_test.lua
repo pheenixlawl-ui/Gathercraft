@@ -623,12 +623,22 @@ return function(part, H)
             assert(all:find("waiting to go 0", 1, true), "mapdiag status: the pins waiting to go: " .. all)
             local german = all:find("die Felder (sie bleiben englisch)", 1, true)
             local perf = ns.PinsPerfExplain and ns.PinsPerfExplain()
-            if GetLocale() == "deDE" then
+            -- (0.2.6-m1b) every language but English has the two lines now (translated, the fields English): each says
+            -- its own; English none (its fields need no line)
+            local loc = ({ enGB = "enUS", esMX = "esES" })[GetLocale()] or GetLocale()
+            local KEYM = "mapdiag A1, the fields (they stay English): registered map = the map whose node pins are on the world map; maps below = its micro maps and floors; ours = our node pins on the map, grey = of them grey reports; generation = counts every change of the map and every rebuild; free frames = pins kept for reuse; dirty maps = maps with work left; waiting to go = pins without a spot, hidden, still on the map; complete = nothing left to do."
+            if loc == "deDE" then
                 assert(german, "deDE: no German line that explains the mapdiag fields: " .. all)
                 assert(perf and perf:find("die Felder der Weltkarten-Pins (sie bleiben englisch)", 1, true), "deDE: the perf piece's fields not explained")
-            else
+            elseif loc == "enUS" then
                 assert(not german and not all:find("the fields (they stay English)", 1, true), "a line explaining the mapdiag fields in " .. GetLocale())
                 assert(not perf, "the perf piece's fields explained in " .. GetLocale())
+            else
+                local own = ns.Locales[loc] and ns.Locales[loc][KEYM]
+                assert(own and own ~= KEYM and all:find(own, 1, true), loc .. ": no line in the language that explains the mapdiag fields: " .. all)
+                assert(not german and not all:find(KEYM, 1, true), loc .. ": the German or the English line instead of the language's")
+                assert(perf and not perf:find("Gathercraft perf, the world map pins' fields", 1, true) and perf:find("A1 work =", 1, true),
+                    loc .. ": the perf piece's fields not explained in the language")
             end
 
         elseif part == "booking" then

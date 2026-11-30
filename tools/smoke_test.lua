@@ -41812,6 +41812,105 @@ step("Ways donation 0.2.4: each part into its own field - the status line names 
     if not ok then error(err, 0) end
 end)
 
+-- (0.2.6-m1b, part A) The texts new since 0.2.4 that only English and German had: the world map's switch (its key,
+-- its button, /gcr worldpins), the run window's two lines, the line switches' tooltips, the donation's chat line, the
+-- shared ways' count and the two explanations of the diagnosis' English fields - in every language now. Names of the
+-- game (zones) come in through %s as the client has them. Nothing cut: the run window's lines (320 px: the window is
+-- 340 wide, the lines 10 px in from each side) and every switch's label on Map, Farm runs and Alerts (to the page's
+-- 510 px) in every language - French, Russian and German the longest. Mock text layout: 6 px a Latin or Cyrillic
+-- letter, 11 px a CJK sign (as the steps before).
+step("Translations 0.2.6-m1b: the texts new since 0.2.4 in every language with the same placeholders; the run window's lines and the switches on Map, Farm runs and Alerts fit in every language", function()
+    local KEYS = {
+        "  /gcr worldpins [on|off] - show/hide the nodes on the world map",
+        "Show / hide nodes on the world map",
+        "Nodes on the world map: shown",
+        "Nodes on the world map: hidden",
+        "Click: show / hide. Right-click: options.",
+        "no key set (Key Bindings > AddOns > Gathercraft)",
+        "Some shared ways left out.",
+        "Way to the current target is mostly estimated.",
+        "Faint: estimated course or unconfirmed direction.",
+        "Beyond the next target: preview, not checked.",
+        "Shared ways that are let in are used too.",
+        "Your way to the current target in %s is mostly estimated. Ride there with Gathercraft and donate your ways (Options > Sharing) to improve routes for everyone.",
+        "Your way to the current target in %s is mostly estimated. Ride there with Gathercraft to improve your routes.",
+        "Shared pieces in the network: %d (left out: %d, covered by your own: %d).",
+        "mapdiag A1, the fields (they stay English): registered map = the map whose node pins are on the world map; maps below = its micro maps and floors; ours = our node pins on the map, grey = of them grey reports; generation = counts every change of the map and every rebuild; free frames = pins kept for reuse; dirty maps = maps with work left; waiting to go = pins without a spot, hidden, still on the map; complete = nothing left to do.",
+        "Gathercraft perf, the world map pins' fields (they stay English): ours = our node pins on the world map now; A1 work = what Gathercraft did for the world map pins, largest frame = the most of it in one frame, frames over = frames with more than 2 ms of it (by what work) - both without the opening's window; pins built = registrations; the last build complete after = from the change until all pins were there; the opening's window = the frames of the 0.5 s after the map opened or showed another map, when the work may take up to 6 ms of a frame; the pins made = what a pin of a build costs, by part: a frame (new ones made), its look (kept: the same look, nothing set), colour and alpha, the library's registration (with our show hook in it); HereBeDragons' refresh = the library's own pass over all its pins when the map opens or changes; frame time = the time between two frames, all of the game's work and the drawing.",
+    }
+    -- the fields of the two explanations stay English in every language (a copied line is read with them)
+    local FIELDS = {
+        [15] = { "registered map =", "maps below =", "ours =", "grey =", "generation =", "free frames =", "dirty maps =", "waiting to go =", "complete =" },
+        [16] = { "ours =", "A1 work =", "largest frame =", "frames over =", "pins built =", "the last build complete after =", "the opening's window =",
+            "the pins made =", "HereBeDragons' refresh =", "frame time =" },
+    }
+    local function Px(text)
+        local px = 0
+        for ch in (text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gmatch("[%z\1-\127\194-\244][\128-\191]*") do px = px + (#ch >= 3 and 11 or 6) end
+        return px
+    end
+    local function Specs(s)
+        local t = {}
+        for x in s:gmatch("%%[%-%d%.]*[sdf]") do t[#t + 1] = x end
+        return table.concat(t, " ")
+    end
+    local langs = 0
+    for lang, d in pairs(ns.Locales) do
+        langs = langs + 1
+        for i, k in ipairs(KEYS) do
+            local v = d[k]
+            assert(type(v) == "string" and v ~= "" and v ~= k, ("%s: not translated: %s"):format(lang, k:sub(1, 70)))
+            assert(Specs(v) == Specs(k), ("%s: the placeholders of '%s': %s"):format(lang, k:sub(1, 50), Specs(v)))
+            for _, f in ipairs(FIELDS[i] or {}) do assert(v:find(f, 1, true), ("%s: the field '%s' is not kept English"):format(lang, f)) end
+        end
+        assert(d[KEYS[1]]:sub(1, 28) == "  /gcr worldpins [on|off] - ", lang .. ": the help line's command is not as typed")
+    end
+    assert(langs >= 9, "test setup: the translations (" .. langs .. ")")
+    -- the run window's two lines and the switches' labels, language by language
+    local keepLang = ns.db.language
+    local shownBefore = GathercraftOptions and GathercraftOptions:IsShown()
+    local ok, err = pcall(function()
+        if not ns.OptionsUsedHeight or not next(ns.OptionsUsedHeight()) then ns.ToggleOptions() ns.ToggleOptions() end
+        local used = ns.OptionsUsedHeight()
+        local pages = {}
+        for _, f in ipairs(allFrames) do
+            if type(f.key) == "string" and used[f.key] then pages[f.key] = f end
+        end
+        assert(pages.map and pages.runs and pages.alerts, "test setup: the option pages")
+        local checked, langsDone = 0, 0
+        for _, lang in ipairs(ns.LANGUAGES) do
+            if lang.code ~= "auto" then
+                langsDone = langsDone + 1
+                ns.db.language = lang.code
+                ns.ApplyLanguage()
+                local panel = GathercraftPanel
+                for _, pair in ipairs({ { panel.estText, "Way to the current target is mostly estimated." }, { panel.sharedText, "Some shared ways left out." } }) do
+                    local fs, key = pair[1], pair[2]
+                    assert(fs:GetText() == ns.L[key], ("%s: the run window's line is not in the language: %s"):format(lang.code, tostring(fs:GetText())))
+                    assert(Px(fs:GetText()) <= 340 - 20, ("%s: '%s' is %d px wide, the run window's line has 320"):format(lang.code, fs:GetText(), Px(fs:GetText())))
+                end
+                for _, key in ipairs({ "map", "runs", "alerts" }) do
+                    for _, f in ipairs(allFrames) do
+                        local anchor = f.__parent == pages[key] and f.__kind == "FontString" and f.__pts and f.__pts.LEFT
+                        local box = anchor and anchor[1]
+                        if type(box) == "table" and box.__kind == "CheckButton" and box.__pts and box.__pts.TOPLEFT then
+                            local x = box.__pts.TOPLEFT[1]
+                            local right = x + 24 + 4 + Px(f:GetText())
+                            assert(right <= 510, ("%s, page %s: the switch '%s' ends at %d px, the page at 510"):format(lang.code, key, tostring(f:GetText()), right))
+                            checked = checked + 1
+                        end
+                    end
+                end
+            end
+        end
+        -- (the three pages have 21 switches; the same count in every language)
+        assert(langsDone >= 10 and checked % langsDone == 0 and checked / langsDone >= 15, ("test setup: %d languages, %d labels"):format(langsDone, checked))
+    end)
+    ns.db.language = keepLang
+    ns.ApplyLanguage()
+    if GathercraftOptions and not shownBefore and GathercraftOptions:IsShown() then GathercraftOptions:Hide() end
+    assert(ok, err)
+end)
 step("S4a-1: translated layout fits every page; the ways' two switches stand beside the donation on Sharing", function()
     assert(loadfile(ROOT .. "/tools/ways_sync_layout_test.lua"))()(ns, allFrames)
 end)

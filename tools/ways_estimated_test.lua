@@ -494,8 +494,14 @@ return function(part, env)
         -- (F2 §3, F2.1 §2; Codex M4) the run window's line "Way to the current target is mostly estimated."
         local panel = GathercraftPanel
         local est, shared, source = assert(panel.estText, "the run window has no line for the estimated way"), panel.sharedText, panel.sourceText
-        local TEXT = L["Way to the current target is mostly estimated."]
-        assert(TEXT == (GetLocale() == "deDE" and "Weg zum aktuellen Ziel ist überwiegend geschätzt." or "Way to the current target is mostly estimated."), "the line's text: " .. tostring(TEXT))
+        local KEY = "Way to the current target is mostly estimated."
+        local TEXT = L[KEY]
+        -- (0.2.6-m1b) every language has the line now: German word for word, the others their own translation (not the
+        -- English any more), English the key
+        local loc = ({ enGB = "enUS", esMX = "esES" })[GetLocale()] or GetLocale()
+        local own = loc ~= "enUS" and ns.Locales[loc] and ns.Locales[loc][KEY]
+        assert(TEXT == (loc == "deDE" and "Weg zum aktuellen Ziel ist überwiegend geschätzt." or own or KEY), "the line's text: " .. tostring(TEXT))
+        assert(loc == "enUS" or (own and own ~= KEY), loc .. ": the line is not translated")
         local keepLeft = ns.WaysSharedLeft
         local function lines()
             return ("%s %s %s h%d y%d"):format(source:IsShown() and "source" or "-", shared:IsShown() and "shared" or "-", est:IsShown() and "estimated" or "-", panel:GetHeight(), panel.estY)
@@ -691,7 +697,13 @@ return function(part, env)
             assert(L[FAINT] == "Blass: geschätzter Verlauf oder unbestätigte Richtung." and L[PREVIEW] == "Hinter dem nächsten Ziel: Vorschau, nicht geprüft."
                 and L[SHARED] == "Zugelassene geteilte Wege werden ebenfalls genutzt.", "the German texts of the legend")
         else
-            assert(L[FAINT] == FAINT and L[PREVIEW] == PREVIEW and L[SHARED] == SHARED, "the legend's texts in English")
+            -- (0.2.6-m1b) the other languages have their own texts now (not the English any more); English the keys
+            local loc = ({ enGB = "enUS", esMX = "esES" })[GetLocale()] or GetLocale()
+            local t = loc ~= "enUS" and ns.Locales[loc] or {}
+            for _, key in ipairs({ FAINT, PREVIEW, SHARED }) do
+                assert(L[key] == (t[key] or key), loc .. ": the legend's text is not the language's: " .. tostring(L[key]))
+                assert(loc == "enUS" or (t[key] and t[key] ~= key), loc .. ": the legend's text is not translated: " .. key)
+            end
         end
     else
         error("unknown part: " .. tostring(part))

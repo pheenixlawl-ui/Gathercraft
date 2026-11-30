@@ -868,4 +868,23 @@ ns.Locales.zhTW = {
     ["a loading screen"] = "載入畫面",
     -- (0.2.6 T1) the terrain switch on Alerts, Farm runs
     ["Route around terrain (estimated)"] = "繞開地形（估算）",
+    -- (0.2.6-m1b) the texts new since 0.2.4 that only English and German had: the world map's switch, the run
+    -- window's lines, the line switches' tooltips, the donation's chat line, the shared ways' count, the help line,
+    -- the two explanations of the diagnosis' fields (the fields stay English)
+    ["  /gcr worldpins [on|off] - show/hide the nodes on the world map"] = "  /gcr worldpins [on|off] - 顯示/隱藏世界地圖上的採集點",
+    ["Show / hide nodes on the world map"] = "顯示 / 隱藏世界地圖上的採集點",
+    ["Nodes on the world map: shown"] = "世界地圖上的採集點：已顯示",
+    ["Nodes on the world map: hidden"] = "世界地圖上的採集點：已隱藏",
+    ["Click: show / hide. Right-click: options."] = "點擊：顯示 / 隱藏。右鍵：選項。",
+    ["no key set (Key Bindings > AddOns > Gathercraft)"] = "未設定按鍵（按鍵設定 > 插件 > Gathercraft）",
+    ["Some shared ways left out."] = "部分共享路徑未採用。",
+    ["Way to the current target is mostly estimated."] = "到目前目標的路大多是估算的。",
+    ["Faint: estimated course or unconfirmed direction."] = "淡色：估算的路線或未確認的方向。",
+    ["Beyond the next target: preview, not checked."] = "下一個目標之後：預覽，未經檢查。",
+    ["Shared ways that are let in are used too."] = "已接納的共享路徑也會使用。",
+    ["Your way to the current target in %s is mostly estimated. Ride there with Gathercraft and donate your ways (Options > Sharing) to improve routes for everyone."] = "你在%s前往目前目標的路大多是估算的。開著 Gathercraft 在那裡走一走，並貢獻你的路徑（選項 > 共享），讓所有人的路線更好。",
+    ["Your way to the current target in %s is mostly estimated. Ride there with Gathercraft to improve your routes."] = "你在%s前往目前目標的路大多是估算的。開著 Gathercraft 在那裡走一走，讓你的路線更好。",
+    ["Shared pieces in the network: %d (left out: %d, covered by your own: %d)."] = "路網中的共享片段：%d（未採用：%d，被你自己的覆蓋：%d）。",
+    ["mapdiag A1, the fields (they stay English): registered map = the map whose node pins are on the world map; maps below = its micro maps and floors; ours = our node pins on the map, grey = of them grey reports; generation = counts every change of the map and every rebuild; free frames = pins kept for reuse; dirty maps = maps with work left; waiting to go = pins without a spot, hidden, still on the map; complete = nothing left to do."] = "mapdiag A1，各欄位（保持英文）：registered map = 其採集點圖標顯示在世界地圖上的地圖；maps below = 它的子地圖和樓層；ours = 我們在地圖上的採集點圖標，grey = 其中的灰色回報；generation = 每次換地圖和每次重建都計數；free frames = 留作重用的圖標；dirty maps = 仍有工作的地圖；waiting to go = 沒有位置、已隱藏但仍在地圖上的圖標；complete = 沒有剩餘工作。",
+    ["Gathercraft perf, the world map pins' fields (they stay English): ours = our node pins on the world map now; A1 work = what Gathercraft did for the world map pins, largest frame = the most of it in one frame, frames over = frames with more than 2 ms of it (by what work) - both without the opening's window; pins built = registrations; the last build complete after = from the change until all pins were there; the opening's window = the frames of the 0.5 s after the map opened or showed another map, when the work may take up to 6 ms of a frame; the pins made = what a pin of a build costs, by part: a frame (new ones made), its look (kept: the same look, nothing set), colour and alpha, the library's registration (with our show hook in it); HereBeDragons' refresh = the library's own pass over all its pins when the map opens or changes; frame time = the time between two frames, all of the game's work and the drawing."] = "Gathercraft perf，世界地圖圖標的欄位（保持英文）：ours = 現在世界地圖上我們的採集點圖標；A1 work = Gathercraft 為世界地圖圖標做的工作，largest frame = 一幀中最多的量，frames over = 這項工作超過 2 ms 的幀（依工作類型）- 兩者都不含開啟視窗；pins built = 註冊次數；the last build complete after = 從變化到所有圖標出現；the opening's window = 開啟地圖或顯示另一張地圖後 0.5 秒內的幀，此時工作每幀最多可用 6 ms；the pins made = 一次建構中一個圖標的開銷，依部分：frame（new = 新建的），外觀（kept = 外觀相同，未設定），顏色和透明度，函式庫中的註冊（含我們的顯示鉤子）；HereBeDragons' refresh = 地圖開啟或切換時函式庫對其所有圖標的自身巡訪；frame time = 兩幀之間的時間，包括遊戲的全部工作和繪製。",
 }
