@@ -37495,7 +37495,9 @@ step("Ways 0.2.4: with the option off the line, the arrow, the run window and th
             local p1 = " | " .. ns.L["Path: ridden ways"]:gsub("%p", "%%%0") .. "[^|]*"
             local p2 = " | " .. ns.L["Path: straight line"]:gsub("%p", "%%%0")
             for l in (text .. "\n"):gmatch("(.-)\n") do
-                if l:sub(1, 7) == "window " then t[#t + 1] = ((l .. " "):gsub(p1, " "):gsub(p2 .. " ", " "):gsub(" +", " ")) end
+                -- ((0.2.6-luft1) and its line "Way to the current target is mostly estimated.")
+                local p3 = " | " .. ns.L["Way to the current target is mostly estimated."]:gsub("%p", "%%%0")
+                if l:sub(1, 7) == "window " then t[#t + 1] = ((l .. " "):gsub(p1, " "):gsub(p2 .. " ", " "):gsub(p3 .. " ", " "):gsub(" +", " ")) end
             end
             return table.concat(t, "\n")
         end
