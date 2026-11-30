@@ -952,11 +952,19 @@ function a1.OverOpen()
     return a1.Spent() + a1.unit >= a1.openMs - 0.5
 end
 world.openWork, world.openSweep = {}, false
+-- (0.2.6-m1c, Codex R4-M2 of round 5) the opening's work is the stock the map has when the window begins: its nodes and
+-- its reports then (counted), and the spots made from them. What comes later - an import also while the opening still
+-- builds - is built at 2 ms: the nodes and reports behind the counted ones, the spots made from them (late), every unit
+-- once the map's first pass is done (done: what is left then is the later work's)
+function world.Stock(map)
+    local pending = ns.db.sync and ns.db.sync.pending and ns.db.sync.pending[map]
+    return { n = #(ns.db.nodes[map] or {}), p = pending and #pending or 0, late = setmetatable({}, { __mode = "k" }) }
+end
 -- the window begins (the opening, another map on the open one); the work it finds is its own: the maps with work left,
 -- what waits to be taken down, the sweep (a change of the map adds its own maps, SetRoot)
 function a1.OpenWindow()
     a1.openUntil = GetTime() + a1.openFor
-    for map in pairs(world.dirty) do world.openWork[map] = true end
+    for map in pairs(world.dirty) do world.openWork[map] = world.openWork[map] or world.Stock(map) end
     for _, d in ipairs(world.down) do
         if d.held then d.open = true end
     end
@@ -1902,15 +1910,25 @@ local loginHold = true
 -- the world map (job.world) a world map pin for every spot - the one it has where it is to be, its node's pin taken
 -- again where that waits on the map, else a pin from the pool - and what the map has counted against the library
 -- (Codex M1); for the zone you are in a minimap pin for every spot without one. Every unit's time goes into the plan.
-local function WorkMap(job, Over)
+-- (0.2.6-m1c, Codex R4-M2 of round 5) OverW and open (world.Stock) for the world map's maps in the opening's window: a
+-- unit of the stock the map had then plans with OverW, every other unit - the later nodes and reports, the spots made
+-- from them, all of it once the map's first pass is done - with Over (2 ms)
+local function WorkMap(job, Over, OverW, open)
     local map = job.map
     if job.phase == 1 then
         local list = ns.db.nodes[map] or {}
         while job.i <= #list do
-            if Over() then return false end
+            local stock = open and not open.done and job.i <= open.n
+            if ((stock and OverW) or Over)() then return false end
             local n = list[job.i]
             job.i = job.i + 1
-            if not pinsByNode[n] then a1.Unit(AddNodePins, map, n, true) end
+            if not pinsByNode[n] then
+                a1.Unit(AddNodePins, map, n, true)
+                if open and not stock then
+                    local s = pinsByNode[n]
+                    if s and s.node == n then open.late[s] = true end
+                end
+            end
         end
         job.phase, job.i = 2, 1
     end
@@ -1920,10 +1938,16 @@ local function WorkMap(job, Over)
         if job.i == 1 then job.plist, job.plen = pending, pending and #pending or 0 end
         if pending and PendingEligible(map) then
             while job.i <= #pending do
-                if Over() then return false end
+                local stock = open and not open.done and job.i <= open.p
+                if ((stock and OverW) or Over)() then return false end
                 local p = pending[job.i]
                 job.i = job.i + 1
                 a1.Unit(AddPendingPin, map, p, true)
+                if open and not stock then
+                    local pr = proxies[p]
+                    local s = pr and pinsByNode[pr]
+                    if s and s.node == pr then open.late[s] = true end
+                end
             end
         end
         job.phase, job.i, job.n = 3, 1, 0
@@ -1931,8 +1955,9 @@ local function WorkMap(job, Over)
     local h = held[map]
     local list = h and h.list or {}
     while job.i <= #list do
-        if Over() then return false end
         local spot = list[job.i]
+        local stock = open and not open.done and not open.late[spot]
+        if ((stock and OverW) or Over)() then return false end
         job.i = job.i + 1
         if spot.dead then
             -- (gone meanwhile: nothing to do)
@@ -1996,8 +2021,10 @@ local function WorldWork()
                     job = { map = map, gen = world.gen, phase = 1, i = 1, world = true }
                     world.job = job
                 end
-                if not WorkMap(job, world.openWork[map] and OverW or Over) then return end -- (R4-M2)
+                local open = world.openWork[map]
+                if not WorkMap(job, Over, OverW, open) then return end -- (R4-M2; m1c: bound to the stock of the opening)
                 world.job = nil
+                if open then open.done = true end -- (the first pass is done: what is left is the later work's)
                 -- (a change came while it was worked on: it stays dirty, the next frame looks at it again)
                 if not job.again then world.dirty[map], world.openWork[map] = nil, nil end
             end
@@ -2078,7 +2105,7 @@ local function SetRoot(m)
         -- (R4, Codex R4-M2) within the window (a change of the map, an opening): its maps and what it lets go are its work
         local inWindow = GetTime() < a1.openUntil
         if inWindow then
-            for map in pairs(world.dirty) do world.openWork[map] = true end
+            for map in pairs(world.dirty) do world.openWork[map] = world.openWork[map] or world.Stock(map) end
             world.openSweep = true
         end
         if next(gone) then world.down[#world.down + 1] = { held = gone, forget = true, open = inWindow } end

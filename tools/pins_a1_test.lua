@@ -1477,6 +1477,7 @@ return function(part, H)
             -- clock (Sven's 890 pins live: 116.8 ms of work), 60 frames a second; /gcr perf counts the window apart.
             local fps = C_Timer.NewTicker(1 / 60, function() end)
             local madd, mcalls = P.AddMinimapIconMap, {}
+            local wadd0 = P.AddWorldMapIconMap
             local ok, err = pcall(function()
                 local function Frames(limit)
                     for _ = 1, limit or 600 do
@@ -1542,6 +1543,38 @@ return function(part, H)
                 assert(Count(D) == 600 and st.doneIn and st.doneIn <= 0.5 + 1e-9 and st.win.frames >= 2 and st.win.peak <= 6.0 + 1e-9 and st.win.over == 0,
                     ("another map on the open one: %d of 600 pins, complete after %s s, window %d frames, largest %.2f ms, %d over"):format(
                         Count(D), tostring(st.doneIn), st.win.frames, st.win.peak, st.win.over))
+                -- (0.2.6-m1c, Codex R4-M2 of round 5) a control clock of the test's own: the registrations of each frame, by
+                -- the test's 0.13 ms each - the ones of the import apart; Gathercraft's own count is checked beside it
+                local wadd = P.AddWorldMapIconMap
+                local reg = {}
+                local lateNodes = {}
+                P.AddWorldMapIconMap = function(self, ref, icon, ...)
+                    if ref == REF then
+                        local at = GetTime()
+                        local r = reg[at]
+                        if not r then r = { all = 0, late = 0 } reg[at] = r end
+                        r.all = r.all + 1
+                        if icon and icon.node and lateNodes[icon.node] then r.late = r.late + 1 end
+                    end
+                    return wadd(self, ref, icon, ...)
+                end
+                -- every frame with a registration of the import: at most 2 ms by the control clock; returns the frames
+                -- with work of the opening and the frames with the import's
+                local function Control(what)
+                    local open, late, lateMs = 0, 0, 0
+                    for _, r in pairs(reg) do
+                        local ms = r.all * 0.13
+                        if r.late > 0 then
+                            late = late + 1
+                            if ms > lateMs then lateMs = ms end
+                            assert(ms <= 2.0 + 1e-9, ("%s: a frame with the import's pins takes %.2f ms by the control clock (%d pins, %d of the import)"):format(what, ms, r.all, r.late))
+                        else
+                            open = open + 1
+                            assert(ms <= 6.0 + 1e-9, ("%s: a frame of the opening takes %.2f ms by the control clock"):format(what, ms))
+                        end
+                    end
+                    return open, late, lateMs
+                end
                 -- 4b. Codex R4-M2: an import that comes within the window, the map's own build done - its work at 2 ms, not
                 -- counted as the window's
                 Close()
@@ -1553,7 +1586,9 @@ return function(part, H)
                 assert(Count(D) == 600 and State().complete, ("R4-M2, test setup: %d of 600 pins of D"):format(Count(D)))
                 advance(1 / 60)
                 assert(GetTime() - openAt < 0.5, ("R4-M2, test setup: the build of D took %.2f s, the window is over"):format(GetTime() - openAt))
-                for _, n in ipairs(Field(200, 0.025, 0.025)) do table.insert(ns.db.nodes[D], n) end
+                local late200 = Field(200, 0.025, 0.025)
+                for _, n in ipairs(late200) do table.insert(ns.db.nodes[D], n) lateNodes[n] = true end
+                wipe(reg)
                 ns.PinsPerf(true)
                 ns.PinsZoneReady(D) Frames()
                 st = ns.PinsPerfStats()
@@ -1561,6 +1596,37 @@ return function(part, H)
                     ("R4-M2, an import within the window: %d of 800 pins, %d frames counted as the window's (largest %.2f ms), largest frame %.2f ms, %d over 2 ms"):format(
                         Count(D), st.win.frames, st.win.peak, st.peak, st.over))
                 assert(st.builds >= 200 and st.frames >= 10, ("R4-M2, an import within the window: %d pins built in %d frames - not in portions of 2 ms"):format(st.builds, st.frames))
+                local o4b, l4b = Control("R4-M2, an import after the build, within the window")
+                assert(o4b == 0 and l4b >= 13, ("R4-M2, an import after the build: %d frames of the opening, %d of the import by the control clock"):format(o4b, l4b))
+                -- 4c. (0.2.6-m1c, Codex R4-M2 of round 5) the import comes WHILE the opening builds: D with 600 pins, at 505
+                -- seen 200 more come and the zone's word - the opening's work stays bound to the 600 it found; the 200 are
+                -- built at 2 ms by the control clock and by Gathercraft's count, not counted as the window's
+                Close()
+                ns.db.nodes[D] = Field(600, 0.02, 0.02)
+                Show(A) Frames() Close() -- (another map first: D opened cold)
+                wipe(reg) wipe(lateNodes)
+                ns.PinsPerf(true)
+                openAt = GetTime()
+                Show(D)
+                for _ = 1, 600 do
+                    if Count(D) >= 505 then break end
+                    advance(1 / 60)
+                end
+                local seen = Count(D)
+                assert(seen >= 505 and seen < 600 and GetTime() - openAt < 0.5,
+                    ("R4-M2 4c, test setup: %d of 600 seen after %.2f s - want 505 or more, not all, within the window"):format(seen, GetTime() - openAt))
+                late200 = Field(200, 0.025, 0.025)
+                for _, n in ipairs(late200) do table.insert(ns.db.nodes[D], n) lateNodes[n] = true end
+                ns.PinsZoneReady(D) Frames()
+                st = ns.PinsPerfStats()
+                assert(Count(D) == 800 and State().complete, ("R4-M2 4c, an import while the opening builds: %d of 800 pins"):format(Count(D)))
+                local o4c, l4c, lms = Control("R4-M2 4c, an import while the opening builds")
+                assert(l4c >= 13, ("R4-M2 4c: the import's 200 pins in %d frames - not in portions of 2 ms"):format(l4c))
+                assert(st.peak <= 2.0 + 1e-9 and st.over == 0 and st.win.peak <= 6.0 + 1e-9 and st.win.over == 0,
+                    ("R4-M2 4c: normal frames largest %.2f ms (%d over 2), the window's largest %.2f ms (%d over 6)"):format(st.peak, st.over, st.win.peak, st.win.over))
+                assert(st.win.frames <= o4c + 1, ("R4-M2 4c: %d frames counted as the window's, the opening had work in %d - the import's frames counted as the window's"):format(
+                    st.win.frames, o4c))
+                P.AddWorldMapIconMap = wadd
                 -- 5. an import in the background, the map open, after the window: at 2 ms
                 ns.db.nodes[D] = Field(600, 0.02, 0.02)
                 ns.NotifyNodesChanged() advance(0.3) Frames()
@@ -1607,6 +1673,7 @@ return function(part, H)
                 assert(most * 0.08 <= 2.0 + 0.08 + 1e-9, ("the zone you are in, in the opening's window: %d minimap pins in one frame (%.2f ms) - not at 2 ms"):format(most, most * 0.08))
             end)
             P.AddMinimapIconMap = madd
+            P.AddWorldMapIconMap = wadd0
             fps:Cancel()
             cost.add = 0
             ns.db.chestsHidden = keep.chests
