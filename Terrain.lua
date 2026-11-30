@@ -263,6 +263,7 @@ end
 -- (R1 M2) player: asked for by the player's zone change; such a job ends when the player goes on to a city or a
 -- refused map - a job a request (T2's target zone) also wants is no longer the player's alone and goes on.
 local function Request(mapID, player)
+    if not ns.TerrainEnabled() then return false end
     local z, id = Block(mapID)
     if not z then return false end
     local lim = Limits(mapID, z)
@@ -292,7 +293,11 @@ function ns.TerrainRequest(mapID) return Request(mapID, false) end
 
 local function Tick(self)
     local j = job
-    if not j then self:Hide() return end
+    if not j or not ns.TerrainEnabled() then
+        job = nil
+        self:Hide()
+        return
+    end
     local t0 = Clock()
     j.frameStart = t0 -- (R1 M3) the portion runs from here, whatever the coroutine does first
     local ok, rows = coroutine.resume(j.co, j)
@@ -361,8 +366,25 @@ function ns.TerrainReady(mapID)
 end
 -- who is told: fn("ready", mapID) when a zone is unpacked
 function ns.TerrainListen(fn) listeners[#listeners + 1] = fn end
--- (T1) "Route around terrain (estimated)": on unless turned off; only saved, no effect yet
+-- (T1) "Route around terrain (estimated)": on unless turned off
 function ns.TerrainOptionOn() return not (ns.db and ns.db.routeTerrainOff) end
+-- (R1, for T2) The terrain is used - and unpacked - only while "Route around terrain (estimated)" and the S1 switch
+-- "Route line and arrow follow your ridden paths" are both on (Ways.lua reads routeWaysOff the same way).
+function ns.TerrainEnabled()
+    local db = ns.db
+    return db ~= nil and not db.routeTerrainOff and not db.routeWaysOff
+end
+-- (R1, for T2) one of the two switches changed (Options.lua): off - the job ends and the unpacked zone goes; on
+-- again - the player's zone is asked for
+function ns.TerrainOptionChanged()
+    if ns.TerrainEnabled() then
+        local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+        if map then Request(map, true) end
+    else
+        job, ready = nil, nil
+        frame:Hide()
+    end
+end
 -- for the tests: what is unpacked and what is being
 function ns.TerrainState()
     return {
@@ -405,5 +427,7 @@ function ns.TerrainDiag()
         print(("  unpacking: %s (%d), row %d of %d, %d frames so far"):format(Name(job.map), job.map, job.row, job.z.h, job.frames))
     end
     if lastFailed then print(("  failed: %s (%d) - %s"):format(Name(lastFailed.map), lastFailed.map, lastFailed.err)) end
-    print(("  option \"Route around terrain (estimated)\": %s - no effect yet"):format(ns.TerrainOptionOn() and "on" or "off"))
+    print(("  option \"Route around terrain (estimated)\": %s - the loader follows it, the route does not use the terrain yet%s"):format(
+        ns.TerrainOptionOn() and "on" or "off",
+        (ns.db and ns.db.routeWaysOff) and " (\"Route line and arrow follow your ridden paths\" is off: nothing is unpacked)" or ""))
 end

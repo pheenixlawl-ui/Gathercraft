@@ -44,6 +44,9 @@ return function(part, H)
         if s then return s[1], s[2] end
         return keepSize(self, mapID)
     end
+    -- (0.2.6-terrain2) the loader works only with both switches on: on for the part, as they were after it
+    local keepSwitches = { ns.db.routeTerrainOff, ns.db.routeWaysOff }
+    ns.db.routeTerrainOff, ns.db.routeWaysOff = nil, nil
     for id, z in pairs(D.zones) do SizeOf(id, z.yw, z.yh) end
     for alias, id in pairs(D.same) do SizeOf(alias, D.zones[id].yw, D.zones[id].yh) end
     -- unpack a zone at once (a clock that stands still: no portions) or by the ticks of a clock given
@@ -575,5 +578,6 @@ return function(part, H)
         end
     end)
     HBD.GetZoneSize, ns.TerrainClock = keepSize, keepClock
+    ns.db.routeTerrainOff, ns.db.routeWaysOff = keepSwitches[1], keepSwitches[2]
     if not ok then error(err, 0) end
 end
