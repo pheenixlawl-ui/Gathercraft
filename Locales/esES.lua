@@ -866,4 +866,6 @@ ns.Locales.esES = {
     ["recording off"] = "grabación desactivada",
     ["paths cleared"] = "caminos borrados",
     ["a loading screen"] = "una pantalla de carga",
+    -- (0.2.6 T1) the terrain switch on Alerts, Farm runs
+    ["Route around terrain (estimated)"] = "Rodear el terreno (estimado)",
 }

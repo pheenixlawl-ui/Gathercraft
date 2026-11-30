@@ -897,4 +897,6 @@ ns.Locales.deDE = {
     ["recording off"] = "Aufzeichnung aus",
     ["paths cleared"] = "Wege gelöscht",
     ["a loading screen"] = "ein Ladebildschirm",
+    -- (0.2.6 T1) the terrain switch on Alerts, Farm runs
+    ["Route around terrain (estimated)"] = "Gelände umgehen (geschätzt)",
 }

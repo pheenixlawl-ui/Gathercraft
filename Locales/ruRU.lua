@@ -866,4 +866,6 @@ ns.Locales.ruRU = {
     ["recording off"] = "запись выключена",
     ["paths cleared"] = "пути удалены",
     ["a loading screen"] = "экран загрузки",
+    -- (0.2.6 T1) the terrain switch on Alerts, Farm runs
+    ["Route around terrain (estimated)"] = "Обходить рельеф (оценка)",
 }

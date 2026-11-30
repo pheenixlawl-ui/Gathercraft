@@ -74,6 +74,7 @@ Data\AreaMaps.lua
 Data\Trainers.lua
 Data\Guides.lua
 Data\Terrain.lua
+Terrain.lua
 Starter.lua
 SpawnCounts.lua
 ItemTooltip.lua

@@ -866,4 +866,6 @@ ns.Locales.koKR = {
     ["recording off"] = "기록 꺼짐",
     ["paths cleared"] = "경로 삭제됨",
     ["a loading screen"] = "로딩 화면",
+    -- (0.2.6 T1) the terrain switch on Alerts, Farm runs
+    ["Route around terrain (estimated)"] = "지형 우회 (추정)",
 }
