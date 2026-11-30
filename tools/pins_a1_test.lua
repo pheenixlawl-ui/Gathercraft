@@ -1096,7 +1096,9 @@ return function(part, H)
                 return hide(n)
             end
             local ok, err = pcall(function()
-                ns.NotifyNodesChanged() advance(0.35) -- (the rebuild and its first portion)
+                -- (the rebuild and its first portion: exactly at the rebuild's 0.3 s - the frame of the rebuild and the one after
+                -- it; the mock makes a frame only when a timer runs, and timers of other steps can fall into a later 0.05 s)
+                ns.NotifyNodesChanged() advance(0.3)
                 local _, part1 = ns.MiniPinCounts()
                 assert(part1 > 0 and part1 < 50, ("the zone's first portion: %d minimap pins of 50 - not in portions"):format(part1))
                 Show(C) -- (the world map on another zone: another map, another generation of its own work)
