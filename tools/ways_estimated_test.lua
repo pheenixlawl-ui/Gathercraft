@@ -215,6 +215,21 @@ return function(part, env)
                 end
             end)
         end
+        -- ... a net of your own that is ready while the shared pieces are still looked through: what its search
+        -- says is not final either (a shared way may yet lead to the target)
+        run(pieces(line(10, 60, 100)), function(W)
+            R.Reset()
+            R.Work = function() return 0 end
+            W.At(10, 10)
+            W.Run({ W.Node(16, 10) }, 3)
+            local _, net, req = ns.WaysState()
+            assert(net.ready and not req.active and R.Checking(), "test setup: your net ready, its search done, the store not looked through")
+            assert(said(W) == "pending - -", "a search done while the shared pieces are being looked through: pending: " .. said(W))
+            R.Work = keep.work
+            settle()
+            advance(1)
+            assert(said(W) == "noentry direct hint", "released, nothing shared: the search's result is final: " .. said(W))
+        end)
         -- ... "Use shared ways" off: nothing is checked, the empty zone is final at once
         run({}, function(W)
             R.Reset()
