@@ -1388,6 +1388,39 @@ return function(part, H)
                 assert(box.__parent.__shown and box:GetChecked() == true, "right-click: not the options on the map's page")
                 -- no map frame to put it on: no button, no error
                 assert(ns.PinsWorldButton({}) == false, "a button on a frame that is no map frame")
+                -- (0.2.6-m1c, Codex' M1) only on the game's own world map: a working map frame of another addon in its
+                -- place (OtherAddonMap: a frame, a canvas, a map ID, data providers) gets none, without an error
+                local function MapLike(name)
+                    local f = CreateFrame("Frame", nil, UIParent)
+                    f.ScrollContainer = CreateFrame("Frame", nil, f)
+                    f.GetMapID = function() return C end
+                    f.AddDataProvider = function() end
+                    f.GetName = function() return name end
+                    return f
+                end
+                local other = MapLike("OtherAddonMap")
+                other:Show()
+                local okOther, made = pcall(ns.PinsWorldButton, other)
+                assert(okOther and made == false, "a button on another addon's map frame (OtherAddonMap): " .. tostring(made))
+                -- one that calls itself WorldMapFrame but is not the map the map library put its pins on: none either
+                local keepProv = P.worldmapProvider
+                P.worldmapProvider = { GetMap = function() return WorldMapFrame end }
+                local twin = MapLike("WorldMapFrame")
+                local okTwin, madeTwin = pcall(ns.PinsWorldButton, twin)
+                P.worldmapProvider = keepProv
+                assert(okTwin and madeTwin == false, "a button on a frame named WorldMapFrame that is not the library's map: " .. tostring(madeTwin))
+                -- the game's map hidden, another addon's own window shown: no button on that window
+                Close()
+                local window = MapLike("OpenMapLikeWindow")
+                window:Show()
+                assert(GathercraftWorldPinsButton == b and b.__parent == WorldMapFrame, "the button is not the one on the game's world map")
+                for _, f in ipairs(H.allFrames or {}) do
+                    assert(not (f.__kind == "Button" and f.__parent == window), "a button on another addon's own window")
+                end
+                -- the game's own map (as the tests' map: its name, a map canvas): a button as before
+                local mine = ns.PinsWorldButton(WorldMapFrame)
+                assert(mine and mine.__parent == WorldMapFrame, "no button on the game's own world map")
+                Show(C) Done()
             end)
             cost.add = 0
             ns.db.worldPinsHidden = nil

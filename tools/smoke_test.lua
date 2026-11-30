@@ -215,6 +215,7 @@ UIParent = newObject("Frame", "UIParent")
 Minimap = newObject("Frame", "Minimap")
 WorldMapFrame = newObject("Frame", "WorldMapFrame")
 WorldMapFrame.OnMapChanged = function() end
+WorldMapFrame.GetName = function() return "WorldMapFrame" end -- (0.2.6-m1c: the game's map has its name - Pins.lua asks it)
 GameTooltip = newObject("GameTooltip", "GameTooltip")
 GameTooltip.AddLine = function(self, t) note("TT", t) end
 GameTooltip.AddDoubleLine = function(self, a, b) note("TT2", a, "=", b) end

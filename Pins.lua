@@ -2532,12 +2532,29 @@ function world.ButtonLook()
     b:SetAlpha(shown and 1 or 0.6)
     if GameTooltip:GetOwner() == b and b.ShowTip then b:ShowTip() end
 end
+-- (0.2.6-m1c, Codex' M1) the game's own world map, not the global's name alone: the frame calls itself WorldMapFrame (a
+-- map addon putting a working frame of its own into the global gives it its own name), it is a map canvas (a map ID,
+-- data providers), and - where the map library says which - it is the map HereBeDragons put its pins on. Anything else
+-- (OtherAddonMap, the window of a map addon, a frame that only calls itself so): no button.
+function world.IsGameMap(f)
+    if type(f) ~= "table" or type(f.GetFrameLevel) ~= "function" or type(f.GetName) ~= "function" then return false end
+    local okName, name = pcall(f.GetName, f)
+    if not okName or name ~= "WorldMapFrame" then return false end
+    if type(f.GetMapID) ~= "function" or type(f.AddDataProvider) ~= "function" then return false end
+    local prov = HBDPins and HBDPins.worldmapProvider
+    if type(prov) == "table" and type(prov.GetMap) == "function" then
+        local okMap, m = pcall(prov.GetMap, prov)
+        if okMap and m ~= nil and m ~= f then return false end
+    end
+    return true
+end
 function world.MakeButton(wm)
     if wm == nil and world.button ~= nil then return world.button end
     local on = wm or WorldMapFrame
     local made = false
     local ok = pcall(function()
         if type(on) ~= "table" or type(on.GetFrameLevel) ~= "function" then return end
+        if not world.IsGameMap(on) then return end
         local b = CreateFrame("Button", wm and nil or "GathercraftWorldPinsButton", on)
         local anchor = (type(on.ScrollContainer) == "table" and on.ScrollContainer) or on
         b:SetSize(22, 22)
