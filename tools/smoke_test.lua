@@ -1889,6 +1889,71 @@ step("Slash commands", function()
         slash(c) advance(0.5)
     end
 end)
+step("Sync 0.2.6: a message of a guild member with 10 new nodes builds the names we know once at most - the same names as a full build, also after a node of ours or one harvested (Sven's 6.4 ms)", function()
+    slash("sync on")
+    local M = 1412
+    local keepList = ns.db.nodes[M]
+    -- one node of ours; a build of the names reads its itemName (not there): its reads count the builds
+    local reads = 0
+    local own = setmetatable({ id = "o1618", name = "Peacebloom", type = "herb", x = 0.30, y = 0.30, count = 1, last = 1 },
+        { __index = function(_, k) if k == "itemName" then reads = reads + 1 end end })
+    ns.db.nodes[M] = { own }
+    ns.NotifyNodesChanged() -- (a bigger change: the names let go)
+    local placeholders = { ["unknown herb"] = true, ["unknown ore"] = true }
+    local function Full() -- what a build gives: the first node of ours of each kind
+        local t = {}
+        for _, list in pairs(ns.db.nodes) do
+            for _, n in ipairs(list) do
+                if n.id and not rawget(n, "source") and not rawget(n, "itemName") and not (n.name and placeholders[n.name:lower()]) and t[n.id] == nil then t[n.id] = n.name end
+            end
+        end
+        return t
+    end
+    local ok, err = pcall(function()
+        assert(ns.KnownName("o1618") == "Peacebloom", "test setup: the name of our node")
+        local r0 = reads
+        local parts = {}
+        for i = 1, 10 do parts[i] = ("o99%03d,h,%d,%d,0"):format(i, 1000 + i * 300, 2000 + i * 250) end
+        fire("CHAT_MSG_ADDON", "Gathercraft", "N:" .. M .. ";" .. table.concat(parts, ";"), "GUILD", "Guildie Names")
+        local imported = 0
+        for _, n in ipairs(ns.db.nodes[M]) do if rawget(n, "source") == "sync" and n.id:match("^o99%d%d%d$") then imported = imported + 1 end end
+        assert(imported == 10, ("test setup: %d of the 10 nodes imported"):format(imported))
+        assert(reads - r0 <= 1, ("a message of 10 nodes imported at once: the names built %d times, want once at most"):format(reads - r0))
+        local function Same(what)
+            local full = Full()
+            for id, name in pairs(full) do assert(ns.KnownName(id) == name, ("%s: %s named %s, a build names it %s"):format(what, id, tostring(ns.KnownName(id)), name)) end
+            for i = 1, 10 do
+                local id = ("o99%03d"):format(i)
+                assert(ns.KnownName(id) == full[id], ("%s: %s named %s, a build names it %s"):format(what, id, tostring(ns.KnownName(id)), tostring(full[id])))
+            end
+        end
+        Same("after the message")
+        -- a node of ours of a new kind: named at once, nothing built
+        local r1 = reads
+        local own2 = { id = "o1617", name = "Silverleaf", type = "herb", x = 0.60, y = 0.60, count = 1, last = 1 }
+        table.insert(ns.db.nodes[M], own2)
+        ns.NotifyNodesChanged("add", M, own2)
+        assert(ns.KnownName("o1617") == "Silverleaf" and reads == r1, ("a node of ours of a new kind: named %s, the names built %d times"):format(tostring(ns.KnownName("o1617")), reads - r1))
+        Same("after a node of ours")
+        -- a node from sync harvested and named by our own harvest - ours now: named after its change (one only named
+        -- after its item stays unnamed: Same)
+        local s
+        for _, n in ipairs(ns.db.nodes[M]) do if n.id == "o99001" then s = n end end
+        assert(s and s.itemName, "test setup: an imported node is named after its item")
+        s.source, s.itemName, s.name = nil, nil, "Kingsblood"
+        ns.NotifyNodesChanged("update", M, s)
+        assert(ns.KnownName("o99001") == "Kingsblood", "a node harvested: " .. tostring(ns.KnownName("o99001")))
+        Same("after a node harvested")
+        -- a node of ours with another name for a kind we know: as a build names it
+        local own3 = { id = "o1618", name = "Peacebloom (2)", type = "herb", x = 0.70, y = 0.20, count = 1, last = 1 }
+        table.insert(ns.db.nodes[M], own3)
+        ns.NotifyNodesChanged("add", M, own3)
+        Same("after a node of ours with another name")
+    end)
+    ns.db.nodes[M] = keepList
+    ns.NotifyNodesChanged()
+    assert(ok, err)
+end)
 step("Sync: share + receive", function()
     slash("sync on")
     fire("CHAT_MSG_ADDON", "Gathercraft", "N:1412;o1619,h,4548,7312,2449", "CHANNEL", "Friend Player", nil, nil, nil, "GathercraftSync")

@@ -284,7 +284,12 @@ local function NodesChanged(kind, mapID, node)
     elseif kind ~= "update" then
         wipe(nodeIndex)
     end
-    if kind ~= "update" then
+    -- (0.2.6: Sven's 6.4 ms - every node a guild member's message brought let go of the names and the next one built them
+    -- anew over all nodes) one node added or changed: the names we know keep up with it (nodeVersions.nameSeen, below
+    -- KnownName) - the same names a build gives; a bigger change lets go of them as before
+    if (kind == "add" or kind == "update") and node then
+        if nameCache and nodeVersions.nameSeen then nodeVersions.nameSeen(kind, node) end
+    elseif kind ~= "update" then
         nameCache = nil
     end
     if ns.OnNodesChanged then
@@ -467,6 +472,7 @@ end
 local function KnownName(id)
     if not nameCache then
         nameCache = {}
+        nodeVersions.names = (nodeVersions.names or 0) + 1 -- (how often built: the tests)
         for _, list in pairs(ns.db.nodes) do
             for _, n in ipairs(list) do
                 if n.id and not n.source and not n.itemName and not IsPlaceholder(n.name) and not nameCache[n.id] then
@@ -477,6 +483,24 @@ local function KnownName(id)
     end
     return nameCache[id]
 end
+-- (0.2.6) a node added or changed, the names built: kept up with as a build would have them. A node of ours of a kind
+-- not named yet names it (a build takes the first one of ours, and there is no other); of a kind named otherwise, the
+-- names go (built anew: which one comes first stays the build's). A node not of ours that is added names nothing; one
+-- that changed and has the name of its kind may have been ours: the names go.
+nodeVersions.nameSeen = function(kind, n)
+    if not (nameCache and n.id) then return end
+    local have = nameCache[n.id]
+    if not n.source and not n.itemName and not IsPlaceholder(n.name) then
+        if have == nil then
+            nameCache[n.id] = n.name
+        elseif have ~= n.name then
+            nameCache = nil
+        end
+    elseif kind == "update" and have ~= nil and have == n.name then
+        nameCache = nil
+    end
+end
+ns.NameCacheBuilds = function() return nodeVersions.names or 0 end -- (the tests)
 
 ---------------------------------------------------------------------------
 -- Node database
