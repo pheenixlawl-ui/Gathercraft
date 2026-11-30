@@ -51,6 +51,11 @@ local HEAD_REF = ADDON_NAME .. "RouteHead" -- the part from you to the next node
 local HEAD_TICK = 0.1        -- seconds between updates of that part
 local HEAD_MOVE = 1.5        -- yards moved before it is drawn again
 local HEAD_MAX_DOTS = 150
+-- (0.2.6-luft1; concept "Luftlinie" F2 §2) an estimated stretch of the way to the target, 40 yd or longer: the same
+-- colour, fainter, every second dot (Ways.lua says which stretches; the yards are its M.PALE_YARDS)
+local PALE_YARDS = ns.WaysCore and ns.WaysCore.PALE_YARDS or 40
+local DOT_ALPHA, PALE_ALPHA = 0.9, 0.35
+ns.ROUTE_DOT_ALPHA, ns.ROUTE_PALE_ALPHA = DOT_ALPHA, PALE_ALPHA
 
 -- Route line look (Options): colors and styles
 local LINE_COLORS = {
@@ -1369,6 +1374,9 @@ local function WaysStep(ops)
         local showFlag = HBD_PINS_WORLDMAP_SHOW_PARENT or 1
         local wx, wy, cum, n = b.wx, b.wy, b.cum, b.n
         local i, arc, s, spacing, stop = wh.i, wh.arc, wh.s, wh.spacing, wh.endArc
+        -- ((luft1) the faint stretches, gone through by an index as the dots go forwards)
+        local st = way.style
+        local sa, sb, sn, si = st and st.a, st and st.b, st and st.n or 0, wh.si
         local used = 0
         while used < ops do
             -- (0.2.4 a7, S1.1 B1) no more points put into world yards in this step than Ways.lua allows (16)
@@ -1382,6 +1390,12 @@ local function WaysStep(ops)
                 wh.n, wh.top, wh.first, wh.job = i, i, 1, false
                 break
             end
+            while si <= sn and sb[si] <= arc do si = si + 1 end
+            local pale = si <= sn and sa[si] <= arc
+            if pale and math.floor(arc / spacing + 0.5) % 2 == 1 then
+                -- (a faint stretch has every second dot - by the dot's place, so it never moves as you ride)
+                arc = arc + spacing
+            else
             while s < n - 1 and cum[s + 1] < arc do s = s + 1 end
             local len = cum[s + 1] - cum[s]
             local t = len > 0 and (arc - cum[s]) / len or 0
@@ -1394,9 +1408,10 @@ local function WaysStep(ops)
             end
             w:SetSize(style.map, style.map)
             m:SetSize(style.mini, style.mini)
-            w.tex:SetVertexColor(rgb[1], rgb[2], rgb[3], 0.9)
-            m.tex:SetVertexColor(rgb[1], rgb[2], rgb[3], 0.9)
-            w.arc = arc
+            local alpha = pale and PALE_ALPHA or DOT_ALPHA
+            w.tex:SetVertexColor(rgb[1], rgb[2], rgb[3], alpha)
+            m.tex:SetVertexColor(rgb[1], rgb[2], rgb[3], alpha)
+            w.arc, w.pale, m.pale = arc, pale, pale
             if wh.world then
                 HBDPins:AddWorldMapIconWorld(WAYS_REF, w, wh.instance, x, y, showFlag)
                 wh.worldReg = true
@@ -1414,8 +1429,9 @@ local function WaysStep(ops)
             if i > wh.top then wh.top = i end
             arc = arc + spacing
             used = used + 1
+            end
         end
-        wh.i, wh.arc, wh.s = i, arc, s
+        wh.i, wh.arc, wh.s, wh.si = i, arc, s, si
         return used + 1
     end
     -- nothing to place: the hidden dots come off the maps
@@ -1453,6 +1469,7 @@ local function WaysStart(way, instance)
     wh.endArc, wh.miniArc = math.min(b.cum[last], b.len - 6), b.cum[lastMini]
     wh.arc = (math.floor((way.pos + 4) / wh.spacing) + 1) * wh.spacing
     wh.i, wh.s, wh.job = 0, way.seg, true
+    wh.si, wh.srev = 1, way.srev
     wh.seg, wh.at = way.seg, way.pos
     if ns.WaysWork then ns.WaysWork() end
 end
@@ -1469,6 +1486,8 @@ local function WaysUpdate(run, way, px, py, instance)
         ClearStraight()
         return WaysStart(way, instance)
     end
+    -- ((luft1) the same way, other faint stretches (a check of the rest changed the kinds): the dots anew)
+    if way.srev ~= wh.srev then return WaysStart(way, instance) end
     if wh.job then return end
     local pos = way.pos + 4
     while wh.first <= wh.n and waysWorld[wh.first].arc < pos do
@@ -1480,6 +1499,7 @@ local function WaysUpdate(run, way, px, py, instance)
 end
 ns.RouteWaysDrawer = { Hide = WaysHideRaw, Pending = WaysPending, Step = WaysStep }
 ns.RouteWaysHead = function() return waysWorld, waysMini, wh end -- (the tests, /gcr perf)
+ns.RouteStraightHead = function() return headWorld, headMini, headShown end -- (the tests)
 
 ClearStraight = function()
     if not HBDPins then return end
@@ -1511,6 +1531,7 @@ local function DrawHead(px, py, instance)
         ClearStraight()
         WaysStart(way, instance)
         ns.WaysSpend(ns.WaysNow() - t0)
+        run.headPale = false
         return
     end
     if wh.top > 0 or wh.job then WaysHide() end
@@ -1522,6 +1543,11 @@ local function DrawHead(px, py, instance)
     local clear = mini and MiniGapTest(px, py)
     local seg = WDist(px, py, tp.wx, tp.wy)
     local spacing = math.max(style.near, seg / HEAD_MAX_DOTS)
+    -- ((luft1) S1's final result: no usable way leads to the target - the straight rest is estimated, faint from 40 yd on)
+    local pale = way ~= nil and way.direct == true and seg >= PALE_YARDS
+    local alpha = DOT_ALPHA
+    if pale then spacing, alpha = spacing * 2, PALE_ALPHA end
+    run.headPale = pale
     local showFlag = HBD_PINS_WORLDMAP_SHOW_PARENT or 1
     local n, d = 0, spacing
     while d < seg - 6 do
@@ -1534,8 +1560,9 @@ local function DrawHead(px, py, instance)
             end
             w:SetSize(style.map, style.map)
             m:SetSize(style.mini, style.mini)
-            w.tex:SetVertexColor(rgb[1], rgb[2], rgb[3], 0.9)
-            m.tex:SetVertexColor(rgb[1], rgb[2], rgb[3], 0.9)
+            w.tex:SetVertexColor(rgb[1], rgb[2], rgb[3], alpha)
+            m.tex:SetVertexColor(rgb[1], rgb[2], rgb[3], alpha)
+            w.pale, m.pale = pale, pale
             local t = d / seg
             local x, y = px + (tp.wx - px) * t, py + (tp.wy - py) * t
             if world then HBDPins:AddWorldMapIconWorld(HEAD_REF, w, instance, x, y, showFlag) headOnMap = true
@@ -1574,7 +1601,10 @@ local function UpdateHead()
         ns.WaysSpend(ns.WaysNow() - t0)
         return
     end
-    if run.headTarget == run.targetPoint and run.headX and WDist(px, py, run.headX, run.headY) < HEAD_MOVE then return end
+    -- ((luft1) the straight head is drawn again when its look changes, also while you stand: S1's result became
+    -- final, or is final no more)
+    local pale = way ~= nil and way.direct == true and WDist(px, py, run.targetPoint.wx, run.targetPoint.wy) >= PALE_YARDS
+    if run.headTarget == run.targetPoint and run.headX and WDist(px, py, run.headX, run.headY) < HEAD_MOVE and run.headPale == pale then return end
     DrawHead(px, py, instance)
 end
 

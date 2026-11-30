@@ -12,6 +12,7 @@ return function(part, env)
     local sync = db.sync
     local L = ns.L
     local GRID, Z = 1024, 1470
+    local floor = math.floor
     local Near = WAYS.Near
     local function key(tx, ty, dx, dy) return (ty * GRID + tx) * 9 + (dy + 1) * 3 + (dx + 1) end
     local function line(x1, x2, y)
@@ -239,6 +240,223 @@ return function(part, env)
             local _, net = ns.WaysState()
             assert(net.over and said(W) == "other - -", "your own pieces above the net's limits: nothing is said of too few ways: " .. said(W))
         end)
+    elseif part == "style" then
+        -- (F2 §2; Codex M2, M3) the faint stretches of the way shown, and the faint straight line
+        local world, mini, wh = ns.RouteWaysHead()
+        local PALE, ALPHA = Core.PALE_YARDS, ns.ROUTE_PALE_ALPHA
+        assert(ALPHA == 0.35 and ns.ROUTE_DOT_ALPHA == 0.9, "the two alphas of the line's dots")
+        -- the style as text: "a-b a-b" in the drawing's yards
+        local function style(W)
+            local r = W.Read()
+            local st, t = r.style, {}
+            if r.state ~= "net" then return r.state end
+            for i = 1, st.n do t[#t + 1] = ("%.1f-%.1f"):format(st.a[i], st.b[i]) end
+            return table.concat(t, " ")
+        end
+        -- the dots of the way shown against its style: every dot inside a faint stretch is faint and stands on an
+        -- even place of the dots' distance, every other dot is not faint; on both maps the same. Returns faint, all.
+        local function dots(W)
+            local r = W.Read()
+            local st = r.style
+            assert(not wh.job and wh.pub == r.pub and wh.srev == r.srev, "the dots are placed for the way and the style of now")
+            local faint, all = 0, 0
+            for i = wh.first, wh.n do
+                local d = world[i]
+                local inside = false
+                for k = 1, st.n do
+                    if d.arc >= st.a[k] and d.arc < st.b[k] then inside = true end
+                end
+                assert(d.pale == inside and mini[i].pale == inside, ("the dot at %.1f yd: faint %s, inside a faint stretch %s"):format(d.arc, tostring(d.pale), tostring(inside)))
+                if inside then
+                    faint = faint + 1
+                    assert(floor(d.arc / wh.spacing + 0.5) % 2 == 0, ("a faint dot on an odd place: %.1f yd"):format(d.arc))
+                end
+                all = all + 1
+            end
+            return faint, all
+        end
+        -- the straight head's dots: how many, how many of them faint (both maps the same)
+        local function head()
+            local hw, hm, n = ns.RouteStraightHead()
+            local faint = 0
+            for i = 1, n do
+                assert(hw[i].pale == hm[i].pale, "the two maps' dots differ")
+                if hw[i].pale then faint = faint + 1 end
+            end
+            return n, faint
+        end
+        -- two ridden edges (10,10) -> (12,10): 50 yd of known way
+        local two = pieces(line(10, 12, 10))
+        -- 1. Codex' probe: 45 yd to the first square, 50 yd known, 45 yd from the last square - 90 of 140 yd
+        run(two, function(W)
+            WorldMapFrame:Show()
+            W.At(10, 10, -45, 0)
+            W.Run({ W.Node(12, 10, 45, 0) }, 2)
+            local r = W.Read()
+            assert(r.state == "net" and Near(r.yards, 140) and r.percent == 0, ("test setup: a way of 140 yd, nothing guessed in the net: %s"):format(tostring(r.yards)))
+            assert(style(W) == "0.0-45.0 95.0-140.0", "the bits from you and to the node, 45 yd each, are faint: " .. style(W))
+            assert(said(W) == "net - hint", "90 of 140 yd estimated: the hint: " .. said(W))
+            local faint, all = dots(W)
+            assert(faint >= 2 and all - faint >= 3, ("faint dots on the two bits, others between them: %d of %d"):format(faint, all))
+            -- riding on: at the known stretch's start 45 of 95 yd are estimated - no hint any more; told
+            local serial = r.serial
+            W.At(10, 10)
+            advance(0.5)
+            assert(said(W) == "net - -" and W.Read().serial > serial, "45 of the 95 yd left: less than half - no hint: " .. said(W))
+            -- on the last bit all of the rest is estimated again
+            W.At(12, 10, 10, 0)
+            advance(0.5)
+            assert(said(W) == "net - hint", "35 of 35 yd left: the hint again: " .. said(W))
+        end)
+        -- 2. the 40 yd: a bit of 39.9 yd is drawn as ever, exactly 40 yd and 40.1 yd faint
+        for _, c in ipairs({ { 39.9, "" }, { 40, "0.0-40.0" }, { 40.1, "0.0-40.1" } }) do
+            run(two, function(W)
+                W.At(10, 10, -c[1], 0)
+                W.Run({ W.Node(12, 10) }, 2)
+                assert(W.Read().state == "net" and style(W) == c[2], ("%s yd to the first square: '%s'"):format(c[1], style(W)))
+                local faint = dots(W)
+                assert((faint > 0) == (c[2] ~= ""), ("%s yd: %d faint dots"):format(c[1], faint))
+            end)
+        end
+        -- 3. the half: 25 yd ridden, two guessed connectors (50 yd), 25 yd ridden. From the first square's middle
+        -- exactly half of the rest is estimated - no hint; 0.1 yd before it less than half; 0.1 yd along more
+        local halfway = pieces(line(10, 11, 10))
+        WAYS.Ride(halfway, { { 12, 10 }, { 12, 11 } })
+        WAYS.Ride(halfway, line(13, 14, 10))
+        for _, c in ipairs({ { -0.1, false }, { 0, false } }) do
+            run(halfway, function(W)
+                W.At(10, 10, c[1], 0)
+                W.Run({ W.Node(14, 10) }, 2)
+                local r = W.Read()
+                assert(r.state == "net" and r.percent == 50 and style(W) == ("%.1f-%.1f"):format(25 - c[1], 75 - c[1]), ("test setup: %s yd before the middle, 50 of 100 yd guessed: %s, '%s'"):format(c[1], said(W), style(W)))
+                assert(r.hint == c[2], ("%s yd before the middle: hint %s"):format(c[1], tostring(r.hint)))
+                if c[1] == 0 then
+                    W.At(10, 10, 0.1, 0)
+                    advance(0.3)
+                    assert(Near(W.Read().pos, 0.1) and W.Read().hint == true, ("0.1 yd along: 50 of 99.9 yd - the hint (at %s)"):format(tostring(W.Read().pos)))
+                end
+            end)
+        end
+        -- 4. guessed connectors: two of them one after the other are one stretch of 50 yd - faint; two of them with
+        -- a ridden edge between are two gaps of 25 yd - drawn as ever. (Forwards and back.)
+        local joined, apart = pieces(line(10, 12, 10)), pieces(line(10, 12, 10))
+        WAYS.Ride(joined, { { 13, 10 }, { 13, 11 } })
+        WAYS.Ride(joined, line(14, 16, 10))
+        WAYS.Ride(apart, line(13, 14, 10))
+        WAYS.Ride(apart, line(15, 16, 10))
+        for _, c in ipairs({ { joined, 10, 16, "50.0-100.0", 33 }, { joined, 16, 10, "50.0-100.0", 33 }, { apart, 10, 16, "", 33 }, { apart, 16, 10, "", 33 } }) do
+            run(c[1], function(W)
+                W.At(c[2], 10)
+                W.Run({ W.Node(c[3], 10) }, 2)
+                local r = W.Read()
+                assert(r.state == "net" and Near(r.yards, 150) and r.percent == c[5], ("test setup: 150 yd, two of six edges guessed: %s yd, %s%%"):format(tostring(r.yards), tostring(r.percent)))
+                assert(style(W) == c[4], ("from %d to %d: '%s'"):format(c[2], c[3], style(W)))
+                assert(said(W) == "net - -", "a third of the way: no hint: " .. said(W))
+                dots(W)
+            end)
+        end
+        -- 5. no usable way: the straight line is faint on both maps from 40 yd on, with every second dot; near: as ever
+        run({}, function(W)
+            WorldMapFrame:Show()
+            W.At(10, 10)
+            W.Run({ W.Node(16, 10) }, 2)
+            assert(said(W) == "nonet direct hint", "test setup: 150 yd, an empty zone")
+            local n, faint = head()
+            assert(n > 0 and faint == n, ("150 yd without a way: every dot of the straight line faint: %d of %d"):format(faint, n))
+            -- the same line with the option off: as ever, about twice the dots
+            db.routeWaysOff = true
+            ns.WaysOptionChanged()
+            advance(0.5)
+            local n0, faint0 = head()
+            assert(faint0 == 0 and n0 >= 2 * n - 1 and n0 <= 2 * n + 2, ("the option off: no faint dot, twice the dots: %d (faint %d) against %d"):format(n0, faint0, n))
+            db.routeWaysOff = nil
+            ns.WaysOptionChanged()
+            advance(0.5)
+            assert(select(2, head()) == n, "the option on again: faint again")
+            -- nearer than 40 yd the rest is drawn as ever (the result stays until S1 asks anew - there is no net here)
+            W.At(16, 10, -45, 0)
+            advance(0.5)
+            assert(said(W) == "near - -" and select(2, head()) == 0, "45 yd left in the empty zone: near, no faint dot: " .. said(W))
+        end)
+        -- 6. the stand probe (F2.1 §1): the result becomes final while you stand - the line is drawn anew at once
+        run({}, function(W)
+            WorldMapFrame:Show()
+            R.Reset()
+            R.Work = function() return 0 end
+            W.At(10, 10)
+            W.Run({ W.Node(16, 10) }, 2)
+            local n, faint = head()
+            assert(said(W) == "pending - -" and n > 0 and faint == 0, ("the shared pieces not looked through: the line as ever: %d faint of %d"):format(faint, n))
+            R.Work = keep.work
+            settle()
+            advance(0.3)
+            local n1, faint1 = head()
+            assert(said(W) == "nonet direct hint" and faint1 == n1 and n1 > 0 and n1 < n, ("final while you stand: the line faint at once: %d faint of %d (before %d dots)"):format(faint1, n1, n))
+            -- ... and final no more (the switch off and on: looked through again): as ever at once
+            R.Work = function() return 0 end
+            R.Reset()
+            advance(0.3)
+            local n2, faint2 = head()
+            assert(said(W) == "pending - -" and faint2 == 0 and n2 == n, ("not final any more, you standing: as ever at once: %d faint of %d"):format(faint2, n2))
+        end)
+        -- 7. the kinds change, the drawing does not (a check of the rest: ridden -> the guessed way back): nothing
+        -- of it is seen before the style is made anew; then the dots are placed anew for the same way
+        run(pieces(line(10, 14, 10)), function(W)
+            WorldMapFrame:Show()
+            W.At(10, 10)
+            W.Run({ W.Node(14, 10) }, 2)
+            assert(W.Read().state == "net" and style(W) == "" and dots(W) == 0, "test setup: 100 yd of ridden way, nothing faint")
+            local nav = ns.WaysState()
+            local disp = ns.WaysDisplay()
+            local r = W.Read()
+            local pub, srev = r.pub, r.srev
+            local kind = nav.core.cf.kind
+            kind[4], kind[5] = Core.GREV, Core.GREV -- (the second and third edge of the net, as the check writes them while it goes on)
+            advance(0.5)
+            assert(W.Read().srev == srev and style(W) == "" and dots(W) == 0, "kinds not confirmed yet: nothing of them is shown")
+            assert(disp.StyleMake() == false, "the estimated stretches not found anew: the style is the same")
+            disp.StyleScan() -- (what the check does when it is done and the rest is kept)
+            assert(disp.StyleMake() == true, "the style made anew says that it changed")
+            assert(W.Read().srev == srev + 1 and W.Read().pub == pub and style(W) == "25.0-75.0", "the same way, another style: " .. style(W))
+            advance(0.5)
+            local faint, all = dots(W)
+            assert(faint >= 1 and faint < all, ("the dots placed anew for the same way: %d faint of %d"):format(faint, all))
+            assert(disp.StyleMake() == false and W.Read().srev == srev + 1, "made again without a change: no new revision")
+            -- the world map closed and opened, the minimap's line off: no dot keeps a colour that is not the style's
+            WorldMapFrame:Hide()
+            advance(0.3)
+            WorldMapFrame:Show()
+            db.routeLineMiniHidden = true
+            advance(0.5)
+            dots(W)
+        end)
+        -- 8. shared pieces let into the net are known ways; taken away again, no way is left - faint
+        run({}, function(W)
+            WorldMapFrame:Show()
+            for x = 10, 15 do put(x, 10, 1, 0) end
+            W.At(10, 10)
+            W.Run({ W.Node(16, 10) }, 2)
+            assert(W.Read().state == "net" and style(W) == "" and said(W) == "net - -", "six shared pieces to the target: a known way, nothing faint: " .. said(W))
+            db.waysUseOff = true
+            WS.State()
+            advance(0.5)
+            assert(said(W) == "nonet direct hint" and select(2, head()) > 0, "Use off: no way left - the straight line, faint: " .. said(W))
+        end)
+        -- 9. the thread (the game's drawing): the bit from you lies on it where the raw way's yards lie
+        run(two, function(W)
+            WorldMapFrame:Show()
+            W.At(10, 10, -60, 0)
+            W.Run({ W.Node(12, 12) }, 3)
+            local r = W.Read()
+            local disp = ns.WaysDisplay()
+            if r.state == "net" and disp.kind == "thread" then
+                local st = r.style
+                assert(st.n >= 1 and st.a[1] == 0 and st.b[1] > 55 and st.b[1] <= 60.001, ("the thread: the bit from you is the first faint stretch: %s"):format(style(W)))
+                dots(W)
+            else
+                assert(r.state ~= "net" or r.straight, "a way of the net without its thread is the straight line")
+            end
+        end, { thread = true })
     else
         error("unknown part: " .. tostring(part))
     end

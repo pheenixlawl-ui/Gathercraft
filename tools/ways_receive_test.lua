@@ -2055,7 +2055,8 @@ return function(part, env)
                         -- (the one place that takes the receiver as R: the build's start)
                         for call in text:gmatch("[^%w_%.]R%.([%a_]+)") do
                             asked = asked + 1
-                            assert(call == "Net" or call == "Copy", "Ways.lua asks the receiver (R) for " .. call)
+                            -- ((0.2.6-luft1) Checking: is the store still being looked through for the net? It reads the two flags.)
+                            assert(call == "Net" or call == "Copy" or call == "Checking", "Ways.lua asks the receiver (R) for " .. call)
                         end
                         assert(asked >= 4, "test setup: Ways.lua's calls of the receiver are found: " .. asked)
                     elseif file ~= "WaysReceive.lua" then

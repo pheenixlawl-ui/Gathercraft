@@ -3179,6 +3179,87 @@ local function DisplayFollow()
     disp.pos = at
     disp.seg = Locate(b, disp.seg, at)
 end
+-- (0.2.6-luft1; concept "Luftlinie" F2 §2) The style of the way shown: which stretches of the drawing are ESTIMATED
+-- and long enough to be drawn faint.
+--   disp.EST   the raw kinds that are estimated (the centre line's c.kind: the edge into point i) - the bits from
+--              you and to the node outside the net (-1), a guessed connector (CON), the guessed way back up a
+--              fall seen once (GREV). Ridden (OBS) and the regular way back (REV) are known. A shared piece's
+--              edge has the same kinds (its mark is another bit). A kind to come is one more entry here.
+--   disp.raw   the estimated stretches of the way in the raw way's yards: estimated edges one after another are
+--              one stretch, a known edge parts two; only those of 40 yd (M.PALE_YARDS) or more are kept (a
+--              drawing is never longer than the raw way between two of its places). Found by going along the
+--              way ONCE when it is published (StyleScan, in the request's last step) and once more when a check
+--              of its rest is done and the rest is kept - the kinds the check is still writing are never shown.
+--   disp.style the faint stretches of the drawing shown: the raw stretches' ends put onto it (the thread: by
+--              ThreadAt, a bounded search each; the centre line: the same yards), faint from exactly 40 yd of
+--              the drawing on. n stretches from a[i] to b[i], in order; after[i]: the faint yards behind
+--              stretch i; rev counts when they are others than before (the maps place the dots anew); i: the
+--              first stretch not yet behind you. Made (StyleMake) when the way is published, when its thread is
+--              shown and when the raw stretches were found anew; a change to the straight line empties it.
+-- The maps go through the stretches by an index as they place the dots (Route.lua); nothing is looked at again in
+-- a frame, and a change of the drawing never goes along the way (0.2.4 a8, Codex M3).
+disp.EST = { [-1] = true, [CON] = true, [GREV] = true }
+disp.raw = { n = 0, a = {}, b = {} }
+disp.style = { n = 0, a = {}, b = {}, after = {}, i = 1, rev = 0 }
+-- Returns the points it went along.
+function disp.StyleScan()
+    local rw = disp.raw
+    local c = nav.core.cf
+    local kind, raw, cn, EST, least = c.kind, c.raw, c.n, disp.EST, M.PALE_YARDS
+    local a, b, n, from = rw.a, rw.b, 0, nil
+    for i = 2, cn + 1 do
+        if i <= cn and EST[kind[i]] then
+            if not from then from = raw[i - 1] end
+        elseif from then
+            if raw[i - 1] - from >= least then
+                n = n + 1
+                a[n], b[n] = from, raw[i - 1]
+            end
+            from = nil
+        end
+    end
+    rw.n = n
+    return cn
+end
+-- Returns whether the stretches are others than before, and the work done (two places a raw stretch).
+function disp.StyleMake()
+    local st, rw = disp.style, disp.raw
+    local a, b, n, changed = st.a, st.b, 0, false
+    if disp.buf and nav and nav.core.state == "net" and (disp.kind == "thread" or disp.kind == "centre") then
+        local onThread, mi, least = disp.kind == "thread", disp.mi, M.PALE_YARDS
+        for i = 1, rw.n do
+            local s0, s1 = rw.a[i], rw.b[i]
+            if onThread then s0, s1 = ThreadAt(s0), ThreadAt(s1) end
+            if s1 - s0 >= least then
+                n = n + 1
+                if a[n] ~= s0 or b[n] ~= s1 then a[n], b[n], changed = s0, s1, true end
+            end
+        end
+        disp.mi = mi
+    end
+    if n ~= st.n then changed = true end
+    st.n, st.i = n, 1
+    local sum = 0
+    for i = n, 1, -1 do
+        st.after[i] = sum
+        sum = sum + b[i] - a[i]
+    end
+    if changed then st.rev = st.rev + 1 end
+    return changed, 2 * rw.n + 1
+end
+-- Is more than half of the rest of the way shown faint? (exactly half: no.) From the lengths made above and your
+-- place on the drawing - forwards only, a stretch behind you is looked at no more.
+function disp.StyleHint()
+    local st, buf = disp.style, disp.buf
+    if st.n == 0 or not buf then return false end
+    local pos, i = disp.pos, st.i
+    while i <= st.n and st.b[i] <= pos do i = i + 1 end
+    st.i = i
+    if i > st.n then return false end
+    local from = st.a[i]
+    local faint = st.after[i] + st.b[i] - (from > pos and from or pos)
+    return 2 * faint > buf.len - pos
+end
 -- Where the arrow turns to on the display: the point 30 yd ahead of its place; nil: the node
 -- itself (the point lies on the last bit to it, as in a5)
 local function DisplayArrow()
@@ -3271,6 +3352,9 @@ local function PublishDisplay(buf, kind)
     read.pub = read.pub + 1
     seen = 0
     DisplayFollow()
+    -- ((luft1) another drawing: the faint stretches of the one before are not its own - whoever shows a drawing
+    -- of the way's own makes them for it right after this, see disp.StyleMake)
+    if disp.style.n > 0 then disp.style.n, disp.style.rev = 0, disp.style.rev + 1 end
     read.seg, read.pos = disp.seg, disp.pos
     if ns.ArrowNow then ns.ArrowNow() end
     diag.pubReads = seen
@@ -3901,6 +3985,7 @@ local function ThreadWork(budget)
         -- (0.2.4 a9, F4.6 §4) shown: the finished drawing with its arcs - the maps and the arrow read this one list
         if (disp.kind == "straight" or disp.kind == "centre") and disp.gen == nav.core.gen then
             used = used + PublishDisplay(T.f.view, "thread")
+            used = used + select(2, disp.StyleMake()) -- ((luft1) the faint stretches, on the thread)
             if diag.shownGen ~= g then
                 diag.shown, diag.shownGen = diag.shown + 1, g
                 if diag.wayGen ~= g then diag.ways, diag.wayGen = diag.ways + 1, g end
@@ -4038,6 +4123,10 @@ local function Step()
                     -- line as a8 showed it; the game never sets it)
                     local centre = M.displayCentreTest
                     disp.buf, disp.kind, disp.gen, disp.seg, disp.pos, disp.mi = centre and c.view or nil, centre and "centre" or "straight", nav.core.gen, 1, 0, 1
+                    -- ((luft1) the way's estimated stretches, once; the faint ones of what is shown now)
+                    local scanned = disp.StyleScan()
+                    disp.StyleMake()
+                    last = last + scanned
                     read.pub = read.pub + 1
                     -- (S1.1 B5, F4 §D) its thread: a job of its own, after this publication
                     threadWant, threadAsk = nav.core.gen, threadAsk + 1
@@ -4073,6 +4162,10 @@ local function Step()
                     nav.source = SourceText(k.percent)
                     -- (T2) percent, source and kinds as in a5; a thread for the new kinds
                     if k.early then threadWant, threadAsk = nav.core.gen, threadAsk + 1 end
+                    -- ((luft1) the same drawing, the kinds confirmed now: its faint stretches may be others)
+                    -- (found anew along the rest's kinds; with k.early its thread is made anew and brings them)
+                    used = used + disp.StyleScan()
+                    if not k.early then used = used + select(2, disp.StyleMake()) end
                     Told()
                 else
                     Withdraw()
@@ -4154,6 +4247,7 @@ end)
 --   seg, pos  where you are on it;  serial: counts whenever what is shown changes;  pub: at every new way
 --   (0.2.6-luft1) result: S1's final result for the way to the target (see FS.Final);  direct: no usable way leads
 --   there - the whole straight rest counts as estimated;  hint: more than half of the rest is estimated (and faint)
+--   style, srev  with "net": the faint stretches of the drawing (disp.style) and their revision
 ns.WaysRead = Wrap("Ways", function(run)
     local t0 = Enter()
     if nav and run == navRun and Valid(run) then
@@ -4167,6 +4261,7 @@ ns.WaysRead = Wrap("Ways", function(run)
         read.seg, read.pos = disp.seg, disp.pos
         read.straight = disp.kind == "straight"
         read.result, read.direct, read.hint = nav.res, false, nav.res == "net" and nav.hint
+        read.style, read.srev = disp.style, disp.style.rev
     else
         -- ((luft1) a way just taken back: nothing is final before the next tick)
         local mine = nav ~= nil and run == navRun and FS.KIND[nav.res] ~= "way"
