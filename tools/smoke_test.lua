@@ -41802,7 +41802,7 @@ for _, part in ipairs({
     { "bounds", "nil outside the grid, for dir 4 and wrong arguments, in cities, without data, for a zone not unpacked" },
     { "alias", "Zephras Isle 2665 reads 2521's squares; asking for it unpacks nothing more" },
     { "loader", "portions of at most 2 ms, the zone before let go, ready once, a zone change while unpacking, a city keeps the zone, another size refused, the player's zone" },
-    { "option", "Route around terrain (estimated): on, saved, in every language, on Alerts under Farm runs, read by nothing else" },
+    { "option", "Route around terrain (estimated): on, saved, in every language, on Alerts under Farm runs, read by Ways.lua alone (T2)" },
     { "diag", "/gcr mapdiag terrain: data, mask, unpacked, bytes, load time" },
 }) do
     step("Terrain T1: " .. part[1] .. " - " .. part[2], function()
@@ -41822,10 +41822,11 @@ for _, part in ipairs({
     { "arrow", "the arrow's end: the last straight piece - turns summed up, an arc as a whole, 10 degrees; Codex' 30 degree arcs left and right; a real thread's last bit stays the arrow's end, with the option on and off" },
     { "ride", "Codex' Hyjal probe through all of S1: found, the maps' dots and the arrow on the one list, the progress along it, nothing taken back" },
     { "budget", "the terrain's work as steps of S1's frame - none above 0.25 ms, no frame above 1.0 ms, after S1's own work; Terrain.lua's loader driven by S1's work frame alone: once a frame, after S1, until a deadline" },
+    { "texts", "the run window's line in every language; the option's switch takes effect at once and is dimmed while S1's own switch is off; one place asks whether the terrain is used; /gcr paths diag" },
 }) do
     step("Terrain T2: " .. part[1] .. " - " .. part[2], function()
         assert(loadfile(ROOT .. "/tools/ways_terrain_test.lua"))()(part[1], { ns = ns, fire = fire, slash = slash, advance = advance, player = player,
-            log = log, note = note, root = ROOT, WAYS = WAYS, PathsWorld = PathsWorld })
+            log = log, note = note, root = ROOT, WAYS = WAYS, PathsWorld = PathsWorld, allFrames = allFrames })
     end)
 end
 

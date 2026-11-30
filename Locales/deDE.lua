@@ -815,6 +815,7 @@ ns.Locales.deDE = {
     ["Path: ridden ways"] = "Weg: gerittene Wege",
     ["Path: ridden ways (%d%% guessed)"] = "Weg: gerittene Wege (%d%% geraten)",
     ["Path: straight line"] = "Weg: Luftlinie",
+    ["Path: estimated way around terrain"] = "Weg: geschätzter Umweg ums Gelände",
     ["Some shared ways left out."] = "Einige geteilte Wege ausgelassen.",
     ["Way to the current target is mostly estimated."] = "Weg zum aktuellen Ziel ist überwiegend geschätzt.",
     ["Faint: estimated course or unconfirmed direction."] = "Blass: geschätzter Verlauf oder unbestätigte Richtung.",

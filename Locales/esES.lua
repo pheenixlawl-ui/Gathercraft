@@ -779,6 +779,7 @@ ns.Locales.esES = {
     ["Path: ridden ways"] = "Camino: tus caminos recorridos",
     ["Path: ridden ways (%d%% guessed)"] = "Camino: tus caminos recorridos (%d%% estimado)",
     ["Path: straight line"] = "Camino: línea recta",
+    ["Path: estimated way around terrain"] = "Camino: rodeo estimado del terreno",
 
     ["Ways"] = "Caminos",
     ["Share ridden ways"] = "Compartir mis caminos",

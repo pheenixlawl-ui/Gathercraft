@@ -3483,12 +3483,17 @@ end
 -- (0.2.4 a8, Codex M3) Its place on the new geometry by a bounded search (Locate, ThreadAt: O(log n) from the
 -- way's start), never by going along the way from the start. The distances it read are counted (/gcr perf)
 -- and returned: the step it is done in books them. (Codex N2) The arrow takes the new direction in this frame.
--- ((t2a) tail: the arrow's end on this drawing - the last bit to the node where it is straight; nil: as a5.)
+-- ((t2a) tail: the arrow's end on this drawing - the last bit to the node where it is straight; true: worked out
+-- here (M.ter.Tail - the distances it reads are counted with the others); nil: as a5.)
 local function PublishDisplay(buf, kind, tail)
     if drawer then drawer.Hide() end
+    seen = 0
+    if tail == true then
+        tail = M.ter.Tail(buf)
+        seen = M.ter.reads
+    end
     disp.buf, disp.kind, disp.seg, disp.mi, disp.tail = buf, kind, 1, 1, tail
     read.pub = read.pub + 1
-    seen = 0
     DisplayFollow()
     -- ((luft1) another drawing: the faint stretches of the one before are not its own - whoever shows a drawing
     -- of the way's own makes them for it right after this, see disp.StyleMake)
@@ -4068,6 +4073,7 @@ M.ter = { any = false, shownDirect = false, driver = false, SECONDS = 2, MAX = 8
     -- yards (no point is put into world yards for it), any other list as it is.
     function TR.Straight(v)
         local n = v.n
+        TR.reads = 0
         if n < 3 then return v.len, n end
         local c, cum = v.centre, v.cum
         local xs, ys, dk
@@ -4076,8 +4082,9 @@ M.ter = { any = false, shownDirect = false, driver = false, SECONDS = 2, MAX = 8
         local bx, by = xs[k1] - xs[k0], ys[k1] - ys[k0]
         local stop = n - CAP
         if stop < 2 then stop = 2 end
-        local sum, unit, lastCum = 0, nil, nil
+        local sum, unit, lastCum, reads = 0, nil, nil, 0
         local i = n - 1
+        TR.reads = 0
         while i >= stop do
             local ki, kp = dk and dk[i] or i, dk and dk[i - 1] or i - 1
             local ax, ay = xs[ki] - xs[kp], ys[ki] - ys[kp]
@@ -4086,16 +4093,22 @@ M.ter = { any = false, shownDirect = false, driver = false, SECONDS = 2, MAX = 8
                     local turn = abs(atan2(ax * by - ay * bx, ax * bx + ay * by))
                     if turn > EPS then
                         -- (the arc this turn belongs to: the turns before it - nearer the node - within 10 yd)
-                        if not (unit and lastCum - cum[i] <= UNIT) then unit = i end
-                        lastCum = cum[i]
+                        local ci = cum[i]
+                        reads = reads + 1
+                        if not (unit and lastCum - ci <= UNIT) then unit = i end
+                        lastCum = ci
                         sum = sum + turn
-                        if sum >= TOL then return v.len - cum[unit], n - i + 1 end
+                        if sum >= TOL then
+                            TR.reads = reads + 1
+                            return v.len - cum[unit], n - i + 1
+                        end
                     end
                 end
                 bx, by = ax, ay
             end
             i = i - 1
         end
+        TR.reads = reads + 1
         if stop == 2 then return v.len, n end
         return v.len - cum[stop], n - stop + 1
     end
@@ -4372,7 +4385,7 @@ M.ter = { any = false, shownDirect = false, driver = false, SECONDS = 2, MAX = 8
         if b and b.kind == "way" and disp.kind == "ter" and nav and nav.core.state == "net" and TR.BaseHolds() then
             local view, kind = b.view, b.thread and "thread" or "centre"
             TR.Reset()
-            PublishDisplay(view, kind, (TR.Tail(view)))
+            PublishDisplay(view, kind, true)
             disp.StyleMake()
         else
             TR.Gone()
@@ -4398,7 +4411,7 @@ M.ter = { any = false, shownDirect = false, driver = false, SECONDS = 2, MAX = 8
             TR.comp = nil
             if b.kind == "way" and TR.BaseHolds() and disp.kind == "ter" then
                 -- (the stretch is shown no more, in this frame: the thread; what else was found is put in again)
-                PublishDisplay(b.view, b.thread and "thread" or "centre", (TR.Tail(b.view)))
+                PublishDisplay(b.view, b.thread and "thread" or "centre", true)
                 disp.StyleMake()
                 for i = 1, TR.nsec do
                     if TR.secs[i].state == "found" then
@@ -5068,8 +5081,7 @@ local function ThreadWork(budget)
         if T.arcs > 0 and diag.arcGen ~= g then diag.arcWays, diag.arcGen = diag.arcWays + 1, g end
         -- (0.2.4 a9, F4.6 §4) shown: the finished drawing with its arcs - the maps and the arrow read this one list
         if (disp.kind == "straight" or disp.kind == "centre") and disp.gen == nav.core.gen then
-            local tail, pts = M.ter.Tail(T.f.view) -- ((t2a) the arrow's end: the last straight piece)
-            used = used + pts + PublishDisplay(T.f.view, "thread", tail)
+            used = used + PublishDisplay(T.f.view, "thread", true) -- ((t2a) with the arrow's end: the last straight piece)
             used = used + select(2, disp.StyleMake()) -- ((luft1) the faint stretches, on the thread)
             M.ter.Based() -- ((t2a) the stretches of this way that are searched around terrain)
             if diag.shownGen ~= g then
@@ -5501,7 +5513,7 @@ ns.WaysMapFull = function() return M.convs - convStep > MAP_POINTS - 2 end
 ns.WaysPublishDisplay = function(buf, kind)
     if nav and nav.core.state == "net" then
         if not kind and M.displayCentreTest then buf, kind = nav.core.cf.view, "centre" end
-        PublishDisplay(buf, kind or "straight", buf and M.ter.Tail(buf) or nil)
+        PublishDisplay(buf, kind or "straight", buf and true or nil)
     end
 end
 ns.WaysDisplay = function() return disp end
@@ -5510,7 +5522,7 @@ ns.WaysThreadNow = function()
     if not (nav and nav.core.state == "net") then return "none" end
     if disp.kind == "thread" then PublishDisplay(nil, "straight") end
     local state, reason = M.Thread(thread, nav.core.cf, nav.core.gen)
-    if state == "done" then PublishDisplay(thread.f.view, "thread", (M.ter.Tail(thread.f.view))) end
+    if state == "done" then PublishDisplay(thread.f.view, "thread", true) end
     return state, reason
 end
 ns.WaysThread = function() return thread, threadWant, threadAsk end

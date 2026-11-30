@@ -779,6 +779,7 @@ ns.Locales.frFR = {
     ["Path: ridden ways"] = "Chemin : tes chemins parcourus",
     ["Path: ridden ways (%d%% guessed)"] = "Chemin : tes chemins parcourus (%d%% deviné)",
     ["Path: straight line"] = "Chemin : ligne droite",
+    ["Path: estimated way around terrain"] = "Chemin : contournement estimé du relief",
 
     ["Ways"] = "Chemins",
     ["Share ridden ways"] = "Partager mes trajets",

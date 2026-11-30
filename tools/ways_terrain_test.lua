@@ -1205,6 +1205,7 @@ return function(part, env)
             fake.class = wall(150, 0, 133)
             Core.ter.SECONDS = 1000
             W.Clock("build")
+            TR.S = T.New() -- (a search's lists as at the first search of a session: they get their length in steps)
             local kinds, longest, frames = {}, 0, {}
             local mark = Core.mark
             Core.mark = function(kind, used, ms)
@@ -1352,6 +1353,105 @@ return function(part, env)
             W.Run({ W.Node(30, 10) }, 3)
             local _, _, _, _, _, _, work = ns.WaysState()
             assert(not TR.driver and not work:IsShown(), "no ns.TerrainStep: no driver, the work frame hidden when idle")
+        end)
+    elseif part == "texts" then
+        -- (the order's parts 8 and 9; Nachtrag 1) the player's text, the option's switch, the diagnosis
+        local key = "Path: estimated way around terrain"
+        -- 1. the run window's line in every language: there, its own, promising no more than an estimate - and no
+        -- wider than the line about the estimated way that stands under it
+        local function width(text)
+            local px = 0
+            for c in text:gmatch("[%z\1-\127\194-\244][\128-\191]*") do px = px + (#c >= 3 and 11 or 6) end
+            return px
+        end
+        local langs = 0
+        local most = width(ns.Locales.deDE["Way to the current target is mostly estimated."])
+        for lang, dict in pairs(ns.Locales) do
+            langs = langs + 1
+            local text = dict[key]
+            assert(type(text) == "string" and text ~= "" and text ~= key, lang .. " lacks: " .. key)
+            assert(width(text) <= most, ("%s: the line is too wide: %d px (%d)"):format(lang, width(text), most))
+            assert(not text:find("%d"), lang .. ": the text names a number")
+        end
+        assert(langs >= 9 and width(key) <= most, "the translations: " .. langs)
+        for _, word in ipairs({ "estimated" }) do assert(key:find(word, 1, true), "the English text says that the way is " .. word) end
+        -- 2. the switch: it stays on Alerts (the page of S1's own switch has 8 px left, a row needs 26); switched,
+        -- what the terrain shows goes and comes at once; dimmed and not to be clicked while S1's switch is off
+        local src = io.open(env.root .. "/Options.lua"):read("*a")
+        run({}, function(W)
+            fake.class = wall(20, 0, 14)
+            W.At(10, 10)
+            W.Run({ W.Node(30, 10) }, 3)
+            assert(W.Read().state == "net" and TR.shownDirect, "test setup: a way around is shown")
+            ns.ToggleOptions()
+            local used = ns.OptionsUsedHeight()
+            assert(used.sync and 440 - used.sync < 26, ("the page of S1's switch has no room for a row of 26 px: %s of 440 px used"):format(tostring(used.sync)))
+            local cb
+            for _, f in ipairs(env.allFrames) do
+                if f.label and f.label.GetText and f.label:GetText() == L["Route around terrain (estimated)"] then cb = f end
+            end
+            assert(cb and cb.dim, "the switch, with its rule for being dimmed")
+            cb:SetChecked(false)
+            cb.__scripts.OnClick(cb)
+            assert(db.routeTerrainOff == true and W.Read().state == "line" and not TR.any, "switched off: the way around is gone at once")
+            cb:SetChecked(true)
+            cb.__scripts.OnClick(cb)
+            advance(2)
+            assert(db.routeTerrainOff == nil and W.Read().state == "net" and TR.shownDirect, "switched on: the way around again")
+            assert(cb.__alpha == 1 and cb.label.__alpha == 1, "S1's switch on: not dimmed")
+            -- (S1's own switch, clicked)
+            local main
+            for _, f in ipairs(env.allFrames) do
+                if f.label and f.label.GetText and f.label:GetText() == L["Route line and arrow follow your ridden paths"] then main = f end
+            end
+            assert(main, "S1's switch")
+            main:SetChecked(false)
+            main.__scripts.OnClick(main)
+            assert(db.routeWaysOff == true, "test setup: S1's switch is off")
+            assert(cb.__alpha == 0.4 and cb.label.__alpha == 0.4, "S1's switch off: the terrain's switch is dimmed")
+            assert(not TR.Enabled(), "... and the terrain is not used, whatever its own switch says")
+            main:SetChecked(true)
+            main.__scripts.OnClick(main)
+            assert(db.routeWaysOff == nil and cb.__alpha == 1, "S1's switch on again: not dimmed")
+            if ns.OptionsShown and ns.OptionsShown() then ns.ToggleOptions() end
+        end)
+        -- 3. one place asks whether the terrain is used: Terrain.lua's own answer when it has one
+        run({}, function(W)
+            assert(TR.Enabled() == true, "the option on, S1 on: used")
+            ns.TerrainEnabled = function() return false end
+            assert(TR.Enabled() == false, "ns.TerrainEnabled, when Terrain.lua has it, decides")
+            fake.class = wall(20, 0, 14)
+            W.At(10, 10)
+            W.Run({ W.Node(30, 10) }, 3)
+            assert(W.Read().state == "line" and d.searches == 0, "... nothing is searched then")
+            ns.TerrainEnabled = function() return true end
+            advance(2)
+            assert(W.Read().state == "net" and d.searches == 1, "... and with its yes it is")
+        end)
+        local code = io.open(env.root .. "/Ways.lua"):read("*a"):gsub("%-%-[^\n]*", "")
+        local _, uses = code:gsub("ns%.TerrainEnabled", "")
+        local _, fields = code:gsub("routeTerrainOff", "")
+        assert(uses == 2 and fields <= 2, ("Ways.lua asks ns.TerrainEnabled in one function, and reads the option's field there (and for the tick's quick look): %d, %d"):format(uses, fields))
+        local _, stepUses = code:gsub("ns%.TerrainStep%(", "")
+        assert(stepUses == 1, "the loader is called from one place: " .. stepUses)
+        -- 4. /gcr paths diag: the terrain's line - the stretches shown, the searches and how they ended, the squares
+        run({}, function(W)
+            fake.class = wall(20, 0, 14)
+            W.At(10, 10)
+            W.Run({ W.Node(30, 10) }, 3)
+            local lines = {}
+            local keepPrint = print
+            print = function(...) lines[#lines + 1] = table.concat({ ... }, " ") end
+            local ok, err = pcall(env.slash, "paths diag")
+            print = keepPrint
+            assert(ok, err)
+            local text = table.concat(lines, "\n")
+            local line = text:match("Gathercraft paths diag, terrain: [^\n]*")
+            assert(line, "no line of the terrain: " .. text)
+            for _, piece in ipairs({ "terrain: on", "this zone's squares: ready", "1 stretches shown around terrain", "1 searches %- 1 found, 0 no way %(exhausted%), 0 at the limit of 8000 squares, 0 out of time %(2 s%), 0 net or squares changed %(stamp invalid%), 0 dropped with their target",
+                ("%d squares taken off the lists"):format(d.pops), "searching now: no" }) do
+                assert(line:find(piece), "the line lacks: " .. piece .. " - " .. line)
+            end
         end)
     else
         error("unknown part: " .. tostring(part))

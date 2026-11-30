@@ -290,7 +290,7 @@ local function AddCheck(label, get, set, tip)
         end)
         cb:SetScript("OnLeave", GameTooltip_Hide)
     end
-    cb.get = get
+    cb.get, cb.label = get, fs
     controls[#controls + 1] = cb
     nextY = nextY - 26
     return cb
@@ -989,6 +989,13 @@ function options:Refresh()
     UpdateSyncStatus()
     for _, cb in ipairs(controls) do
         cb:SetChecked(cb.get())
+        if cb.dim then
+            -- ((t2a) a switch that does nothing while another one is off: dimmed, not to be clicked)
+            local off = cb.dim()
+            cb:SetAlpha(off and 0.4 or 1)
+            if cb.label then cb.label:SetAlpha(off and 0.4 or 1) end
+            if cb.SetEnabled then cb:SetEnabled(not off) end
+        end
     end
     if arriveText and ns.ArriveDistance then
         arriveText:SetText(ns.ArriveDistance() .. L[" yd"])
@@ -1338,12 +1345,18 @@ local function Build()
             ns.db.searchRing = on or nil
             if ns.SearchRangeCheck then ns.SearchRangeCheck() end
         end)
-    -- (0.2.6 T1, Gelände) On unless turned off; saved as routeTerrainOff = true when off. In T1 only saved, without
-    -- effect (Terrain.lua); T2 lets the route line and the arrow go round steep slopes and deep water with it. Here
-    -- under Farm runs, as the search range: the run pages are full (Farm runs 436, Sharing 432 of 440 px).
+    -- (0.2.6 T1, Gelände) On unless turned off; saved as routeTerrainOff = true when off. (T2) The stretches of the
+    -- way that are only estimated go round steep slopes and deep water with it (Ways.lua): switched, what the
+    -- terrain shows comes or goes at once. Here under Farm runs, as the search range: the run pages are full (Farm
+    -- runs 436, Sharing 432 of 440 px) - (T2, Nachtrag 1) also for the row under "Route line and arrow follow your
+    -- ridden paths", where it belongs: a row is 26 px, that page has 8 left, in every language. So it stays here
+    -- and is dimmed and cannot be clicked while that switch is off - without it nothing is searched.
     AddCheck("Route around terrain (estimated)",
         function() return not ns.db.routeTerrainOff end,
-        function(on) ns.db.routeTerrainOff = not on or nil end)
+        function(on)
+            ns.db.routeTerrainOff = not on or nil
+            if ns.WaysTerrainChanged then ns.WaysTerrainChanged() end
+        end).dim = function() return ns.db.routeWaysOff == true end
 
     Section("fishing", true) -- (a line under each switch: rows flow)
     AddCheck("Fish key applies a lure when the pole has none",

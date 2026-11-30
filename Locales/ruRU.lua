@@ -779,6 +779,7 @@ ns.Locales.ruRU = {
     ["Path: ridden ways"] = "Путь: ваши пути",
     ["Path: ridden ways (%d%% guessed)"] = "Путь: ваши пути (%d%% — догадка)",
     ["Path: straight line"] = "Путь: по прямой",
+    ["Path: estimated way around terrain"] = "Путь: обход рельефа (оценка)",
 
     ["Ways"] = "Пути",
     ["Share ridden ways"] = "Делиться путями",

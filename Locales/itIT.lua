@@ -779,6 +779,7 @@ ns.Locales.itIT = {
     ["Path: ridden ways"] = "Via: le strade che hai percorso",
     ["Path: ridden ways (%d%% guessed)"] = "Via: le strade che hai percorso (%d%% stimato)",
     ["Path: straight line"] = "Via: linea retta",
+    ["Path: estimated way around terrain"] = "Via: aggiramento stimato del terreno",
 
     ["Ways"] = "Percorsi",
     ["Share ridden ways"] = "Condividi percorsi",
