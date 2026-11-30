@@ -31,6 +31,10 @@
 -- (0.2.6-s4a4-4, Codex R3-M1) ... and those above 0.50 ms. For the longest step of a phase by the CPU time the tool
 -- says where it began: the place in the phase's list (job.i), the units it did, the phase's stage. The phase of the
 -- shared candidates' squares (BUILD_FOREIGN + 5) is always shown, with every one of its steps above 0.20 ms.
+-- (0.2.6-luft2) The steps of S1's other work - the search (kinds 100 + phase), a way's points (200), the check of a
+-- rest (201), the dots (202, 203), the thread (204) - are timed the same way, through the core's M.mark; S1's work
+-- frames above 1.0 ms are shown with the kinds of their steps. case=long: a ridden stair of 400 steps that turns at
+-- every middle, ways of up to 10,000 yd on it.
 local ROOT = arg[1]
 assert(ROOT, "usage: ways_shared_sim.lua <Gathercraft folder> mode=sim|measure [...]")
 local opts = { mode = "sim", variant = "all", case = "all", seed = 1, requests = 40, gc = "run" }
@@ -152,7 +156,10 @@ local function World(e)
             if ms > T.workPeak then T.workPeak = ms end
             if ms > 1.0 then T.workOver = T.workOver + 1 end
             if cms > T.workCpuPeak then T.workCpuPeak = cms end
-            if cms > 1.0 then T.workCpuOver = T.workCpuOver + 1 end
+            if cms > 1.0 then
+                T.workCpuOver = T.workCpuOver + 1
+                if T.OnLongFrame then T.OnLongFrame(cms) end
+            end
         end
         GathercraftArrow:GetScript("OnUpdate")(GathercraftArrow, 1 / 60)
         T.frames = T.frames + 1
@@ -364,10 +371,18 @@ local CASES = {
     store = "30,000 shared pieces in four zones (8,000 in this one), half of them fit for the net",
     collector = "the collector's store: 200,000 pieces in four zones (50,000 in this one), half of them fit for the net",
     limit = "your own net at the limits (8,000 squares, about 19,000 edges) and 2,000 shared pieces between its squares",
+    long = "a ridden stair of 400 steps that turns at every middle (10,000 yd), nothing stored: long ways along it",
 }
 local function Measure(case)
     local e = {}
-    if case == "limit" then
+    -- (the stair's square number k, from 0: east, south, east, ...)
+    local function Stair(k) return 20 + floor((k + 1) / 2), 20 + floor(k / 2) end
+    if case == "long" then
+        for k = 0, 399 do
+            local x, y = Stair(k)
+            if k % 2 == 0 then Own(e, x, y, 1, 0) else Own(e, x, y, 0, 1) end
+        end
+    elseif case == "limit" then
         Field(e, 20, 20, 100, 80)
         for x = 0, 99, 5 do
             for y = 0, 78 do if not ((x == 0 and y % 2 == 1)) then Own(e, 20 + x, 20 + y, 0, 1) end end
@@ -411,6 +426,26 @@ local function Measure(case)
         if cms > 0.25 then stepCpuOver[phase] = (stepCpuOver[phase] or 0) + 1 end
         return used
     end
+    -- (0.2.6-luft2) every step of S1's work by its kind (the build's steps are the phases above, here kind 0)
+    local kN, kMax, kOver, kAt = {}, {}, {}, {}
+    local mc, frameKinds, longFrames = nil, {}, {}
+    Core.mark = function(kind, used, ms)
+        local c = Cpu()
+        if kind == -4 then
+            frameKinds = {}
+        elseif kind and kind >= 0 then
+            local k = kind >= 100 and (kind % 1000 >= 200 and kind % 1000 or 100) or 0
+            local cms = c - (mc or c)
+            kN[k] = (kN[k] or 0) + 1
+            if cms > (kMax[k] or 0) then kMax[k], kAt[k] = cms, ("kind %d, %d units"):format(kind, used) end
+            if cms > 0.25 then kOver[k] = (kOver[k] or 0) + 1 end
+            frameKinds[#frameKinds + 1] = ("%d:%.2f"):format(kind, cms)
+        elseif kind == -1 then
+            T.lastFrameKinds = table.concat(frameKinds, " ")
+        end
+        mc = Cpu()
+    end
+    T.OnLongFrame = function(cms) if #longFrames < 12 then longFrames[#longFrames + 1] = ("%.3f ms [%s]"):format(cms, T.lastFrameKinds or "?") end end
     out(("\ncase %s: %s\n"):format(case, CASES[case]))
     -- the store
     local t0 = Clock()
@@ -465,7 +500,13 @@ local function Measure(case)
     -- cold: the run starts, the net is built, the first way found and drawn
     if opts.gc ~= "stop" then collectgarbage("collect") end
     local kb0 = collectgarbage("count")
-    local run = T.Start(25, 25, 60, 50)
+    local run
+    if case == "long" then
+        local x1, y1 = Stair(398)
+        run = T.Start(20, 20, x1, y1)
+    else
+        run = T.Start(25, 25, 60, 50)
+    end
     d.peak, d.step = 0, 0
     local buildFrames, buildMs = 0, 0
     local _, net = ns.WaysState()
@@ -497,7 +538,17 @@ local function Measure(case)
     local msList, frameList, states = {}, {}, {}
     d.peak, d.step = 0, 0
     for _ = 1, opts.requests do
-        T.Target(20 + Rand(fw), 20 + Rand(fh), 20 + Rand(fw), 20 + Rand(fh))
+        if case == "long" then
+            -- (two places on the stair, at least 100 steps apart)
+            local a = Rand(300)
+            local b = a + 100 + Rand(300 - a)
+            if Rand(2) == 1 then a, b = b, a end
+            local ax, ay = Stair(a)
+            local bx, by = Stair(b)
+            T.Target(ax, ay, bx, by)
+        else
+            T.Target(20 + Rand(fw), 20 + Rand(fh), 20 + Rand(fw), 20 + Rand(fh))
+        end
         local fr, m = T.Settle(600)
         msList[#msList + 1], frameList[#frameList + 1] = m, fr
         local s = ns.WaysRead(run).state
@@ -509,7 +560,7 @@ local function Measure(case)
         :format(opts.requests, states.net or 0, states.line or 0, mMean, mP90, mMax, fMean, fMax, d.peak, d.step))
     -- a message of another character is taken in while the run goes on: 200 steps, twice (the second sender's makes
     -- the pieces fit for the net: one new build in the background)
-    if case ~= "own" and case ~= "limit" then
+    if case ~= "own" and case ~= "limit" and case ~= "long" then
         local text = Wtext(150, 300, 200)
         local builds, revisions = d.builds, d.revisions or 0
         d.peak, d.step = 0, 0
@@ -573,6 +624,19 @@ local function Measure(case)
         if Fz and stepN[Fz] then
             out(("  the store's reader (phase %d): %d steps, the longest %.3f ms wall, %.3f ms CPU\n"):format(Fz, stepN[Fz], stepMax[Fz], stepCpuMax[Fz]))
         end
+        do
+            local names = { [0] = "the build", [100] = "the search", [200] = "a way's points", [201] = "the check of a rest", [202] = "the dots", [203] = "dots taken off", [204] = "the thread" }
+            local t2, all, over = {}, 0, 0
+            for _, k in ipairs({ 0, 100, 200, 201, 202, 203, 204 }) do
+                if kN[k] then
+                    all, over = all + kN[k], over + (kOver[k] or 0)
+                    t2[#t2 + 1] = ("%s %d steps, %d above 0.25 ms, the longest %.3f ms (%s)"):format(names[k], kN[k], kOver[k] or 0, kMax[k], kAt[k])
+                end
+            end
+            out(("  every step of S1 by the thread's CPU time: %d in all, %d above 0.25 ms - %s\n"):format(all, over, table.concat(t2, "; ")))
+            out(("  S1's work frames above 1.0 ms by the thread's CPU time, with their steps (kind:ms): %s\n"):format(#longFrames > 0 and table.concat(longFrames, " | ") or "none"))
+        end
+        Core.mark = nil
         out(("  S1's work frames: %d; above 1.0 ms by the wall clock: %d (the longest %.3f ms), by the thread's CPU time: %d (the longest %.3f ms)\n")
             :format(T.workFrames, T.workOver, T.workPeak, T.workCpuOver, T.workCpuPeak))
         out(("  the sync's frames: %d; above 0.5 ms by the wall clock: %d (the longest %.3f ms), by the thread's CPU time: %d (the longest %.3f ms)\n")
@@ -644,7 +708,7 @@ if opts.mode == "sim" then
 else
     out(("Ways with shared pieces, measured %s with %s\n"):format(os.date("%Y-%m-%d %H:%M"), jit and (jit.version .. ", without its compiler") or _VERSION))
     out(("clocks: the wall clock and the thread's CPU time; the garbage collector %s\n"):format(opts.gc == "stop" and "held after the store is filled" or "runs"))
-    local list = opts.case == "all" and { "own", "store", "collector", "limit", "copy" } or { opts.case }
+    local list = opts.case == "all" and { "own", "store", "collector", "limit", "long", "copy" } or { opts.case }
     for _, c in ipairs(list) do
         if c == "copy" then CopyCase() else Measure(c) end
     end
