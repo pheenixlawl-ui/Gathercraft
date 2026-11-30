@@ -274,12 +274,17 @@ local function Request(mapID, player)
     if ready and ready.id == id then return true end
     if job and job.id == id then
         if not player then job.player = false end
+        -- (R1 N1) every map asked for that this block makes readable is told when it is ready
+        if not job.asked[mapID] then
+            job.asked[mapID] = true
+            job.order[#job.order + 1] = mapID
+        end
         return true
     end
     -- the zone unpacked before goes now, also one half unpacked: one zone at a time
     ready = nil
     job = { id = id, map = mapID, z = z, co = coroutine.create(UnpackZone), row = 0, work = 0, frames = 0, longest = 0,
-        startedAt = GetTime(), player = player or false }
+        startedAt = GetTime(), player = player or false, asked = { [mapID] = true }, order = { mapID } }
     frame:Show()
     return true
 end
@@ -305,7 +310,10 @@ local function Tick(self)
         self:Hide()
         ready = { id = j.id, map = j.map, w = j.z.w, h = j.z.h, rows = rows, bytes = j.z.w * j.z.h * 3, work = j.work,
             frames = j.frames, longest = j.longest, seconds = GetTime() - j.startedAt }
-        Tell("ready", j.map)
+        -- (R1 N1) each map asked for, in the order asked, that still fits (a later request may have refused it)
+        for _, m in ipairs(j.order) do
+            if allowed[m] then Tell("ready", m) end
+        end
     end
 end
 frame:SetScript("OnUpdate", Tick)
