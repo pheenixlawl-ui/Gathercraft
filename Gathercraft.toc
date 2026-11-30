@@ -61,6 +61,7 @@ SkinLog.lua
 DisenchantTest.lua
 VisitLog.lua
 Paths.lua
+WaysTerrain.lua
 Ways.lua
 RunHistory.lua
 SearchRange.lua

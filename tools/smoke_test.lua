@@ -41811,6 +41811,18 @@ for _, part in ipairs({
     end)
 end
 
+-- (0.2.6 T2, Gelände) the estimated way around the terrain (WaysTerrain.lua, Ways.lua; tools/ways_terrain_test.lua)
+for _, part in ipairs({
+    { "search", "the grid search: found through the one passage, exhausted, the limit of 8,000 squares and the 8,000th, only inside the grid, the costs, a ridden edge frees exactly its direction, in steps of any size, the lists' lengths apart" },
+    { "smooth", "the smoothing: straight where every step is allowed and costs 1, never across a blocked corner or through dearer ground" },
+    { "hyjal", "Hyjal 2482 with the real data: a way around from square (42,55) to (85,55), there and back" },
+}) do
+    step("Terrain T2: " .. part[1] .. " - " .. part[2], function()
+        assert(loadfile(ROOT .. "/tools/ways_terrain_test.lua"))()(part[1], { ns = ns, fire = fire, slash = slash, advance = advance, player = player,
+            log = log, note = note, root = ROOT, WAYS = WAYS, PathsWorld = PathsWorld })
+    end)
+end
+
 -- (0.2.4 a2) how many collects of farm runs were compared with a full collect (see step)
 note("MEASURE collect check:", ns.RouteCollectCheck.checks, "collects compared with a full collect,", ns.RouteCollectCheck.partial,
     "of them by zones,", #ns.RouteCollectCheck.bad, "differed")
