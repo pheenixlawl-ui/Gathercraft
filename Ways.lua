@@ -3672,6 +3672,24 @@ do
         if FS.Checking() then return "pending" end
         return nav.fin or "pending"
     end
+    -- (0.2.6-t2a; Codex' check of the build, M1) The 50 yd of "near" on the way, at every head tick while the net
+    -- is in use, no way of it is shown and the last search's result stands: a search says "near" or not for the
+    -- place it was asked from, and the next one is asked a square further - until then the result was the old
+    -- one. Now: within 50 yd of the target a result without a usable way becomes "near" at once (no search is
+    -- needed for that); out of a "near" again, the result is not known (pending) and ONE search is asked from
+    -- where you are - no second one until you were within the 50 yd again. A way of the net that is shown, the
+    -- zone without anything to build a net of (it goes by your place already) and the chat call's zones keep
+    -- their rules.
+    function FS.Border(px, py)
+        local tp = navRun.targetPoint
+        local dx, dy = tp.wx - px, tp.wy - py
+        if dx * dx + dy * dy < NEAR_YARDS * NEAR_YARDS then
+            nav.left = false
+            if FS.KIND[nav.fin] == nil then nav.fin = "near" end
+        elseif nav.fin == "near" and not nav.left then
+            nav.left, nav.fin, nav.asked = true, nil, false
+        end
+    end
     -- At the end of every head tick (res: the result when the tick knows it, else it is worked out here)
     function FS.Judge(res, px, py)
         res = res or FS.Final(px, py)
@@ -4055,6 +4073,7 @@ local function Tick(run, px, py, instance)
         local dx, dy = px - nav.ax, py - nav.ay
         if dx * dx + dy * dy >= TILE * TILE then nav.asked = false end
     end
+    if net.ready and nav.fin and nav.core.state ~= "net" and not req.active then FS.Border(px, py) end
     if net.ready and not nav.asked and not net.over then Ask(px, py, instance) end
     SetState(nav.core.state == "net" and "net" or "line")
     FS.Judge(nil, px, py)

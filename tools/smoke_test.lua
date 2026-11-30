@@ -41720,7 +41720,7 @@ for _, part in ipairs({ "net", "priority", "limits", "booked", "switches", "stam
     end)
 end
 -- (0.2.6-luft1) "Luftlinie": the way to the target that is estimated is drawn faint and said
-for _, part in ipairs({ "result", "style", "window", "chat", "legend" }) do
+for _, part in ipairs({ "result", "style", "window", "chat", "legend", "border" }) do
     step("Luftlinie: " .. part, function()
         assert(loadfile(ROOT .. "/tools/ways_estimated_test.lua"))()(part, { ns = ns, fire = fire, advance = advance, slash = slash, root = ROOT, WAYS = WAYS, player = player })
     end)
