@@ -2033,6 +2033,47 @@ step("Sync 0.2.6-m1b: guild and friends - a new spot is imported at once, every 
     ns.NotifyNodesChanged()
     assert(ok, err)
 end)
+-- (0.2.6-m1b, Codex' M2: the parts one by one) cold, after the caches were let go, the names cost 2.26 of 2.73 ms of
+-- a guild message (the build over all nodes). A zone's known spawn points coming in (Starter.lua: "zone") let go of
+-- them, and of the index of every zone - at every zone first entered in a session. The spawn points are no names of
+-- ours (KnownName counts no node with a source) and only that zone's list changed: the names stay, the other zones'
+-- index stays; the zone's own index is made anew when it is asked for.
+step("Sync 0.2.6-m1b: a zone's known spawn points coming in keep the names we know and the other zones' index - the same names and the same nodes found as after a full build", function()
+    local A, Z = 1412, 1413
+    local keep = { a = ns.db.nodes[A], z = ns.db.nodes[Z] }
+    local reads = 0
+    -- a node of ours in A whose id counts its reads (the names' build and A's index read every node's id)
+    local own = setmetatable({ name = "Peacebloom", type = "herb", x = 0.30, y = 0.30, count = 1, last = 1 },
+        { __index = function(_, k) if k == "id" then reads = reads + 1 return "o1618" end end })
+    local ok, err = pcall(function()
+        ns.db.nodes[A] = { own }
+        ns.db.nodes[Z] = { { id = "o1731", name = "Copper Vein", type = "ore", x = 0.50, y = 0.50, count = 1, last = 1 } }
+        ns.NotifyNodesChanged() -- (a bigger change: everything anew)
+        assert(ns.KnownName("o1618") == "Peacebloom" and ns.FindNode(A, "o1618", 0.30, 0.30, 10) == own, "test setup: the name and the node")
+        assert(ns.FindNode(Z, "o1731", 0.50, 0.50, 10), "test setup: Z's index")
+        -- Z's known spawn points come in: a node of the Questie data, appended to Z's list (as Starter.lua does)
+        local q = { id = "o1732", type = "ore", name = "Tin Vein", x = 0.70, y = 0.70, count = 0, source = "questie", last = 0, sk = "o1732:7000:7000" }
+        table.insert(ns.db.nodes[Z], q)
+        local r0 = reads
+        ns.NotifyNodesChanged("zone", Z)
+        -- Z's index knows the new node at once
+        assert(ns.FindNode(Z, "o1732", 0.70, 0.70, 10) == q, "Z's new spawn point is not found")
+        assert(ns.FindNode(Z, "o1731", 0.50, 0.50, 10), "Z's node of before is not found")
+        -- A's index is the one of before: nothing read anew
+        assert(ns.FindNode(A, "o1618", 0.30, 0.30, 10) == own, "A's node is not found")
+        assert(reads == r0, ("A's index made anew after Z's spawn points came in (%d reads)"):format(reads - r0))
+        -- the names: the same, nothing built anew; the spawn point names nothing
+        assert(ns.KnownName("o1618") == "Peacebloom" and ns.KnownName("o1732") == nil and ns.KnownName("o1731") == "Copper Vein", "the names after the zone came in")
+        assert(reads == r0, ("the names built anew after Z's spawn points came in (%d reads)"):format(reads - r0))
+        -- a full build gives the same
+        ns.NotifyNodesChanged()
+        assert(ns.KnownName("o1618") == "Peacebloom" and ns.KnownName("o1732") == nil and ns.KnownName("o1731") == "Copper Vein", "the names of a full build")
+        assert(reads > r0, "test setup: a full build reads the ids")
+    end)
+    ns.db.nodes[A], ns.db.nodes[Z] = keep.a, keep.z
+    ns.NotifyNodesChanged()
+    assert(ok, err)
+end)
 step("Sync: share + receive", function()
     slash("sync on")
     fire("CHAT_MSG_ADDON", "Gathercraft", "N:1412;o1619,h,4548,7312,2449", "CHANNEL", "Friend Player", nil, nil, nil, "GathercraftSync")

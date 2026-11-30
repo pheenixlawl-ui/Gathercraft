@@ -281,15 +281,21 @@ local function NodesChanged(kind, mapID, node)
         local byId = nodeIndex[mapID]
         byId[node.id] = byId[node.id] or {}
         table.insert(byId[node.id], node)
+    elseif kind == "zone" and mapID then
+        -- (0.2.6-m1b) a zone's known spawn points came in (Starter.lua): only that zone's list changed - its index is
+        -- made anew when asked for, the other zones keep theirs
+        nodeIndex[mapID] = nil
     elseif kind ~= "update" then
         wipe(nodeIndex)
     end
     -- (0.2.6: Sven's 6.4 ms - every node a guild member's message brought let go of the names and the next one built them
     -- anew over all nodes) one node added or changed: the names we know keep up with it (nodeVersions.nameSeen, below
     -- KnownName) - the same names a build gives; a bigger change lets go of them as before
+    -- (0.2.6-m1b, Codex' M2: cold, the names' build was 2.26 of 2.73 ms of a guild message) a zone's known spawn points
+    -- ("zone") are no names of ours - KnownName counts no node with a source: the names stay
     if (kind == "add" or kind == "update") and node then
         if nameCache and nodeVersions.nameSeen then nodeVersions.nameSeen(kind, node) end
-    elseif kind ~= "update" then
+    elseif kind ~= "update" and kind ~= "zone" then
         nameCache = nil
     end
     if ns.OnNodesChanged then
