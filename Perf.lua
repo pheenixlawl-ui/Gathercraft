@@ -37,11 +37,13 @@ local L = ns.L or setmetatable({}, { __index = function(_, k) return k end })
 --   (0.2.5 a6, S4a-3) And receiving them: the look at every message that
 --   comes under the ways' prefix, and the work frame's part that checks
 --   the messages, takes them in and looks through the foreign store.
+--   (0.2.6-terrain2) "Terrain": the terrain's loader (Terrain.lua) - each
+--   frame's unpacking (at most 1.25 ms) and the zone changes that ask for it.
 --   The result is one line in chat and in a box to copy (Ctrl+C): chat
 --   lines cannot be copied in the game.
 ---------------------------------------------------------------------------
 local MODULES = { "Route", "Pins", "Minimap", "Sync", "Tooltip", "Prices", "Rares", "SearchRange", "RunHistory", "VisitLog",
-    "UI", "Paths", "Questie", "Ways", "WaysSync" }
+    "UI", "Paths", "Questie", "Ways", "WaysSync", "Terrain" }
 local SECONDS = 60
 
 local on = false

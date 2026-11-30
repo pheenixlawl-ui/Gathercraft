@@ -321,20 +321,22 @@ local function Tick(self)
         end
     end
 end
-frame:SetScript("OnUpdate", Tick)
--- for the tests and the measurement: one frame's unpacking
-function ns.TerrainTick() Tick(frame) end
+-- (0.2.6-terrain2) measured by /gcr perf on as the part "Terrain" (Perf.lua; off, the wrapper only passes it on)
+local Wrap = ns.PerfWrap or function(_, fn) return fn end
+frame:SetScript("OnUpdate", Wrap("Terrain", Tick))
+-- for the tests and the measurement: one frame's unpacking, as the game calls it
+function ns.TerrainTick() frame:GetScript("OnUpdate")(frame) end
 
 -- the player's zone; (R1 M2) on to a city or a refused map, the player's job ends here - no work and no "ready"
 -- after it (a zone already unpacked stays: back from a short city visit it is there)
-frame:SetScript("OnEvent", function(self)
+frame:SetScript("OnEvent", Wrap("Terrain", function(self)
     local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
     if not map then return end
     if not Request(map, true) and job and job.player then
         job = nil
         self:Hide()
     end
-end)
+end))
 frame:RegisterEvent("PLAYER_ENTERING_WORLD")
 frame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 
