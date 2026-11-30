@@ -866,4 +866,6 @@ ns.Locales.itIT = {
     ["recording off"] = "registrazione disattivata",
     ["paths cleared"] = "percorsi cancellati",
     ["a loading screen"] = "una schermata di caricamento",
+    -- (0.2.6 T1) the terrain switch on Alerts, Farm runs
+    ["Route around terrain (estimated)"] = "Aggira il terreno (stimato)",
 }

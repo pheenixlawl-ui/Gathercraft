@@ -32652,15 +32652,16 @@ end)
 -- 0.2.6-pins4 for R3 (Sven's "open twice", the pins kept over a rebuild, the opening's 6 ms window, the cost per
 -- pin), 0.2.6-pins5 for R4 (the filters only for the kinds that changed, the window only for the opening's work),
 -- 0.2.6-pins6 for the switch of the world map pins and the names the node sync keeps up to date.
+-- 0.2.6-terrain1 for the terrain T1 on its own branch (the terrain data and its loader; S1 untouched).
 -- No What's new window for them - not after the release 0.2.4 either (its window is not shown again), and not after
 -- 0.2.3 (a test build has no What's new of its own): 0.2.5, its changelog and its What's new come with its release commit.
-step("Version 0.2.6-luft1: the TOC says it, /gcr shows it, no What's new window after 0.2.6-pins6, 0.2.6-pins5, 0.2.6-pins4, 0.2.6-pins3, 0.2.6-pins2, 0.2.6-pins1, 0.2.6-s4a4-4, 0.2.6-s4a4-3, 0.2.6-s4a4-2, 0.2.6-a1, 0.2.5-a10, 0.2.5-a9, 0.2.5-a8, 0.2.5-a7, 0.2.5-a6, 0.2.5-a5, 0.2.5-a4, 0.2.5-a3, 0.2.5-a2, 0.2.5-a1, 0.2.4, 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0, 0.1.23", function()
+step("Version 0.2.6-luft1: the TOC says it, /gcr shows it, no What's new window after 0.2.6-terrain1, 0.2.6-pins6, 0.2.6-pins5, 0.2.6-pins4, 0.2.6-pins3, 0.2.6-pins2, 0.2.6-pins1, 0.2.6-s4a4-4, 0.2.6-s4a4-3, 0.2.6-s4a4-2, 0.2.6-a1, 0.2.5-a10, 0.2.5-a9, 0.2.5-a8, 0.2.5-a7, 0.2.5-a6, 0.2.5-a5, 0.2.5-a4, 0.2.5-a3, 0.2.5-a2, 0.2.5-a1, 0.2.4, 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0, 0.1.23", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     assert(version == "0.2.6-luft1", "TOC version: " .. tostring(version))
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has no entry for it, nor for 0.2.5 yet: the build is not a release; 0.2.4's, 0.2.3's and 0.2.2's stay
     local welcome = Read("Welcome.lua")
-    for _, mark in ipairs({ "0.2.3-a1", "0.2.3-a2", "0.2.3-a3", "0.2.3-a4", "0.2.3-a5", "0.2.3-a6", "0.2.3-a7", "0.2.3-a8", "0.2.3-a9", "0.2.3-a10", "0.2.3-a11", "0.2.3-a12", "0.2.3-a13", "0.2.3-a14", "0.2.4-a1", "0.2.4-a2", "0.2.4-a3", "0.2.4-a4", "0.2.4-a5", "0.2.4-a6", "0.2.4-a7", "0.2.4-a8", "0.2.4-a9", "0.2.4-a10", "0.2.4-a11", "0.2.4-a12", "0.2.4-a13", "0.2.4-a14", "0.2.4-a15", "0.2.4-a16", "0.2.4-a17", "0.2.4-a18", "0.2.4-a19", "0.2.4-a20", "0.2.4-a21", "0.2.5-a1", "0.2.5-a2", "0.2.5-a3", "0.2.5-a4", "0.2.5-a5", "0.2.5-a6", "0.2.5-a7", "0.2.5-a8", "0.2.5-a9", "0.2.5-a10", "0.2.5", "0.2.6-a1", "0.2.6-s4a4-2", "0.2.6-s4a4-3", "0.2.6-s4a4-4", "0.2.6-luft1", "0.2.6", "0.2.6-pins1", "0.2.6-pins2", "0.2.6-pins3", "0.2.6-pins4", "0.2.6-pins5", "0.2.6-pins6" }) do
+    for _, mark in ipairs({ "0.2.3-a1", "0.2.3-a2", "0.2.3-a3", "0.2.3-a4", "0.2.3-a5", "0.2.3-a6", "0.2.3-a7", "0.2.3-a8", "0.2.3-a9", "0.2.3-a10", "0.2.3-a11", "0.2.3-a12", "0.2.3-a13", "0.2.3-a14", "0.2.4-a1", "0.2.4-a2", "0.2.4-a3", "0.2.4-a4", "0.2.4-a5", "0.2.4-a6", "0.2.4-a7", "0.2.4-a8", "0.2.4-a9", "0.2.4-a10", "0.2.4-a11", "0.2.4-a12", "0.2.4-a13", "0.2.4-a14", "0.2.4-a15", "0.2.4-a16", "0.2.4-a17", "0.2.4-a18", "0.2.4-a19", "0.2.4-a20", "0.2.4-a21", "0.2.5-a1", "0.2.5-a2", "0.2.5-a3", "0.2.5-a4", "0.2.5-a5", "0.2.5-a6", "0.2.5-a7", "0.2.5-a8", "0.2.5-a9", "0.2.5-a10", "0.2.5", "0.2.6-a1", "0.2.6-s4a4-2", "0.2.6-s4a4-3", "0.2.6-s4a4-4", "0.2.6-luft1", "0.2.6", "0.2.6-pins1", "0.2.6-pins2", "0.2.6-pins3", "0.2.6-pins4", "0.2.6-pins5", "0.2.6-pins6", "0.2.6-terrain1" }) do
         assert(not welcome:find('["' .. mark .. '"]', 1, true), "Welcome.lua has a What's new entry for " .. mark)
     end
     assert(welcome:find('["0.2.4"]', 1, true) and welcome:find('["0.2.3"]', 1, true) and welcome:find('["0.2.2"]', 1, true),
@@ -32677,7 +32678,7 @@ step("Version 0.2.6-luft1: the TOC says it, /gcr shows it, no What's new window 
     local ok, err = pcall(function()
         C_AddOns.GetAddOnMetadata = function(_, field) if field == "Version" then return version end end
         ns.freshInstall = false
-        for _, before in ipairs({ "0.2.6-pins6", "0.2.6-pins5", "0.2.6-pins4", "0.2.6-pins3", "0.2.6-pins2", "0.2.6-pins1", "0.2.6-s4a4-4", "0.2.6-s4a4-3", "0.2.6-s4a4-2", "0.2.6-a1", "0.2.5-a10", "0.2.5-a9", "0.2.5-a8", "0.2.5-a7", "0.2.5-a6", "0.2.5-a5", "0.2.5-a4", "0.2.5-a3", "0.2.5-a2", "0.2.5-a1", "0.2.4", "0.2.4-a21", "0.2.4-a20", "0.2.4-a19", "0.2.4-a18", "0.2.4-a17", "0.2.4-a16", "0.2.4-a15", "0.2.4-a14", "0.2.4-a13", "0.2.4-a12", "0.2.4-a11", "0.2.4-a10", "0.2.4-a9", "0.2.4-a8", "0.2.4-a7", "0.2.4-a6", "0.2.4-a5", "0.2.4-a4", "0.2.4-a3", "0.2.4-a2", "0.2.4-a1", "0.2.3", "0.2.3-a14", "0.2.3-a13", "0.2.3-a12", "0.2.3-a11", "0.2.3-a10", "0.2.3-a9", "0.2.3-a8", "0.2.3-a7", "0.2.3-a6", "0.2.3-a5", "0.2.3-a4", "0.2.3-a3", "0.2.3-a2", "0.2.3-a1", "0.2.2", "0.2.2-a8", "0.2.2-a7", "0.2.2-a6", "0.2.2-a5", "0.2.2-a4", "0.2.2-a3", "0.2.2-a2", "0.2.2-a1", "0.2.1", "0.2.1-a1", "0.2.0", "0.1.23" }) do
+        for _, before in ipairs({ "0.2.6-terrain1", "0.2.6-pins6", "0.2.6-pins5", "0.2.6-pins4", "0.2.6-pins3", "0.2.6-pins2", "0.2.6-pins1", "0.2.6-s4a4-4", "0.2.6-s4a4-3", "0.2.6-s4a4-2", "0.2.6-a1", "0.2.5-a10", "0.2.5-a9", "0.2.5-a8", "0.2.5-a7", "0.2.5-a6", "0.2.5-a5", "0.2.5-a4", "0.2.5-a3", "0.2.5-a2", "0.2.5-a1", "0.2.4", "0.2.4-a21", "0.2.4-a20", "0.2.4-a19", "0.2.4-a18", "0.2.4-a17", "0.2.4-a16", "0.2.4-a15", "0.2.4-a14", "0.2.4-a13", "0.2.4-a12", "0.2.4-a11", "0.2.4-a10", "0.2.4-a9", "0.2.4-a8", "0.2.4-a7", "0.2.4-a6", "0.2.4-a5", "0.2.4-a4", "0.2.4-a3", "0.2.4-a2", "0.2.4-a1", "0.2.3", "0.2.3-a14", "0.2.3-a13", "0.2.3-a12", "0.2.3-a11", "0.2.3-a10", "0.2.3-a9", "0.2.3-a8", "0.2.3-a7", "0.2.3-a6", "0.2.3-a5", "0.2.3-a4", "0.2.3-a3", "0.2.3-a2", "0.2.3-a1", "0.2.2", "0.2.2-a8", "0.2.2-a7", "0.2.2-a6", "0.2.2-a5", "0.2.2-a4", "0.2.2-a3", "0.2.2-a2", "0.2.2-a1", "0.2.1", "0.2.1-a1", "0.2.0", "0.1.23" }) do
             local win = _G.GathercraftWhatsNew
             if win then win:Hide() end
             ns.db.lastVersion = before
@@ -41787,6 +41788,23 @@ for _, part in ipairs({
 }) do
     step("Pins 0.2.6 A1: " .. part[1] .. " - " .. part[2], function()
         assert(loadfile(ROOT .. "/tools/pins_a1_test.lua"))()(part[1], { ns = ns, fire = fire, advance = advance, player = player, profs = PROFS, allFrames = allFrames })
+    end)
+end
+
+-- (0.2.6 T1, Gelände) the terrain data and its loader (Data/Terrain.lua, Terrain.lua; tools/terrain_test.lua)
+for _, part in ipairs({
+    { "data", "the file: the sentence of its origin and the build, 44 zones and no city, each zone's header, Hyjal 2482, Zephras Isle 2665 -> 2521, at most 0.9 MB, in the TOC" },
+    { "decode", "every square of the 44 zones in all 8 directions as the generator wrote it" },
+    { "slots", "the directions are Paths.lua's (Dir through ns.PathsPiece), a step and the step back agree only with Paths' offsets, the grid is ns.PathsGrid's" },
+    { "bounds", "nil outside the grid, for dir 4 and wrong arguments, in cities, without data, for a zone not unpacked" },
+    { "alias", "Zephras Isle 2665 reads 2521's squares; asking for it unpacks nothing more" },
+    { "loader", "portions of at most 2 ms, the zone before let go, ready once, a zone change while unpacking, a city keeps the zone, another size refused, the player's zone" },
+    { "option", "Route around terrain (estimated): on, saved, in every language, on Alerts under Farm runs, read by nothing else" },
+    { "diag", "/gcr mapdiag terrain: data, mask, unpacked, bytes, load time" },
+}) do
+    step("Terrain T1: " .. part[1] .. " - " .. part[2], function()
+        assert(loadfile(ROOT .. "/tools/terrain_test.lua"))()(part[1], { ns = ns, fire = fire, slash = slash, advance = advance, player = player,
+            log = log, note = note, root = ROOT, allFrames = allFrames })
     end)
 end
 

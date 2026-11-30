@@ -866,4 +866,6 @@ ns.Locales.frFR = {
     ["recording off"] = "enregistrement désactivé",
     ["paths cleared"] = "chemins effacés",
     ["a loading screen"] = "un écran de chargement",
+    -- (0.2.6 T1) the terrain switch on Alerts, Farm runs
+    ["Route around terrain (estimated)"] = "Contourner le relief (estimé)",
 }

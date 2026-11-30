@@ -866,4 +866,6 @@ ns.Locales.ptBR = {
     ["recording off"] = "gravação desligada",
     ["paths cleared"] = "caminhos apagados",
     ["a loading screen"] = "uma tela de carregamento",
+    -- (0.2.6 T1) the terrain switch on Alerts, Farm runs
+    ["Route around terrain (estimated)"] = "Contornar o terreno (estimado)",
 }

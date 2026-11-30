@@ -2856,6 +2856,7 @@ local function DiagHelp()
     print("  /gcr mapdiag nosync     - the nodes of other players off the map (shared nodes, grey reports)")
     print("  /gcr mapdiag noown      - your own nodes off the map")
     print("  /gcr mapdiag off        - everything as set again")
+    print("  /gcr mapdiag terrain    - the terrain data of the route: your zone's mask, the zone unpacked, its bytes and load time")
     print("  They go together, also in one command: /gcr mapdiag nomask noring. Minimap, run target, settings, sync and data stay as they are.")
 end
 
@@ -2863,6 +2864,11 @@ ns.MapDiagCommand = function(rest)
     local words = {}
     for w in (rest or ""):lower():gmatch("%S+") do words[#words + 1] = w end
     if #words == 1 and words[1] == "status" then return DiagStatus() end
+    -- (0.2.6 T1) the terrain of the route: data, your zone's mask, what is unpacked (Terrain.lua); changes nothing
+    if #words == 1 and words[1] == "terrain" then
+        if ns.TerrainDiag then ns.TerrainDiag() end
+        return
+    end
     if #words == 1 and words[1] == "off" then
         DiagOff()
         ns.Print("mapdiag off: the world map pins are as set.")

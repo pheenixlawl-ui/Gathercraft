@@ -866,4 +866,6 @@ ns.Locales.zhTW = {
     ["recording off"] = "記錄關閉",
     ["paths cleared"] = "路徑已清除",
     ["a loading screen"] = "載入畫面",
+    -- (0.2.6 T1) the terrain switch on Alerts, Farm runs
+    ["Route around terrain (estimated)"] = "繞開地形（估算）",
 }

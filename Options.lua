@@ -1338,6 +1338,12 @@ local function Build()
             ns.db.searchRing = on or nil
             if ns.SearchRangeCheck then ns.SearchRangeCheck() end
         end)
+    -- (0.2.6 T1, Gelände) On unless turned off; saved as routeTerrainOff = true when off. In T1 only saved, without
+    -- effect (Terrain.lua); T2 lets the route line and the arrow go round steep slopes and deep water with it. Here
+    -- under Farm runs, as the search range: the run pages are full (Farm runs 436, Sharing 432 of 440 px).
+    AddCheck("Route around terrain (estimated)",
+        function() return not ns.db.routeTerrainOff end,
+        function(on) ns.db.routeTerrainOff = not on or nil end)
 
     Section("fishing", true) -- (a line under each switch: rows flow)
     AddCheck("Fish key applies a lure when the pole has none",
