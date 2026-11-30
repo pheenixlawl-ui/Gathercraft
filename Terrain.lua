@@ -34,7 +34,7 @@ local _, ns = ...
 local floor, abs, min = math.floor, math.abs, math.min
 local byte, char = string.byte, string.char
 local concat = table.concat
-local unpack = unpack or table.unpack
+local unpack = unpack
 
 -- ms of unpacking a frame (the order: at most 2 ms); the clock is asked every CHECK squares and after each row.
 -- (measured, tools/terrain_measure.lua: with 1.5 ms a frame took up to 1.9 ms - the row's string and the garbage
