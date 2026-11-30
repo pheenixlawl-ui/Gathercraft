@@ -3563,6 +3563,8 @@ do
             nav.res, nav.direct, nav.hint = res, direct, hint
             Told()
         end
+        -- the chat call, once a zone and session (WaysDonationUI.lua keeps the zones): the zone you are in
+        if hint and ns.WaysEstimatedCall then ns.WaysEstimatedCall(net.mapID) end
     end
     -- a build is done: may its net be used? (asked right before it is)
     function FS.Fresh()

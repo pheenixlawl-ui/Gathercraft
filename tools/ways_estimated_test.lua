@@ -45,6 +45,11 @@ return function(part, env)
         UnitFullName = function(u) if u == "player" then return "Test Player", "Forever" end end
         for i = #printed, 1, -1 do printed[i] = nil end
         ns.Print = function(t) printed[#printed + 1] = t end
+        -- (the chat call's zones of the session: a test begins as after a login)
+        if ns.WaysEstimatedZones then
+            for k in pairs(ns.WaysEstimatedZones) do ns.WaysEstimatedZones[k] = nil end
+        end
+        db.waysDonationHintOff = nil
         sync.enabled, sync.public = true, true
         db.waysShareOff, db.waysUseOff, db.waysCollector = true, nil, nil
         today = keep.today()
@@ -532,6 +537,111 @@ return function(part, env)
         ns.WaysSharedLeft = keepLeft
         panel.fishing = nil
         if not ok then error(err, 0) end
+    elseif part == "chat" then
+        -- (F2 §4, F2.1 §2; Codex N1, R2-M2) the chat call: once a zone and session, by the switch of the donation's hint
+        assert(ns.WaysEstimatedCall and ns.WaysEstimatedZones, "the chat call is missing")
+        local WITH = L["Your way to the current target in %s is mostly estimated. Ride there with Gathercraft and donate your ways (Options > Sharing) to improve routes for everyone."]
+        local WITHOUT = L["Your way to the current target in %s is mostly estimated. Ride there with Gathercraft to improve your routes."]
+        if GetLocale() == "deDE" then
+            assert(WITH == "Dein Weg zum aktuellen Ziel in %s ist überwiegend geschätzt. Reite dort mit Gathercraft und spende deine Wege (Optionen > Teilen), damit die Routen für alle besser werden."
+                and WITHOUT == "Dein Weg zum aktuellen Ziel in %s ist überwiegend geschätzt. Reite dort mit Gathercraft, damit deine Routen besser werden.", "the German texts")
+        end
+        -- the calls among what was printed (a run prints lines of its own): how many, and the last one
+        local function calls()
+            local n, last = 0, nil
+            for _, line in ipairs(printed) do
+                if line:find("Hyjal", 1, true) then n, last = n + 1, line end
+            end
+            return n, last
+        end
+        local hints = db.waysDonationHints
+        -- 1. the empty zone, 150 yd: nothing while the shared pieces are still looked through; then exactly one call
+        run({}, function(W)
+            ns.GetZoneName = function(mapID) return mapID == Z and "Hyjal" or "?" end
+            ns.WaysDonationLink = function() return "https://example.org/form" end
+            R.Reset()
+            R.Work = function() return 0 end
+            W.At(10, 10)
+            W.Run({ W.Node(16, 10) }, 3)
+            assert(said(W) == "pending - -" and calls() == 0, "the result not final: the chat is still")
+            R.Work = keep.work
+            settle()
+            advance(1)
+            assert(said(W) == "nonet direct hint" and calls() == 1 and select(2, calls()) == WITH:format("Hyjal"), "final: one call, with the zone's name: " .. tostring(select(2, calls())))
+            advance(5)
+            W.At(11, 10)
+            advance(2)
+            assert(calls() == 1, "riding on: no second call")
+            -- the next run in the same zone, the same session: none
+            ns.StopRun(true)
+            advance(0.5)
+            W.Run({ W.Node(16, 10) }, 2)
+            assert(said(W) == "nonet direct hint" and calls() == 1, "another run in the same zone: no second call")
+            assert(db.waysDonationHints == hints, "the marker of the hint after 2,000 path steps is not touched")
+        end)
+        -- 2. no form linked: the call without the donation; near, and no line drawn: none
+        run({}, function(W)
+            ns.GetZoneName = function() return "Hyjal" end
+            ns.WaysDonationLink = function() return nil end
+            W.At(10, 10)
+            W.Run({ W.Node(10, 10, 45, 0) }, 2)
+            assert(said(W) == "near - -" and calls() == 0, "a near target: no call")
+            ns.StopRun(true)
+            db.routeLineHidden, db.routeLineMiniHidden = true, true
+            W.Run({ W.Node(16, 10) }, 2)
+            assert(said(W) == "nonet direct -" and calls() == 0, "no line drawn: no call")
+            db.routeLineHidden = nil
+            advance(0.5)
+            assert(calls() == 1 and select(2, calls()) == WITHOUT:format("Hyjal"), "a line drawn, no form: the call without the donation: " .. tostring(select(2, calls())))
+        end)
+        -- 3. the switch "Donation hint in chat" off: nothing, and the zone is not used up; on: the call
+        run({}, function(W)
+            ns.GetZoneName = function() return "Hyjal" end
+            db.waysDonationHintOff = true
+            W.At(10, 10)
+            W.Run({ W.Node(16, 10) }, 2)
+            assert(said(W) == "nonet direct hint" and calls() == 0 and next(ns.WaysEstimatedZones) == nil, "the switch off: no call, the zone not used up (the maps and the window say it all the same)")
+            db.waysDonationHintOff = nil
+            advance(0.5)
+            assert(calls() == 1, "the switch on: the call")
+        end)
+        -- 4. Codex' pair: no exit, then parts - the same zone, one call in all
+        run(pieces(line(10, 11, 10)), function(W)
+            ns.GetZoneName = function() return "Hyjal" end
+            W.At(10, 10)
+            W.Run({ W.Node(16, 10) }, 2)
+            assert(said(W) == "noexit direct hint" and calls() == 1, "no exit: the call")
+            local e = pieces(line(10, 11, 10))
+            WAYS.Ride(e, line(15, 16, 10))
+            repiece(W, e)
+            advance(1)
+            assert(said(W) == "parts direct hint" and calls() == 1, "parts in the same zone: no second call")
+        end)
+        -- 5. a way of the net that is mostly estimated (90 of 140 yd), many pieces elsewhere in the zone: the call
+        -- is about this way - the same with them and without
+        local busy = pieces(line(10, 12, 10))
+        for y = 100, 129 do WAYS.Ride(busy, line(10, 59, y)) end
+        for _, e in ipairs({ pieces(line(10, 12, 10)), busy }) do
+            run(e, function(W)
+                ns.GetZoneName = function() return "Hyjal" end
+                W.At(10, 10, -45, 0)
+                W.Run({ W.Node(12, 10, 45, 0) }, 3)
+                local r = W.Read()
+                assert(r.state == "net" and Near(r.yards, 140) and said(W) == "net - hint", ("%d pieces: 90 of 140 yd: %s"):format(db.paths.total, said(W)))
+                assert(calls() == 1, "one call")
+            end)
+        end
+        -- 6. zones: A, B, A again - one call each zone; the game's zone counts (S1 gives it), nothing else
+        for k in pairs(ns.WaysEstimatedZones) do ns.WaysEstimatedZones[k] = nil end
+        local keepPrint, keepName = ns.Print, ns.GetZoneName
+        local said2 = {}
+        ns.Print = function(t) said2[#said2 + 1] = t end
+        ns.GetZoneName = function(mapID) return "zone " .. mapID end
+        local a, b, c, d = ns.WaysEstimatedCall(Z), ns.WaysEstimatedCall(Z + 1), ns.WaysEstimatedCall(Z), ns.WaysEstimatedCall(nil)
+        ns.Print, ns.GetZoneName = keepPrint, keepName
+        for k in pairs(ns.WaysEstimatedZones) do ns.WaysEstimatedZones[k] = nil end
+        assert(a == true and b == true and c == false and d == false and #said2 == 2 and said2[1]:find("zone " .. Z, 1, true) and said2[2]:find("zone " .. (Z + 1), 1, true),
+            "A, B, A again, no zone: two calls")
     else
         error("unknown part: " .. tostring(part))
     end

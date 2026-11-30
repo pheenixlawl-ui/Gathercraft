@@ -187,6 +187,25 @@ function ns.WaysDonationHintSet(on)
     if ns.db then ns.db.waysDonationHintOff = not on or nil end
     ns.WaysDonationHintRefresh()
 end
+-- (0.2.6-luft1; concept "Luftlinie" F2 §4, F2.1 §2) The chat call: the way to the run's target is mostly estimated
+-- (S1's final result, Ways.lua) - once a zone of the game in a session (until a logout or /reload: a list kept in
+-- memory only; the saved marker of the hint above is another one and is not touched). The same switch as the hint
+-- above ("Donation hint in chat"); off, the zone is not used up. Without a linked form the donation is not named.
+-- Returns whether it was said.
+local estimatedZones = {}
+ns.WaysEstimatedZones = estimatedZones
+function ns.WaysEstimatedCall(mapID)
+    local db = ns.db
+    if type(mapID) ~= "number" or estimatedZones[mapID] or not db or db.waysDonationHintOff then return false end
+    estimatedZones[mapID] = true
+    local zone = ns.GetZoneName and ns.GetZoneName(mapID) or tostring(mapID)
+    if ns.WaysDonationLink() then
+        ns.Print((L["Your way to the current target in %s is mostly estimated. Ride there with Gathercraft and donate your ways (Options > Sharing) to improve routes for everyone."]):format(zone))
+    else
+        ns.Print((L["Your way to the current target in %s is mostly estimated. Ride there with Gathercraft to improve your routes."]):format(zone))
+    end
+    return true
+end
 hint:RegisterEvent("PLAYER_LOGIN")
 hint:SetScript("OnEvent", function()
     loginAt = GetTime()
