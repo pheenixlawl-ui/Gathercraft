@@ -103,10 +103,11 @@ local function UnpackZone(job)
         end
         return v
     end
-    -- (R1 M3) the portion is counted from the frame's start (Tick sets job.frameStart before it resumes this), the
-    -- header and its tables too: they give way as the squares do
+    -- (R1 M3; T2 Nachtrag 2 B) the portion ends at job.deadline, an absolute time on the loader's clock that is set
+    -- before each resume: the loader's own frame sets its start + BUDGET, an outside driver its own (ns.TerrainStep).
+    -- The header and its tables give way as the squares do.
     local function GiveWay()
-        if Clock() - job.frameStart >= BUDGET then coroutine.yield() end
+        if Clock() >= job.deadline then coroutine.yield() end
     end
     job.inHeader = true
     GiveWay()
@@ -233,6 +234,7 @@ end
 ---------------------------------------------------------------------------
 -- The loader: one zone unpacked (ready), one being unpacked (job)
 local ready, job, lastRefused, lastFailed
+local driver = false -- (T2 Nachtrag 2 B) an outside driver (ns.TerrainSetDriver): the own frame does nothing
 local listeners = {}
 local frame = CreateFrame("Frame")
 frame:Hide()
@@ -288,20 +290,23 @@ local function Request(mapID, player)
     ready = nil
     job = { id = id, map = mapID, z = z, co = coroutine.create(UnpackZone), row = 0, work = 0, frames = 0, longest = 0,
         startedAt = GetTime(), player = player or false, asked = { [mapID] = true }, order = { mapID } }
-    frame:Show()
+    if not driver then frame:Show() end
     return true
 end
 function ns.TerrainRequest(mapID) return Request(mapID, false) end
 
-local function Tick(self)
+-- One portion of unpacking up to deadline (absolute, on the loader's clock). true while work is left. A deadline
+-- already past does nothing; the switches off end the job.
+local function Work(deadline)
     local j = job
     if not j or not ns.TerrainEnabled() then
         job = nil
-        self:Hide()
-        return
+        frame:Hide()
+        return false
     end
     local t0 = Clock()
-    j.frameStart = t0 -- (R1 M3) the portion runs from here, whatever the coroutine does first
+    if t0 >= deadline then return true end
+    j.deadline = deadline
     local ok, rows = coroutine.resume(j.co, j)
     local spent = Clock() - t0
     j.frames, j.work = j.frames + 1, j.work + spent
@@ -309,25 +314,55 @@ local function Tick(self)
     if not ok then
         lastFailed = { map = j.map, err = tostring(rows) }
         job = nil
-        self:Hide()
-        return
+        frame:Hide()
+        return false
     end
     if coroutine.status(j.co) == "dead" then
         job = nil
-        self:Hide()
+        frame:Hide()
         ready = { id = j.id, map = j.map, w = j.z.w, h = j.z.h, rows = rows, bytes = j.z.w * j.z.h * 3, work = j.work,
             frames = j.frames, longest = j.longest, seconds = GetTime() - j.startedAt }
         -- (R1 N1) each map asked for, in the order asked, that still fits (a later request may have refused it)
         for _, m in ipairs(j.order) do
             if allowed[m] then Tell("ready", m) end
         end
+        return false
     end
+    return true
+end
+-- The loader's own frame: a portion of BUDGET from the frame's start (R1 M3) - nothing while a driver is set.
+local function Tick(self)
+    if driver then
+        self:Hide()
+        return
+    end
+    Work(Clock() + BUDGET)
 end
 -- (0.2.6-terrain2) measured by /gcr perf on as the part "Terrain" (Perf.lua; off, the wrapper only passes it on)
 local Wrap = ns.PerfWrap or function(_, fn) return fn end
 frame:SetScript("OnUpdate", Wrap("Terrain", Tick))
 -- for the tests and the measurement: one frame's unpacking, as the game calls it
 function ns.TerrainTick() frame:GetScript("OnUpdate")(frame) end
+
+-- (T2 Nachtrag 2, part B) The interface for the S1 frame control (Ways.lua, T2): it alone drives the loader in a
+-- frame where it works, and hands it an absolute deadline on the same clock (ns.TerrainClock or debugprofilestop).
+--   ns.TerrainStep(deadline): unpack up to deadline - the header and its tables too (R1 M3) - and say whether work is
+--   left (true) or not (false: nothing asked for, ready, failed or switched off).
+--   ns.TerrainSetDriver(on): on - the loader's own frame does nothing (it is hidden); off - the loader drives itself
+--   again (its own portion of BUDGET, a frame at most 2 ms). A job goes on where it was when the driver changes.
+-- One call a frame is the driver's to keep: Terrain.lua does not count frames.
+ns.TerrainStep = Wrap("Terrain", function(deadline)
+    if type(deadline) ~= "number" then return job ~= nil end
+    return Work(deadline)
+end)
+function ns.TerrainSetDriver(on)
+    driver = on and true or false
+    if driver then
+        frame:Hide()
+    elseif job then
+        frame:Show()
+    end
+end
 
 -- the player's zone; (R1 M2) on to a city or a refused map, the player's job ends here - no work and no "ready"
 -- after it (a zone already unpacked stays: back from a short city visit it is there)
@@ -396,6 +431,7 @@ function ns.TerrainState()
             longest = ready.longest, seconds = ready.seconds },
         job = job and { map = job.map, id = job.id, row = job.row, frames = job.frames, work = job.work, longest = job.longest,
             inHeader = job.inHeader == true, player = job.player },
+        driver = driver,
         refused = lastRefused, failed = lastFailed,
     }
 end
