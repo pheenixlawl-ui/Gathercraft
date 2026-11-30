@@ -463,19 +463,32 @@ return function(part, env)
             assert(said(W) == "nonet direct hint" and select(2, head()) > 0, "Use off: no way left - the straight line, faint: " .. said(W))
         end)
         -- 9. the thread (the game's drawing): the bit from you lies on it where the raw way's yards lie
-        run(two, function(W)
+        local bend = pieces(line(10, 14, 10))
+        WAYS.Ride(bend, { { 14, 10 }, { 14, 11 }, { 14, 12 }, { 14, 13 }, { 14, 14 } })
+        run(bend, function(W)
             WorldMapFrame:Show()
-            W.At(10, 10, -60, 0)
-            W.Run({ W.Node(12, 12) }, 3)
+            W.At(10, 10, -45, 0)
+            W.Run({ W.Node(14, 14) }, 3)
             local r = W.Read()
             local disp = ns.WaysDisplay()
-            if r.state == "net" and disp.kind == "thread" then
-                local st = r.style
-                assert(st.n >= 1 and st.a[1] == 0 and st.b[1] > 55 and st.b[1] <= 60.001, ("the thread: the bit from you is the first faint stretch: %s"):format(style(W)))
-                dots(W)
-            else
-                assert(r.state ~= "net" or r.straight, "a way of the net without its thread is the straight line")
-            end
+            assert(r.state == "net" and disp.kind == "thread" and not r.straight, ("test setup: a way of the net, its thread shown: %s, %s"):format(r.state, tostring(disp.kind)))
+            local st = r.style
+            assert(st.n == 1 and st.a[1] == 0 and Near(st.b[1], 45), ("the thread: the bit from you, 45 yd, is its one faint stretch: %s"):format(style(W)))
+            assert(said(W) == "net - -", "45 yd of the thread's length estimated: no hint: " .. said(W))
+            local faint, all = dots(W)
+            assert(faint >= 1 and faint < all, ("faint dots on the bit from you: %d of %d"):format(faint, all))
+        end, { thread = true })
+        -- ... and a way whose thread is given up: the straight line is shown, as with the option off - S1 says
+        -- nothing about it (a drawing given up is no missing way)
+        run(pieces(line(10, 12, 10)), function(W)
+            WorldMapFrame:Show()
+            Core.threadFactor = 0
+            W.At(10, 10, -45, 0)
+            W.Run({ W.Node(12, 10, 45, 0) }, 3)
+            local r = W.Read()
+            assert(r.state == "net" and r.straight, "test setup: a way of the net, shown as the straight line")
+            local n, faint = head()
+            assert(said(W) == "other - -" and n > 0 and faint == 0, ("a way found, its drawing given up: nothing said, nothing faint: %s, %d of %d"):format(said(W), faint, n))
         end, { thread = true })
     elseif part == "window" then
         -- (F2 §3, F2.1 §2; Codex M4) the run window's line "Way to the current target is mostly estimated."
