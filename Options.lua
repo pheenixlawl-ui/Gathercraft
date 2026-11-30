@@ -1143,16 +1143,22 @@ local function Build()
     AddHint("Stop: right-click the minimap button or /gcr stop. Skip: /gcr skip or a key binding.")
     nextY = nextY - 4
     AddArrive()
+    -- (0.2.6-luft1; concept "Luftlinie" F2 §5) the legend of the line, as the two switches' tooltip: what faint
+    -- means, and that only the way to the next target is checked
     AddCheck("Show route line",
         function() return not ns.db.routeLineHidden end,
         function(on)
             if (not ns.db.routeLineHidden) ~= on then ns.ToggleRouteLine("world") end
-        end)
+        end,
+        { "Faint: estimated course or unconfirmed direction.",
+          "Beyond the next target: preview, not checked." })
     AddCheck("Route line on the minimap",
         function() return not ns.db.routeLineMiniHidden end,
         function(on)
             if (not ns.db.routeLineMiniHidden) ~= on then ns.ToggleRouteLine("mini") end
-        end)
+        end,
+        { "Faint: estimated course or unconfirmed direction.",
+          "Beyond the next target: preview, not checked." })
     AddLineLength()
     nextY = nextY - 4
     AddRouteLineLook()
@@ -1234,6 +1240,7 @@ local function Build()
             if ns.WaysOptionChanged then ns.WaysOptionChanged() end
         end,
         { "Uses the ways you have ridden yourself. Gaps between them are guessed.",
+          "Shared ways that are let in are used too.",
           "The run window shows the guessed share, without the first and last yards (always straight).",
           "Without height, a way may cross under a bridge or into a cave." })
     AddHint("Gaps are guessed. The run window shows the guessed share.")

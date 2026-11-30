@@ -642,6 +642,29 @@ return function(part, env)
         for k in pairs(ns.WaysEstimatedZones) do ns.WaysEstimatedZones[k] = nil end
         assert(a == true and b == true and c == false and d == false and #said2 == 2 and said2[1]:find("zone " .. Z, 1, true) and said2[2]:find("zone " .. (Z + 1), 1, true),
             "A, B, A again, no zone: two calls")
+    elseif part == "legend" then
+        -- (F2 §5) the legend: the two switches of the line say what faint means and where the checked part ends;
+        -- the option of the ridden ways names the shared ways too
+        local f = assert(io.open(env.root .. "/Options.lua", "rb"))
+        local src = f:read("*a")
+        f:close()
+        local FAINT, PREVIEW = "Faint: estimated course or unconfirmed direction.", "Beyond the next target: preview, not checked."
+        local SHARED = "Shared ways that are let in are used too."
+        for _, label in ipairs({ "Show route line", "Route line on the minimap" }) do
+            local a = assert(src:find('AddCheck("' .. label .. '"', 1, true), "the switch " .. label)
+            local b = assert(src:find("AddCheck(", a + 10, true) or src:find("AddLineLength()", a, true))
+            local own = src:sub(a, b)
+            assert(own:find(FAINT, 1, true) and own:find(PREVIEW, 1, true), label .. ": the tooltip has the two lines of the legend")
+        end
+        local a = assert(src:find('AddCheck("Route line and arrow follow your ridden paths"', 1, true))
+        local own = src:sub(a, assert(src:find("AddHint(", a, true)))
+        assert(own:find(SHARED, 1, true) and own:find("Uses the ways you have ridden yourself.", 1, true), "the option of the ridden ways names the shared ways let in")
+        if GetLocale() == "deDE" then
+            assert(L[FAINT] == "Blass: geschätzter Verlauf oder unbestätigte Richtung." and L[PREVIEW] == "Hinter dem nächsten Ziel: Vorschau, nicht geprüft."
+                and L[SHARED] == "Zugelassene geteilte Wege werden ebenfalls genutzt.", "the German texts of the legend")
+        else
+            assert(L[FAINT] == FAINT and L[PREVIEW] == PREVIEW and L[SHARED] == SHARED, "the legend's texts in English")
+        end
     else
         error("unknown part: " .. tostring(part))
     end

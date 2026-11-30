@@ -41124,7 +41124,8 @@ step("Options 0.2.4 a16: the donation is on Sharing under Paths, Fishing has non
         assert(box.__scripts.OnEnter, "the route switch has no tooltip")
         box.__scripts.OnEnter(box)
         GameTooltip.AddLine = keep.add
-        assert(tip[1] == L[ROUTE] and tip[2] == L[TIP[1]] and tip[3] == L[TIP[2]] and tip[4] == L[TIP[3]] and #tip == 4,
+        -- ((0.2.6-luft1) one line more, behind the first: the shared ways that are let in)
+        assert(tip[1] == L[ROUTE] and tip[2] == L[TIP[1]] and tip[3] == L["Shared ways that are let in are used too."] and tip[4] == L[TIP[2]] and tip[5] == L[TIP[3]] and #tip == 5,
             "the route switch's tooltip: " .. table.concat(tip, " / "))
         -- 3. the donation switch and the button work where they are now; the saved name and value as before
         local dbox = Box(donation)
@@ -41525,7 +41526,7 @@ for _, part in ipairs({ "net", "priority", "limits", "booked", "switches", "stam
     end)
 end
 -- (0.2.6-luft1) "Luftlinie": the way to the target that is estimated is drawn faint and said
-for _, part in ipairs({ "result", "style", "window", "chat" }) do
+for _, part in ipairs({ "result", "style", "window", "chat", "legend" }) do
     step("Luftlinie: " .. part, function()
         assert(loadfile(ROOT .. "/tools/ways_estimated_test.lua"))()(part, { ns = ns, fire = fire, advance = advance, slash = slash, root = ROOT, WAYS = WAYS, player = player })
     end)
