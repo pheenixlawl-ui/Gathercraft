@@ -1295,6 +1295,95 @@ return function(part, H)
             if ns.PinsPerfStop then ns.PinsPerfStop() end
             assert(ok2, err2)
 
+        elseif part == "switch" then
+            -- 0.2.6 (a player's wish, 30.11.2026): the nodes on the world map on / off by the key, the button on the world
+            -- map, /gcr worldpins and the option - one switch. The map open: off in the same frame, on in portions within
+            -- 2 ms; closed: no call to the library; the continent none; the minimap as it is; the option shows the state;
+            -- right-click: the options on the map's page; no button where there is no map frame to put it on
+            local list, near = {}, {}
+            for i = 1, 60 do list[i] = N("o1618", "Peacebloom", "herb", 0.05 + (i % 10) * 0.09, 0.05 + math.floor(i / 10) * 0.15) end
+            for i = 1, 20 do near[i] = N("o1617", "Silverleaf", "herb", 0.495 + (i % 5) * 0.001, 0.495 + math.floor(i / 5) * 0.002) end
+            ns.db.nodes[C], ns.db.nodes[HERE] = list, near
+            ns.db.worldPinsHidden = nil
+            Close() Stand(HERE, 0.5, 0.5) Rebuild()
+            Show(C) Done() advance(1) -- (after the opening's window: the switch's work is planned with the 2 ms)
+            assert(Count(C) == 60, ("test setup: %d of 60 pins on the open map"):format(Count(C)))
+            local _, mini0 = ns.MiniPinCounts()
+            local b = ns.PinsWorldButton()
+            assert(b, "no button on the world map")
+            -- the option's box (the page "Map & minimap")
+            local box
+            for _, f in ipairs(H.allFrames or {}) do
+                if f.__kind == "FontString" and f.__text == ns.L["Show nodes on the world map"] then
+                    local p = f.__pts and (f.__pts.LEFT or f.__pts.TOPLEFT)
+                    if p and p[1] and p[1].__kind == "CheckButton" then box = p[1] end
+                end
+            end
+            assert(box, "test setup: the box of the option Show nodes on the world map")
+            ns.OpenOptionsAt("map")
+            local ok, err = pcall(function()
+                cost.add = 0.13
+                local ways = {
+                    { "the key", function() Gathercraft_WorldPins() end },
+                    { "the button", function() b.__scripts.OnClick(b, "LeftButton") end },
+                    { "/gcr worldpins", function() SlashCmdList.GATHERCRAFT("worldpins") end },
+                    { "the option", function() box:SetChecked(not box:GetChecked()) box.__scripts.OnClick(box) end },
+                }
+                for _, way in ipairs(ways) do
+                    local what = way[1]
+                    way[2]()
+                    assert(ns.db.worldPinsHidden == true and Count(C) == 0, ("%s, off: %d pins on the open map in the same frame"):format(what, Count(C)))
+                    assert(box:GetChecked() == false, what .. ", off: the option still shows on")
+                    ns.PinsPerf(true)
+                    way[2]()
+                    assert(not ns.db.worldPinsHidden and box:GetChecked() == true, what .. ", on: the setting or the option does not say on")
+                    Done()
+                    local st = ns.PinsPerfStats()
+                    assert(Count(C) == 60 and st.over == 0 and st.peak <= 2.0 + 1e-9 and st.frames >= 2,
+                        ("%s, on: %d of 60 pins, %d frames, largest %.2f ms, %d over 2 ms"):format(what, Count(C), st.frames, st.peak, st.over))
+                    local _, mini = ns.MiniPinCounts()
+                    assert(mini == mini0, ("%s: %d minimap pins in the zone, before %d"):format(what, mini, mini0))
+                end
+                -- /gcr worldpins off / on: as said, twice the same stays
+                SlashCmdList.GATHERCRAFT("worldpins off") SlashCmdList.GATHERCRAFT("worldpins off")
+                assert(ns.db.worldPinsHidden == true and Count(C) == 0, "/gcr worldpins off twice: not off")
+                SlashCmdList.GATHERCRAFT("worldpins on") SlashCmdList.GATHERCRAFT("worldpins on") Done()
+                assert(not ns.db.worldPinsHidden and Count(C) == 60, "/gcr worldpins on twice: not on")
+                -- the map closed: no call to the library; the next opening decides
+                Close()
+                local W = HBD_WORLD
+                local calls = function() return (W.adds[REF] or 0) + (W.rmOne[REF] or 0) + (W.rmAll[REF] or 0) end
+                local c0 = calls()
+                Gathercraft_WorldPins()
+                advance(1)
+                assert(calls() == c0 and ns.db.worldPinsHidden == true, ("off with the map closed: %d calls to the library"):format(calls() - c0))
+                Show(C)
+                assert(Count(C) == 0, ("opened after off: %d pins at once"):format(Count(C)))
+                Done() Close()
+                c0 = calls()
+                Gathercraft_WorldPins()
+                advance(1)
+                assert(calls() == c0 and not ns.db.worldPinsHidden, ("on with the map closed: %d calls to the library"):format(calls() - c0))
+                Show(C) Done()
+                assert(Count(C) == 60, ("opened after on: %d of 60 pins"):format(Count(C)))
+                -- the continent: none, off and on
+                Show(CONTINENT) Done()
+                Gathercraft_WorldPins() Gathercraft_WorldPins() Done()
+                assert(Count() == 0, ("the continent, off and on: %d of ours on it"):format(Count()))
+                Show(C) Done()
+                -- right-click: the options on the map's page
+                ns.ShowOptionsSection("general")
+                assert(not box.__parent.__shown, "test setup: the map's page still shown")
+                b.__scripts.OnClick(b, "RightButton")
+                assert(box.__parent.__shown and box:GetChecked() == true, "right-click: not the options on the map's page")
+                -- no map frame to put it on: no button, no error
+                assert(ns.PinsWorldButton({}) == false, "a button on a frame that is no map frame")
+            end)
+            cost.add = 0
+            ns.db.worldPinsHidden = nil
+            if ns.ToggleOptions then ns.ToggleOptions() end -- (the options window closed again)
+            assert(ok, err)
+
         elseif part == "cost" then
             -- R3 (cost per pin): /gcr perf counts what the pins of a build cost, by part; a pin its build gives colour and
             -- alpha is not coloured a second time by its show hook; a pin taken again, or one from the pool, with the same

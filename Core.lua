@@ -1505,6 +1505,7 @@ local function Help()
     print(L["  /gcr unreachable  - can't get to the current node: leave it out for a while"])
     print(L["  /gcr stop         - stop the farm run"])
     print(L["  /gcr pins         - show/hide map and minimap pins"])
+    print(L["  /gcr worldpins [on|off] - show/hide the nodes on the world map"])
     print(L["  /gcr list [filter] - list nodes in this zone"])
     print(L["  /gcr next [filter] - waypoint to nearest node"])
     print(L["  /gcr add <name>   - store a node manually"])
@@ -1555,6 +1556,17 @@ SlashCmdList.GATHERCRAFT = function(msg)
     elseif cmd == "pins" then
         if ns.TogglePins then
             ns.TogglePins()
+        else
+            Print(L["Pins are not available (HereBeDragons missing?)."])
+        end
+    elseif cmd == "worldpins" then
+        -- (0.2.6) nodes on the world map: on / off / switched - the option "Show nodes on the world map"
+        if ns.SetWorldPins then
+            local arg = rest:lower()
+            local want
+            if arg == "on" then want = true elseif arg == "off" then want = false end
+            local on = ns.SetWorldPins(want)
+            Print(on and L["Nodes on the world map: shown"] or L["Nodes on the world map: hidden"])
         else
             Print(L["Pins are not available (HereBeDragons missing?)."])
         end

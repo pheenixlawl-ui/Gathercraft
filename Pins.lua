@@ -2454,6 +2454,7 @@ end
 if WorldMapFrame then
     WorldMapFrame:HookScript("OnShow", Wrap("Pins", function()
         world.opened = true
+        if world.button == nil and world.MakeButton then world.MakeButton() end -- (0.2.6: the switch's button, once)
         if a1.measuring then a1.ft.openPending = true end -- (/gcr perf on: the frame of the opening)
         -- (0.2.6 A1 R1, Codex M3: the opening's work in the frame's A1 work; R2-M3: a rebuild asked for first)
         Timed("open", function()
@@ -2475,6 +2476,78 @@ if WorldMapFrame then
         end))
     end
 end
+
+-- (0.2.6, a player's wish of 30.11.2026) the nodes on the world map on / off: the key (Bindings.xml), the button on the
+-- world map, /gcr worldpins and the option "Show nodes on the world map" - one switch. The map open: by the one place
+-- that decides what the world map has (Reconcile) - off: all of ours off it at once, in one call; on: built in portions
+-- in the frame's 2 ms. Closed: nothing for the library (the next opening decides). The minimap stays as it is.
+-- on: true / false, nil = the other way round; gives what it is now
+ns.SetWorldPins = function(on)
+    if on == nil then on = not WorldPinsShown() end
+    on = on and true or false
+    if on ~= WorldPinsShown() then
+        ns.db.worldPinsHidden = (not on) or nil
+        Timed("change", Reconcile)
+    end
+    if ns.OptionsRefresh then ns.OptionsRefresh() end
+    world.ButtonLook()
+    return on
+end
+-- the button on the world map (top right on the map): click - the switch, right-click - the options on the map's page;
+-- made the first time the game's world map is shown (a map addon that shows its own map instead never shows it: no
+-- button, nothing else). wm: the frame to put it on (the tests); false when it cannot be made there
+world.buttonIcon = "Interface\\AddOns\\" .. ADDON_NAME .. "\\Media\\IconRound"
+function world.ButtonLook()
+    local b = world.button
+    if not b then return end
+    local shown = WorldPinsShown()
+    b.icon:SetDesaturated(not shown)
+    b:SetAlpha(shown and 1 or 0.6)
+    if GameTooltip:GetOwner() == b and b.ShowTip then b:ShowTip() end
+end
+function world.MakeButton(wm)
+    if wm == nil and world.button ~= nil then return world.button end
+    local on = wm or WorldMapFrame
+    local made = false
+    local ok = pcall(function()
+        if type(on) ~= "table" or type(on.GetFrameLevel) ~= "function" then return end
+        local b = CreateFrame("Button", wm and nil or "GathercraftWorldPinsButton", on)
+        local anchor = (type(on.ScrollContainer) == "table" and on.ScrollContainer) or on
+        b:SetSize(22, 22)
+        b:SetPoint("TOPRIGHT", anchor, "TOPRIGHT", -6, -6)
+        b:SetFrameLevel((on:GetFrameLevel() or 1) + 510)
+        b.icon = b:CreateTexture(nil, "ARTWORK")
+        b.icon:SetAllPoints()
+        b.icon:SetTexture(world.buttonIcon)
+        b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        b:SetScript("OnClick", function(_, button)
+            if button == "RightButton" then
+                if ns.OpenOptionsAt then ns.OpenOptionsAt("map") end
+            else
+                ns.SetWorldPins()
+            end
+        end)
+        function b:ShowTip()
+            GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+            GameTooltip:AddLine("Gathercraft", 1, 0.82, 0)
+            GameTooltip:AddLine(WorldPinsShown() and L["Nodes on the world map: shown"] or L["Nodes on the world map: hidden"], 1, 1, 1)
+            GameTooltip:AddLine(L["Click: show / hide. Right-click: options."], 0.8, 0.8, 0.8, true)
+            local key = GetBindingKey and GetBindingKey("GATHERCRAFT_WORLDPINS")
+            GameTooltip:AddLine(L["Key: %s"]:format(key or L["no key set (Key Bindings > AddOns > Gathercraft)"]), 0.8, 0.8, 0.8, true)
+            GameTooltip:Show()
+        end
+        b:SetScript("OnEnter", function(self) self:ShowTip() end)
+        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        made = b
+    end)
+    if wm == nil then
+        world.button = (ok and made) or false
+        world.ButtonLook()
+        return world.button
+    end
+    return (ok and made) or false
+end
+ns.PinsWorldButton = function(wm) return world.MakeButton(wm) end -- (the tests)
 
 -- /gcr pins: all node pins (world map and minimap) off, or both on again
 ns.TogglePins = function()

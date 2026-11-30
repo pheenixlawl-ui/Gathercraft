@@ -41676,6 +41676,7 @@ for _, part in ipairs({
     { "unchanged", "the run target's pin with its own ref: the world map's changes leave it (F2 §2)" },
     { "diag", "/gcr mapdiag status and the perf piece: the map registered, its maps below, ours and the grey ones, the generation, the pool, dirty, complete; closed: the last shown map; the fields English, in German a line that explains them (F2 §6, F2.1 §5; R1, Codex' deviation 5)" },
     { "onleave", "one OnLeave function for all node pins (F2 §5)" },
+    { "switch", "the nodes on the world map on / off - the key, the button on the world map, /gcr worldpins and the option one switch: open map off in the frame, on in portions of 2 ms; closed no call to the library; the continent none; the minimap as it is; the option shows it; right-click the map's options page (0.2.6, a player's wish)" },
     { "cost", "/gcr perf counts what the pins of a build cost by part; colour and alpha once a pin; the same look kept on a pin taken again, another size or icon set anew (R3, cost per pin)" },
     { "window", "after the opening or another map on the open one the world map's work may take up to 6 ms for 0.5 s, then 2 ms; a filter, a rebuild within the window, an import (also one within the window), the minimap pins keep 2 ms; /gcr perf counts the window apart (R3, Sven's variant B, R4-M2)" },
     { "keep", "a rebuild of the map shown keeps the pins still to be seen as they are (no Hide, no call to the library) and hides the rest in its frame, the check in the frame's 2 ms, the filters only for the kind whose filters changed; the map closed, the first opening shows them at once (R3, Codex R3-M1, R4-M1)" },
@@ -41691,7 +41692,7 @@ for _, part in ipairs({
     { "booking", "one booking for every way on and off the world map: mapdiag noquestie, opened, off - on the map and counted, the continent none; the library refuses the fifth - four counted; no frame in the pool on the map (Codex M2, R1)" },
 }) do
     step("Pins 0.2.6 A1: " .. part[1] .. " - " .. part[2], function()
-        assert(loadfile(ROOT .. "/tools/pins_a1_test.lua"))()(part[1], { ns = ns, fire = fire, advance = advance, player = player, profs = PROFS })
+        assert(loadfile(ROOT .. "/tools/pins_a1_test.lua"))()(part[1], { ns = ns, fire = fire, advance = advance, player = player, profs = PROFS, allFrames = allFrames })
     end)
 end
 
