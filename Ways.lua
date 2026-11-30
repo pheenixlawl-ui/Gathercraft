@@ -1027,6 +1027,9 @@ end
 local ENTRY_TILES = 2    -- squares around a place that are asked (2: 25 lookups)
 local ENTRY_YARDS = 50   -- the entry square's middle this near at the most
 local NEAR_YARDS = 50    -- a node nearer than this: the straight line
+M.NEAR_YARDS = NEAR_YARDS
+-- (0.2.6-luft1) a stretch of the way to the target that is estimated, not known, is drawn faint from this length on
+M.PALE_YARDS = 40
 local MAX_DETOUR = 3.0   -- times the straight line
 local SAME_SLACK = 50    -- yards on top of the rest of the shown way and your distance to it
 local TOLERANCES = { 5, 15, 20 } -- yards off the way of the net
@@ -3409,6 +3412,74 @@ do
             FS.Again()
         end
     end
+    -----------------------------------------------------------------------
+    -- (0.2.6-luft1; concept "Luftlinie" F2, F2.1 §1, F2.2) S1's FINAL result for the way from you to the run's
+    -- target of now - what the maps, the run window and the chat call go by (nav.res, read.result):
+    --   "net"      a way of the net is shown (which of its stretches are estimated: the display's style, below)
+    --   "nonet"    the zone has nothing a net could be made of - no piece of yours, no shared piece let in
+    --   "noentry", "noexit", "parts", "nodirected", "same", "long" - whatever a search that is done says when it
+    --              found no way (the search's own reasons): the net is there, no way of it leads to the target
+    --   "near"     the target is nearer than 50 yd: the straight line on purpose
+    --   "pending"  not known yet: the net is being built, the shared pieces are still being looked through, the
+    --              search goes on, the line of the way found is still being drawn
+    --   "other"    nothing to say: the target in another zone, your place not readable, your own pieces above the
+    --              net's limits, a search or a drawing given up
+    -- FS.KIND sorts them: "way" - the way shown is judged stretch by stretch; "plain" - the line is drawn as ever
+    -- and nothing is said; every other result (no entry in the table: the rule of F2.2, also for results to come)
+    -- means that no usable way leads to the target - the whole straight rest counts as estimated (nav.direct).
+    -- nav.hint: more than half of the rest to the target is estimated and drawn faint - the run window's line and
+    -- the chat call (only while a line is drawn at all).
+    -- A search's result stays the result for its target until another search for it is done (nav.fin): asking
+    -- anew every 25 yd does not make the line flicker. Another target, another zone or a net begun from nothing
+    -- drops it. A result that is not final says nothing and uses nothing up.
+    -----------------------------------------------------------------------
+    FS.KIND = { net = "way", near = "plain", pending = "plain", other = "plain" }
+    function FS.Checking()
+        local R = ns.WaysReceive
+        return R ~= nil and R.Checking ~= nil and R.Checking()
+    end
+    function FS.LineOn()
+        local db = ns.db
+        if ns.RouteLineLength and ns.RouteLineLength() == "off" then return false end
+        return not (db.routeLineHidden and db.routeLineMiniHidden)
+    end
+    function FS.Final(px, py)
+        if nav.core.state == "net" then
+            if disp.kind ~= "straight" then return "net" end
+            -- (the straight line of a way found: until its thread is done - or for good, when it was given up)
+            return (threadWant or keeping or req.active) and "pending" or "other"
+        end
+        if not net.ready then
+            if net.building or FS.Checking() then return "pending" end
+            if net.over then return "other" end
+            -- nothing to build a net of: the nearness is the rule here, as in a search
+            local tp = navRun.targetPoint
+            local dx, dy = tp.wx - px, tp.wy - py
+            if dx * dx + dy * dy < NEAR_YARDS * NEAR_YARDS then return "near" end
+            return "nonet"
+        end
+        if FS.Checking() then return "pending" end
+        return nav.fin or "pending"
+    end
+    -- At the end of every head tick (res: the result when the tick knows it, else it is worked out here)
+    function FS.Judge(res, px, py)
+        res = res or FS.Final(px, py)
+        local kind = FS.KIND[res]
+        local direct, hint = false, false
+        if kind == "way" then
+            hint = disp.StyleHint ~= nil and disp.StyleHint() or false
+        elseif kind == nil then
+            local tp = navRun.targetPoint
+            local dx, dy = tp.wx - px, tp.wy - py
+            direct = true
+            hint = dx * dx + dy * dy >= M.PALE_YARDS * M.PALE_YARDS
+        end
+        if hint and not FS.LineOn() then hint = false end
+        if res ~= nav.res or direct ~= nav.direct or hint ~= nav.hint then
+            nav.res, nav.direct, nav.hint = res, direct, hint
+            Told()
+        end
+    end
     -- a build is done: may its net be used? (asked right before it is)
     function FS.Fresh()
         return not net.bld.fz or Holds(net.bld, true)
@@ -3524,6 +3595,7 @@ end
 -- their direction or went. Whatever net was in use is not used any more.
 BuildAnew = function()
     net.ready, net.building, net.over, net.fresh = false, false, nil, 0
+    if nav then nav.fin = nil end -- ((luft1) what a search in the net before said is said no more)
     local hinted = net.left > 0
     FS.Reset()
     if hinted then Told() end -- ((S4a-4) the run window's hint goes with the net it was about)
@@ -3592,7 +3664,8 @@ local function Release()
 end
 
 local function Begin(run)
-    nav = { core = M.NewNav(), state = "none", asked = false, node = nil, nx = nil, ny = nil, tmap = nil, source = nil, stamp = -1 }
+    nav = { core = M.NewNav(), state = "none", asked = false, node = nil, nx = nil, ny = nil, tmap = nil, source = nil, stamp = -1,
+        res = "other", direct = false, hint = false, fin = nil } -- ((luft1) the final result, see FS.Final)
     navRun = run
     net.mapID, net.ready, net.building, net.over, net.fresh = nil, false, false, nil, 0
     FS.Leave()
@@ -3702,6 +3775,7 @@ local function Tick(run, px, py, instance)
         CancelRequest()
         nav.asked = false -- (readable again: asked anew)
         SetState("none")
+        FS.Judge("other")
         return "none"
     end
     local nx, ny, tmap = node.x, node.y, tp.mapID
@@ -3715,6 +3789,7 @@ local function Tick(run, px, py, instance)
         CancelRequest()
         nav.asked = false
         SetState(instance == run.instance and "line" or "none")
+        FS.Judge("other")
         return nav.state
     end
     -- another node, or the same node at another place: nothing of the old one is kept
@@ -3723,6 +3798,7 @@ local function Tick(run, px, py, instance)
         CancelRequest()
         nav.node, nav.nx, nav.ny, nav.tmap, nav.inst = node, nx, ny, tmap, instance
         nav.core.have, nav.asked = false, false
+        nav.fin = nil
     end
     -- the net is the one of the zone you are in, and only that zone's
     local w, h
@@ -3738,6 +3814,7 @@ local function Tick(run, px, py, instance)
             if ctx then M.Drop(ctx) end
         end
         SetState("line")
+        FS.Judge("other")
         return "line"
     end
     if net.mapID ~= mapID then
@@ -3747,6 +3824,7 @@ local function Tick(run, px, py, instance)
         CancelRequest()
         nav.asked = false
         net.mapID, net.w, net.h = mapID, w, h
+        nav.fin = nil
         FS.Leave() -- ((R1) what waited for a build in the zone you left is dropped)
         BuildAnew()
     end
@@ -3766,6 +3844,7 @@ local function Tick(run, px, py, instance)
     end
     if net.ready and not nav.asked and not net.over then Ask(px, py, instance) end
     SetState(nav.core.state == "net" and "net" or "line")
+    FS.Judge(nil, px, py)
     return nav.state
 end
 
@@ -3908,6 +3987,8 @@ local function Step()
             q.opsKind = kind
             local used = M.QueryStep(ctx, Ops(kind, 200, stageStart))
             if q.done then
+                -- ((luft1) a search that is done: its reason is the final result while no way is shown)
+                if q.result == "net" then nav.fin = nil else nav.fin = q.reason end
                 if q.result == "net" then
                     req.stage, req.i = "world", 0
                 elseif nav.core.state == "net" and q.reason ~= "near" and MarkHolds(true) then
@@ -4018,6 +4099,7 @@ local function Work()
     end
     if req.active and now - req.t0 > REQUEST_SECONDS then
         req.active, keeping = false, false
+        if nav then nav.fin = "other" end -- ((luft1) a search given up says nothing of the ways)
         diag.late = diag.late + 1
         Withdraw()
     end
@@ -4070,6 +4152,8 @@ end)
 --   n       its points;  yards: its length (you - net - node);  cost: the search's cost (to look at only)
 --   source  "net" or "line";  guessed: yards of guessed edges in it;  percent: their share of the way of the net
 --   seg, pos  where you are on it;  serial: counts whenever what is shown changes;  pub: at every new way
+--   (0.2.6-luft1) result: S1's final result for the way to the target (see FS.Final);  direct: no usable way leads
+--   there - the whole straight rest counts as estimated;  hint: more than half of the rest is estimated (and faint)
 ns.WaysRead = Wrap("Ways", function(run)
     local t0 = Enter()
     if nav and run == navRun and Valid(run) then
@@ -4082,7 +4166,12 @@ ns.WaysRead = Wrap("Ways", function(run)
         read.source, read.guessed, read.percent = "net", b.guess, b.percent
         read.seg, read.pos = disp.seg, disp.pos
         read.straight = disp.kind == "straight"
+        read.result, read.direct, read.hint = nav.res, false, nav.res == "net" and nav.hint
     else
+        -- ((luft1) a way just taken back: nothing is final before the next tick)
+        local mine = nav ~= nil and run == navRun and FS.KIND[nav.res] ~= "way"
+        read.result = mine and nav.res or (nav ~= nil and run == navRun and "pending" or "other")
+        read.direct, read.hint = mine and nav.direct, mine and nav.hint
         local state = nav and run == navRun and nav.state or "none"
         if state == "net" then state = "line" end
         read.state, read.points, read.n, read.yards, read.cost = state, nil, 0, 0, 0

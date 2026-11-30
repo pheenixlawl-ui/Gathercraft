@@ -1042,6 +1042,12 @@ function R.Free()
     local st = W.State()
     return st.useForeign == true and free.db ~= nil and free.db == ns.db and free.usage == st.usage
 end
+-- (0.2.6-luft1) Are the shared pieces still being looked through for the net - Sync and "Use shared ways" on, the
+-- release not given yet (a login, a change of the switches)? What S1 says of a way is not final until then.
+function R.Checking()
+    local st = W.State()
+    return st.useForeign == true and not (free.db ~= nil and free.db == ns.db and free.usage == st.usage)
+end
 -- The pieces the message being taken in has written so far, as they were before it: { [zone * 2^24 + key] = the
 -- number of before, false: there was none } - nil when no message has written into the store read now. Made from
 -- the message's own list of what to take back, as far as it has grown (the first entry of a piece is the booked one).

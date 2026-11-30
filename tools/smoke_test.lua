@@ -41524,6 +41524,12 @@ for _, part in ipairs({ "net", "priority", "limits", "booked", "switches", "stam
         assert(loadfile(ROOT .. "/tools/ways_shared_test.lua"))()(part, { ns = ns, fire = fire, advance = advance, slash = slash, root = ROOT, WAYS = WAYS, PathsWorld = PathsWorld, player = player })
     end)
 end
+-- (0.2.6-luft1) "Luftlinie": the way to the target that is estimated is drawn faint and said
+for _, part in ipairs({ "result" }) do
+    step("Luftlinie: " .. part, function()
+        assert(loadfile(ROOT .. "/tools/ways_estimated_test.lua"))()(part, { ns = ns, fire = fire, advance = advance, slash = slash, root = ROOT, WAYS = WAYS, player = player })
+    end)
+end
 -- (0.2.5 a9, the merge of the release 0.2.4 - Codex' points from the look at the probe merge) the node messages'
 -- sending of 0.2.4 and the ways' P and W through the one send tick, together; the login of 0.2.4 with the ways' sync on
 for _, m in ipairs({
