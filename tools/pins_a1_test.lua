@@ -1644,9 +1644,59 @@ return function(part, H)
                 end)
                 ns.HiddenByProfession = filter
                 assert(ok5, err5)
+                -- 6. Codex R4-M1: the filters looked at only for the kind whose filters changed. 300 herbs shown, only the
+                -- chest box switched, each Hide 0.02 ms and each call of the (unchanged) profession filter 0.01 ms: all 300
+                -- seen in the frame of the rebuild, no Hide, no frame over 2 ms; with 20 chests shown and the chest box
+                -- off, the chests go in the frame of the rebuild and the herbs stay
+                local h6, ch6, l6 = {}, {}, {}
+                for i = 1, 300 do h6[i] = N("o1618", "Peacebloom", "herb", 0.02 + (i % 20) * 0.045, 0.02 + math.floor(i / 20) * 0.06) l6[i] = h6[i] end
+                for i = 1, 20 do ch6[i] = N("o2843", "Battered Chest", "chest", 0.04 + i * 0.045, 0.97) end
+                ns.db.nodes[C] = l6
+                ns.db.chestsHidden = nil
+                c.Open(C) ns.NotifyNodesChanged() advance(1) Done()
+                assert(c.Count(h6) == 300, ("R4-M1, test setup: %d of 300 herbs seen"):format(c.Count(h6)))
+                local filter6, checks6 = ns.HiddenByProfession, 0
+                ns.HiddenByProfession = function(n)
+                    checks6 = checks6 + 1
+                    fake = fake + 0.01
+                    return filter6(n)
+                end
+                local ok6, err6 = pcall(function()
+                    for _, off in ipairs({ true, false }) do
+                        local what = off and "chests off" or "chests on"
+                        Costly()
+                        wipe(hid)
+                        ns.PinsPerf(true)
+                        ns.db.chestsHidden = off or nil
+                        ns.NotifyNodesChanged() advance(0.3)
+                        assert(c.Count(h6) == 300 and HidOf(h6) == 0,
+                            ("R4-M1, %s, the filter 0.01 ms a call: %d of 300 herbs seen in the frame of the rebuild, %d of them hidden"):format(what, c.Count(h6), HidOf(h6)))
+                        Done() advance(2)
+                        local st6 = ns.PinsPerfStats()
+                        assert(st6.over == 0 and st6.peak <= 2.0 + 1e-9 and HidOf(h6) == 0 and c.Count(h6) == 300,
+                            ("R4-M1, %s: largest frame %.2f ms, %d over 2 ms, %d herbs hidden, %d of 300 seen (%d filter calls)"):format(what, st6.peak, st6.over, HidOf(h6), c.Count(h6), checks6))
+                    end
+                    -- the opposite case: chests that are not wanted any more go in the frame of the rebuild
+                    for _, n in ipairs(ch6) do l6[#l6 + 1] = n end
+                    ns.NotifyNodesChanged() advance(1) Done()
+                    assert(c.Count(ch6) == 20, ("R4-M1, test setup: %d of 20 chests seen"):format(c.Count(ch6)))
+                    Costly()
+                    wipe(hid)
+                    ns.PinsPerf(true)
+                    ns.db.chestsHidden = true
+                    ns.NotifyNodesChanged() advance(0.3)
+                    assert(c.Count(ch6) == 0 and c.Count(h6) == 300 and HidOf(h6) == 0,
+                        ("R4-M1, 20 chests and the chest box off: in the frame of the rebuild %d chests seen, %d of 300 herbs, %d herbs hidden"):format(c.Count(ch6), c.Count(h6), HidOf(h6)))
+                    Done() advance(2)
+                    local st6 = ns.PinsPerfStats()
+                    assert(st6.over == 0 and st6.peak <= 2.0 + 1e-9, ("R4-M1, 20 chests off: largest frame %.2f ms, %d over 2 ms"):format(st6.peak, st6.over))
+                end)
+                ns.HiddenByProfession = filter6
+                ns.db.chestsHidden = nil
+                assert(ok6, err6)
                 -- the continent: none of ours at once
                 c.Open(CONTINENT)
-                assert(c.Count(few) == 0, ("the world map on the continent: %d herbs seen at once"):format(c.Count(few)))
+                assert(c.Count(h6) == 0, ("the world map on the continent: %d herbs seen at once"):format(c.Count(h6)))
                 Done()
             end)
             for icon in pairs(costly) do rawset(icon, "Hide", nil) end

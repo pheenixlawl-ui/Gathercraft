@@ -1551,15 +1551,38 @@ function world.Present(map)
     end
     return s
 end
-function world.Valid(w)
+-- (R4, Codex R4-M1) where it is and what it is - no filter: on the library where its node is, the same grey look, a map
+-- of the world map's zone, its node still in the map's list (a grey report still waiting there), not off by mapdiag
+function world.Placed(w)
     local n, map = w.node, w.mapID
     if not (n and w.isWorld and not w.isTarget and w.reg and w.regMap == map and w.regX == n.x and w.regY == n.y) then return false end
     local p = n.pendingReport
     if w.regGrey ~= (p and true or nil) then return false end
     if not (WorldPinsShown() and world.maps[map]) or (diagOn and DiagHides(n)) then return false end
     if p and not (p.x == n.x and p.y == n.y and PendingEligible(map)) then return false end
-    if not world.Present(map)[p or n] then return false end
-    return Kept(map, n)
+    return world.Present(map)[p or n] and true or false
+end
+function world.Valid(w) return world.Placed(w) and Kept(w.mapID, w.node) end
+-- (R4, Codex R4-M1) what the filters of a kind of node (herb, ore, chest) are now, as one string: the profession filter,
+-- the chest box, the grey nodes hidden with the skill of the kind, the zones the map follows. A rebuild looks at the
+-- filters of a shown pin only when its kind's string is another than at the rebuild before: a switch of the chest box
+-- leaves every herb and ore as it is - no check, no Hide.
+function world.Keys(t)
+    local k = {}
+    for key, v in pairs(t or {}) do if v then k[#k + 1] = tostring(key) end end
+    table.sort(k)
+    return table.concat(k, ",")
+end
+function world.KindsNow()
+    local db = ns.db
+    local zones = db.mapFollowsZones and (world.Keys(db.disabledZones) .. "/" .. world.Keys(db.disabledContinents) .. "/" .. world.Keys(db.disabledKinds)) or "-"
+    local s = {}
+    for _, t in ipairs({ "herb", "ore", "chest" }) do
+        local sk = skillNow[t]
+        local grey = (HideGrey() and t ~= "chest") and (sk and (sk[1] .. "/" .. sk[2] .. "/" .. tostring(sk[3])) or tostring(sk)) or "-"
+        s[t] = table.concat({ tostring(ns.HiddenByProfession({ type = t }) and true or false), tostring(t == "chest" and db.chestsHidden and true or false), grey, zones }, "|")
+    end
+    return s
 end
 -- a node changed by itself after a rebuild: the pin kept for it is not sure any more - out of sight until its spot takes
 -- it again (moved, a node of ours where a grey report was, a report gone)
@@ -2197,18 +2220,29 @@ local function Rebuild()
         -- the map open or not: 0.2.2 W1 - one by one HereBeDragons goes over every pin the map holds for each of them.)
         -- (R2, Codex R2-M2) not all of it in this frame: the old spots and the minimap pins are taken down in portions,
         -- before the new is built (world.Down). (R3, Codex R3-M1) The world map pins shown now: the ones still to be seen
-        -- as they are stay (world.Valid - no Hide, the new build takes them again where they are), the rest is hidden at
-        -- once, before the frame is drawn. The check is the frame's A1 work too (the filters in it, Codex M3): when its
-        -- time is up, the pins not checked yet are hidden as before the check - nothing not to be seen stays in sight;
-        -- the build shows them again where they are
+        -- as they are stay (no Hide, the new build takes them again where they are), the rest is hidden at once, before
+        -- the frame is drawn. (R4, Codex R4-M1) Where and what each one is - no filter, a few lookups - for all of them;
+        -- the filters only for the kinds whose filters are not the ones of the rebuild before (world.KindsNow): those are
+        -- the pins that may not be wanted any more. They are the frame's A1 work (Codex M3): when its time is up, the
+        -- ones of these kinds not checked yet are hidden - the build shows them again where they are wanted. A pin of a
+        -- kind whose filters did not change is never hidden unchecked.
         world.present = {}
+        if WorldPinsShown() or MiniPinsShown() then CheckSkills() end -- (the grey nodes: the skill of now)
+        local was = world.kindWas
+        local now = world.KindsNow()
+        world.kindWas = now
         if WorldOpen() then
             local ng = world.rgen + 1
             local over = false
             for pin in pairs(worldShown) do
                 if pin.node and not pin.isTarget then
-                    if not over and a1.Over() then over = true end
-                    if not over and world.Valid(pin) then
+                    local t = pin.node.type
+                    local keep = world.Placed(pin)
+                    if keep and not (was and now[t] and was[t] == now[t]) then
+                        if not over and a1.Over() then over = true end
+                        keep = not over and Kept(pin.mapID, pin.node)
+                    end
+                    if keep then
                         pin.okgen = ng
                     else
                         pin.okgen = nil
