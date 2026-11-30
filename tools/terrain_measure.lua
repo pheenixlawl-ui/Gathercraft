@@ -3,8 +3,11 @@
 -- highest point on a zone change, the frames of unpacking (the loader's own work in each) and the time of one
 -- ns.TerrainClass. Only measures; changes nothing.
 --
---   luajit tools/terrain_measure.lua <Gathercraft folder> [jit=off|on] [zones=all]
+--   luajit tools/terrain_measure.lua <Gathercraft folder> [jit=off|on] [zones=all] [late=0.9]
 --
+-- (0.2.6-terrain2) late=<ms>: Codex' probe on the real clock - in each zone's first frame the loader's second look
+-- at the clock comes <ms> later (as if the frame's first work had taken that long); the frame times are read with
+-- the same clock, so the late time is in them.
 -- jit=off (the default) runs LuaJIT's interpreter: nearer to the game's Lua 5.1, which is slower still - the
 -- loader's portions are cut by the clock, so a slower Lua makes more frames, not longer ones. The clock is the
 -- high-resolution counter of Windows (ffi) where there is one, else os.clock (1 ms steps on Windows).
@@ -18,7 +21,7 @@ end
 if jit and opts.jit ~= "on" then jit.off() jit.flush() end
 
 -- the clock in ms
-local Clock
+local Clock, hires
 do
     local ok, ffi = pcall(require, "ffi")
     if ok and ffi.os == "Windows" then
@@ -27,9 +30,18 @@ do
         ffi.C.QueryPerformanceFrequency(f)
         local per = tonumber(f[0]) / 1000
         Clock = function() ffi.C.QueryPerformanceCounter(c) return tonumber(c[0]) / per end
+        hires = true
     else
         Clock = function() return os.clock() * 1000 end
     end
+end
+-- (late=) the clock the loader and the frame times read: the real one, plus the late time once per zone
+local LATE = tonumber(opts.late or "0") or 0
+local shift, calls, armed = 0, 0, false
+local function LoaderClock()
+    calls = calls + 1
+    if armed and calls == 2 then shift = shift + LATE end
+    return Clock() + shift
 end
 
 -- the little of the game the two files need
@@ -42,6 +54,7 @@ CreateFrame = function()
     function f:Hide() self.shown = false end
     function f:Show() self.shown = true end
     function f:SetScript(k, fn) self.scripts[k] = fn end
+    function f:GetScript(k) return self.scripts[k] end
     function f:RegisterEvent() end
     frames[#frames + 1] = f
     return f
@@ -61,11 +74,12 @@ local D = GathercraftTerrainData
 ns.PathsGrid = function(mapID) local z = D.zones[D.same[mapID] or mapID] if z then return z.w, z.h end end
 ns.PathsZoneSize = function(mapID) local z = D.zones[D.same[mapID] or mapID] if z then return z.yw, z.yh end end
 assert(loadfile(ROOT .. "/Terrain.lua"))("Gathercraft", ns)
+ns.TerrainClock = LoaderClock
 local m2 = Full()
 local chars, zones = 0, 0
 for _, z in pairs(D.zones) do chars, zones = chars + #z.data, zones + 1 end
-print(("terrain measure (%s, %s)"):format(jit and (jit.status() and "LuaJIT, JIT on" or "LuaJIT, JIT off") or _VERSION,
-    Clock == debugprofilestop and "high-resolution clock" or "os.clock"))
+print(("terrain measure (%s, %s%s)"):format(jit and (jit.status() and "LuaJIT, JIT on" or "LuaJIT, JIT off") or _VERSION,
+    hires and "high-resolution clock" or "os.clock", LATE > 0 and (", each zone's first portion %.2f ms late"):format(LATE) or ""))
 print(("file Data/Terrain.lua %d bytes, %d zones, %d data characters"):format(size, zones, chars))
 print(("Lua memory: %.0f KB before, %.0f KB after Data/Terrain.lua (+%.0f KB), %.0f KB after Terrain.lua (+%.0f KB)"):format(m0, m1, m1 - m0, m2, m2 - m1))
 
@@ -74,9 +88,12 @@ local function Unpack(mapID, watchPeak)
     assert(ns.TerrainRequest(mapID), "not taken: " .. mapID)
     local work, longest, n, peak = 0, 0, 0, KB()
     while not ns.TerrainReady(mapID) do
-        local t0 = Clock()
+        calls, armed = 0, n == 0 and LATE > 0
+        local t0 = LoaderClock()
+        calls = 0 -- (Tick's own start is look 1, the loader's first look after it look 2)
         ns.TerrainTick()
-        local dt = Clock() - t0
+        armed = false
+        local dt = LoaderClock() - t0
         n, work = n + 1, work + dt
         if dt > longest then longest = dt end
         NOW = NOW + 1 / 60
