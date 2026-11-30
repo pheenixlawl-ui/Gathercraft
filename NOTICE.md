@@ -56,6 +56,8 @@ docs/icon.png, docs/banner.png) as the name or branding of your own version.
   Questie database, used on the same terms as above. Converted (filtered to the
   trainers of the skill plan's professions, their rank read from the English
   title) by tools/import_trainers.py.
+- **Data/Terrain.lua** - Terrain data (walkable/steep/water per 25-yd cell) derived from the WoW: Forever client terrain. No models or textures are included.
+  Client build 1.60.1.71139; made by a local tool of the Gathercraft project.
 - **Libs/HereBeDragons** - HereBeDragons by Nevcairiel, BSD license, bundled
   with CallbackHandler-1.0 (BSD) and LibStub (public domain).
 - **Libs/LibDataBroker-1.1** - LibDataBroker by tekkub, under its own license.
