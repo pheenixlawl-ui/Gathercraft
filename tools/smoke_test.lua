@@ -41576,6 +41576,7 @@ for _, part in ipairs({
     { "alias2", "R1 N1: ready for 2521 and 2665 when both were asked for" },
     { "enabled", "for T2: ns.TerrainEnabled and the loader follow the terrain switch and the S1 switch - off: no unpacking, the job ends, the zone goes; on: the player's zone" },
     { "perf", "for T2: /gcr perf on has a part Terrain with the loader's frames" },
+    { "driver", "T2 Nachtrag 2 B: ns.TerrainStep keeps its absolute deadline, also with the first look late; with a driver the own frame does nothing; the driver switched while unpacking - nothing lost, nothing twice" },
 }) do
     step("Terrain T1: " .. part[1] .. " - " .. part[2], function()
         assert(loadfile(ROOT .. "/tools/terrain_test.lua"))()(part[1], { ns = ns, fire = fire, slash = slash, advance = advance, player = player,

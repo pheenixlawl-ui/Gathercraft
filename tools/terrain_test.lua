@@ -25,6 +25,9 @@
 --              "Route line and arrow follow your ridden paths": off - no unpacking, the job ends, the zone is let go;
 --              on again - the player's zone
 --   perf       (for T2) /gcr perf on has a part "Terrain" with the loader's frames
+--   driver     (T2 Nachtrag 2, part B) ns.TerrainStep(deadline) works up to an absolute deadline on the loader's clock
+--              (also with the first look late) and says whether work is left; ns.TerrainSetDriver(true): the loader's
+--              own frame does nothing; the driver switched while unpacking: nothing lost, nothing done twice
 local BUILD = "1.60.1.71139"
 local SENTENCE = "Terrain data (walkable/steep/water per 25-yd cell) derived from the WoW: Forever client terrain. No models or textures are included."
 local CITIES = { 1453, 1454, 1455, 1456, 1457, 1458 }
@@ -575,6 +578,64 @@ return function(part, H)
             local total, calls = line:match("Terrain ([%d.]+) ms %([%d.]+ ms/s, longest [%d.]+ ms, (%d+) calls%)")
             assert(total, "no part Terrain in the line: " .. line)
             assert(tonumber(calls) >= frames, ("Terrain counted %s calls, %d frames unpacked"):format(calls, frames))
+
+        elseif part == "driver" then
+            assert(type(ns.TerrainStep) == "function" and type(ns.TerrainSetDriver) == "function", "no ns.TerrainStep or ns.TerrainSetDriver")
+            local expect = assert(loadfile(H.root .. "/tools/terrain_expect.lua"))()[1413]
+            local function Hash(id)
+                local z, hash = D.zones[id], 0
+                for ty = 0, z.h - 1 do
+                    for tx = 0, z.w - 1 do hash = (hash * 31 + Value(id, tx, ty)) % 2147483647 end
+                end
+                return hash
+            end
+            local told = Told()
+            Unpack(1411)
+            assert(ns.TerrainStep(0) == false, "work left with a zone ready and none asked for")
+            -- the deadline is kept: 0.60 ms from now, with the first look after the start 0.30 ms late too
+            local now, calls, bumpAt, bump = 0, 0, 0, 0
+            local function Clock2()
+                calls = calls + 1
+                now = now + 0.01
+                if calls == bumpAt then now = now + bump end
+                return now
+            end
+            ns.TerrainClock = Clock2
+            assert(ns.TerrainRequest(1413))
+            for _, late in ipairs({ 0, 0.30 }) do
+                calls, bumpAt, bump = 0, 2, late
+                local dl = now + 0.60
+                local left = ns.TerrainStep(dl)
+                assert(left == true, "no work left after one step")
+                assert(now <= dl + 0.03, ("the step went %.2f ms past its deadline (late %.2f)"):format(now - dl, late))
+            end
+            -- a deadline already past: nothing done
+            local row = ns.TerrainState().job.row
+            local frames = ns.TerrainState().job.frames
+            assert(ns.TerrainStep(now - 1) == true and ns.TerrainState().job.row == row and ns.TerrainState().job.frames == frames,
+                "a step with its deadline past did work")
+            -- a driver: the loader's own frame does nothing, and it is not even shown
+            ns.TerrainSetDriver(true)
+            local f0 = ns.TerrainState().job.frames
+            for _ = 1, 5 do ns.TerrainTick() end
+            assert(ns.TerrainState().job.frames == f0, "the loader's own frame worked with a driver")
+            -- the driver goes on, then gives the loader its own frames back: nothing lost, nothing twice, ready once
+            calls, bumpAt = 0, 0
+            for _ = 1, 4 do ns.TerrainStep(now + 1.0) end
+            assert(ns.TerrainState().job.frames == f0 + 4, "four steps were not four portions")
+            ns.TerrainSetDriver(false)
+            local mark = #told
+            Finish(1413)
+            assert(Count(told, "ready 1413", mark + 1) == 1 and #told == mark + 1, "ready not once: " .. table.concat(told, ", ", mark + 1))
+            assert(ns.TerrainStep(now + 1) == false, "work left after the zone is ready")
+            assert(Hash(1413) == expect.hash, "the Barrens differ from the generator's after the driver changed")
+            -- switched off: no step works
+            ns.db.routeTerrainOff = true
+            ns.TerrainOptionChanged()
+            assert(ns.TerrainStep(now + 1) == false and not ns.TerrainReady(1413), "a step with the switch off")
+            ns.db.routeTerrainOff = nil
+            ns.TerrainOptionChanged()
+            ns.TerrainSetDriver(false)
         else
             error("terrain test: no part " .. tostring(part))
         end
