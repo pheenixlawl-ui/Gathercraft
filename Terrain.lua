@@ -431,7 +431,7 @@ function ns.TerrainState()
             longest = ready.longest, seconds = ready.seconds },
         job = job and { map = job.map, id = job.id, row = job.row, frames = job.frames, work = job.work, longest = job.longest,
             inHeader = job.inHeader == true, player = job.player },
-        driver = driver,
+        driver = driver, own = frame:IsShown() and true or false,
         refused = lastRefused, failed = lastFailed,
     }
 end
