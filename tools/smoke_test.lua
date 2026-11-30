@@ -1890,7 +1890,13 @@ step("Slash commands", function()
         slash(c) advance(0.5)
     end
 end)
-step("Sync 0.2.6: a message of a guild member with 10 new nodes builds the names we know once at most - the same names as a full build, also after a node of ours or one harvested (Sven's 6.4 ms)", function()
+-- (0.2.6-m1c, Codex' N1 of the switch's round 1: what "the same" means here) Every check below compares with a full
+-- build of the names at that moment (Full): after the message, after a node of ours, after one harvested, after a node
+-- of ours with another name. Against the state before the names cache (751f0e0) the names are the same after a full
+-- build and after an import; right after a single change of ours they are NOT the same in time: the cache knows our
+-- new name at once, the state before only after its next build (Claude's decision of 30.11.: it stays so - it is the
+-- name a full build gives).
+step("Sync 0.2.6: a message of a guild member with 10 new nodes builds the names we know once at most - the same names as a full build at every check (the state before: the same after a full build and after an import, not at once after a single change)", function()
     slash("sync on")
     local M = 1412
     local keepList = ns.db.nodes[M]
