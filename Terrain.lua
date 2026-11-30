@@ -103,9 +103,18 @@ local function UnpackZone(job)
         end
         return v
     end
+    -- (R1 M3) the portion is counted from the frame's start (Tick sets job.frameStart before it resumes this), the
+    -- header and its tables too: they give way as the squares do
+    local function GiveWay()
+        if Clock() - job.frameStart >= BUDGET then coroutine.yield() end
+    end
+    GiveWay()
     local D = Get(8)
     local dic = {}
-    for i = 0, D - 1 do dic[i] = Get(24) end
+    for i = 0, D - 1 do
+        dic[i] = Get(24)
+        if i % CHECK == CHECK - 1 then GiveWay() end
+    end
     local nsym = D + 1 + 2 * NLEN
     local count, lens, offs, sym = {}, {}, {}, {}
     for l = 0, MAXBITS do count[l] = 0 end
@@ -113,6 +122,7 @@ local function UnpackZone(job)
         local l = Get(4)
         lens[s] = l
         count[l] = count[l] + 1
+        if s % CHECK == CHECK - 1 then GiveWay() end
     end
     offs[1] = 0
     for l = 1, MAXBITS - 1 do offs[l + 1] = offs[l] + count[l] end
@@ -120,9 +130,10 @@ local function UnpackZone(job)
         local l = lens[s]
         if l > 0 then sym[offs[l]] = s offs[l] = offs[l] + 1 end
     end
+    GiveWay()
     local up0 = D + 1 + NLEN
     local tPrev, vPrev, tCur, vCur, buf, rows = {}, {}, {}, {}, {}, {}
-    local since, start = 0, Clock()
+    local since = 0
     for y = 1, h do
         local x, last = 1, nil
         while x <= w do
@@ -183,10 +194,7 @@ local function UnpackZone(job)
                 since = since + 1
                 if since >= CHECK then
                     since = 0
-                    if Clock() - start >= BUDGET then
-                        coroutine.yield()
-                        start = Clock()
-                    end
+                    GiveWay()
                 end
             end
             if isUp then last = tCur[x - 1] end
@@ -211,10 +219,9 @@ local function UnpackZone(job)
         job.row = y
         tPrev, tCur = tCur, tPrev
         vPrev, vCur = vCur, vPrev
-        if y < h and Clock() - start >= BUDGET then
+        if y < h then
             since = 0
-            coroutine.yield()
-            start = Clock()
+            GiveWay()
         end
     end
     if pos - 1 ~= #data then error("terrain data: the stream does not end with the zone", 0) end
@@ -282,6 +289,7 @@ local function Tick(self)
     local j = job
     if not j then self:Hide() return end
     local t0 = Clock()
+    j.frameStart = t0 -- (R1 M3) the portion runs from here, whatever the coroutine does first
     local ok, rows = coroutine.resume(j.co, j)
     local spent = Clock() - t0
     j.frames, j.work = j.frames + 1, j.work + spent

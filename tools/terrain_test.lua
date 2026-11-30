@@ -457,12 +457,13 @@ return function(part, H)
             -- Codex' probe: the first look at the clock after the frame's start comes 0.90 ms late (the header's work)
             local now, calls = 0, 0
             local bump = 0.90
-            ns.TerrainClock = function()
+            local function Late()
                 calls = calls + 1
                 now = now + 0.01
                 if calls == 2 then now = now + bump end
                 return now
             end
+            ns.TerrainClock = Late
             assert(ns.TerrainRequest(1413))
             calls = 0
             local t0 = now
@@ -483,6 +484,7 @@ return function(part, H)
             -- the header gives way: 1.30 ms late, the first frame stops before the first row
             Unpack(1411)
             now, calls, bump = 0, 0, 1.30
+            ns.TerrainClock = Late
             assert(ns.TerrainRequest(1413))
             calls = 0
             ns.TerrainTick()
