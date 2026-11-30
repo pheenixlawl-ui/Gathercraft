@@ -1069,8 +1069,13 @@ local function Build()
     AddCheck("Show nodes on the world map",
         function() return not ns.db.worldPinsHidden end,
         function(on)
-            ns.db.worldPinsHidden = not on or nil
-            ns.NotifyNodesChanged()
+            -- (0.2.6: the same switch as the key, the button on the world map and /gcr worldpins - Pins.lua)
+            if ns.SetWorldPins then
+                ns.SetWorldPins(on)
+            else
+                ns.db.worldPinsHidden = not on or nil
+                ns.NotifyNodesChanged()
+            end
         end)
     AddCheck("Show nodes on the minimap",
         function() return not ns.db.miniPinsHidden end,
@@ -1526,6 +1531,14 @@ end
 local function ToggleOptions()
     options:SetShown(not options:IsShown())
 end
+-- (0.2.6) the window shows a switch changed elsewhere (the key, the button on the world map, a slash command)
+ns.OptionsRefresh = function() if options:IsShown() then options:Refresh() end end
+-- (0.2.6) the window open on one of its pages (the button on the world map, right-click: the map's page)
+ns.OpenOptionsAt = function(key)
+    options:Show()
+    ShowSection(key)
+    options:Refresh()
+end
 
 ---------------------------------------------------------------------------
 -- Minimap button
@@ -1596,6 +1609,7 @@ local function BindingNames()
     BINDING_NAME_GATHERCRAFT_SKIP = L["Skip current node (empty)"]
     BINDING_NAME_GATHERCRAFT_ZONES = L["Zones and materials window"]
     BINDING_NAME_GATHERCRAFT_QUEST = L["Questing mode on / off"]
+    BINDING_NAME_GATHERCRAFT_WORLDPINS = L["Show / hide nodes on the world map"]
 end
 BindingNames()
 table.insert(ns.languageListeners, BindingNames)
@@ -1603,6 +1617,8 @@ table.insert(ns.languageListeners, BindingNames)
 function Gathercraft_ToggleRun() ToggleRun() end
 function Gathercraft_Skip() ns.SkipNode() end
 function Gathercraft_Zones() ns.ToggleZones() end
+-- (0.2.6) nodes on the world map on / off - the option "Show nodes on the world map" (Pins.lua)
+function Gathercraft_WorldPins() if ns.SetWorldPins then ns.SetWorldPins() end end
 
 ---------------------------------------------------------------------------
 -- Init
