@@ -108,6 +108,7 @@ local function UnpackZone(job)
     local function GiveWay()
         if Clock() - job.frameStart >= BUDGET then coroutine.yield() end
     end
+    job.inHeader = true
     GiveWay()
     local D = Get(8)
     local dic = {}
@@ -131,6 +132,7 @@ local function UnpackZone(job)
         if l > 0 then sym[offs[l]] = s offs[l] = offs[l] + 1 end
     end
     GiveWay()
+    job.inHeader = false
     local up0 = D + 1 + NLEN
     local tPrev, vPrev, tCur, vCur, buf, rows = {}, {}, {}, {}, {}, {}
     local since = 0
@@ -392,7 +394,8 @@ function ns.TerrainState()
     return {
         ready = ready and { map = ready.map, id = ready.id, bytes = ready.bytes, work = ready.work, frames = ready.frames,
             longest = ready.longest, seconds = ready.seconds },
-        job = job and { map = job.map, id = job.id, row = job.row, frames = job.frames, work = job.work, longest = job.longest },
+        job = job and { map = job.map, id = job.id, row = job.row, frames = job.frames, work = job.work, longest = job.longest,
+            inHeader = job.inHeader == true, player = job.player },
         refused = lastRefused, failed = lastFailed,
     }
 end
