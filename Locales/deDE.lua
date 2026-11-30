@@ -809,6 +809,7 @@ ns.Locales.deDE = {
     ["Path: ridden ways (%d%% guessed)"] = "Weg: gerittene Wege (%d%% geraten)",
     ["Path: straight line"] = "Weg: Luftlinie",
     ["Some shared ways left out."] = "Einige geteilte Wege ausgelassen.",
+    ["Way to the current target is mostly estimated."] = "Weg zum aktuellen Ziel ist überwiegend geschätzt.",
     ["Shared pieces in the network: %d (left out: %d, covered by your own: %d)."] = "Geteilte Stücke im Wegenetz: %d (ausgelassen: %d, von eigenen überdeckt: %d).",
 
     ["Ways"] = "Wege",

@@ -457,6 +457,81 @@ return function(part, env)
                 assert(r.state ~= "net" or r.straight, "a way of the net without its thread is the straight line")
             end
         end, { thread = true })
+    elseif part == "window" then
+        -- (F2 §3, F2.1 §2; Codex M4) the run window's line "Way to the current target is mostly estimated."
+        local panel = GathercraftPanel
+        local est, shared, source = assert(panel.estText, "the run window has no line for the estimated way"), panel.sharedText, panel.sourceText
+        local TEXT = L["Way to the current target is mostly estimated."]
+        assert(TEXT == (GetLocale() == "deDE" and "Weg zum aktuellen Ziel ist überwiegend geschätzt." or "Way to the current target is mostly estimated."), "the line's text: " .. tostring(TEXT))
+        local keepLeft = ns.WaysSharedLeft
+        local function lines()
+            return ("%s %s %s h%d y%d"):format(source:IsShown() and "source" or "-", shared:IsShown() and "shared" or "-", est:IsShown() and "estimated" or "-", panel:GetHeight(), panel.estY)
+        end
+        local ok, err = pcall(function()
+            run({}, function(W)
+                W.At(10, 10)
+                W.Run({ W.Node(16, 10) }, 2)
+                assert(said(W) == "nonet direct hint" and ns.WaysHint(ns.run) == true, "test setup: 150 yd, an empty zone")
+                assert(est:GetText() == TEXT and lines() == "source - estimated h120 y41", "the whole window: the line above the way's line, the window as high as ever: " .. lines())
+                -- together with "Some shared ways left out.": both are seen, the window is one line higher
+                ns.WaysSharedLeft = function() return true end
+                ns.UpdateRunSource()
+                assert(lines() == "source shared estimated h131 y52", "both lines: one above the other, 11 px more: " .. lines())
+                ns.WaysSharedLeft = keepLeft
+                ns.UpdateRunSource()
+                assert(lines() == "source - estimated h120 y41", "the shared ways' line gone: as before: " .. lines())
+                -- the slim window, the hidden window, fishing: no line
+                db.panelCompact = true
+                ns.PanelLayout()
+                assert(not est:IsShown() and not source:IsShown() and panel:GetHeight() == 32, "the slim window has no such line: " .. lines())
+                db.panelCompact = nil
+                ns.PanelLayout()
+                assert(lines() == "source - estimated h120 y41", "the whole window again: " .. lines())
+                db.runPanelHidden = true
+                ns.UpdateRunSource()
+                assert(not est:IsShown(), "the window hidden: no line")
+                db.runPanelHidden = nil
+                panel.fishing = true
+                ns.UpdateRunSource()
+                assert(not est:IsShown(), "fishing: no line")
+                panel.fishing = nil
+                ns.UpdateRunSource()
+                assert(est:IsShown(), "test setup: shown again")
+                -- no line drawn at all (the arrow alone): no line in the window; a line on again: there again
+                db.routeLineHidden, db.routeLineMiniHidden = true, true
+                advance(0.3)
+                assert(lines() == "source - - h120 y41", "both map lines off: nothing is said: " .. lines())
+                db.routeLineMiniHidden = nil
+                advance(0.3)
+                assert(est:IsShown(), "the minimap's line on: the line again")
+                -- near the target: gone at once (told by S1, no tick of the window)
+                W.At(16, 10, -45, 0)
+                advance(0.3)
+                assert(said(W) == "near - -" and lines() == "source - - h120 y41", "45 yd left: no line: " .. lines())
+                -- the option off: no line at all
+                W.At(10, 10)
+                advance(0.3)
+                assert(est:IsShown(), "test setup: far again")
+                db.routeWaysOff = true
+                ns.WaysOptionChanged()
+                advance(0.3)
+                assert(lines() == "- - - h120 y41", "the option off: neither line: " .. lines())
+            end)
+            -- a way of the net that is mostly estimated (Codex' 90 of 140 yd): the same line, beside "Path: ridden ways"
+            run(pieces(line(10, 12, 10)), function(W)
+                W.At(10, 10, -45, 0)
+                W.Run({ W.Node(12, 10, 45, 0) }, 2)
+                assert(source:GetText() == L["Path: ridden ways"] and lines() == "source - estimated h120 y41", "90 of 140 yd: the line with the way's source: " .. lines())
+                W.At(10, 10)
+                advance(0.5)
+                assert(lines() == "source - - h120 y41", "45 of 95 yd left: the line is gone: " .. lines())
+            end)
+            -- the run's end: nothing stays
+            assert(not est:IsShown() and not source:IsShown(), "after the run: no line")
+        end)
+        ns.WaysSharedLeft = keepLeft
+        panel.fishing = nil
+        if not ok then error(err, 0) end
     else
         error("unknown part: " .. tostring(part))
     end

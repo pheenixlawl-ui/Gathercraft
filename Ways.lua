@@ -4329,6 +4329,11 @@ end
 ns.WaysSharedLeft = function(run)
     return nav ~= nil and run == navRun and run == ns.run and net.ready and net.left > 0 and not (ns.db and ns.db.routeWaysOff)
 end
+-- (0.2.6-luft1) The run window's line "Way to the current target is mostly estimated." (UI.lua): S1's result for the
+-- target of now is final and more than half of the rest is estimated and drawn faint (see FS.Final, FS.Judge)
+ns.WaysHint = function(run)
+    return nav ~= nil and run == navRun and run == ns.run and nav.hint == true and not (ns.db and ns.db.routeWaysOff)
+end
 -- /gcr ways (WaysReceive.lua): the shared pieces in the net in use, those left out at its limits and those your own
 -- pieces stand for (0, 0, 0 without a net)
 ns.WaysShared = function()

@@ -209,6 +209,19 @@ sharedText:SetWordWrap(false)
 ns.LText(sharedText, "Some shared ways left out.")
 sharedText:Hide()
 panel.sharedText = sharedText
+-- (0.2.6-luft1; concept "Luftlinie" F2 §3, F2.1 §2) A third small line: "Way to the current target is mostly
+-- estimated." - while S1's final result says that more than half of what is left to the target is estimated (and
+-- drawn faint on the maps). It stands where the shared ways' line stands; when both are due it stands above that
+-- one and the whole window is 11 px higher for the time (panel.estY: 41 or 52). Only with the way's line, so only in
+-- the whole window: not in the slim one, not hidden, not while fishing.
+local estText = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+estText:SetPoint("BOTTOMLEFT", 10, 41)
+estText:SetPoint("RIGHT", panel, "RIGHT", -10, 0)
+estText:SetJustifyH("LEFT")
+estText:SetWordWrap(false)
+ns.LText(estText, "Way to the current target is mostly estimated.")
+estText:Hide()
+panel.estText, panel.estY = estText, 41
 local shownSource
 local function UpdateSource()
     local text
@@ -223,6 +236,20 @@ local function UpdateSource()
     end
     local left = text ~= nil and ns.WaysSharedLeft ~= nil and ns.WaysSharedLeft(run) or false
     if left ~= sharedText:IsShown() then sharedText:SetShown(left) end
+    local est = text ~= nil and ns.WaysHint ~= nil and ns.WaysHint(run) or false
+    if est ~= estText:IsShown() then estText:SetShown(est) end
+    local y = (est and left) and 52 or 41
+    if y ~= panel.estY then
+        panel.estY = y
+        estText:ClearAllPoints()
+        estText:SetPoint("BOTTOMLEFT", 10, y)
+        estText:SetPoint("RIGHT", panel, "RIGHT", -10, 0)
+    end
+    -- (the whole window only: the slim one has its own height)
+    if not (ns.db and ns.db.panelCompact) then
+        local h = y == 52 and 131 or 120
+        if panel:GetHeight() ~= h then panel:SetHeight(h) end
+    end
 end
 ns.UpdateRunSource = UpdateSource
 
