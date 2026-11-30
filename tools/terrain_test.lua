@@ -459,11 +459,11 @@ return function(part, H)
             Unpack(1411)
             -- Codex' probe: the first look at the clock after the frame's start comes 0.90 ms late (the header's work)
             local now, calls = 0, 0
-            local bump = 0.90
+            local bump, bumpAt = 0.90, 2
             local function Late()
                 calls = calls + 1
                 now = now + 0.01
-                if calls == 2 then now = now + bump end
+                if calls == bumpAt then now = now + bump end
                 return now
             end
             ns.TerrainClock = Late
@@ -484,14 +484,16 @@ return function(part, H)
                 assert(n < 10000)
             end
             assert(longest <= 1.25 + 0.05, ("a frame took %.2f ms"):format(longest))
-            -- the header gives way: 1.30 ms late, the first frame stops before the first row
+            -- the header gives way: the third look (after the first 32 entries of the dictionary) 1.30 ms late - the
+            -- first frame stops while the header is being read, before any square
             Unpack(1411)
-            now, calls, bump = 0, 0, 1.30
+            now, calls, bump, bumpAt = 0, 0, 1.30, 3
             ns.TerrainClock = Late
             assert(ns.TerrainRequest(1413))
             calls = 0
             ns.TerrainTick()
-            assert(ns.TerrainState().job and ns.TerrainState().job.row == 0, "the header did not give way: row " .. tostring(ns.TerrainState().job and ns.TerrainState().job.row))
+            local j = ns.TerrainState().job
+            assert(j and j.inHeader == true and j.row == 0, "the header did not give way: in the header " .. tostring(j and j.inHeader) .. ", row " .. tostring(j and j.row))
             ns.TerrainClock = Fake
             Finish(1413)
 
