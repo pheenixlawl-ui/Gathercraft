@@ -245,6 +245,10 @@ return function(part, H)
             end
             assert(frames > 5, "the Barrens in " .. frames .. " frames: no portions")
             assert(longest <= 2, ("a frame of unpacking took %.2f ms (the order: 2 ms)"):format(longest))
+            -- (measured with tools/terrain_measure.lua: 1.5 ms of portion made frames of up to 1.9 ms with the row's
+            -- string and the garbage collector) a portion of 1.25 ms and the clock asked after each row too: at most
+            -- 1.25 ms and the few looks round the frame (each 0.01 ms in this clock; with 1.5 ms it was 1.54)
+            assert(longest <= 1.25 + 0.05, ("a frame of unpacking took %.3f ms in the clock of the test (a portion: 1.25 ms)"):format(longest))
             assert(#told == was + 1 and told[#told] == "ready 1413", "ready not once for the Barrens: " .. table.concat(told, ", ", was + 1))
             local st = ns.TerrainState().ready
             assert(st.map == 1413 and st.bytes == 406 * 271 * 3 and st.frames == frames, "the state of the Barrens")
