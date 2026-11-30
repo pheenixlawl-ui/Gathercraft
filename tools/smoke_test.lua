@@ -41568,6 +41568,13 @@ for _, part in ipairs({
     { "loader", "portions of at most 2 ms, the zone before let go, ready once, a zone change while unpacking, a city keeps the zone, another size refused, the player's zone" },
     { "option", "Route around terrain (estimated): on, saved, in every language, on Alerts under Farm runs, read by nothing else" },
     { "diag", "/gcr mapdiag terrain: data, mask, unpacked, bytes, load time" },
+    -- (0.2.6-terrain2) Codex' check of the T1 build, round 1, and what T2 needs of the loader
+    { "guard", "R1 M1: the size check bound to the map asked for - a 2665 of another size before, while and after 2521 unpacks; 1445 0.5 yd narrower: column 210 nil" },
+    { "citychange", "R1 M2: the player's job ends on a city or a refused map, no work and no late ready after it; an unpacked zone stays; a target zone's job goes on" },
+    { "budget", "R1 M3: the frame's start counts for the whole portion - a first portion 0.90 ms late stays within 1.25 ms; the header gives way" },
+    { "alias2", "R1 N1: ready for 2521 and 2665 when both were asked for" },
+    { "enabled", "for T2: ns.TerrainEnabled and the loader follow the terrain switch and the S1 switch - off: no unpacking, the job ends, the zone goes; on: the player's zone" },
+    { "perf", "for T2: /gcr perf on has a part Terrain with the loader's frames" },
 }) do
     step("Terrain T1: " .. part[1] .. " - " .. part[2], function()
         assert(loadfile(ROOT .. "/tools/terrain_test.lua"))()(part[1], { ns = ns, fire = fire, slash = slash, advance = advance, player = player,
