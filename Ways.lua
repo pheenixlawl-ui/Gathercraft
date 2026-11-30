@@ -3299,6 +3299,12 @@ end
 local function DisplayFollow()
     local b = disp.buf
     if not (b and nav) then return end
+    if disp.kind == "ter" then
+        -- ((t2a) the list with the ways around terrain: the place is its own - M.ter.Follow, on the list itself)
+        local tn = M.ter.nav
+        disp.pos, disp.seg = tn.pos, tn.seg
+        return
+    end
     local core = nav.core
     local at = core.front.yards - core.rest
     if disp.kind == "thread" then at = ThreadAt(at) end
@@ -3352,7 +3358,9 @@ end
 function disp.StyleMake()
     local st, rw = disp.style, disp.raw
     local a, b, n, changed = st.a, st.b, 0, false
-    if disp.buf and nav and nav.core.state == "net" and (disp.kind == "thread" or disp.kind == "centre") then
+    if disp.kind == "ter" and disp.buf and nav then
+        n, changed = M.ter.Style(a, b) -- ((t2a) on the list with the ways around terrain)
+    elseif disp.buf and nav and nav.core.state == "net" and (disp.kind == "thread" or disp.kind == "centre") then
         local onThread, mi, least = disp.kind == "thread", disp.mi, M.PALE_YARDS
         for i = 1, rw.n do
             local s0, s1 = rw.a[i], rw.b[i]
@@ -3388,11 +3396,12 @@ function disp.StyleHint()
     return 2 * faint > buf.len - pos
 end
 -- Where the arrow turns to on the display: the point 30 yd ahead of its place; nil: the node
--- itself (the point lies on the last bit to it, as in a5)
+-- itself (the point lies on the last bit to it, as in a5 - (t2a) and on the last straight piece of the
+-- drawing: disp.tail, see M.ter)
 local function DisplayArrow()
     local b = disp.buf
     local at = disp.pos + ARROW_YARDS
-    if at >= b.len - b.tail then return end
+    if at >= b.len - (disp.tail or b.tail) then return end
     local s = Locate(b, disp.seg, at)
     local cum, wx, wy = b.cum, b.wx, b.wy
     seen = seen + 2
@@ -3433,8 +3442,8 @@ local function Ops(kind, first, stageStart)
 end
 local function Tune(kind, used, ms)
     if ms > diag.step then diag.step = ms end
-    if ms <= 0 or used < 1 then return end
     local n = ops[kind]
+    if ms <= 0 or used < 1 or not n then return end -- ((t2a) a kind without a setting: a step that only decides)
     local want = floor(used * STEP_AIM_MS / ms)
     if want < OPS_MIN then want = OPS_MIN elseif want > OPS_MAX then want = OPS_MAX end
     -- down at once, up by a quarter at the most
@@ -3454,6 +3463,7 @@ end
 -- is hidden (all of it, without pieces of work), then the run window.
 local function Withdraw()
     if not nav then return end
+    if M.ter.any then M.ter.Gone() end -- ((t2a) what the terrain plans, searches or shows goes with it)
     keeping = false
     threadWant = nil -- (S1.1: no thread for a way taken back)
     if nav.core.state == "net" then
@@ -3473,9 +3483,10 @@ end
 -- (0.2.4 a8, Codex M3) Its place on the new geometry by a bounded search (Locate, ThreadAt: O(log n) from the
 -- way's start), never by going along the way from the start. The distances it read are counted (/gcr perf)
 -- and returned: the step it is done in books them. (Codex N2) The arrow takes the new direction in this frame.
-local function PublishDisplay(buf, kind)
+-- ((t2a) tail: the arrow's end on this drawing - the last bit to the node where it is straight; nil: as a5.)
+local function PublishDisplay(buf, kind, tail)
     if drawer then drawer.Hide() end
-    disp.buf, disp.kind, disp.seg, disp.mi = buf, kind, 1, 1
+    disp.buf, disp.kind, disp.seg, disp.mi, disp.tail = buf, kind, 1, 1, tail
     read.pub = read.pub + 1
     seen = 0
     DisplayFollow()
@@ -3644,7 +3655,8 @@ do
     -- anew every 25 yd does not make the line flicker. Another target, another zone or a net begun from nothing
     -- drops it. A result that is not final says nothing and uses nothing up.
     -----------------------------------------------------------------------
-    FS.KIND = { net = "way", near = "plain", pending = "plain", other = "plain" }
+    -- ((t2a) "terrain": no way of the net, a way around terrain is shown in its place - judged as a way)
+    FS.KIND = { net = "way", near = "plain", pending = "plain", other = "plain", terrain = "way" }
     function FS.Checking()
         local R = ns.WaysReceive
         return R ~= nil and R.Checking ~= nil and R.Checking()
@@ -3660,6 +3672,12 @@ do
             -- (the straight line of a way found: until its thread is done - or for good, when it was given up)
             return (threadWant or keeping or req.active) and "pending" or "other"
         end
+        local res = FS.Under(px, py)
+        if M.ter.shownDirect and res ~= "other" then return "terrain" end
+        return res
+    end
+    -- (the result without a way of the net, whatever the terrain shows in its place)
+    function FS.Under(px, py)
         if not net.ready then
             if net.building or FS.Checking() then return "pending" end
             if net.over then return "other" end
@@ -3872,6 +3890,7 @@ local function Release()
     nav.state = "none"
     nav, navRun = nil, nil
     disp.buf, disp.kind, disp.gen, disp.seg, disp.pos, disp.mi = nil, "none", -1, 1, 0, 1
+    disp.tail = nil
     -- (0.2.4 a8, Codex N1) the thread's job lets the last centre line go; its own lists stay for the next run
     thread.c, threadWant = nil, nil
     read.state, read.points, read.n, read.source = "none", nil, 0, nil
@@ -3891,18 +3910,21 @@ local function Release()
     if ns.PathsListen then ns.PathsListen(nil) end
     if ns.WaysReceive and ns.WaysReceive.Listen then ns.WaysReceive.Listen(nil) end
     Told()
+    M.ter.Drive(false)
+    M.ter.Unlocks()
     if not (drawer and drawer.Pending()) then work:Hide() end
 end
 
 local function Begin(run)
     nav = { core = M.NewNav(), state = "none", asked = false, node = nil, nx = nil, ny = nil, tmap = nil, source = nil, stamp = -1,
-        res = "other", direct = false, hint = false, fin = nil } -- ((luft1) the final result, see FS.Final)
+        res = "other", direct = false, hint = false, fin = nil, left = false } -- ((luft1) the final result, see FS.Final)
     navRun = run
     net.mapID, net.ready, net.building, net.over, net.fresh = nil, false, false, nil, 0
     FS.Leave()
     req.active, keeping = false, false
     if ns.PathsListen then ns.PathsListen(OnPaths) end
     if ns.WaysReceive and ns.WaysReceive.Listen then ns.WaysReceive.Listen(FS.OnShared) end
+    M.ter.Drive(true) -- ((t2a) while a run uses S1, its work frame gives Terrain.lua's loader its time)
 end
 
 -- Does the run show its way at all? The option, a target, and the line's head or the arrow shown.
@@ -3929,6 +3951,899 @@ local function Here(tmap)
     return mapID, inst
 end
 
+---------------------------------------------------------------------------
+-- (0.2.6-t2a; concept "Gelände T2" F2, F2.1, F2.2, F2.3 with Codex' five checks; order of 30.11.2026 with its
+-- Nachträge 1 and 2) The terrain's part of the way to the target: where S1 only ESTIMATES the way, a search over
+-- the zone's squares (WaysTerrain.lua) finds a way around what the terrain data (Terrain.lua, T1) calls blocked.
+--
+-- WHAT IS SEARCHED (F2.1 R2-M2) - chosen on the drawing as it is without the terrain:
+--   "way"     a way of the net is shown with its thread: every stretch of it made of guessed connectors (CON) and
+--             the bits from you and to the node (-1), one after another, 40 yd or more together. The guessed way
+--             back up a fall (GREV) is never searched and parts two stretches (25 yd CON + 25 yd GREV: nothing).
+--   "direct"  S1's final result says that no usable way leads to the target (nonet, noentry, noexit, parts,
+--             nodirected, same, long - FS.KIND knows none of them): from you to the node.
+--   Nothing is searched for "near", "pending", "other", the straight line while a thread is made, with the
+--   option "Route around terrain (estimated)" or S1's own option off, in a city or a zone without terrain data.
+-- A SECTION is one such stretch. Its search runs from the square of its start to the square of its end. The
+-- sections of a way wait in their order (the nearest first); two at the most are OPEN (waiting or being
+-- searched), one is searched at a time, the next moves up by itself when one is done. A section further on that
+-- is open while a nearer one comes back (its lock ended) is put back (displaced) and comes again later.
+-- JOBS (F2.1 R2-M3, F2.2 R3-M2). Every search gets a running number; a section has exactly one valid number.
+-- A search may only be used while its number is the section's, the run, the base (the way's generation and its
+-- thread, or the target) and the net's epoch are the ones it began with, and - when it asked the net for an edge
+-- - the net's revision too; the zone's squares must still be unpacked. Anything else: the search ends as
+-- "stale", nothing of it is shown. Another target, another zone, the run's end: everything is dropped
+-- (discarded). Drawing the same base again begins nothing.
+-- WHAT IS SHOWN (F2 §2). The sections found are put into ONE list of points with the rest of the drawing - the
+-- thread's points, and in place of each section its way around (the squares' middles, pulled straight where the
+-- terrain allows) - with the yards along it. The maps, the arrow, the progress and the 25 yd of the way taken
+-- back all read this one list (the display's kind "ter"): M.Progress on it, the navigation's rest worked out
+-- from it. Without a way of the net ("direct") it is: you, the way around, the node - shown as a way to the
+-- maps, the run window says "Path: estimated way around terrain". More than 25 yd off it: taken back, asked
+-- anew from where you are at the next head tick.
+-- A section that fails (no way, the limit of 8,000 squares, 2 s) leaves its stretch as it was; it is not tried
+-- again for the same target and net revision until you are 50 yd from where you were. A zone still being
+-- unpacked is no failure: the sections wait and begin when Terrain.lua says "ready".
+-- WITHDRAWAL (F2 §3). Whatever takes the way back takes this back in the same frame (Withdraw: the shared
+-- pieces gone or no longer released, other saved data, a piece that changed its direction). A new revision of
+-- the net: a section whose search was given an edge of the net is shown no more at once and searched again.
+-- THE ARROW'S END (F2.2 R3-M1, F2.3 R4-M1; Nachtrag 2 N1: always, whatever the terrain option says). The arrow
+-- turns to the node itself only while the point 30 yd ahead lies on the last bit to the node AND on the last
+-- straight piece of the drawing: from the node back, the turns of the drawing are summed up; turns closer than
+-- 10 yd to each other are one arc and count as a whole; where the sum reaches 10 degrees the straight piece
+-- begins (at the arc's end towards the node).
+-- THE LOADER (Nachtrag 2, part A). S1's work frame is the one place that gives Terrain.lua's unpacking its time
+-- while a run uses S1: after S1's own steps, what is left of the frame's 1.0 ms less the 0.25 ms kept back - or,
+-- when S1 had nothing to do, the loader's own 1.25 ms. Through ns.TerrainStep(deadline) and
+-- ns.TerrainSetDriver(on) alone (TR.Loader, TR.Drive) - while Terrain.lua has neither, nothing is driven.
+---------------------------------------------------------------------------
+M.ter = { any = false, shownDirect = false, driver = false, SECONDS = 2, MAX = 8, LOCK_YARDS = 50, LOADER_MS = 1.25 }
+;(function()
+    local TR, WT = M.ter, ns.WaysTerrain
+    local atan2, abs = math.atan2, math.abs
+    local SEL = { [-1] = true, [CON] = true }
+    local TOL, EPS, UNIT, CAP = math.rad(10) - 1e-9, 1e-6, 10, 32
+    -- (/gcr paths diag) searches begun; found; no way; at the limit; out of time; ended because the net or the
+    -- squares were others; dropped with their target; squares taken off the lists, the most in one search;
+    -- sections shown; sections put back for a nearer one; the loader's steps and its longest
+    TR.d = { searches = 0, found = 0, exhausted = 0, limit = 0, time = 0, stale = 0, discarded = 0, pops = 0, most = 0,
+        shown = 0, displaced = 0, loads = 0, loadPeak = 0 }
+    TR.S = WT and WT.New() or nil
+    TR.secs, TR.nsec = {}, 0
+    for i = 1, TR.MAX do TR.secs[i] = { wx = {}, wy = {}, n = 0, state = "none", job = 0 } end
+    TR.locks, TR.lockAt = {}, 0
+    for i = 1, 8 do TR.locks[i] = { node = false } end
+    TR.view = { wx = {}, wy = {}, cum = {}, raw = {}, n = 0, len = 0, tail = 0, yards = 0 }
+    TR.back = { wx = {}, wy = {}, cum = {}, raw = {}, n = 0, len = 0, tail = 0, yards = 0 }
+    TR.nav = { front = TR.view, pos = 0, seg = 1, rest = 0, offD = 0, on = true }
+    TR.baseT, TR.scanT, TR.compT = { id = 0 }, {}, {}
+    TR.base, TR.baseId, TR.jobNo = nil, 0, 0
+    TR.cur, TR.scan, TR.conv, TR.comp, TR.loading, TR.noMask = nil, nil, nil, nil, nil, nil
+    TR.px, TR.py, TR.stamp, TR.at = 0, 0, -1, 0
+
+    -- Is the terrain used at all? The one place that asks (Nachtrag 1): Terrain.lua's answer when it has one,
+    -- until then: its option on and S1's own option on.
+    function TR.Enabled()
+        if not WT then return false end
+        if ns.TerrainEnabled then return ns.TerrainEnabled() == true end
+        local db = ns.db
+        return db ~= nil and not db.routeTerrainOff and not db.routeWaysOff
+    end
+    -- The zone's squares: "ready", "load" (being unpacked - Terrain.lua says when they are), false (a city, no
+    -- data, another size)
+    function TR.Mask(mapID)
+        if not (mapID and ns.TerrainReady and ns.TerrainRequest and ns.TerrainClass) then return false end
+        if ns.TerrainReady(mapID) then return "ready" end
+        if not TR.listening and ns.TerrainListen then
+            TR.listening = true
+            ns.TerrainListen(function(what, id)
+                if what ~= "ready" then return end
+                TR.noMask = nil
+                if TR.loading then
+                    -- (once: whatever waited begins now; another zone's squares: asked for again at the next step)
+                    TR.loading = nil
+                    work:Show()
+                end
+            end)
+        end
+        if ns.TerrainRequest(mapID) then return ns.TerrainReady(mapID) and "ready" or "load" end
+        return false
+    end
+    TR.class = function(x, y, dir) return ns.TerrainClass(TR.map, x, y, dir) end
+    -- a known directed edge of the net in use makes this step: ridden, or the regular way back (yours or a shared
+    -- one let in - the net's own order). A guessed connector or a guessed way back frees nothing.
+    TR.free = function(x, y, dir)
+        local set = TR.set
+        if not set then return false end
+        local ka = y * GRID + x
+        local flag = M.Edge(set, ka, ka + ((dir - dir % 3) / 3 - 1) * GRID + dir % 3 - 1)
+        if not flag then return false end
+        local k = flag % 8
+        return k == OBS or k == REV
+    end
+    local function Set() return (net.ready and ctx and ctx.active ~= 0) and ctx.sets[ctx.active] or nil end
+
+    -- The last straight piece of a list of points drawn (see above): its yards, and the points looked at (32 at
+    -- the most - then it begins where the look ended). A centre line's or thread's view is read in the zone's
+    -- yards (no point is put into world yards for it), any other list as it is.
+    function TR.Straight(v)
+        local n = v.n
+        if n < 3 then return v.len, n end
+        local c, cum = v.centre, v.cum
+        local xs, ys, dk
+        if c then xs, ys, dk = c.x, c.y, c.dk else xs, ys = v.wx, v.wy end
+        local k1, k0 = dk and dk[n] or n, dk and dk[n - 1] or n - 1
+        local bx, by = xs[k1] - xs[k0], ys[k1] - ys[k0]
+        local stop = n - CAP
+        if stop < 2 then stop = 2 end
+        local sum, unit, lastCum = 0, nil, nil
+        local i = n - 1
+        while i >= stop do
+            local ki, kp = dk and dk[i] or i, dk and dk[i - 1] or i - 1
+            local ax, ay = xs[ki] - xs[kp], ys[ki] - ys[kp]
+            if ax * ax + ay * ay > 1e-9 then
+                if bx * bx + by * by > 1e-9 then
+                    local turn = abs(atan2(ax * by - ay * bx, ax * bx + ay * by))
+                    if turn > EPS then
+                        -- (the arc this turn belongs to: the turns before it - nearer the node - within 10 yd)
+                        if not (unit and lastCum - cum[i] <= UNIT) then unit = i end
+                        lastCum = cum[i]
+                        sum = sum + turn
+                        if sum >= TOL then return v.len - cum[unit], n - i + 1 end
+                    end
+                end
+                bx, by = ax, ay
+            end
+            i = i - 1
+        end
+        if stop == 2 then return v.len, n end
+        return v.len - cum[stop], n - stop + 1
+    end
+    -- the arrow's end on a list drawn: the last bit to the node, where it is straight (and the points looked at)
+    function TR.Tail(v)
+        local s, pts = TR.Straight(v)
+        local t = v.tail
+        return (s < t) and s or t, pts
+    end
+
+    -- a search that is going on ends from outside
+    local function Discard(why)
+        if TR.cur then
+            TR.d[why] = TR.d[why] + 1
+            TR.d.pops = TR.d.pops + TR.S.pops
+            TR.S.done = true
+            TR.cur = nil
+        end
+    end
+    -- nothing of the terrain is planned, searched or shown any more (the display, when it was the terrain's own
+    -- list, is the straight line until whoever called shows something)
+    function TR.Reset()
+        Discard("discarded")
+        for i = 1, TR.nsec do TR.secs[i].state = "none" end
+        TR.nsec, TR.base, TR.scan, TR.conv, TR.comp, TR.loading = 0, nil, nil, nil, nil, nil
+        TR.any = false
+        if disp.kind == "ter" then disp.buf, disp.kind, disp.tail = nil, "straight", nil end
+        if TR.shownDirect then
+            TR.shownDirect = false
+            if drawer then drawer.Hide() end
+        end
+    end
+    -- taken back, in this frame
+    function TR.Gone()
+        local was = TR.shownDirect
+        TR.Reset()
+        if was then
+            read.pub = read.pub + 1
+            Told()
+        end
+    end
+
+    -- Is the base the sections were planned for still what is there?
+    function TR.BaseHolds()
+        local b = TR.base
+        if not (b and nav and b.run == gen) then return false end
+        if b.kind == "way" then
+            return nav.core.state == "net" and nav.core.gen == b.gen and threadAsk == b.ask
+        end
+        return nav.core.state ~= "net" and nav.node == b.node and nav.nx == b.nx and nav.ny == b.ny and nav.tmap == b.tmap
+            and nav.inst == b.inst and net.mapID == b.map
+    end
+    local function NewBase(kind)
+        local b = TR.baseT
+        TR.baseId = TR.baseId + 1
+        b.id, b.kind, b.run, b.map = TR.baseId, kind, gen, net.mapID
+        TR.base, TR.any = b, true
+        return b
+    end
+
+    -- the locks: a search that failed, for the same target and revision of the net, until you are 50 yd away
+    local function Locked(sec, px, py)
+        local reach = TR.LOCK_YARDS * TR.LOCK_YARDS
+        for i = 1, 8 do
+            local e = TR.locks[i]
+            if e.node and e.node == nav.node and e.rev == net.rev and e.map == net.mapID and e.gx == sec.gx and e.gy == sec.gy
+                and ((not e.fixed and not sec.fixed) or (e.fixed and sec.fixed and e.sx == sec.sx and e.sy == sec.sy)) then
+                local dx, dy = px - e.px, py - e.py
+                if dx * dx + dy * dy <= reach then return true end
+            end
+        end
+        return false
+    end
+    local function Lock(sec)
+        TR.lockAt = TR.lockAt % 8 + 1
+        local e = TR.locks[TR.lockAt]
+        e.node, e.rev, e.map, e.gx, e.gy, e.sx, e.sy, e.fixed, e.px, e.py = nav.node, net.rev, net.mapID, sec.gx, sec.gy, sec.sx, sec.sy,
+            sec.fixed, TR.px, TR.py
+    end
+    function TR.Unlocks() for i = 1, 8 do TR.locks[i].node = false end end
+
+    -- The two nearest sections that still want a search are open; one that is open further on goes back
+    function TR.Open()
+        local want, any = 0, false
+        for i = 1, TR.nsec do
+            local sec = TR.secs[i]
+            local s = sec.state
+            if s == "wait" or s == "open" or s == "run" then
+                want = want + 1
+                if want <= 2 then
+                    if s == "wait" then sec.state = "open" end
+                    any = true
+                elseif s ~= "wait" then
+                    if s == "run" then Discard("discarded") end
+                    sec.state = "wait"
+                    TR.d.displaced = TR.d.displaced + 1
+                end
+            end
+        end
+        if any then work:Show() end
+    end
+    -- how many are open, and how many wait behind them (the tests)
+    function TR.Count()
+        local open, wait = 0, 0
+        for i = 1, TR.nsec do
+            local s = TR.secs[i].state
+            if s == "open" or s == "run" then open = open + 1 elseif s == "wait" then wait = wait + 1 end
+        end
+        return open, wait
+    end
+
+    local function NewSection(direct, fixed, sx, sy, gx, gy, a, b)
+        local n = TR.nsec + 1
+        local sec = TR.secs[n]
+        TR.nsec = n
+        sec.direct, sec.fixed, sec.sx, sec.sy, sec.gx, sec.gy, sec.a, sec.b = direct, fixed, sx, sy, gx, gy, a, b
+        sec.n, sec.job, sec.usedNet, sec.vis, sec.inc, sec.counted = 0, 0, false, false, false, false
+        sec.state = Locked(sec, TR.px, TR.py) and "locked" or "wait"
+        return sec
+    end
+
+    -- A way of the net is shown with its thread (ThreadWork): its sections are looked for, in steps
+    function TR.Based()
+        if TR.any then TR.Reset() end
+        if not (TR.Enabled() and nav and nav.core.state == "net") then return end
+        if not TR.Mask(net.mapID) then return end
+        local b = NewBase("way")
+        b.gen, b.ask, b.thread = nav.core.gen, threadAsk, disp.kind == "thread"
+        b.view = disp.buf
+        local sc = TR.scanT
+        sc.i, sc.from = 2, nil
+        TR.scan = sc
+        work:Show()
+    end
+    local function ScanStep(budget)
+        local sc, c = TR.scan, nav.core.cf
+        local kind, raw, cn = c.kind, c.raw, c.n
+        local i, from, used, done = sc.i, sc.from, 0, false
+        local behind = nav.core.front.yards - nav.core.rest
+        while used < budget do
+            if i > cn + 1 then
+                done = true
+                break
+            end
+            if i <= cn and SEL[kind[i]] then
+                if not from then from = i - 1 end
+            elseif from then
+                local to = i - 1
+                if raw[to] - raw[from] >= M.PALE_YARDS and raw[to] > behind and TR.nsec < TR.MAX then
+                    NewSection(false, from ~= 1, floor(c.x[from] / TILE), floor(c.y[from] / TILE), floor(c.x[to] / TILE), floor(c.y[to] / TILE),
+                        raw[from], raw[to])
+                end
+                from = nil
+            end
+            i = i + 1
+            used = used + 1
+        end
+        sc.i, sc.from = i, from
+        if done then
+            TR.scan = nil
+            TR.Open()
+        end
+        return used + 1
+    end
+
+    -- No usable way leads to the target (the head tick): one section from you to the node
+    local function Direct(px, py)
+        local b = TR.base
+        if b and b.kind == "direct" and TR.BaseHolds() then
+            local sec = TR.secs[1]
+            local s = sec.state
+            if not ((s == "failed" or s == "locked") and not Locked(sec, px, py)) then return end
+        elseif TR.noMask == net.mapID then
+            return
+        end
+        if TR.any then TR.Reset() end
+        local mask = TR.Mask(net.mapID)
+        if not mask then
+            TR.noMask = net.mapID
+            return
+        end
+        local mapID, zx, zy
+        if ns.GetPlayerPos then mapID, zx, zy = ns.GetPlayerPos() end
+        if mapID ~= net.mapID or type(zx) ~= "number" or type(zy) ~= "number" then return end
+        local w, h = net.w, net.h
+        b = NewBase("direct")
+        b.node, b.nx, b.ny, b.tmap, b.inst = nav.node, nav.nx, nav.ny, nav.tmap, nav.inst
+        local sec = NewSection(true, false, floor(zx * w / TILE), floor(zy * h / TILE), floor(nav.nx * w / TILE), floor(nav.ny * h / TILE), 0, 0)
+        sec.pwx, sec.pwy, sec.twx, sec.twy = px, py, navRun.targetPoint.wx, navRun.targetPoint.wy
+        TR.Open()
+    end
+
+    -- your place on the list shown, forwards (M.Progress, as on a way of the net). Without a way of the net: once a frame.
+    function TR.Follow(px, py)
+        local tn = TR.nav
+        M.Progress(tn, px, py)
+        return tn.on
+    end
+    function TR.FollowDirect(px, py)
+        local now = GetTime()
+        if TR.stamp ~= now then
+            TR.stamp = now
+            local tn = TR.nav
+            M.Progress(tn, px, py)
+            disp.pos, disp.seg = tn.pos, tn.seg
+            read.seg, read.pos = disp.seg, disp.pos
+        end
+        return TR.nav.on
+    end
+    -- Is the way around shown (without a way of the net) the one to the run's target of now? (its readers ask)
+    function TR.Valid(run)
+        if not (nav and TR.shownDirect) then return false end
+        local tp
+        if run and run == navRun and run == ns.run then tp = run.targetPoint end
+        local node = tp and tp.node
+        if node and node == nav.node and node == run.target and tp.mapID == nav.tmap and node.x == nav.nx and node.y == nav.ny
+            and run.instance == nav.inst and TR.Enabled() and TR.BaseHolds() then
+            local mapID, inst = Here(nav.tmap)
+            if mapID == nav.tmap and mapID == net.mapID and inst == nav.inst then return true end
+        end
+        TR.Gone()
+        nav.node = nil
+        return false
+    end
+
+    -- The head tick (after S1's own): what is planned without a way of the net, the locks, the option
+    function TR.Tick(px, py)
+        TR.px, TR.py = px, py
+        if not TR.Enabled() then
+            if TR.any then TR.Off() end
+            return
+        end
+        if nav.core.state == "net" then
+            -- (a way of the net: its sections were planned when its thread was shown; a lock that ended)
+            local again = false
+            for i = 1, TR.nsec do
+                local sec = TR.secs[i]
+                if (sec.state == "locked" or sec.state == "failed") and not Locked(sec, px, py) then sec.state, again = "wait", true end
+            end
+            if again then TR.Open() end
+            return
+        end
+        local res = FS.Under(px, py)
+        if TR.shownDirect then
+            if res == "other" then
+                -- (nothing can be said of the way any more. Within 50 yd of the node the way around stays, as a
+                -- way of the net that is shown stays there)
+                TR.Gone()
+            elseif TR.FollowDirect(px, py) then
+                return
+            else
+                -- (more than 25 yd off the way around: taken back, asked anew from here - below)
+                TR.Gone()
+            end
+        end
+        if FS.KIND[res] ~= nil then
+            if TR.any and res ~= "pending" then TR.Reset() end
+            return
+        end
+        Direct(px, py)
+    end
+
+    -- the option was turned off (or S1's): what the terrain shows goes now; the thread again where there is one
+    function TR.Off()
+        local b = TR.base
+        if b and b.kind == "way" and disp.kind == "ter" and nav and nav.core.state == "net" and TR.BaseHolds() then
+            local view, kind = b.view, b.thread and "thread" or "centre"
+            TR.Reset()
+            PublishDisplay(view, kind, (TR.Tail(view)))
+            disp.StyleMake()
+        else
+            TR.Gone()
+        end
+    end
+
+    -- A new revision of the net is in use (Step, the build's end)
+    function TR.NetChanged()
+        if not TR.any then return end
+        local b = TR.base
+        local changed = false
+        for i = 1, TR.nsec do
+            local sec = TR.secs[i]
+            if (sec.state == "found" or sec.state == "conv") and sec.usedNet then
+                if sec.vis then changed = true end
+                if TR.conv == sec then TR.conv = nil end
+                sec.state, sec.vis, sec.inc = "wait", false, false
+            elseif sec.state == "failed" or sec.state == "locked" then
+                sec.state = "wait"
+            end
+        end
+        if changed then
+            TR.comp = nil
+            if b.kind == "way" and TR.BaseHolds() and disp.kind == "ter" then
+                -- (the stretch is shown no more, in this frame: the thread; what else was found is put in again)
+                PublishDisplay(b.view, b.thread and "thread" or "centre", (TR.Tail(b.view)))
+                disp.StyleMake()
+                for i = 1, TR.nsec do
+                    if TR.secs[i].state == "found" then
+                        TR.StartComp()
+                        break
+                    end
+                end
+            else
+                TR.Gone()
+            end
+        end
+        if TR.any then TR.Open() end
+    end
+
+    ---------------------------------------------------------------- the search of a section, in steps
+    local function Begin(sec)
+        local mask = TR.Mask(net.mapID)
+        if mask ~= "ready" then
+            if mask == "load" then
+                TR.loading = net.mapID
+            else
+                TR.noMask = net.mapID
+                TR.Gone()
+            end
+            return false
+        end
+        local S = TR.S
+        TR.jobNo = TR.jobNo + 1
+        sec.job, sec.state, sec.t0 = TR.jobNo, "run", GetTime()
+        S.job, S.run, S.base, S.epoch, S.rev = TR.jobNo, gen, TR.base.id, net.epoch, net.rev
+        TR.map, TR.set = net.mapID, Set()
+        WT.Start(S, sec.sx, sec.sy, sec.gx, sec.gy, TR.class, TR.set and TR.free or nil)
+        S.opsKind = nil
+        TR.cur, TR.at = sec, GetTime()
+        TR.d.searches = TR.d.searches + 1
+        return true
+    end
+    -- may the search going on still be used? (asked before every step of it and before its result is)
+    function TR.JobHolds(sec)
+        local S = TR.S
+        if sec.job ~= S.job or S.run ~= gen or not TR.base or S.base ~= TR.base.id or S.epoch ~= net.epoch then return false end
+        if TR.map ~= net.mapID or not ns.TerrainReady(TR.map) then return false end
+        if S.rev ~= net.rev then
+            if S.asked then return false end
+            -- (the net was not asked so far: from here on the net in use now is)
+            S.rev = net.rev
+            TR.set = Set()
+            S.free = TR.set and TR.free or nil
+        end
+        return true
+    end
+    local function Stale(sec)
+        Discard("stale")
+        sec.state = "wait"
+        TR.Open()
+    end
+    local function Fail(sec, why)
+        local S = TR.S
+        TR.d[why] = TR.d[why] + 1
+        TR.d.pops = TR.d.pops + S.pops
+        if S.pops > TR.d.most then TR.d.most = S.pops end
+        S.done = true
+        TR.cur = nil
+        sec.state = "failed"
+        Lock(sec)
+        TR.Open()
+    end
+    local function Finish(sec)
+        local S = TR.S
+        if S.result ~= "found" then return Fail(sec, S.result) end
+        TR.d.found = TR.d.found + 1
+        TR.d.pops = TR.d.pops + S.pops
+        if S.pops > TR.d.most then TR.d.most = S.pops end
+        TR.cur = nil
+        sec.usedNet, sec.rev, sec.state, sec.n = S.usedNet, net.rev, "conv", 0
+        TR.conv, TR.ci = sec, 2
+        TR.Open()
+    end
+    -- the way found, its squares' middles in world yards (without the first and the last: the stretch's own ends)
+    local function ConvStep(budget)
+        local sec, S = TR.conv, TR.S
+        local w, h, mapID = net.w, net.h, TR.map
+        local qx, qy, last = S.qx, S.qy, S.qn - 1
+        local i, used = TR.ci, 0
+        while i <= last and used < budget do
+            local ax, ay = Conv((qx[i] + 0.5) * TILE / w, (qy[i] + 0.5) * TILE / h, mapID)
+            if type(ax) ~= "number" or type(ay) ~= "number" then
+                TR.conv = nil
+                sec.state = "failed"
+                Lock(sec)
+                return used + 1
+            end
+            local n = sec.n + 1
+            sec.n, sec.wx[n], sec.wy[n] = n, ax, ay
+            i = i + 1
+            used = used + 1
+        end
+        TR.ci = i
+        if i > last then
+            TR.conv = nil
+            sec.state = "found"
+            if not sec.direct then
+                -- (where the stretch lies on the drawing: the thread's yards of its ends)
+                local sa, sb = sec.a, sec.b
+                if TR.base.thread then
+                    local mi = disp.mi
+                    sa, sb = ThreadAt(sa), ThreadAt(sb)
+                    disp.mi = mi
+                end
+                sec.sa, sec.sb = sa, sb
+            end
+            TR.StartComp()
+        end
+        return used + 1
+    end
+
+    ---------------------------------------------------------------- the one list of points, in steps
+    function TR.StartComp()
+        local c = TR.compT
+        c.ph = 0
+        TR.comp = c
+        work:Show()
+    end
+    local function Emit(o, x, y, raw)
+        local n = o.n
+        if n > 0 then
+            local dx, dy = x - o.wx[n], y - o.wy[n]
+            local d = sqrt(dx * dx + dy * dy)
+            if d < 1e-6 then
+                if raw then o.raw[n] = raw end
+                return
+            end
+            n = n + 1
+            o.cum[n] = o.cum[n - 1] + d
+        else
+            n = 1
+            o.cum[1] = 0
+        end
+        o.wx[n], o.wy[n], o.raw[n], o.n = x, y, raw or false, n
+    end
+    -- the yards along the way of the net for the yards s along the base drawn (the thread: between its pairs)
+    local function RawAt(c, s)
+        if not TR.base.thread then return s end
+        local er, es, en = thread.er, thread.es, thread.en
+        if s <= es[1] then return er[1] - (es[1] - s) end
+        if s >= es[en] then return er[en] + (s - es[en]) end
+        local i = c.ri
+        while i < en - 1 and es[i + 1] < s do i = i + 1 end
+        c.ri = i
+        local s0, s1 = es[i], es[i + 1]
+        if s1 <= s0 then return er[i + 1] end
+        return er[i] + (s - s0) * (er[i + 1] - er[i]) / (s1 - s0)
+    end
+    local function NextFound(c)
+        local k = c.k + 1
+        while k <= TR.nsec and TR.secs[k].state ~= "found" do k = k + 1 end
+        c.k = k
+        c.sec = k <= TR.nsec and TR.secs[k] or nil
+        if c.sec then c.sec.inc = true end
+    end
+    -- the place on the base drawn at its yards s: between the points bi - 1 and bi
+    local function BaseAt(bv, bi, s)
+        local n = bv.n
+        if bi <= 1 then return bv.wx[1], bv.wy[1] end
+        if bi > n then return bv.wx[n], bv.wy[n] end
+        local c0, c1 = bv.cum[bi - 1], bv.cum[bi]
+        local t = c1 > c0 and (s - c0) / (c1 - c0) or 0
+        if t < 0 then t = 0 elseif t > 1 then t = 1 end
+        local ax, ay = bv.wx[bi - 1], bv.wy[bi - 1]
+        return ax + t * (bv.wx[bi] - ax), ay + t * (bv.wy[bi] - ay)
+    end
+    local function Place()
+        local tn, o = TR.nav, TR.view
+        tn.front = o
+        if TR.base.kind == "direct" then
+            tn.pos, tn.seg, tn.rest, tn.offD, tn.on = 0, 1, o.len, 0, true
+            TR.stamp = -1
+            return 0
+        end
+        -- (by halves in the yards of the way of the net, which never fall: where you are on the new list)
+        local core = nav.core
+        local r = core.front.yards - core.rest
+        local raw, lo, hi, looked = o.raw, 1, o.n - 1, 0
+        while lo < hi do
+            local m = floor((lo + hi) / 2)
+            looked = looked + 1
+            if raw[m + 1] > r then hi = m else lo = m + 1 end
+        end
+        local r0, r1 = raw[lo], raw[lo + 1]
+        local t = r1 > r0 and (r - r0) / (r1 - r0) or 0
+        if t < 0 then t = 0 elseif t > 1 then t = 1 end
+        tn.seg, tn.pos = lo, o.cum[lo] + t * (o.cum[lo + 1] - o.cum[lo])
+        tn.rest, tn.offD, tn.on = core.rest, core.offD, core.on
+        return looked
+    end
+    local function CompStep(budget)
+        local c, o, b = TR.comp, TR.back, TR.base
+        local way = b.kind == "way"
+        local bv = way and b.view or nil
+        local used = 0
+        if c.ph == 0 then
+            o.n, c.bi, c.k, c.ri = 0, 1, 0, 1
+            for i = 1, TR.nsec do TR.secs[i].inc = false end
+            NextFound(c)
+            if not c.sec then
+                TR.comp = nil
+                return 1
+            end
+            c.ph = way and 1 or 2
+            return 1
+        end
+        if c.ph == 1 then
+            -- the base's points up to the next section (or to its end)
+            local sec = c.sec
+            local limit = sec and sec.sa - 1e-6 or huge
+            local bi, bn, bcum = c.bi, bv.n, bv.cum
+            while bi <= bn and bcum[bi] < limit do
+                if used >= budget then
+                    c.bi = bi
+                    return used
+                end
+                Emit(o, bv.wx[bi], bv.wy[bi], RawAt(c, bcum[bi]))
+                bi = bi + 1
+                used = used + 1
+            end
+            c.bi = bi
+            c.ph = sec and 2 or 6
+            return used + 1
+        end
+        local sec = c.sec
+        if c.ph == 2 then
+            if way then
+                local x, y = BaseAt(bv, c.bi, sec.sa)
+                Emit(o, x, y, sec.a)
+            else
+                Emit(o, sec.pwx, sec.pwy, 0)
+            end
+            sec.ca, c.j0, c.j, c.ph = o.cum[o.n], o.n, 1, 3
+            return 2
+        end
+        if c.ph == 3 then
+            local j = c.j
+            while j <= sec.n and used < budget do
+                Emit(o, sec.wx[j], sec.wy[j], false)
+                j = j + 1
+                used = used + 1
+            end
+            c.j = j
+            if j > sec.n then c.ph = 4 end
+            return used + 1
+        end
+        if c.ph == 4 then
+            if way then
+                -- (the base's points the section stands for are passed over)
+                local bi, bn, bcum, limit = c.bi, bv.n, bv.cum, sec.sb + 1e-6
+                while bi <= bn and bcum[bi] <= limit do
+                    if used >= budget then
+                        c.bi = bi
+                        return used
+                    end
+                    bi = bi + 1
+                    used = used + 1
+                end
+                c.bi = bi
+                local x, y = BaseAt(bv, bi, sec.sb)
+                Emit(o, x, y, sec.b)
+            else
+                Emit(o, sec.twx, sec.twy, nil)
+                sec.b = o.cum[o.n]
+            end
+            sec.cb, c.f, c.ph = o.cum[o.n], c.j0 + 1, 5
+            return used + 2
+        end
+        if c.ph == 5 then
+            -- the yards along the way of the net for the section's points: spread along its own length
+            local f, last = c.f, o.n - 1
+            local ca, cb, a, bb = sec.ca, sec.cb, sec.a, sec.b
+            while f <= last and used < budget do
+                o.raw[f] = cb > ca and a + (bb - a) * (o.cum[f] - ca) / (cb - ca) or a
+                f = f + 1
+                used = used + 1
+            end
+            c.f = f
+            if f > last then
+                o.raw[o.n] = bb
+                c.last = sec
+                NextFound(c)
+                c.ph = way and 1 or 6
+            end
+            return used + 1
+        end
+        -- (6) the list is whole: shown, if everything it was made for is still there
+        TR.comp = nil
+        if net.pub.fz or net.bld.fz then FS.Foreign() end
+        if not (TR.base == b and TR.BaseHolds() and TR.Enabled()) or o.n < 2 then
+            if TR.base == b and not TR.BaseHolds() then TR.Reset() end
+            return 1
+        end
+        for i = 1, TR.nsec do
+            local s = TR.secs[i]
+            if s.inc and s.state ~= "found" then
+                TR.StartComp()
+                return 1
+            end
+        end
+        o.len = o.cum[o.n]
+        local exit = huge
+        if way then
+            o.yards = nav.core.front.yards
+            if c.last.b < nav.core.cf.raw[nav.core.cf.n] - 1e-6 then exit = bv.tail end
+        else
+            o.yards = o.len
+        end
+        local st, pts = TR.Straight(o)
+        o.tail = st < exit and st or exit
+        TR.back, TR.view = TR.view, o
+        for i = 1, TR.nsec do
+            local s = TR.secs[i]
+            s.vis = s.inc
+            if s.vis and not s.counted then
+                s.counted = true
+                TR.d.shown = TR.d.shown + 1
+            end
+        end
+        used = pts + Place()
+        used = used + PublishDisplay(o, "ter", o.tail)
+        if not way then
+            disp.gen = -1
+            TR.shownDirect = true
+        end
+        used = used + select(2, disp.StyleMake())
+        if not way then Told() end
+        return used + 1
+    end
+    -- the base drawn's yards s on the list shown (the sections in it are longer or shorter than what they stand for)
+    local function Map(s)
+        local off = 0
+        for i = 1, TR.nsec do
+            local sec = TR.secs[i]
+            if sec.vis then
+                if s <= sec.sa then return s + off end
+                if s < sec.sb then return sec.ca + (s - sec.sa) * (sec.cb - sec.ca) / (sec.sb - sec.sa) end
+                off = sec.cb - sec.sb
+            end
+        end
+        return s + off
+    end
+    -- (disp.StyleMake) the faint stretches of the list shown: the way's estimated stretches, where they lie on it
+    -- - a section found is estimated as what it stands for was; without a way of the net all of it. Faint from
+    -- 40 yd of the list on. Returns their number and whether they are others.
+    function TR.Style(a, b)
+        local n, changed, least = 0, false, M.PALE_YARDS
+        local base = TR.base
+        if not base then return 0, false end
+        if base.kind == "direct" then
+            local len = TR.view.len
+            if len >= least then
+                n = 1
+                if a[1] ~= 0 or b[1] ~= len then a[1], b[1], changed = 0, len, true end
+            end
+            return n, changed
+        end
+        local rw, mi = disp.raw, disp.mi
+        for i = 1, rw.n do
+            local s0, s1 = rw.a[i], rw.b[i]
+            if base.thread then s0, s1 = ThreadAt(s0), ThreadAt(s1) end
+            s0, s1 = Map(s0), Map(s1)
+            if s1 - s0 >= least then
+                n = n + 1
+                if a[n] ~= s0 or b[n] ~= s1 then a[n], b[n], changed = s0, s1, true end
+            end
+        end
+        disp.mi = mi
+        return n, changed
+    end
+
+    -- One step of the terrain's work (Step: after a request, the dots, the thread and a build): the kind of work
+    -- and the pieces done, or nil - nothing to do now
+    function TR.Step()
+        if TR.base and not TR.BaseHolds() then
+            TR.Gone()
+            return 210, 1
+        end
+        if TR.scan then return 210, ScanStep(Ops(210, 64)) end
+        if TR.conv then return 215, ConvStep(Ops(215, 8)) end
+        if TR.comp then return 216, CompStep(Ops(216, 8)) end
+        local now = GetTime()
+        local sec = TR.cur
+        if not sec then
+            for i = 1, TR.nsec do
+                if TR.secs[i].state == "open" then
+                    sec = TR.secs[i]
+                    break
+                end
+            end
+            if not sec or TR.loading then return end
+            if not Begin(sec) then return end
+            return 211, 1
+        end
+        local S = TR.S
+        if not TR.JobHolds(sec) then
+            Stale(sec)
+            return 211, 1
+        end
+        -- (the 2 s count only while the search could work: a build or a request before it holds its clock)
+        if now - TR.at > 0.25 then sec.t0 = sec.t0 + (now - TR.at) end
+        TR.at = now
+        if now - sec.t0 > TR.SECONDS then
+            Fail(sec, "time")
+            return 211, 1
+        end
+        local kind = 210 + S.kind
+        local stageStart = S.opsKind ~= kind
+        S.opsKind = kind
+        local used = WT.Step(S, Ops(kind, 32, stageStart))
+        if S.done then Finish(sec) end
+        return kind, used
+    end
+
+    ---------------------------------------------------------------- Terrain.lua's loader in S1's frame
+    -- a run uses S1 (or no longer): S1's work frame drives the loader from now on
+    function TR.Drive(on)
+        on = on and ns.TerrainStep ~= nil and ns.TerrainSetDriver ~= nil
+        if on == TR.driver then return end
+        TR.driver = on
+        if ns.TerrainSetDriver then ns.TerrainSetDriver(on) end
+        if on then work:Show() end
+    end
+    -- At the end of S1's work in a frame (Work): the loader's turn. `idle`: S1 had nothing to do in this frame -
+    -- then the loader's own rule (1.25 ms, not counted as S1's); else what is left of S1's frame (counted in it).
+    -- Returns the time it took.
+    function TR.Loader(idle, left)
+        if not (TR.driver and ns.TerrainStep) then return 0 end
+        local room = idle and TR.LOADER_MS or left
+        if room <= 0 then return 0 end
+        local t0 = Clock()
+        ns.TerrainStep(t0 + room)
+        local ms = Clock() - t0
+        TR.d.loads = TR.d.loads + 1
+        if ms > TR.d.loadPeak then TR.d.loadPeak = ms end
+        return ms
+    end
+
+    -- /gcr paths diag: the terrain's line (English, as the other diagnosis lines)
+    function TR.Diag()
+        local d = TR.d
+        local mask = net.mapID and (ns.TerrainReady and ns.TerrainReady(net.mapID) and "ready" or (TR.loading and "being unpacked" or "none or not asked")) or "no run"
+        print(("Gathercraft paths diag, terrain: %s; this zone's squares: %s; %d stretches shown around terrain; %d searches - %d found, %d no way (exhausted), %d at the limit of %d squares, %d out of time (%d s), %d net or squares changed (stamp invalid), %d dropped with their target; %d squares taken off the lists, %d the most in one search; %d put back for a nearer one; searching now: %s")
+            :format(TR.Enabled() and "on" or "off", mask, d.shown, d.searches, d.found, d.exhausted, d.limit, WT and WT.LIMIT or 0, d.time, TR.SECONDS,
+                d.stale, d.discarded, d.pops, d.most, d.displaced, TR.cur and "yes" or "no"))
+    end
+end)()
+
 -- Is the way shown the way to the run's target of now, from where you are now? (every reader asks this first)
 local function Valid(run)
     if net.pub.fz or net.bld.fz then FS.Foreign() end -- ((S4a-4) shared pieces that no longer hold: gone before anything is read)
@@ -3953,7 +4868,15 @@ local function Follow(px, py)
     local now = GetTime()
     if nav.stamp ~= now then
         nav.stamp = now
-        M.Progress(nav.core, px, py)
+        local core = nav.core
+        M.Progress(core, px, py)
+        if disp.kind == "ter" then
+            -- ((t2a) the list with the ways around terrain is what you are followed on: the rest of the way, how
+            -- far off it you are and the 25 yd are its own)
+            local tn = M.ter.nav
+            M.ter.Follow(px, py)
+            core.rest, core.offD, core.on = tn.rest, tn.offD, tn.on
+        end
         DisplayFollow()
         read.seg, read.pos = disp.seg, disp.pos
     end
@@ -4075,6 +4998,7 @@ local function Tick(run, px, py, instance)
     end
     if net.ready and nav.fin and nav.core.state ~= "net" and not req.active then FS.Border(px, py) end
     if net.ready and not nav.asked and not net.over then Ask(px, py, instance) end
+    if M.ter.any or not ns.db.routeTerrainOff then M.ter.Tick(px, py) end -- (t2a)
     SetState(nav.core.state == "net" and "net" or "line")
     FS.Judge(nil, px, py)
     return nav.state
@@ -4132,8 +5056,10 @@ local function ThreadWork(budget)
         if T.arcs > 0 and diag.arcGen ~= g then diag.arcWays, diag.arcGen = diag.arcWays + 1, g end
         -- (0.2.4 a9, F4.6 §4) shown: the finished drawing with its arcs - the maps and the arrow read this one list
         if (disp.kind == "straight" or disp.kind == "centre") and disp.gen == nav.core.gen then
-            used = used + PublishDisplay(T.f.view, "thread")
+            local tail, pts = M.ter.Tail(T.f.view) -- ((t2a) the arrow's end: the last straight piece)
+            used = used + pts + PublishDisplay(T.f.view, "thread", tail)
             used = used + select(2, disp.StyleMake()) -- ((luft1) the faint stretches, on the thread)
+            M.ter.Based() -- ((t2a) the stretches of this way that are searched around terrain)
             if diag.shownGen ~= g then
                 diag.shown, diag.shownGen = diag.shown + 1, g
                 if diag.wayGen ~= g then diag.ways, diag.wayGen = diag.ways + 1, g end
@@ -4173,6 +5099,11 @@ local function Step()
             if used > 0 then return 204, used end
         end
         if not net.building then
+            -- ((t2a) the ways around terrain: after a request, the dots, the thread and a build)
+            if M.ter.any then
+                local kind, used = M.ter.Step()
+                if kind then return kind, used end
+            end
             if pending then return 203, drawer.Step(Ops(203, 20)) end
             return
         end
@@ -4205,6 +5136,7 @@ local function Step()
             else
                 net.ready, net.rev = true, net.rev + 1
                 if nav then nav.asked = false end
+                M.ter.NetChanged() -- (t2a)
                 -- (S4a-4) the shared pieces in the net in use, and those left out at its limits (the run window says so)
                 FS.Publish(job, ctx.sets[ctx.active])
                 -- (a message booked while this build went on: its build, when it may begin)
@@ -4262,6 +5194,7 @@ local function Step()
                 if MarkHolds() then
                     -- published: the buffers change places; what was shown before is hidden first
                     if nav.core.state == "net" and drawer then drawer.Hide() end
+                    if M.ter.any then M.ter.Reset() end -- ((t2a) another way: nothing of the terrain's is its own)
                     M.Publish(nav.core)
                     -- (0.2.4 a9, F4.3 §1) shown: the straight line, as with the option off, until its thread is done
                     -- (the centre line stays inside: the thread is made from it, it is never drawn)
@@ -4272,6 +5205,7 @@ local function Step()
                     -- line as a8 showed it; the game never sets it)
                     local centre = M.displayCentreTest
                     disp.buf, disp.kind, disp.gen, disp.seg, disp.pos, disp.mi = centre and c.view or nil, centre and "centre" or "straight", nav.core.gen, 1, 0, 1
+                    disp.tail = centre and M.ter.Tail(c.view) or nil -- ((t2a) the arrow's end on this drawing)
                     -- ((luft1) the way's estimated stretches, once; the faint ones of what is shown now)
                     local scanned = disp.StyleScan()
                     disp.StyleMake()
@@ -4302,7 +5236,8 @@ local function Step()
                 k.early = true
                 threadWant = nil
                 -- (0.2.4 a9, F4.3 §1) the straight line, as with the option off - not the centre line
-                if disp.kind == "thread" then used = used + PublishDisplay(nil, "straight") end
+                if disp.kind == "thread" or disp.kind == "ter" then used = used + PublishDisplay(nil, "straight") end
+                if M.ter.any then M.ter.Reset() end -- ((t2a) other kinds: its stretches are looked for anew with the new thread)
             end
             if k.done then
                 req.active, keeping = false, false
@@ -4361,10 +5296,21 @@ local function Work()
         Tune(kind, used, ms)
         if M.mark then M.mark(kind, used, ms) end
     end
-    if idle then work:Hide() end
     local tail = Clock() - t0
     Spend(tail)
     if M.mark then M.mark(-1, 0, tail) end
+    if M.ter.driver then
+        -- ((t2a, Nachtrag 2 A) Terrain.lua's loader, here and nowhere else in the frame: S1 first, then what is left
+        -- of S1's frame - or, when S1 had nothing to do in this frame, the loader's own portion)
+        local alone = idle and steps == 1 and frameSum < STEP_MS
+        local ms = M.ter.Loader(alone, FRAME_MS - RESERVE_MS - frameSum)
+        if ms > 0 then
+            if not alone then Spend(ms) end
+            if M.mark then M.mark(-5, 0, ms) end
+        end
+    elseif idle then
+        work:Hide()
+    end
     Leave(nil)
 end
 work:SetScript("OnUpdate", Wrap("Ways", Work))
@@ -4411,6 +5357,15 @@ ns.WaysRead = Wrap("Ways", function(run)
         read.straight = disp.kind == "straight"
         read.result, read.direct, read.hint = nav.res, false, nav.res == "net" and nav.hint
         read.style, read.srev = disp.style, disp.style.rev
+    elseif nav and run == navRun and M.ter.shownDirect and M.ter.Valid(run) then
+        -- ((t2a) no way of the net, a way around terrain in its place: to the maps a way as any other)
+        local d = M.ter.view
+        read.state, read.points, read.n, read.yards, read.cost = "net", d, d.n, d.len, 0
+        read.source, read.guessed, read.percent = "net", d.len, 100
+        read.seg, read.pos = disp.seg, disp.pos
+        read.straight = false
+        read.result, read.direct, read.hint = "terrain", false, nav.hint
+        read.style, read.srev = disp.style, disp.style.rev
     else
         -- ((luft1) a way just taken back: nothing is final before the next tick)
         local mine = nav ~= nil and run == navRun and FS.KIND[nav.res] ~= "way"
@@ -4452,6 +5407,9 @@ ns.WaysArrow = Wrap("Ways", function(run, px, py)
             Withdraw()
             nav.asked = false
         end
+    elseif M.ter.shownDirect and M.ter.Valid(run) and not AnySecret("ways", px, py) and type(px) == "number" and type(py) == "number" then
+        -- ((t2a) on the way around terrain; more than 25 yd off it: taken back, the head tick asks anew from here)
+        if M.ter.FollowDirect(px, py) then x, y = DisplayArrow() else M.ter.Gone() end
     end
     Leave(t0)
     return x, y
@@ -4466,6 +5424,8 @@ ns.WaysSource = function(run)
     local text
     if nav.core.state == "net" then
         if Valid(run) then text = nav.source else text = L["Path: straight line"] end
+    elseif M.ter.shownDirect and M.ter.Valid(run) then
+        text = L["Path: estimated way around terrain"] -- (t2a)
     elseif nav.state == "line" then
         text = L["Path: straight line"]
     end
@@ -4502,6 +5462,24 @@ ns.WaysOptionChanged = Wrap("Ways", function()
     if ns.UpdateRunSource then ns.UpdateRunSource() end
 end)
 
+-- (0.2.6-t2a) "Route around terrain (estimated)" was switched (Options.lua): off - what the terrain shows goes in
+-- this frame, the drawing is the one without it; on - the way shown gets its stretches looked at now
+ns.WaysTerrainChanged = Wrap("Ways", function()
+    if nav then
+        local t0 = Enter()
+        if not M.ter.Enabled() then
+            M.ter.Off()
+        elseif nav.core.state == "net" and (disp.kind == "thread" or disp.kind == "centre") and disp.gen == nav.core.gen and not threadWant then
+            M.ter.Based()
+        end
+        Leave(t0)
+    end
+    if ns.RedrawRouteLine then ns.RedrawRouteLine() end
+    if ns.UpdateRunSource then ns.UpdateRunSource() end
+end)
+-- /gcr paths diag (Paths.lua): the terrain's line
+ns.WaysTerrainDiag = function() M.ter.Diag() end
+
 -- Route.lua has dots to place or to take off: the work goes on
 ns.WaysWork = function() work:Show() end
 -- (0.2.4 a7, S1.1 B1) Route.lua's drawing step asks before each dot: 16 points of the line put into
@@ -4520,7 +5498,7 @@ ns.WaysThreadNow = function()
     if not (nav and nav.core.state == "net") then return "none" end
     if disp.kind == "thread" then PublishDisplay(nil, "straight") end
     local state, reason = M.Thread(thread, nav.core.cf, nav.core.gen)
-    if state == "done" then PublishDisplay(thread.f.view, "thread") end
+    if state == "done" then PublishDisplay(thread.f.view, "thread", (M.ter.Tail(thread.f.view))) end
     return state, reason
 end
 ns.WaysThread = function() return thread, threadWant, threadAsk end

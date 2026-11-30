@@ -41816,6 +41816,9 @@ for _, part in ipairs({
     { "search", "the grid search: found through the one passage, exhausted, the limit of 8,000 squares and the 8,000th, only inside the grid, the costs, a ridden edge frees exactly its direction, in steps of any size, the lists' lengths apart" },
     { "smooth", "the smoothing: straight where every step is allowed and costs 1, never across a blocked corner or through dearer ground" },
     { "hyjal", "Hyjal 2482 with the real data: a way around from square (42,55) to (85,55), there and back" },
+    { "direct", "no usable way of the net: the straight rest is searched around terrain - one list for the maps, the arrow and the progress; near, the options, no data: no search; a failure is locked for 50 yd; squares still being unpacked wait; another target drops everything, one valid number a section" },
+    { "way", "a way of the net: its stretches of connectors and the bits from you and to the node, 40 yd or more, are searched - the way around in the one list, the progress and the 25 yd on it; 39.9 and 40 yd; never the guessed way back; several gaps, two open; a gap that fails stays as it was; the option; the run's end" },
+    { "withdraw", "a known directed edge frees exactly its step - your own, or a shared one let in; shared ways off: gone in that frame, during a search and after; a new revision of the net" },
 }) do
     step("Terrain T2: " .. part[1] .. " - " .. part[2], function()
         assert(loadfile(ROOT .. "/tools/ways_terrain_test.lua"))()(part[1], { ns = ns, fire = fire, slash = slash, advance = advance, player = player,

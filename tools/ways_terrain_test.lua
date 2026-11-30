@@ -11,6 +11,188 @@ return function(part, env)
     local floor, sqrt, abs = math.floor, math.sqrt, math.abs
     local function dirOf(dx, dy) return (dy + 1) * 3 + dx + 1 end
 
+    -- ------------------------------------------------------------------------------------------------------------
+    -- S1 with a terrain of the test's own: the S1 steps' zone (1470, 200 x 134 squares), a farm run, the real net,
+    -- search, thread and navigation; Terrain.lua's four functions are the test's (the squares free unless
+    -- fake.class says otherwise; fake.has: the zone has terrain data; fake.ready: it is unpacked)
+    local TR = Core.ter
+    local R, WS = ns.WaysReceive, ns.WaysSync
+    local db, L = ns.db, ns.L
+    local Z, GRID = 1470, 1024
+    local HBD = LibStub("HereBeDragons-2.0")
+    local diag = ns.WaysDiag and ns.WaysDiag()
+    local d = TR and TR.d
+    local Near = WAYS and WAYS.Near
+    local function key(tx, ty, dx, dy) return (ty * GRID + tx) * 9 + (dy + 1) * 3 + (dx + 1) end
+    local function line(x1, x2, y)
+        local t = {}
+        for x = x1, x2, x1 <= x2 and 1 or -1 do t[#t + 1] = { x, y } end
+        return t
+    end
+    local function pieces(squares)
+        local e = {}
+        if squares then WAYS.Ride(e, squares) end
+        return e
+    end
+    local fake = {}
+    local keep, today
+    local function settle()
+        local guard = 0
+        while R.Work(64) > 0 do
+            guard = guard + 1
+            assert(guard < 2000000, "the receiver's work never ends")
+        end
+    end
+    local function open(e, o)
+        local W = WAYS.World(e)
+        local sync = db.sync
+        keep = { ready = ns.TerrainReady, request = ns.TerrainRequest, class = ns.TerrainClass, listen = ns.TerrainListen, off = db.routeTerrainOff,
+            chan = GetChannelName, full = UnitFullName, print = ns.Print, enabled = sync.enabled, public = sync.public,
+            shareOff = db.waysShareOff, useOff = db.waysUseOff, collector = db.waysCollector, today = ns.PathsToday,
+            foreign = db.waysForeign, pass = db.waysPass, shared = db.waysShared, day = db.waysDay, notices = db.waysShareNotices,
+            work = R.Work, thread = Core.threadFactor, centre = Core.displayCentreTest, hintOff = db.waysDonationHintOff,
+            seconds = TR.SECONDS, step = ns.TerrainStep, driver = ns.TerrainSetDriver, enabledFn = ns.TerrainEnabled }
+        GetChannelName = function(name) if name == "GathercraftSync" then return 7, name end return 0 end
+        UnitFullName = function(u) if u == "player" then return "Test Player", "Forever" end end
+        ns.Print = function() end
+        if ns.WaysEstimatedZones then
+            for k in pairs(ns.WaysEstimatedZones) do ns.WaysEstimatedZones[k] = nil end
+        end
+        db.waysDonationHintOff = true
+        sync.enabled, sync.public = true, true
+        db.waysShareOff, db.waysUseOff, db.waysCollector = true, nil, nil
+        today = keep.today()
+        ns.PathsToday = function() return today end
+        db.waysForeign = nil
+        R.Reset()
+        settle()
+        assert(R.Free() and not R.Checking(), "test setup: the net is released for the shared pieces")
+        if o and o.centre then Core.threadFactor, Core.displayCentreTest = 0, true end
+        fake.ready, fake.has, fake.class, fake.listeners, fake.requests = true, true, nil, {}, 0
+        ns.TerrainReady = function(m) return m == Z and fake.has and fake.ready end
+        ns.TerrainRequest = function(m)
+            fake.requests = fake.requests + 1
+            return m == Z and fake.has
+        end
+        ns.TerrainClass = function(m, x, y, dir)
+            if not (m == Z and fake.has and fake.ready) then return nil end
+            if x < 0 or y < 0 or x >= 200 or y >= 134 or dir == 4 then return nil end
+            local dx, dy = dir % 3 - 1, (dir - dir % 3) / 3 - 1
+            local qx, qy = x + dx, y + dy
+            if qx < 0 or qy < 0 or qx >= 200 or qy >= 134 then return nil end
+            return fake.class and fake.class(x, y, dx, dy, qx, qy) or C.free
+        end
+        ns.TerrainListen = function(fn) fake.listeners[#fake.listeners + 1] = fn end
+        ns.TerrainStep, ns.TerrainSetDriver, ns.TerrainEnabled = nil, nil, nil
+        TR.listening, TR.noMask = false, nil
+        TR.Unlocks()
+        db.routeTerrainOff = nil
+        for k in pairs(d) do d[k] = 0 end
+        return W
+    end
+    local function close(W)
+        if ns.run then ns.StopRun(true) end
+        Core.SetLimits()
+        R.Work = keep.work
+        R.Reset()
+        local sync = db.sync
+        GetChannelName, UnitFullName, ns.Print = keep.chan, keep.full, keep.print
+        sync.enabled, sync.public = keep.enabled, keep.public
+        db.waysShareOff, db.waysUseOff, db.waysCollector = keep.shareOff, keep.useOff, keep.collector
+        ns.PathsToday = keep.today
+        db.waysForeign = keep.foreign
+        db.waysPass, db.waysShared, db.waysDay, db.waysShareNotices = keep.pass, keep.shared, keep.day, keep.notices
+        db.waysDonationHintOff = keep.hintOff
+        Core.threadFactor, Core.displayCentreTest = keep.thread, keep.centre
+        R.Reset()
+        WS.State()
+        W.Done()
+        ns.TerrainReady, ns.TerrainRequest, ns.TerrainClass, ns.TerrainListen = keep.ready, keep.request, keep.class, keep.listen
+        ns.TerrainStep, ns.TerrainSetDriver, ns.TerrainEnabled = keep.step, keep.driver, keep.enabledFn
+        db.routeTerrainOff = keep.off
+        TR.SECONDS = keep.seconds
+        TR.listening, TR.noMask = false, nil
+        TR.Unlocks()
+    end
+    local function run(e, fn, o)
+        local W = open(e, o)
+        local ok, err = pcall(fn, W)
+        close(W)
+        if not ok then error(err, 0) end
+    end
+    -- the zone's squares are unpacked now: Terrain.lua says so
+    local function ready()
+        fake.ready = true
+        for _, fn in ipairs(fake.listeners) do fn("ready", Z) end
+    end
+    -- a shared piece with two sender codes (fit for the net), booked at once
+    local function put(tx, ty, dx, dy)
+        for c = 1, 2 do R.Put(Z, key(tx, ty, dx, dy), 1000 + c, 100, true, today, false) end
+    end
+    -- a wall: no step into or out of the squares (wx, y0..y1)
+    local function wall(wx, y0, y1)
+        return function(x, y, dx, dy, qx, qy)
+            if (qx == wx and qy >= y0 and qy <= y1) or (x == wx and y >= y0 and y <= y1) then return C.blocked end
+        end
+    end
+    -- what S1 says of the way to the target: "state result direct hint"
+    local function said(W)
+        local r = W.Read()
+        return ("%s %s %s %s"):format(r.state, tostring(r.result), r.direct and "direct" or "-", r.hint and "hint" or "-")
+    end
+    -- the list shown in the zone's yards: xs, ys, n
+    local function shown(W)
+        local r = W.Read()
+        assert(r.state == "net", "no way is shown: " .. said(W))
+        local xs, ys = {}, {}
+        for i = 1, r.n do xs[i], ys[i] = r.points.wx[i] - (Z - 1400) * 6000, r.points.wy[i] end
+        return xs, ys, r.n, r
+    end
+    -- does the list shown touch a square of the wall (wx, y0..y1)? looked at every 2 yd
+    local function touches(W, wx, y0, y1)
+        local xs, ys, n = shown(W)
+        for i = 1, n - 1 do
+            local len = sqrt((xs[i + 1] - xs[i]) ^ 2 + (ys[i + 1] - ys[i]) ^ 2)
+            local steps = math.max(1, math.ceil(len / 2))
+            for s = 0, steps do
+                local x, y = xs[i] + (xs[i + 1] - xs[i]) * s / steps, ys[i] + (ys[i + 1] - ys[i]) * s / steps
+                local tx, ty = floor(x / 25), floor(y / 25)
+                if tx == wx and ty >= y0 and ty <= y1 then return true end
+            end
+        end
+        return false
+    end
+    -- the furthest the list shown is from the straight line between its ends
+    local function aside(W)
+        local xs, ys, n = shown(W)
+        local ax, ay, bx, by = xs[1], ys[1], xs[n], ys[n]
+        local len = sqrt((bx - ax) ^ 2 + (by - ay) ^ 2)
+        local most = 0
+        for i = 1, n do
+            local off = abs((xs[i] - ax) * (by - ay) - (ys[i] - ay) * (bx - ax)) / len
+            if off > most then most = off end
+        end
+        return most
+    end
+    -- you at the place `yards` along the list shown (and so many yards to its left)
+    local function along(W, yards, left)
+        local xs, ys, n, r = shown(W)
+        local cum = r.points.cum
+        local s = 1
+        while s < n - 1 and cum[s + 1] < yards do s = s + 1 end
+        local len = cum[s + 1] - cum[s]
+        local t = len > 0 and (yards - cum[s]) / len or 0
+        local ux, uy = (xs[s + 1] - xs[s]) / len, (ys[s + 1] - ys[s]) / len
+        W.Yards(xs[s] + (xs[s + 1] - xs[s]) * t + (left or 0) * uy, ys[s] + (ys[s + 1] - ys[s]) * t - (left or 0) * ux)
+    end
+    local function world() return HBD:GetPlayerWorldPosition() end
+    -- where the arrow turns to, in the zone's yards (nil: the node itself)
+    local function arrow()
+        local px, py = world()
+        local ax, ay = ns.WaysArrow(ns.run, px, py)
+        if ax then return ax - (Z - 1400) * 6000, ay end
+    end
+
     -- a made-up terrain: w x h squares, free unless said otherwise. block(x, y, dir) may give a class for a step.
     local function grid(w, h, special)
         return function(x, y, dir)
@@ -275,6 +457,555 @@ return function(part, env)
         end)
         HBD.GetZoneSize, ns.TerrainClock = keepSize, keepClock
         assert(ok, err)
+    elseif part == "direct" then
+        -- (F2 §1, §2, §4; F2.1 R2-M2, R2-M5) no usable way of the net leads to the target: the straight rest is
+        -- searched around terrain, and what is found is the ONE list the maps, the arrow and the progress read
+        -- 1. the empty zone, 500 yd, a wall across the straight line (squares (20, 0..14)): the way around
+        run({}, function(W)
+            fake.class = wall(20, 0, 14)
+            W.At(10, 10)
+            W.Run({ W.Node(30, 10) }, 3)
+            assert(said(W) == "net terrain - hint", "a way around the wall is shown, all of it estimated: " .. said(W))
+            assert(d.searches == 1 and d.found == 1 and d.shown == 1 and d.pops > 0, ("one search, found, shown: %d %d %d"):format(d.searches, d.found, d.shown))
+            local xs, ys, n, r = shown(W)
+            assert(Near(xs[1], 262.5) and Near(ys[1], 262.5) and Near(xs[n], 762.5) and Near(ys[n], 262.5), "the list leads from you to the node")
+            assert(not touches(W, 20, 0, 14), "the list shown does not touch the wall")
+            assert(aside(W) > 100, ("the way around lies far off the straight line: %.0f yd"):format(aside(W)))
+            assert(r.points.len > 520 and Near(r.yards, r.points.len) and r.percent == 100, "its length is the list's, all of it guessed")
+            assert(ns.WaysSource(ns.run) == L["Path: estimated way around terrain"], "the run window: an estimated way around terrain")
+            assert(ns.WaysHint(ns.run), "... and the line that most of the way is estimated")
+            -- the style: one faint stretch, the whole list
+            assert(r.style.n == 1 and r.style.a[1] == 0 and Near(r.style.b[1], r.points.len), "the whole list is drawn faint")
+            -- the arrow: the point 30 yd ahead on the list
+            local ax, ay = arrow()
+            along(W, 30)
+            local ex, ey = W.Where()
+            W.At(10, 10)
+            assert(ax and abs(ax - ex) < 0.01 and abs(ay - ey) < 0.01, "the arrow turns to the point 30 yd ahead on the list shown")
+            -- riding along the list: the progress goes with you, nothing is taken back - far from the straight line
+            local searches, pub = d.searches, r.pub
+            local far = 0
+            for at = 20, r.points.len - 60, 20 do
+                along(W, at)
+                advance(0.2)
+                local now = W.Read()
+                assert(now.state == "net" and abs(now.pos - at) < 0.5, ("at %d yd of the list: the progress is %.1f, the way %s"):format(at, now.pos, now.state))
+                local _, y = W.Where()
+                if abs(y - 262.5) > far then far = abs(y - 262.5) end
+            end
+            assert(far > 100 and d.searches == searches and W.Read().pub == pub, ("up to %.0f yd off the straight line: no new search, the same list"):format(far))
+            -- 20 yd beside the list: still on it; 30 yd beside it: taken back at once, and searched anew from there
+            along(W, r.points.len - 45, 20)
+            advance(0.2)
+            assert(W.Read().state == "net" and d.searches == searches, "20 yd beside the list: it stays")
+            along(W, r.points.len - 45, 30)
+            local px, py = world()
+            ns.WaysArrow(ns.run, px, py)
+            assert(W.Read().state == "line" and not TR.shownDirect, "30 yd beside the list: taken back in this frame (the arrow read it first)")
+            advance(1.5)
+            assert(said(W) == "net terrain - hint" and d.searches == searches + 1, "... and a new way around from where you are: " .. said(W))
+            local nx, ny = shown(W)
+            local hx, hy = W.Where()
+            assert(Near(nx[1], hx) and Near(ny[1], hy), "the new list begins where you were")
+        end)
+        -- 2. free ground: found as well - the terrain's way is the straight line then, still estimated
+        run({}, function(W)
+            W.At(10, 10)
+            W.Run({ W.Node(30, 10) }, 3)
+            local xs, ys, n, r = shown(W)
+            assert(said(W) == "net terrain - hint" and n == 2 and Near(r.points.len, 500), "free ground: the straight line, as a way around terrain: " .. said(W))
+        end)
+        -- 3. what is not searched: near; the option off; S1's option off; a zone without terrain data (a city)
+        run({}, function(W)
+            fake.class = wall(20, 0, 14)
+            W.At(10, 10)
+            W.Run({ W.Node(10, 10, 45, 0) }, 2)
+            assert(said(W) == "line near - -" and d.searches == 0, "45 yd: near - no search: " .. said(W))
+        end)
+        run({}, function(W)
+            fake.class = wall(20, 0, 14)
+            db.routeTerrainOff = true
+            W.At(10, 10)
+            W.Run({ W.Node(30, 10) }, 3)
+            assert(said(W) == "line nonet direct hint" and d.searches == 0 and fake.requests == 0, "the option off: the straight line as before, nothing asked of the terrain: " .. said(W))
+            assert(ns.WaysSource(ns.run) == L["Path: straight line"])
+            -- ... turned on: searched at the next head tick; turned off again: gone in that frame
+            db.routeTerrainOff = nil
+            ns.WaysTerrainChanged()
+            advance(2)
+            assert(said(W) == "net terrain - hint" and d.searches == 1, "the option on: the way around: " .. said(W))
+            db.routeTerrainOff = true
+            ns.WaysTerrainChanged()
+            assert(said(W) == "line pending - -" or said(W) == "line nonet direct hint", "the option off: gone at once: " .. said(W))
+            advance(0.3)
+            assert(said(W) == "line nonet direct hint" and d.searches == 1, "... the straight line as before: " .. said(W))
+            -- ... S1's own option off: nothing at all
+            db.routeTerrainOff = nil
+            ns.WaysTerrainChanged()
+            advance(2)
+            assert(W.Read().state == "net", "test setup: shown again")
+            db.routeWaysOff = true
+            ns.WaysOptionChanged()
+            assert(W.Read().state == "none" and not TR.any and not TR.shownDirect, "S1's option off: nothing of the terrain is left")
+            local searches = d.searches
+            advance(2)
+            assert(d.searches == searches and W.Read().state == "none", "... and nothing is searched")
+        end)
+        run({}, function(W)
+            fake.class = wall(20, 0, 14)
+            fake.has = false
+            W.At(10, 10)
+            W.Run({ W.Node(30, 10) }, 3)
+            assert(said(W) == "line nonet direct hint" and d.searches == 0, "a zone without terrain data: the straight line as before: " .. said(W))
+            assert(fake.requests <= 2, "... and the terrain is not asked at every tick: " .. fake.requests)
+        end)
+        -- 4. no way: the target walled in - exhausted. The straight line stays; not tried again while you stand or
+        -- ride 40 yd; 60 yd from where you were: once more.
+        run({}, function(W)
+            fake.class = function(x, y, dx, dy, qx, qy)
+                -- (the squares around (30,10) cannot be entered)
+                if abs(qx - 30) <= 1 and abs(qy - 10) <= 1 and not (abs(x - 30) <= 1 and abs(y - 10) <= 1) then return C.blocked end
+            end
+            Core.ter.SECONDS = 1000
+            W.Clock("fast")
+            W.At(10, 10)
+            W.Run({ W.Node(30, 10) }, 3)
+            assert(said(W) == "line nonet direct hint", "no way around: the straight line as before: " .. said(W))
+            assert(d.searches == 1 and d.limit + d.exhausted == 1 and d.found == 0, ("one search that failed: %d searches, %d at the limit, %d exhausted"):format(d.searches, d.limit, d.exhausted))
+            advance(3)
+            assert(d.searches == 1, "standing: not tried again")
+            W.At(10, 10, 40, 0)
+            advance(1)
+            assert(d.searches == 1, "40 yd on: not tried again")
+            W.At(10, 10, 60, 0)
+            advance(1)
+            assert(d.searches == 2, "60 yd from where you were: tried once more: " .. d.searches)
+            advance(2)
+            assert(d.searches == 2, "... and locked again")
+        end)
+        -- ... the limit: a wall from top to bottom, 20,000 squares on your side
+        run({}, function(W)
+            fake.class = wall(150, 0, 133)
+            Core.ter.SECONDS = 1000
+            W.Clock("fast")
+            W.At(100, 60)
+            W.Run({ W.Node(160, 60) }, 3)
+            assert(said(W) == "line nonet direct hint" and d.limit == 1 and d.pops == 8000 and d.most == 8000, ("the limit: 8,000 squares, the straight line: %s, %d"):format(said(W), d.pops))
+        end)
+        -- ... 2 s: a search that is not done by then ends as "time" - and is locked as any failure
+        run({}, function(W)
+            fake.class = wall(150, 0, 133)
+            W.Clock("search")
+            W.At(100, 60)
+            W.Run({ W.Node(160, 60) }, 4)
+            assert(d.time == 1 and d.limit == 0 and said(W) == "line nonet direct hint", ("out of time: %d, %s"):format(d.time, said(W)))
+            advance(3)
+            assert(d.searches == 1, "... not tried again while you stand")
+        end)
+        -- 5. the zone's squares are still being unpacked: no failure - the straight line, and one search when
+        -- Terrain.lua says they are ready
+        run({}, function(W)
+            fake.class = wall(20, 0, 14)
+            fake.ready = false
+            W.At(10, 10)
+            W.Run({ W.Node(30, 10) }, 3)
+            assert(said(W) == "line nonet direct hint" and d.searches == 0 and d.exhausted + d.limit + d.time == 0, "the squares not unpacked yet: waiting, no failure: " .. said(W))
+            assert(TR.loading == Z, "... the section waits for them")
+            ready()
+            advance(1.5)
+            assert(said(W) == "net terrain - hint" and d.searches == 1, "ready: searched once, shown: " .. said(W))
+        end)
+        -- 6. another target, the run's end: everything of the old one is dropped; a search going on shows nothing
+        run({}, function(W)
+            fake.class = wall(20, 0, 14)
+            W.Clock("search")
+            W.At(10, 10)
+            local A, B = W.Node(30, 10), W.Node(10, 30)
+            W.Run({ A }, 0.5)
+            assert(TR.cur and d.searches == 1 and W.Read().state == "line", "test setup: the search is going on")
+            local job = TR.S.job
+            -- (the target is another one now)
+            ns.db.nodes[Z] = { B }
+            ns.StopRun(true)
+            assert(not TR.any and not TR.cur and d.discarded == 1, "the run's end: the search is dropped: " .. d.discarded)
+            W.Clock("fast")
+            W.Run({ B }, 2)
+            assert(said(W) == "net terrain - hint" and TR.S.job > job, "the new run's own search, with another number: " .. said(W))
+            local xs, ys, n = shown(W)
+            assert(Near(xs[n], 262.5) and Near(ys[n], 762.5), "the list leads to the new target")
+        end)
+        -- ... (F2.2 R3-M2, Codex' probe) two searches with the same start and target, no way of the net: the
+        -- first is replaced before it is done - only the second one's number is valid, one list is shown
+        run({}, function(W)
+            fake.class = wall(20, 0, 14)
+            W.Clock("search")
+            W.At(10, 10)
+            W.Run({ W.Node(30, 10) }, 0.5)
+            assert(TR.cur, "test setup: the first search is going on")
+            local first, base = TR.S.job, TR.base.id
+            db.routeTerrainOff = true
+            ns.WaysTerrainChanged()
+            db.routeTerrainOff = nil
+            ns.WaysTerrainChanged()
+            advance(0.3)
+            assert(TR.cur and TR.S.job == first + 1 and TR.secs[1].job == first + 1 and TR.base.id ~= base, "replaced: the section's valid number is the second search's")
+            assert(d.discarded == 1 and d.found == 0, "the first search was dropped, nothing of it was shown")
+            local pub = W.Read().pub
+            W.Clock("fast")
+            advance(2)
+            assert(said(W) == "net terrain - hint" and d.found == 1 and d.shown == 1, "one list, the second search's: " .. said(W))
+        end)
+    elseif part == "way" then
+        -- (F2 §1-§3; F2.1 R2-M2, R2-M3, R2-M5) a way of the net with stretches that are only estimated: those of
+        -- guessed connectors and the bits from you and to the node, 40 yd or more, are searched around terrain
+        local disp = ns.WaysDisplay()
+        -- 25 yd ridden, two guessed connectors (50 yd), 25 yd ridden: (10,10) ... (14,10)
+        local function halfway()
+            local e = pieces(line(10, 11, 10))
+            WAYS.Ride(e, { { 12, 10 }, { 12, 11 } })
+            WAYS.Ride(e, line(13, 14, 10))
+            return e
+        end
+        -- no step between the columns 11 and 12 in the rows 0..y1 (a cliff)
+        local function cliff(y1)
+            return function(x, y, dx, dy, qx, qy)
+                if ((x == 11 and qx == 12) or (x == 12 and qx == 11)) and (y <= y1 or qy <= y1) then return C.blocked end
+            end
+        end
+        -- does the list shown cross the cliff? (looked at every yard)
+        local function crosses(W, y1)
+            local xs, ys, n = shown(W)
+            for i = 1, n - 1 do
+                local len = sqrt((xs[i + 1] - xs[i]) ^ 2 + (ys[i + 1] - ys[i]) ^ 2)
+                local steps = math.max(1, math.ceil(len))
+                local lx, ly
+                for s = 0, steps do
+                    local tx, ty = floor((xs[i] + (xs[i + 1] - xs[i]) * s / steps) / 25), floor((ys[i] + (ys[i + 1] - ys[i]) * s / steps) / 25)
+                    if lx and ((lx == 11 and tx == 12) or (lx == 12 and tx == 11)) and (ly <= y1 or ty <= y1) then return true end
+                    lx, ly = tx, ty
+                end
+            end
+            return false
+        end
+        -- 1. the way around: a cliff across the two connectors - around its end, 100 yd further south
+        run(halfway(), function(W)
+            fake.class = cliff(13)
+            W.At(10, 10)
+            W.Run({ W.Node(14, 10) }, 3)
+            local xs, ys, n, r = shown(W)
+            assert(said(W) == "net net - hint" and disp.kind == "ter", "the way of the net with a way around terrain in it: " .. said(W) .. " " .. disp.kind)
+            assert(d.searches == 1 and d.found == 1 and d.shown == 1, ("one stretch searched, found, shown: %d %d %d"):format(d.searches, d.found, d.shown))
+            assert(Near(xs[1], 262.5) and Near(ys[1], 262.5) and Near(xs[n], 362.5) and Near(ys[n], 262.5), "the list leads from you to the node")
+            assert(not crosses(W, 13), "the list shown does not cross the cliff")
+            assert(Near(r.yards, 100) and r.points.len > 250, ("the way of the net is 100 yd, the list drawn far longer: %.0f"):format(r.points.len))
+            assert(aside(W) > 90, ("up to %.0f yd beside the straight line"):format(aside(W)))
+            assert(ns.WaysSource(ns.run) == (L["Path: ridden ways (%d%% guessed)"]):format(50), "the run window's line of the way is what it was")
+            -- the faint stretch: the way around, from the end of the first ridden edge to the start of the last
+            local st = r.style
+            assert(st.n == 1 and Near(st.a[1], 25) and Near(st.b[1], r.points.len - 25), ("faint: the way around - %.1f to %.1f of %.1f"):format(st.a[1] or -1, st.b[1] or -1, r.points.len))
+            assert(ns.WaysHint(ns.run), "... most of the rest is estimated")
+            -- the arrow: 30 yd ahead on the list
+            local ax, ay = arrow()
+            along(W, 30)
+            local ex, ey = W.Where()
+            W.At(10, 10)
+            assert(ax and abs(ax - ex) < 0.01 and abs(ay - ey) < 0.01, "the arrow turns to the point 30 yd ahead on the list shown")
+            -- riding along the list: the progress goes with you; far from the straight line nothing is taken back
+            -- and nothing is asked or searched anew
+            local searches, requests, pub = d.searches, diag.requests, r.pub
+            local far = 0
+            for at = 15, r.points.len - 30, 15 do
+                along(W, at)
+                advance(0.2)
+                local now = W.Read()
+                assert(now.state == "net" and abs(now.pos - at) < 0.5, ("at %d yd of the list: the progress is %.1f, the way %s"):format(at, now.pos, now.state))
+                local _, y = W.Where()
+                if abs(y - 262.5) > far then far = abs(y - 262.5) end
+            end
+            assert(far > 90 and d.searches == searches and diag.requests == requests and W.Read().pub == pub, ("up to %.0f yd off the straight line: the same list, nothing asked anew"):format(far))
+            -- the rest of the way of the net went down with the progress (the search's rule of length reads it)
+            local nav = ns.WaysState()
+            assert(nav.core.rest < 30 and nav.core.rest > 20 and nav.core.on, ("30 yd before the node: the rest of the way of the net is %.1f yd"):format(nav.core.rest))
+        end)
+        -- ... more than 25 yd off the list: taken back in this frame, asked anew from where you are
+        run(halfway(), function(W)
+            fake.class = cliff(13)
+            W.At(10, 10)
+            W.Run({ W.Node(14, 10) }, 3)
+            assert(disp.kind == "ter", "test setup: the way around is shown")
+            for at = 15, 105, 15 do
+                along(W, at)
+                advance(0.2)
+            end
+            local requests = diag.requests
+            along(W, 120, 20)
+            advance(0.2)
+            assert(W.Read().state == "net" and diag.requests == requests, "20 yd beside the list: it stays")
+            along(W, 130, 30)
+            local px, py = world()
+            ns.WaysArrow(ns.run, px, py)
+            assert(W.Read().state == "line" and not TR.any, "30 yd beside the list: taken back in this frame, with everything of the terrain")
+            advance(0.5)
+            assert(diag.requests == requests + 1, "... and the way is asked for anew from there")
+        end)
+        -- 2. the 40 yd: the bit from you and one connector together - 39.9 yd: no search; 40 yd: searched
+        for _, c in ipairs({ { 14.9, 0 }, { 15, 1 } }) do
+            local e = pieces({ { 9, 10 }, { 10, 10 } })
+            WAYS.Ride(e, line(11, 14, 10))
+            run(e, function(W)
+                W.At(10, 10, 0, -c[1])
+                W.Run({ W.Node(14, 10) }, 3)
+                assert(W.Read().state == "net" and Near(W.Read().yards, c[1] + 100), "test setup: a way from you over the connector: " .. said(W) .. " " .. tostring(W.Read().yards))
+                assert(d.searches == c[2] and (disp.kind == "ter") == (c[2] == 1), ("%s yd and a connector of 25 yd: %d searches, shown as %s"):format(c[1], d.searches, disp.kind))
+            end)
+        end
+        -- 3. Codex' mix: 25 yd of a connector and 25 yd of the guessed way back up a fall - the guessed way back
+        -- is never searched and does not count: no search, the drawing as before
+        do
+            local e = pieces(line(10, 11, 10))
+            WAYS.Ride(e, { { 12, 10 }, { 12, 11 } })
+            WAYS.Piece(e, 13, 10, -1, 0, { falls = 1 })
+            WAYS.Ride(e, line(13, 15, 10))
+            run(e, function(W)
+                fake.class = cliff(13)
+                W.At(10, 10)
+                W.Run({ W.Node(15, 10) }, 3)
+                local r = W.Read()
+                assert(r.state == "net" and Near(r.yards, 125), "test setup: the way over the connector and up the fall: " .. said(W))
+                assert(r.style.n == 1 and Near(r.style.b[1] - r.style.a[1], 50), "test setup: 50 yd of it are estimated (and faint)")
+                assert(d.searches == 0 and disp.kind == "thread" and not TR.cur, "25 yd connector + 25 yd guessed way back: no search: " .. d.searches)
+            end)
+        end
+        -- 4. several gaps (F2.1 R2-M5): three stretches of two connectors each. The nearest first; two are open at
+        -- the most; the third moves up by itself; every one found comes into the one list
+        do
+            local e = pieces(line(10, 11, 10))
+            for _, x in ipairs({ 12, 15, 18 }) do
+                WAYS.Ride(e, { { x, 10 }, { x, 11 } })
+                WAYS.Ride(e, line(x + 1, x + 2, 10))
+            end
+            run(e, function(W)
+                local most, firstWait, order = 0, nil, {}
+                local step = T.Step
+                T.Step = function(S, budget)
+                    local open, wait = TR.Count()
+                    if open > most then most = open end
+                    firstWait = firstWait or wait
+                    if order[#order] ~= TR.cur then order[#order + 1] = TR.cur end
+                    return step(S, budget)
+                end
+                W.At(10, 10)
+                local ok, err = pcall(function()
+                    W.Run({ W.Node(20, 10) }, 4)
+                end)
+                T.Step = step
+                assert(ok, err)
+                local r = W.Read()
+                assert(r.state == "net" and Near(r.yards, 250) and disp.kind == "ter", "test setup: the way over three gaps: " .. said(W))
+                assert(TR.nsec == 3 and d.searches == 3 and d.found == 3 and d.shown == 3, ("three stretches, each searched once and shown: %d %d %d %d"):format(TR.nsec, d.searches, d.found, d.shown))
+                assert(most == 2 and firstWait == 1, ("two open at the most, the third waiting: %d, %s"):format(most, tostring(firstWait)))
+                assert(order[1] == TR.secs[1] and order[2] == TR.secs[2] and order[3] == TR.secs[3] and #order == 3, "searched in their order: the nearest first")
+                assert(TR.secs[1].job < TR.secs[2].job and TR.secs[2].job < TR.secs[3].job, "each with its own running number")
+                assert(d.displaced == 0)
+                -- (free ground: the list is as long as the way)
+                assert(Near(r.points.len, 250), "free ground: the ways around are the straight stretches: " .. r.points.len)
+            end)
+            -- ... one of them fails (a cliff from top to bottom at the first gap): its stretch stays as it was, the
+            -- others are shown; standing, it is not tried again
+            run(e, function(W)
+                fake.class = cliff(133)
+                Core.ter.SECONDS = 1000
+                W.At(10, 10)
+                W.Run({ W.Node(20, 10) }, 4)
+                local r = W.Read()
+                assert(r.state == "net" and disp.kind == "ter", "test setup: the way over three gaps: " .. said(W))
+                assert(d.searches == 3 and d.exhausted == 1 and d.found == 2 and d.shown == 2, ("the first gap has no way around, the others are shown: %d %d %d %d"):format(d.searches, d.exhausted, d.found, d.shown))
+                assert(TR.secs[1].state == "failed" and crosses(W, 133), "the first stretch is drawn as it was: straight over the cliff")
+                advance(3)
+                assert(d.searches == 3, "standing: not tried again")
+            end)
+        end
+        -- 5. the squares still being unpacked when the thread is shown: the thread stays, no failure; ready: searched
+        run(halfway(), function(W)
+            fake.class = cliff(13)
+            fake.ready = false
+            W.At(10, 10)
+            W.Run({ W.Node(14, 10) }, 3)
+            assert(disp.kind == "thread" and d.searches == 0 and TR.loading == Z and d.exhausted + d.limit + d.time == 0, "not unpacked yet: the thread, a section waiting, no failure")
+            ready()
+            advance(1)
+            assert(disp.kind == "ter" and d.searches == 1, "ready: searched once, shown")
+        end)
+        -- 6. the option off while a way around is shown: the thread again in that frame; on again: the way around
+        run(halfway(), function(W)
+            fake.class = cliff(13)
+            W.At(10, 10)
+            W.Run({ W.Node(14, 10) }, 3)
+            assert(disp.kind == "ter", "test setup")
+            local gen = ns.WaysState().core.gen
+            db.routeTerrainOff = true
+            ns.WaysTerrainChanged()
+            local r = W.Read()
+            assert(r.state == "net" and disp.kind == "thread" and not TR.any and Near(r.points.len, 100), "the option off: the thread of the same way, at once")
+            assert(crosses(W, 13) and r.style.n == 1 and Near(r.style.b[1] - r.style.a[1], 50), "... drawn as before the terrain: straight, its 50 yd faint")
+            db.routeTerrainOff = nil
+            ns.WaysTerrainChanged()
+            advance(1)
+            assert(disp.kind == "ter" and ns.WaysState().core.gen == gen and d.searches == 2, "on again: searched for the same way, shown")
+        end)
+        -- 7. another target shortly before a search is done, the generation: nothing of the old search is shown
+        run(halfway(), function(W)
+            fake.class = cliff(60)
+            W.Clock("build")
+            W.At(10, 10)
+            W.Run({ W.Node(14, 10) }, 0)
+            -- (step by step until the search is going on)
+            local guard = 0
+            while not TR.cur do
+                advance(0.02)
+                guard = guard + 1
+                assert(guard < 500, "the search never begins")
+            end
+            local pub = ns.WaysRead(ns.run).pub
+            ns.StopRun(true)
+            assert(not TR.any and not TR.cur and d.discarded == 1 and d.found == 0, "the run's end: the search is dropped")
+            advance(1)
+            assert(d.shown == 0, "... nothing of it was ever shown")
+        end)
+    elseif part == "withdraw" then
+        -- (F2 §3; Codex M3) what frees a step, and what happens when it is taken away
+        local disp = ns.WaysDisplay()
+        -- the way: 25 yd ridden, two connectors, 25 yd ridden (row 10). A cliff from top to bottom between the
+        -- columns 11 and 12 and between 12 and 13: no way around. A crossing in row 20: pieces (11,20) -> (12,20)
+        -- -> (13,20), ridden eastwards - your own, or shared ones
+        local function way()
+            local e = pieces(line(10, 11, 10))
+            WAYS.Ride(e, { { 12, 10 }, { 12, 11 } })
+            WAYS.Ride(e, line(13, 14, 10))
+            return e
+        end
+        local function cliffs(x, y, dx, dy, qx, qy)
+            if (x <= 11 and qx >= 12) or (x >= 12 and qx <= 11) or (x <= 12 and qx >= 13) or (x >= 13 and qx <= 12) then return C.blocked end
+        end
+        -- 1. no crossing: no way around - the drawing as before
+        run(way(), function(W)
+            fake.class = cliffs
+            Core.ter.SECONDS = 1000
+            W.At(10, 10)
+            W.Run({ W.Node(14, 10) }, 3)
+            assert(W.Read().state == "net" and disp.kind == "thread" and d.exhausted == 1 and d.found == 0, "the cliffs without a crossing: no way around: " .. disp.kind)
+        end)
+        -- 2. your own ridden crossing frees exactly its steps: the way around leads over it. "Use shared ways" off
+        -- changes nothing of it
+        do
+            local e = way()
+            WAYS.Ride(e, line(11, 13, 20))
+            run(e, function(W)
+                fake.class = cliffs
+                Core.ter.SECONDS = 1000
+                W.At(10, 10)
+                W.Run({ W.Node(14, 10) }, 3)
+                local xs, ys, n, r = shown(W)
+                assert(disp.kind == "ter" and d.found == 1 and TR.secs[1].usedNet, "your own crossing: the way around leads over it")
+                local low = 0
+                for i = 1, n do if ys[i] > low then low = ys[i] end end
+                assert(Near(low, 512.5), ("the list goes down to the crossing's row: %.1f"):format(low))
+                local pub = r.pub
+                db.waysUseOff = true
+                advance(0.5)
+                assert(W.Read().state == "net" and disp.kind == "ter" and W.Read().pub == pub, "shared ways off: your own crossing carries, the list stays")
+            end)
+            -- ... and it frees its own direction only: the way back west over the same pieces is the regular way
+            -- back (ridden without a fall: known) - a crossing ridden with falls, twice, leads down only
+            local f = way()
+            WAYS.Piece(f, 11, 20, 1, 0, { falls = 2, count = 2 })
+            WAYS.Piece(f, 12, 20, 1, 0, { falls = 2, count = 2 })
+            run(f, function(W)
+                fake.class = cliffs
+                Core.ter.SECONDS = 1000
+                -- from west to east: down the falls - found
+                W.At(10, 10)
+                W.Run({ W.Node(14, 10) }, 3)
+                assert(disp.kind == "ter" and d.found == 1, "down the two falls eastwards: the way around leads over them")
+                ns.StopRun(true)
+                -- from east to west: up the falls - nothing leads there
+                for k in pairs(d) do d[k] = 0 end
+                W.At(14, 10)
+                W.Run({ W.Node(10, 10) }, 3)
+                -- (the east side has more than 8,000 squares: the search ends at its limit)
+                assert(W.Read().state == "net" and d.searches == 1 and d.limit == 1 and d.found == 0 and disp.kind == "thread", ("westwards the falls free nothing: %d searches, %d at the limit, %s"):format(d.searches, d.limit, disp.kind))
+            end)
+        end
+        -- 3. Codex' counter-probe: the crossing is a shared one let in. Taken away after the list is shown ("Use
+        -- shared ways" off): the way, with the way around, is gone in the frame that reads it; the net is your
+        -- own again, the stretch is searched again and has no way around
+        run(way(), function(W)
+            fake.class = cliffs
+            Core.ter.SECONDS = 1000
+            put(11, 20, 1, 0)
+            put(12, 20, 1, 0)
+            W.At(10, 10)
+            W.Run({ W.Node(14, 10) }, 3)
+            assert(disp.kind == "ter" and d.found == 1 and TR.secs[1].usedNet and select(1, ns.WaysShared()) > 0, "the shared crossing: the way around leads over it")
+            db.waysUseOff = true
+            assert(W.Read().state == "line" and not TR.any and disp.kind ~= "ter", "shared ways off: gone with the first read, in that frame")
+            advance(3)
+            assert(W.Read().state == "net" and disp.kind == "thread" and d.exhausted == 1 and d.found == 1, ("your own net again: the stretch has no way around: %s, %d exhausted"):format(disp.kind, d.exhausted))
+        end)
+        -- ... taken away while the search goes on: the search ends, nothing of it is shown
+        run(way(), function(W)
+            fake.class = cliffs
+            Core.ter.SECONDS = 1000
+            put(11, 20, 1, 0)
+            put(12, 20, 1, 0)
+            W.Clock("build")
+            W.At(10, 10)
+            W.Run({ W.Node(14, 10) }, 0)
+            local guard = 0
+            while not TR.cur do
+                advance(0.02)
+                guard = guard + 1
+                assert(guard < 500, "the search never begins")
+            end
+            local job = TR.S.job
+            db.waysUseOff = true
+            W.Read()
+            assert(not TR.cur and not TR.any and d.discarded + d.stale == 1 and d.found == 0, "shared ways off during the search: it is ended")
+            advance(3)
+            assert(d.shown == 0 and disp.kind == "thread" and d.exhausted == 1, "... nothing of it was shown; searched again in your own net: no way around")
+        end)
+        -- 4. a new revision of the net while a way around that leads over an edge of the net is shown: shown no
+        -- more in that frame, searched again
+        do
+            local e = way()
+            WAYS.Ride(e, line(11, 13, 20))
+            run(e, function(W)
+                fake.class = cliffs
+                Core.ter.SECONDS = 1000
+                W.At(10, 10)
+                W.Run({ W.Node(14, 10) }, 3)
+                assert(disp.kind == "ter" and TR.secs[1].usedNet, "test setup: the way around over your own crossing")
+                -- (the step that takes a new net into use says so: TR.NetChanged)
+                local pub = W.Read().pub
+                TR.NetChanged()
+                assert(disp.kind == "thread" and W.Read().pub == pub + 1 and not TR.secs[1].vis and TR.secs[1].state == "open", "a new revision: the thread again at once, the stretch open for a new search: " .. disp.kind)
+                advance(1)
+                assert(disp.kind == "ter" and d.searches == 2 and d.found == 2, "... searched again, shown again")
+                -- ... and the whole of it: 50 new pieces, the ordinary new build
+                local _, net = ns.WaysState()
+                local rev, seen = net.rev, nil
+                for _ = 1, 50 do ns.PathsChanged(Z, "new") end
+                local guard = 0
+                while net.rev == rev do
+                    advance(0.02)
+                    guard = guard + 1
+                    assert(guard < 500, "the net is never built anew")
+                end
+                assert(d.searches >= 1 and d.shown == 1, "test setup")
+                advance(3)
+                assert(W.Read().state == "net" and disp.kind == "ter" and d.searches >= 3 and d.found >= 3, ("the new build: searched again, shown again: %s, %d searches, %d found"):format(disp.kind, d.searches, d.found))
+            end)
+        end
     else
         error("unknown part: " .. tostring(part))
     end
