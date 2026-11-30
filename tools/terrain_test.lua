@@ -615,7 +615,9 @@ return function(part, H)
             assert(ns.TerrainStep(now - 1) == true and ns.TerrainState().job.row == row and ns.TerrainState().job.frames == frames,
                 "a step with its deadline past did work")
             -- a driver: the loader's own frame does nothing, and it is not even shown
+            assert(ns.TerrainState().own == true, "the loader's own frame does not run while unpacking")
             ns.TerrainSetDriver(true)
+            assert(ns.TerrainState().own == false and ns.TerrainState().driver == true, "the loader's own frame runs with a driver")
             local f0 = ns.TerrainState().job.frames
             for _ = 1, 5 do ns.TerrainTick() end
             assert(ns.TerrainState().job.frames == f0, "the loader's own frame worked with a driver")
@@ -624,6 +626,8 @@ return function(part, H)
             for _ = 1, 4 do ns.TerrainStep(now + 1.0) end
             assert(ns.TerrainState().job.frames == f0 + 4, "four steps were not four portions")
             ns.TerrainSetDriver(false)
+            -- (in the game a hidden frame gets no OnUpdate: the loader's own frame must run again)
+            assert(ns.TerrainState().own == true and ns.TerrainState().driver == false, "the loader's own frame does not run again without a driver")
             local mark = #told
             Finish(1413)
             assert(Count(told, "ready 1413", mark + 1) == 1 and #told == mark + 1, "ready not once: " .. table.concat(told, ", ", mark + 1))
