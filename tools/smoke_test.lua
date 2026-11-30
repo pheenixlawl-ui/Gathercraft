@@ -1954,6 +1954,85 @@ step("Sync 0.2.6: a message of a guild member with 10 new nodes builds the names
     ns.NotifyNodesChanged()
     assert(ok, err)
 end)
+-- (0.2.6-m1b, part B) Sven's guild message of 10 new nodes, measured: its own work 0.2-0.35 ms; the rest the garbage
+-- collector over Sven's 30 MB, driven by what the message makes. A new spot from guild or friends no longer goes the
+-- way through the waiting list (a report made, kept, put in the list, taken out again, its "remove" told to the pins,
+-- then imported): it is imported at once - every field of the node as before, the waiting list and its limit as before
+step("Sync 0.2.6-m1b: guild and friends - a new spot is imported at once, every field as before; the waiting list and its limit as before; no 'remove' for a report that never waited; the debug line only with debug on", function()
+    slash("sync on")
+    local M = 1412
+    local sdb = ns.db.sync
+    local keep = { nodes = ns.db.nodes[M], pending = sdb.pending[M], debug = ns.db.debug, onp = ns.OnPendingChanged, dbg = ns.Debug }
+    local told, lines = {}, {}
+    ns.OnPendingChanged = function(mapID, p, what)
+        told[#told + 1] = { mapID = mapID, p = p, what = what }
+        return keep.onp(mapID, p, what)
+    end
+    ns.Debug = function(text)
+        if text:find("imported o99", 1, true) then lines[#lines + 1] = text end
+        return keep.dbg(text)
+    end
+    local ok, err = pcall(function()
+        ns.db.debug = nil
+        ns.db.nodes[M] = {}
+        -- two strangers' reports waiting; a guild member names one of them and three new spots
+        local s1 = { id = "o99201", type = "herb", x = 0.4100, y = 0.4200, item = 0, reporters = { ["Stranger One"] = true }, rc = 1, first = 1, by = "Stranger One" }
+        local s2 = { id = "o99202", type = "herb", x = 0.5100, y = 0.5200, item = 0, reporters = { ["Stranger Two"] = true }, rc = 1, first = 2, by = "Stranger Two" }
+        sdb.pending[M] = { s1, s2 }
+        local list = sdb.pending[M]
+        ns.NotifyNodesChanged() -- (a bigger change: the pins and the indexes anew)
+        local now = time()
+        fire("CHAT_MSG_ADDON", "Gathercraft", "N:" .. M .. ";o99101,h,1000,2000,0;o99102,h,1300,2250,0;o99103,h,1600,2500,0;o99201,h,4100,4200,0",
+            "GUILD", "Guildie Fast")
+        -- the three new spots: imported, every field as the way through the waiting list made them
+        local got = {}
+        for _, n in ipairs(ns.db.nodes[M]) do got[n.id] = n end
+        for i, id in ipairs({ "o99101", "o99102", "o99103" }) do
+            local n = assert(got[id], id .. " not imported")
+            local want = { id = id, name = ns.L["Unknown Herb"], type = "herb", x = (1000 + (i - 1) * 300) / 10000, y = (2000 + (i - 1) * 250) / 10000,
+                count = 1, source = "sync", heard = 1, itemName = true }
+            for k, v in pairs(want) do assert(n[k] == v, ("%s: %s is %s, want %s"):format(id, k, tostring(n[k]), tostring(v))) end
+            assert(n.last >= now and n.last <= time(), id .. ": last " .. tostring(n.last))
+            assert(n.item == nil, id .. ": item " .. tostring(n.item))
+            local who, k = next(n.heardBy)
+            assert(who == "Guildie Fast" and k == true and next(n.heardBy, who) == nil, id .. ": heardBy is not the guild member alone")
+            local fields = 0
+            for _ in pairs(n) do fields = fields + 1 end
+            assert(fields == 11, ("%s: %d fields, want the 11 of before"):format(id, fields))
+        end
+        -- the report a stranger had and the guild member named: imported from the waiting list as before, both reporters
+        local n = assert(got["o99201"], "the waiting report named by the guild member is not imported")
+        assert(n.heard == 2 and n.count == 2 and n.heardBy["Stranger One"] and n.heardBy["Guildie Fast"], "the named report: heard " .. tostring(n.heard))
+        assert(#list == 1 and list[1] == s2 and sdb.pending[M] == list, "the waiting list: only the other stranger's report is left, the same table")
+        -- told: only the remove of the report that waited; none for the three that never waited
+        local removes = {}
+        for _, t in ipairs(told) do if t.what == "remove" then removes[#removes + 1] = t.p end end
+        assert(#removes == 1 and removes[1] == s1, ("the pins were told %d removes, want only the one of the report that waited"):format(#removes))
+        -- the debug line of an import: not made with debug off
+        assert(#lines == 0, "debug off, and the import's debug line was made: " .. tostring(lines[1]))
+        -- the same message again: known now, nothing new, nothing waits
+        local count = #ns.db.nodes[M]
+        fire("CHAT_MSG_ADDON", "Gathercraft", "N:" .. M .. ";o99101,h,1000,2000,0;o99102,h,1300,2250,0", "GUILD", "Guildie Fast")
+        assert(#ns.db.nodes[M] == count and #list == 1, "the same message again changed the nodes or the list")
+        -- the waiting list full (300 reports): the oldest goes for the new spot, told once, as before; the list 299 long
+        for i = #list + 1, 300 do
+            list[i] = { id = "o98" .. i, type = "ore", x = 0.001 * i, y = 0.9, item = 0, reporters = { ["Someone " .. i] = true }, rc = 1, first = 10 + i, by = "Someone " .. i }
+        end
+        local oldest = list[1]
+        told = {}
+        ns.db.debug = true
+        fire("CHAT_MSG_ADDON", "Gathercraft", "N:" .. M .. ";o99104,h,7000,7000,0", "GUILD", "Guildie Fast")
+        assert(#ns.db.nodes[M] == count + 1 and ns.db.nodes[M][count + 1].id == "o99104", "the new spot at the full list is not imported")
+        assert(#list == 299 and list[1] ~= oldest, ("the full list: %d reports, the oldest %s"):format(#list, list[1] == oldest and "kept" or "gone"))
+        assert(#told == 1 and told[1].what == "remove" and told[1].p == oldest, ("at the full list told %d times, want the oldest's remove once"):format(#told))
+        -- with debug on the line is there, the text of before
+        assert(#lines == 1 and lines[1] == "|cff66ccffsync|r imported o99104 in " .. M .. " (trusted)", "debug on: " .. tostring(lines[1]))
+    end)
+    ns.OnPendingChanged, ns.Debug, ns.db.debug = keep.onp, keep.dbg, keep.debug
+    ns.db.nodes[M], sdb.pending[M] = keep.nodes, keep.pending
+    ns.NotifyNodesChanged()
+    assert(ok, err)
+end)
 step("Sync: share + receive", function()
     slash("sync on")
     fire("CHAT_MSG_ADDON", "Gathercraft", "N:1412;o1619,h,4548,7312,2449", "CHANNEL", "Friend Player", nil, nil, nil, "GathercraftSync")

@@ -775,18 +775,26 @@ local function Counted(what, trusted)
     end
 end
 
-local function Import(mapID, p)
+-- (0.2.6-m1b) The node of a waiting report p - or, p nil, of a new spot from guild or friends taken at once (id, kind,
+-- place, item; its one reporter who): the same node as the report with that one reporter would give, field for field
+local function Import(mapID, p, id, nodeType, x, y, item, who)
+    if p then id, nodeType, x, y, item = p.id, p.type, p.x, p.y, p.item end
+    local rc = p and p.rc or 1
     ns.db.nodes[mapID] = ns.db.nodes[mapID] or {}
     local node = {
-        id = p.id, name = DisplayName(p.id, p.item, p.type), type = p.type,
-        x = p.x, y = p.y, count = p.rc or 1, last = time(),
-        item = p.item > 0 and p.item or nil, source = "sync",
-        heard = p.rc or 1, heardBy = {},
+        id = id, name = DisplayName(id, item, nodeType), type = nodeType,
+        x = x, y = y, count = rc, last = time(),
+        item = item > 0 and item or nil, source = "sync",
+        heard = rc, heardBy = {},
         -- named after its item (no name of ours for the object): never used
         -- as the object's name when our own loot is checked (Core.lua ObjectName)
-        itemName = not ns.KnownName(p.id) or nil,
+        itemName = not ns.KnownName(id) or nil,
     }
-    for who in pairs(p.reporters or {}) do node.heardBy[who] = true end
+    if p then
+        for reporter in pairs(p.reporters or {}) do node.heardBy[reporter] = true end
+    else
+        node.heardBy[who] = true
+    end
     table.insert(ns.db.nodes[mapID], node)
     stats.imported = stats.imported + 1
     ns.NotifyNodesChanged("add", mapID, node) -- adds just this pin, keeps the index current
@@ -1015,7 +1023,8 @@ local function HeardPending(mapID, list, p, who, trusted, dry)
             if ns.OnPendingChanged then ns.OnPendingChanged(mapID, p, "remove") end
             Import(mapID, p)
             Counted("new", trusted)
-            Debug(("imported %s in %d (%s)"):format(p.id, mapID, trusted and "trusted" or (p.rc .. " reports")))
+            -- (0.2.6-m1b) the line only made when debug output is on (Debug says nothing else)
+            if ns.db.debug then Debug(("imported %s in %d (%s)"):format(p.id, mapID, trusted and "trusted" or (p.rc .. " reports"))) end
         end
     end
 end
@@ -1095,6 +1104,16 @@ local function HandleNode(mapID, entry, who, trusted, dry)
             local gone = table.remove(list, 1) -- oldest unconfirmed report goes
             if not dry then ExactGone(mapID, gone) end
             if not dry and ns.OnPendingChanged then ns.OnPendingChanged(mapID, gone, "remove") end
+        end
+        -- (0.2.6-m1b) From guild or friends a new spot is taken at once. It no longer goes through the waiting list on
+        -- its way (a report made, put in, remembered as an entry, taken out again, its "remove" told to the pins for a
+        -- pin it never had): HeardPending did exactly this with it - one reporter, then the import. The node is the
+        -- same, field for field; the list ends as it did (the oldest gone above when it was full).
+        if trusted and not dry then
+            Import(mapID, nil, id, nodeType, x, y, item, who)
+            Counted("new", trusted)
+            if ns.db.debug then Debug(("imported %s in %d (%s)"):format(id, mapID, "trusted")) end
+            return
         end
         p = { id = id, type = nodeType, x = x, y = y, item = item, reporters = {}, rc = 0, first = time(), by = who }
         table.insert(list, p)
