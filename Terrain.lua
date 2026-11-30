@@ -235,12 +235,20 @@ local function Tell(what, mapID)
     end
 end
 
--- whether the client's zone is the one the squares were cut from (its size in yards)
-local function Fits(mapID, z)
-    if not (ns.PathsGrid and ns.PathsZoneSize and ns.PathsGrid(mapID)) then return false end
+-- (R1 M1) Whether the client's map mapID is the one the squares were cut from (its size in yards, within
+-- SIZE_SLACK), and then the squares both have: the client's grid (Paths.lua's) and the block's - a size a hair
+-- smaller in the client has a column or row less, and that one gives nil. Checked at each request of the map, for
+-- that map alone (an alias may differ from its block's own map); ns.TerrainClass reads what was found.
+local allowed = {} -- mapID -> { w = columns, h = rows } or false (refused)
+local function Limits(mapID, z)
+    if not (ns.PathsGrid and ns.PathsZoneSize) then return end
+    local gw, gh = ns.PathsGrid(mapID)
+    if not gw then return end
     local w, h = ns.PathsZoneSize(mapID)
-    return w ~= nil and type(z.yw) == "number" and type(z.yh) == "number"
-        and abs(w - z.yw) <= SIZE_SLACK and abs(h - z.yh) <= SIZE_SLACK
+    if not (w and type(z.yw) == "number" and type(z.yh) == "number" and abs(w - z.yw) <= SIZE_SLACK and abs(h - z.yh) <= SIZE_SLACK) then
+        return
+    end
+    return { w = min(gw, z.w), h = min(gh, z.h) }
 end
 
 -- The zone needed (the player's, or a route target's in T2): unpacked unless it is or is being. A city or a zone
@@ -248,12 +256,14 @@ end
 function ns.TerrainRequest(mapID)
     local z, id = Block(mapID)
     if not z then return false end
-    if ready and ready.id == id then return true end
-    if job and job.id == id then return true end
-    if not Fits(mapID, z) then
+    local lim = Limits(mapID, z)
+    allowed[mapID] = lim or false
+    if not lim then
         lastRefused = mapID
         return false
     end
+    if ready and ready.id == id then return true end
+    if job and job.id == id then return true end
     -- the zone unpacked before goes now, also one half unpacked: one zone at a time
     ready = nil
     job = { id = id, map = mapID, z = z, co = coroutine.create(UnpackZone), row = 0, work = 0, frames = 0, longest = 0,
@@ -298,16 +308,18 @@ frame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 
 ---------------------------------------------------------------------------
 -- The class of the step from square (tx, ty) of the zone mapID in the direction dir (Paths.lua's), or nil: the
--- zone not unpacked (yet), a city or a zone without data, a square outside the zone's grid, dir 4 or none.
+-- zone not unpacked (yet), a city or a zone without data, a map not asked for or refused, a square outside the
+-- grid the client and the data share, dir 4 or none.
 function ns.TerrainClass(mapID, tx, ty, dir)
     local r = ready
-    if not r or type(tx) ~= "number" or type(ty) ~= "number" then return end
+    local lim = allowed[mapID]
+    if not r or not lim or type(tx) ~= "number" or type(ty) ~= "number" then return end
     if mapID ~= r.map and mapID ~= r.id then
         local _, id = Block(mapID)
         if id ~= r.id then return end
     end
     local d = SLOT[dir]
-    if not d or tx < 0 or ty < 0 or tx >= r.w or ty >= r.h or tx % 1 ~= 0 or ty % 1 ~= 0 then return end
+    if not d or tx < 0 or ty < 0 or tx >= lim.w or ty >= lim.h or tx % 1 ~= 0 or ty % 1 ~= 0 then return end
     local i = tx * 3 + 1
     local b1, b2, b3 = byte(r.rows[ty + 1], i, i + 2)
     return floor((b1 + b2 * 256 + b3 * 65536) / d) % 8
@@ -315,7 +327,7 @@ end
 -- whether ns.TerrainClass answers for the zone mapID now
 function ns.TerrainReady(mapID)
     local r = ready
-    if not r then return false end
+    if not r or not allowed[mapID] then return false end
     if mapID == r.map or mapID == r.id then return true end
     local _, id = Block(mapID)
     return id ~= nil and id == r.id
@@ -352,7 +364,9 @@ function ns.TerrainDiag()
     local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
     if map then
         local z = Block(map)
-        print(("  your zone %s (%d): mask %s"):format(Name(map), map, z and (Fits(map, z) and "yes" or "yes, but the zone's size differs - not used") or "no"))
+        local lim = z and Limits(map, z)
+        print(("  your zone %s (%d): mask %s"):format(Name(map), map, z and (lim and ("yes, %d x %d squares shared with the client"):format(lim.w, lim.h)
+            or "yes, but the zone's size differs - not used") or "no"))
     end
     if ready then
         print(("  unpacked: %s (%d), %d bytes, %.1f ms of work in %d frames (longest %.2f ms), %.2f s from the start"):format(
