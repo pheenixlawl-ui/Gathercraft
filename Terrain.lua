@@ -253,7 +253,9 @@ end
 
 -- The zone needed (the player's, or a route target's in T2): unpacked unless it is or is being. A city or a zone
 -- without data: false, and what is unpacked stays. true: it is ready or on its way (fn("ready", mapID) then).
-function ns.TerrainRequest(mapID)
+-- (R1 M2) player: asked for by the player's zone change; such a job ends when the player goes on to a city or a
+-- refused map - a job a request (T2's target zone) also wants is no longer the player's alone and goes on.
+local function Request(mapID, player)
     local z, id = Block(mapID)
     if not z then return false end
     local lim = Limits(mapID, z)
@@ -263,14 +265,18 @@ function ns.TerrainRequest(mapID)
         return false
     end
     if ready and ready.id == id then return true end
-    if job and job.id == id then return true end
+    if job and job.id == id then
+        if not player then job.player = false end
+        return true
+    end
     -- the zone unpacked before goes now, also one half unpacked: one zone at a time
     ready = nil
     job = { id = id, map = mapID, z = z, co = coroutine.create(UnpackZone), row = 0, work = 0, frames = 0, longest = 0,
-        startedAt = GetTime() }
+        startedAt = GetTime(), player = player or false }
     frame:Show()
     return true
 end
+function ns.TerrainRequest(mapID) return Request(mapID, false) end
 
 local function Tick(self)
     local j = job
@@ -298,10 +304,15 @@ frame:SetScript("OnUpdate", Tick)
 -- for the tests and the measurement: one frame's unpacking
 function ns.TerrainTick() Tick(frame) end
 
--- the player's zone
-frame:SetScript("OnEvent", function()
+-- the player's zone; (R1 M2) on to a city or a refused map, the player's job ends here - no work and no "ready"
+-- after it (a zone already unpacked stays: back from a short city visit it is there)
+frame:SetScript("OnEvent", function(self)
     local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
-    if map then ns.TerrainRequest(map) end
+    if not map then return end
+    if not Request(map, true) and job and job.player then
+        job = nil
+        self:Hide()
+    end
 end)
 frame:RegisterEvent("PLAYER_ENTERING_WORLD")
 frame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
