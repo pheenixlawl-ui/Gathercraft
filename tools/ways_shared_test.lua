@@ -488,6 +488,7 @@ return function(part, env)
                 local job = Core.BuildStart(ctx9, own5(), given())
                 local stages, steps, bad = {}, 0, nil
                 while not job.done do
+                    Core.BuildReady(ctx9) -- ((0.2.6-luft2) the phase's work, not a list's length before it)
                     local at, stage = job.phase == SQ, job.stage
                     local l1, l2, l3, l4 = #S9.gs, #S9.gnew, #S9.gb, #S9.gacc
                     Core.BuildStep(ctx9, bite)
@@ -518,6 +519,89 @@ return function(part, env)
             local got = ("%d shared pieces, %d left out"):format(setB.foreign, setB.fleft)
             Core.SetLimits()
             assert(fine, "a second build in the same lists, 24 squares at the most: the net of a build in new lists (12 pieces, 36 left out): " .. (badB or got))
+        end)
+
+    elseif part == "lengths" then
+        -- (0.2.6-luft2; the order "S1-Grundbau portionieren") The build's lists get their length before a phase
+        -- writes them: one list a step, and the place that makes Lua move a list (behind a power of two, from 1,024
+        -- places on) in a step that writes nothing else. The phases' work makes no list longer. The net is the same.
+        assert(Core.BuildReady, "S1 has no BuildReady")
+        local own = {}
+        -- 45 x 30 squares ridden back and forth (1,350 squares, about 2,700 edges), and three rows beside them
+        -- with no piece across: guessed connectors
+        for y = 0, 29 do
+            WAYS.Ride(own, line(y % 2 == 0 and 10 or 54, y % 2 == 0 and 54 or 10, 10 + y))
+            if y < 29 then WAYS.Ride(own, { { y % 2 == 0 and 54 or 10, 10 + y }, { y % 2 == 0 and 54 or 10, 11 + y } }) end
+        end
+        for y = 0, 2 do WAYS.Ride(own, line(55, 70, 10 + 2 * y)) end
+        run(own, function(W)
+            for x = 80, 99 do put(x, 60, 1, 0) end -- (shared pieces too: the build goes through its phases twice)
+            local whole = text((build(own)))
+            local ctx = Core.New()
+            local S, Q = ctx.S, ctx.Q
+            local function watched(set)
+                return { S.pk, S.pv, S.tk, S.tv, S.fc, S.ft, S.pf, S.pt, S.pr, S.mask, S.deg, S.uf, S.psz, S.cA, S.cB, S.cD,
+                    set.key, set.x, set.y, set.hasIn, set.first, set.to, set.cost, set.flag, set.part,
+                    Q.seen, Q.g, Q.f, Q.par, Q.pedge, Q.hpos, Q.heap }
+            end
+            local names = { "pk", "pv", "tk", "tv", "fc", "ft", "pf", "pt", "pr", "mask", "deg", "uf", "psz", "cA", "cB", "cD",
+                "key", "x", "y", "hasIn", "first", "to", "cost", "flag", "part", "seen", "g", "f", "par", "pedge", "hpos", "heap" }
+            -- one build in steps of `bite`: returns the steps in which a list got longer, those that wrote a place
+            -- behind a power of two alone, and the longest list
+            local function stepped(bite)
+                local job = Core.BuildStart(ctx, own, given())
+                local lists = watched(job.set)
+                local len = {}
+                for k = 1, #lists do len[k] = #lists[k] end
+                local grew, alone, longest, steps = 0, 0, 0, 0
+                while not job.done do
+                    local ready = Core.BuildReady(ctx)
+                    local phase, stage = job.phase, job.stage
+                    Core.BuildStep(ctx, bite)
+                    steps = steps + 1
+                    assert(steps < 400000, "the build ends")
+                    local changed, which, from, to = 0, nil, nil, nil
+                    for k = 1, #lists do
+                        local n = #lists[k]
+                        if n ~= len[k] then
+                            assert(n > len[k], names[k] .. " got shorter")
+                            changed, which, from, to = changed + 1, names[k], len[k], n
+                            len[k] = n
+                            if n > longest then longest = n end
+                        end
+                    end
+                    if changed > 0 then
+                        grew = grew + 1
+                        local where = ("phase %d, stage %d: %s from %d to %d"):format(phase, stage, which, from, to)
+                        assert(changed == 1, "more than one list longer in a step - " .. where)
+                        -- only a step of the lists' lengths makes a list longer: stage 8, or the sort's own stage 1
+                        assert((not ready and stage == 8) or stage == 1, "a list got longer while a phase worked - " .. where)
+                        -- behind a power of two, from 1,024 places on: that place alone; up to it: no further
+                        local p = 1024
+                        while p < from do p = p * 2 end
+                        if from >= 1024 and p == from then
+                            assert(to == from + 1, "the place that moves the list is not written alone - " .. where)
+                            alone = alone + 1
+                        elseif to > 1024 then
+                            assert(to <= p, "a step went past the place that moves the list - " .. where)
+                        end
+                    end
+                end
+                return ctx.sets[ctx.active], grew, alone, longest
+            end
+            local set, grew, alone, longest = stepped(50)
+            assert(text(set) == whole and set.n >= 1350 and set.m >= 2048 and set.nCon >= 3 and set.foreign == 20,
+                ("the net of the build in steps is the net of a build in one go: %d squares, %d edges, %d connectors, %d shared"):format(set.n, set.m, set.nCon, set.foreign))
+            assert(grew > 40 and alone >= 20 and longest >= 2048, ("test setup: lists got longer in %d steps, %d of them wrote the one place behind a power of two; the longest list %d"):format(grew, alone, longest))
+            -- the next two builds write into the other set and then into lists that are long enough: nothing grows
+            stepped(50)
+            local set3, grew3 = stepped(50)
+            assert(grew3 == 0 and text(set3) == whole, ("a build into lists that are long enough makes none longer: %d steps did"):format(grew3))
+            -- a large step is as careful as a small one
+            ctx = Core.New()
+            S, Q = ctx.S, ctx.Q
+            local set4, _, alone4 = stepped(100000)
+            assert(text(set4) == whole and alone4 >= 20, "in steps of 100,000: the same net, the same places alone: " .. alone4)
         end)
 
     elseif part == "priority" then

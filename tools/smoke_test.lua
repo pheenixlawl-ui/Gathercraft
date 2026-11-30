@@ -35017,7 +35017,8 @@ step("Ways 0.2.4: the net is built in pieces of any size with the same result; a
     -- while the pieces are copied a new one comes: the copy starts again, the result is the net of all pieces
     local ctx = Core.New()
     local job = Core.BuildStart(ctx, e)
-    for _ = 1, 20 do Core.BuildStep(ctx, 5) end
+    -- ((0.2.6-luft2) the two lists get their length first, in steps of their own: more steps until the copy is half done)
+    for _ = 1, 80 do Core.BuildStep(ctx, 5) end
     assert(job.phase == 1 and job.pieces > 0 and job.pieces < 400, "(in the middle of the copy: " .. job.pieces .. " pieces so far)")
     Piece(e, 200, 200, 1, 0)
     Core.BuildDisturbed(ctx)
@@ -41523,7 +41524,7 @@ for _, part in ipairs({ "merge", "window", "quota", "origin", "validate", "store
     end)
 end
 -- (0.2.6, S4a-4) the shared ways in the route's net
-for _, part in ipairs({ "net", "priority", "limits", "booked", "switches", "stamps", "spacing", "timeout", "alone", "changes", "route", "off", "status", "paths" }) do
+for _, part in ipairs({ "net", "priority", "limits", "booked", "switches", "stamps", "spacing", "timeout", "alone", "changes", "route", "off", "status", "paths", "lengths" }) do
     step("S4a-4: " .. part, function()
         assert(loadfile(ROOT .. "/tools/ways_shared_test.lua"))()(part, { ns = ns, fire = fire, advance = advance, slash = slash, root = ROOT, WAYS = WAYS, PathsWorld = PathsWorld, player = player })
     end)

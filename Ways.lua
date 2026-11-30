@@ -130,11 +130,80 @@ end
 -- Build
 ---------------------------------------------------------------------------
 local BUILD = {}
-local function Phase(fn) BUILD[#BUILD + 1] = fn end
+-- (0.2.6-luft2; the order "S1-Grundbau portionieren") A phase may name the lists it is going to write and the length
+-- they need (pre: function(ctx, job) -> length, list, list, ...). They get that length BEFORE the phase's work, in
+-- steps of their own - stage 8 of the phase, with its own count of work a step:
+--   A list that grows past a power of two is moved by Lua as a whole (a new block, every place copied). Written
+--   while the phase worked, that move fell into a step that had its usual work to do as well - and several lists
+--   written in one loop were moved in the same step: 0.28 - 0.37 ms for a step at the edges' limit (the lists of
+--   20,000 edges at 16,384 places), where 0.25 ms is the rule.
+--   Now: one list a step; a step ends at the last place the list's block has room for; the next place - the one
+--   that moves the list (from 1,024 places on) - is written in a step that does nothing else. The work of the
+--   phase then writes into lists that are long enough: it moves none.
+-- What the phases write is what they wrote before; a list that is long enough from the build before is not touched.
+-- (The helpers live in this table: the file's main part has no room for more local names, Lua 5.1.)
+-- A place set to 0 is an eighth of a piece of work (BUILD.FILL): a step given `budget` pieces sets 8 x budget places.
+BUILD.PRE = {}
+BUILD.MOVE, BUILD.FILL = 1024, 8
+local function Phase(fn, pre)
+    BUILD[#BUILD + 1] = fn
+    BUILD.PRE[#BUILD] = pre
+end
 local F_FIRST, F_BACK -- (S4a-4) the first phase of the shared pieces, and the phase the build goes on with after them
 
+-- A phase begins: first its lists' lengths (stage 8), then its work (stage 0, or job.after)
+function BUILD.Enter(job, phase)
+    job.phase, job.i, job.stage = phase, 0, 8
+    job.ls, job.li, job.after, job.need, job.room = 1, nil, nil, nil, nil
+end
 local function Next(job)
-    job.phase, job.i, job.stage = job.phase + 1, 0, 0
+    BUILD.Enter(job, job.phase + 1)
+end
+-- Places i + 1 .. `to` of a list set to 0, `budget` of them at the most. Returns the last place written and the
+-- work done. From BUILD.MOVE places on a step stops at a power of two (the block is full there), and the place
+-- behind it is written alone - counted as a whole step, the move is its work.
+function BUILD.Lengthen(list, i, to, budget)
+    local last = i + budget * BUILD.FILL
+    if last > to then last = to end
+    local b = BUILD.MOVE
+    if i >= b then
+        while b < i do b = b * 2 end
+        if b == i then
+            list[i + 1] = 0
+            return i + 1, budget
+        end
+    end
+    if last > b then last = b end
+    for e = i + 1, last do list[e] = 0 end
+    return last, floor((last - i) / BUILD.FILL)
+end
+-- Is one of the lists shorter than `to`? (job.ls: the list looked at, job.li: its length when known)
+function BUILD.Short(job, to, ...)
+    local n = select("#", ...)
+    local k = job.ls
+    while k <= n do
+        local i = job.li or #(select(k, ...))
+        if i < to then
+            job.ls, job.li = k, i
+            return true
+        end
+        k = k + 1
+        job.li = nil
+    end
+    job.ls = k
+    return false
+end
+-- One step of lengthening the list job.ls
+function BUILD.Grow(job, budget, to, ...)
+    local last, used = BUILD.Lengthen(select(job.ls, ...), job.li, to, budget)
+    job.li = last
+    return used + 1
+end
+-- (in a phase's work) a list written to as the work goes has no room left: the phase's lists get `need` places
+-- first (stage 8 again), then the work goes on where it stopped
+function BUILD.More(job, room)
+    job.need = room < BUILD.MOVE and BUILD.MOVE or room * 2
+    job.stage, job.after, job.ls, job.li, job.room = 8, 0, 1, nil, nil
 end
 
 -- The pieces are copied out of the saved table: key and value into two lists.
@@ -150,7 +219,19 @@ Phase(function(ctx, job, budget)
         job.restarts = job.restarts + 1
     end
     local k, n, used = job.k, job.pieces, 0
+    -- ((luft2) the room the two lists have: when it is used up they get their length first)
+    local room = job.room
+    if not room then
+        room = #pk
+        if #pv < room then room = #pv end
+        job.room = room
+    end
     while used < budget do
+        if n >= room then
+            job.k, job.pieces = k, n
+            BUILD.More(job, room)
+            return used + 1
+        end
         local v
         k, v = next(e, k)
         if k == nil then
@@ -171,7 +252,7 @@ Phase(function(ctx, job, budget)
     end
     job.k, job.pieces = k, n
     return used
-end)
+end, function(ctx, job) return job.need or 0, ctx.S.pk, ctx.S.pv end)
 
 -- A stable sort by one digit; twice, the low digit first, sorts the list.
 -- (It can be stopped at any place, and it makes no garbage.)
@@ -186,25 +267,20 @@ local function Radix(src, dst, csrc, cdst, div, buckets, countField)
             last = i + budget
             if last > buckets then last = buckets end
             for j = i + 1, last do cnt[j] = 0 end
-            if last == buckets then job.stage, job.i = 1, S.cap[dst] or 0 else job.i = last end
+            if last == buckets then job.stage, job.i, job.ls, job.li = 1, 0, 1, nil else job.i = last end
             return last - i + 1
         elseif stage == 1 then
             -- The list written to gets its length first, slot by slot: a list
             -- filled out of order would live in the table's hash part (more
             -- memory, and garbage whenever it is built again).
-            if i >= n then
-                job.stage, job.i = 2, 0
-                return 1
+            -- ((luft2) one list a step, the place that moves a list alone - see BUILD.Lengthen)
+            if cb then
+                if BUILD.Short(job, n, b, cb) then return BUILD.Grow(job, budget, n, b, cb) end
+            elseif BUILD.Short(job, n, b) then
+                return BUILD.Grow(job, budget, n, b)
             end
-            last = i + budget
-            if last > n then last = n end
-            for j = i + 1, last do
-                b[j] = 0
-                if cb then cb[j] = 0 end
-            end
-            S.cap[dst] = last
-            job.i = last
-            return last - i + 1
+            job.stage, job.i = 2, 0
+            return 1
         elseif stage == 2 then -- count the digits
             last = i + budget
             if last > n then last = n end
@@ -267,7 +343,7 @@ Phase(function(ctx, job, budget)
         job.i = last
     end
     return last - i + 1
-end)
+end, function(ctx, job) return 2 * job.pieces, ctx.S.fc end)
 Phase(Radix("fc", "ft", nil, nil, 1, 1024, "cands"))
 Phase(Radix("ft", "fc", nil, nil, 1024, 1024, "cands"))
 Phase(function(ctx, job, budget)
@@ -278,6 +354,30 @@ Phase(function(ctx, job, budget)
     local i = job.i
     local last = i + budget
     if last > cands then last = cands end
+    if job.stage == 0 then
+        -- ((luft2) how many squares there are: their lists get that length before a square is written)
+        local count, was = job.cn, job.cprev
+        if i == 0 then count, was = 0, nil end
+        for j = i + 1, last do
+            local k = fc[j]
+            if k ~= was then
+                was = k
+                count = count + 1
+                if count > MAX_FIELDS then
+                    job.over, job.done = "fields", true
+                    return j - i
+                end
+            end
+        end
+        job.cn, job.cprev = count, was
+        if last == cands then
+            job.need = count
+            job.stage, job.after, job.ls, job.li, job.i = 8, 1, 1, nil, 0
+        else
+            job.i = last
+        end
+        return last - i + 1
+    end
     local prev = job.prev
     for j = i + 1, last do
         local k = fc[j]
@@ -296,11 +396,14 @@ Phase(function(ctx, job, budget)
     job.n, job.prev = n, prev
     if last == cands then
         -- (S4a-4) your own squares are known: now the shared pieces, when the build was given them
-        if job.f and not job.united then job.phase, job.i, job.stage = F_FIRST, 0, 0 else Next(job) end
+        if job.f and not job.united then BUILD.Enter(job, F_FIRST) else Next(job) end
     else
         job.i = last
     end
     return last - i + 1
+end, function(ctx, job)
+    local S, set = ctx.S, job.set
+    return job.need or 0, set.key, set.x, set.y, set.hasIn, S.mask, S.deg, S.uf, S.psz
 end)
 F_BACK = #BUILD + 1
 
@@ -326,7 +429,7 @@ Phase(function(ctx, job, budget)
     end
     if last == n then Next(job) else job.i = last end
     return last - i + 1
-end)
+end, function(ctx, job) return job.pieces, ctx.S.pf, ctx.S.pt end)
 
 -- The fall classes and the way back. The counts are read as they are saved
 -- (they stop at 255): falls < count is normal, falls = count >= 2 a sure fall.
@@ -370,7 +473,7 @@ Phase(function(ctx, job, budget)
     job.nRev, job.nGrev, job.nFall, job.nUnsure, job.nJump = nRev, nGrev, nFall, nUnsure, nJump
     if last == n then Next(job) else job.i = last end
     return last - i + 1
-end)
+end, function(ctx, job) return job.pieces, ctx.S.pr end)
 
 -- How many parts the ridden net has (the direction plays no role; a fall's
 -- two squares are one part)
@@ -404,7 +507,20 @@ Phase(function(ctx, job, budget)
     local i = job.i
     local last = i + floor(budget / 4) + 1
     if last > n then last = n end
+    -- ((luft2) the room the three lists have: a square brings four connectors at the most)
+    local room = job.room
+    if not room then
+        room = #cA
+        if #cB < room then room = #cB end
+        if #cD < room then room = #cD end
+        job.room = room
+    end
     for a = i + 1, last do
+        if nc + 4 > room then
+            job.nCon, job.i = nc, a - 1
+            BUILD.More(job, room)
+            return (a - 1 - i) * 4 + 1
+        end
         local k = key[a]
         local tx = k % GRID
         for h = 1, 4 do
@@ -426,7 +542,7 @@ Phase(function(ctx, job, budget)
     job.nCon = nc
     if last == n then Next(job) else job.i = last end
     return (last - i) * 4 + 1
-end)
+end, function(ctx, job) return job.need or 0, ctx.S.cA, ctx.S.cB, ctx.S.cD end)
 
 -- The edges, square by square: where each square's edges start, then the
 -- ridden ones, the ways back, the connectors (always in this order).
@@ -467,29 +583,21 @@ Phase(function(ctx, job, budget)
             end
         else
             Next(job)
-            job.i = set.cap
         end
     else
         job.i = last
     end
     return last - i + 1
-end)
+end, function(ctx, job) return job.n + 1, job.set.first end)
 -- (the edge lists get their length slot by slot before they are written out of order, see Radix)
+-- ((luft2) that is all this phase does - as its lists' lengths, one list a step, see BUILD.Lengthen)
 Phase(function(ctx, job, budget)
+    job.set.cap = job.m
+    Next(job)
+    return 1
+end, function(ctx, job)
     local set = job.set
-    local to, cost, flag = set.to, set.cost, set.flag
-    local m = job.m
-    local i = job.i
-    if i >= m then
-        Next(job)
-        return 1
-    end
-    local last = i + budget
-    if last > m then last = m end
-    for e = i + 1, last do to[e], cost[e], flag[e] = 0, 0, 0 end
-    set.cap = last
-    job.i = last
-    return last - i + 1
+    return job.m, set.to, set.cost, set.flag
 end)
 Phase(function(ctx, job, budget)
     local S, set = ctx.S, job.set
@@ -608,6 +716,9 @@ Phase(function(ctx, job, budget)
         job.i = last
     end
     return last - i + 1
+end, function(ctx, job)
+    local Q = ctx.Q
+    return job.n, job.set.part, Q.seen, Q.g, Q.f, Q.par, Q.pedge, Q.hpos, Q.heap
 end)
 M.BUILD_PHASES = #BUILD
 
@@ -730,7 +841,7 @@ Phase(function(ctx, job, budget)
         if c == 0 then
             -- no shared piece to add: on with your own, where the build left
             job.united = true
-            job.phase, job.i, job.stage = F_BACK, 0, 0
+            BUILD.Enter(job, F_BACK)
         else
             Next(job)
         end
@@ -893,22 +1004,23 @@ Phase(function(ctx, job, budget)
     if last == n then
         job.united = true
         if put == 0 then
-            job.phase, job.i, job.stage = F_BACK, 0, 0
+            BUILD.Enter(job, F_BACK)
         else
             job.pieces = own + put
             job.n, job.prev, job.cands = 0, nil, 0
-            job.phase, job.i, job.stage = 2, 0, 0
+            BUILD.Enter(job, 2)
         end
     else
         job.i = last
     end
     return last - i + 1
-end)
+end, function(ctx, job) return job.pieces + job.fadmit, ctx.S.pk, ctx.S.pv end)
 
 -- (the build from its first phase: at its start - and (S4a-4) when the shared pieces are chosen again)
 local function First(job)
     job.k = nil
-    job.phase, job.i, job.stage, job.opsKind = 1, 0, 0, nil
+    job.opsKind = nil
+    BUILD.Enter(job, 1)
     job.done, job.over, job.disturbed = false, nil, false
     job.pieces, job.cands, job.n, job.m, job.prev = 0, 0, 0, 0, nil
     job.nRev, job.nFall, job.nCon = 0, 0, 0
@@ -943,11 +1055,26 @@ function M.BuildStart(ctx, e, f)
     return job
 end
 
+-- (0.2.6-luft2) Before a step: is the phase's work due (true) - or first the length of one of its lists (false:
+-- job.stage is 8, the step's kind another one)? Whoever sets the step's count of work by its kind asks this first.
+function M.BuildReady(ctx)
+    local job = ctx.job
+    if job.stage ~= 8 then return true end
+    local pre = BUILD.PRE[job.phase]
+    if pre and BUILD.Short(job, pre(ctx, job)) then return false end
+    job.stage, job.after = job.after or 0, nil
+    return true
+end
 -- One piece of work of the phase the build is in, `budget` operations at the
 -- most. Returns the operations used.
 function M.BuildStep(ctx, budget)
     local job = ctx.job
-    local used = BUILD[job.phase](ctx, job, budget)
+    local used
+    if M.BuildReady(ctx) then
+        used = BUILD[job.phase](ctx, job, budget)
+    else
+        used = BUILD.Grow(job, budget, BUILD.PRE[job.phase](ctx, job))
+    end
     if job.again then First(job) end
     return used
 end
@@ -4031,6 +4158,7 @@ local function Step()
             return
         end
         local job = ctx.job
+        M.BuildReady(ctx) -- ((luft2) a list's length first: stage 8, a kind of its own)
         local kind = job.phase + 1000 * job.stage -- (0.2.4 a9 R1: each stage of a phase its own setting)
         local stageStart = job.opsKind ~= kind
         job.opsKind = kind
