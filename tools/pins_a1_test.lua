@@ -1441,7 +1441,28 @@ return function(part, H)
                 assert(Count(D) == 600 and st.doneIn and st.doneIn <= 0.5 + 1e-9 and st.win.frames >= 2 and st.win.peak <= 6.0 + 1e-9 and st.win.over == 0,
                     ("another map on the open one: %d of 600 pins, complete after %s s, window %d frames, largest %.2f ms, %d over"):format(
                         Count(D), tostring(st.doneIn), st.win.frames, st.win.peak, st.win.over))
+                -- 4b. Codex R4-M2: an import that comes within the window, the map's own build done - its work at 2 ms, not
+                -- counted as the window's
+                Close()
+                ns.db.nodes[D] = Field(600, 0.02, 0.02)
+                ns.db.nodes[A] = {}
+                Show(A) Frames() Close() -- (another map first: D opened cold)
+                local openAt = GetTime()
+                Show(D) Frames()
+                assert(Count(D) == 600 and State().complete, ("R4-M2, test setup: %d of 600 pins of D"):format(Count(D)))
+                advance(1 / 60)
+                assert(GetTime() - openAt < 0.5, ("R4-M2, test setup: the build of D took %.2f s, the window is over"):format(GetTime() - openAt))
+                for _, n in ipairs(Field(200, 0.025, 0.025)) do table.insert(ns.db.nodes[D], n) end
+                ns.PinsPerf(true)
+                ns.PinsZoneReady(D) Frames()
+                st = ns.PinsPerfStats()
+                assert(Count(D) == 800 and st.win.frames == 0 and st.peak <= 2.0 + 1e-9 and st.over == 0,
+                    ("R4-M2, an import within the window: %d of 800 pins, %d frames counted as the window's (largest %.2f ms), largest frame %.2f ms, %d over 2 ms"):format(
+                        Count(D), st.win.frames, st.win.peak, st.peak, st.over))
+                assert(st.builds >= 200 and st.frames >= 10, ("R4-M2, an import within the window: %d pins built in %d frames - not in portions of 2 ms"):format(st.builds, st.frames))
                 -- 5. an import in the background, the map open, after the window: at 2 ms
+                ns.db.nodes[D] = Field(600, 0.02, 0.02)
+                ns.NotifyNodesChanged() advance(0.3) Frames()
                 advance(1)
                 for _, n in ipairs(Field(200, 0.025, 0.025)) do table.insert(ns.db.nodes[D], n) end
                 ns.PinsPerf(true)

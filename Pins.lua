@@ -898,8 +898,10 @@ local function Spend(what, ms)
     a1.sum = a1.sum + ms
     a1.total = a1.total + ms
     local w = a1.win
-    if now < a1.openUntil and not a1.winThis then
-        a1.winThis = true -- (R3, variant B: a frame of the opening's window - counted apart, its limit 6 ms)
+    if a1.openThis == now and not a1.winThis then
+        -- (R3, variant B: a frame of the opening's window - counted apart, its limit 6 ms. R4, Codex R4-M2: only a frame
+        -- in which the opening's own work ran on the window's plan; other work within the 0.5 s counts with the 2 ms)
+        a1.winThis = true
         w.frames = w.frames + 1
     end
     if a1.winThis then
@@ -941,12 +943,25 @@ end
 -- the mock with Sven's data: The Barrens cold, planned up to the 2 ms, took 2.78 ms in its largest frame)
 function a1.Over() return a1.Spent() + a1.unit >= BUDGET_MS - 0.5 end
 -- (R3, variant B) the plan of the world map's work: in the opening's window up to its 6 ms less the same reserve
+-- (R4, Codex R4-M2) only for the work the opening or the change of the map brought: its maps (world.openWork), what it
+-- takes down (d.open), its sweep (world.openSweep); work that comes later - an import, a single change - plans with the
+-- 2 ms, also within the 0.5 s
 function a1.OverOpen()
     if GetTime() >= a1.openUntil then return a1.Over() end
+    a1.openThis = GetTime() -- (the frame is one of the window: /gcr perf counts it apart)
     return a1.Spent() + a1.unit >= a1.openMs - 0.5
 end
--- the window begins (the opening, another map on the open one)
-function a1.OpenWindow() a1.openUntil = GetTime() + a1.openFor end
+world.openWork, world.openSweep = {}, false
+-- the window begins (the opening, another map on the open one); the work it finds is its own: the maps with work left,
+-- what waits to be taken down, the sweep (a change of the map adds its own maps, SetRoot)
+function a1.OpenWindow()
+    a1.openUntil = GetTime() + a1.openFor
+    for map in pairs(world.dirty) do world.openWork[map] = true end
+    for _, d in ipairs(world.down) do
+        if d.held then d.open = true end
+    end
+    world.openSweep = true
+end
 -- one unit of a portion (a node into its spot - the filters, the grouping -, a pin), its time learned for the plan
 function a1.Unit(fn, ...)
     local u0 = Clock()
@@ -1020,6 +1035,9 @@ end
 -- a map of the world map's zone has work to do (also while it is worked on: then it stays dirty after)
 local function MarkDirty(mapID)
     if not world.maps[mapID] then return end
+    -- (R4, Codex R4-M2) a map whose work was done gets new work (an import, a change): not the opening's, 2 ms; one being
+    -- built takes the change along in its own work
+    if not world.dirty[mapID] then world.openWork[mapID] = nil end
     if not next(world.dirty) and not a1.wantAt then a1.wantAt, a1.wantClock = GetTime(), Clock() end
     world.dirty[mapID] = true
     if world.job and world.job.map == mapID then world.job.again = true end
@@ -1272,7 +1290,7 @@ function world.Down(Over, OverW)
                     d.key, d.list, d.i = k, d.held[k].list, 1
                 end
                 while d.i <= #d.list do
-                    if (OverW or Over)() then return false end
+                    if ((d.open and OverW) or Over)() then return false end -- (R4-M2: the window only for the opening's)
                     local spot = d.list[d.i]
                     d.i = d.i + 1
                     a1.Unit(world.DownSpot, spot, d)
@@ -1978,14 +1996,14 @@ local function WorldWork()
                     job = { map = map, gen = world.gen, phase = 1, i = 1, world = true }
                     world.job = job
                 end
-                if not WorkMap(job, OverW) then return end
+                if not WorkMap(job, world.openWork[map] and OverW or Over) then return end -- (R4-M2)
                 world.job = nil
                 -- (a change came while it was worked on: it stays dirty, the next frame looks at it again)
-                if not job.again then world.dirty[map] = nil end
+                if not job.again then world.dirty[map], world.openWork[map] = nil, nil end
             end
         end
         -- (Codex M4) the maps done: the pins that wait on the map and were not taken again go off it
-        if not next(world.dirty) then world.Sweep(OverW) end
+        if not next(world.dirty) and world.Sweep(world.openSweep and OverW or Over) then world.openSweep = false end
     end)
     if not open then
         if driver and not world.zjob and not world.down[1] then driver:Hide() end
@@ -2057,8 +2075,14 @@ local function SetRoot(m)
                 end
             end
         end
-        if next(gone) then world.down[#world.down + 1] = { held = gone, forget = true } end
-        if next(kept) then world.down[#world.down + 1] = { held = kept } end
+        -- (R4, Codex R4-M2) within the window (a change of the map, an opening): its maps and what it lets go are its work
+        local inWindow = GetTime() < a1.openUntil
+        if inWindow then
+            for map in pairs(world.dirty) do world.openWork[map] = true end
+            world.openSweep = true
+        end
+        if next(gone) then world.down[#world.down + 1] = { held = gone, forget = true, open = inWindow } end
+        if next(kept) then world.down[#world.down + 1] = { held = kept, open = inWindow } end
     end)
 end
 
@@ -2214,6 +2238,7 @@ local function Rebuild()
     Timed("rebuild", function()
         rebuilding = true
         a1.openUntil = 0 -- (R3, variant B: the work of a rebuild keeps the 2 ms; the opening's own comes after it)
+        world.openWork, world.openSweep = {}, false
         -- (0.2.6 A1 R1, Codex M4) the world map pins leave their spots and wait on the map, hidden: the map's next work
         -- takes each one again that is still wanted where it is - nothing for the library - and takes the rest off; while
         -- the map is closed nothing goes to the library. (Up to the first A1 build all of ours went off in one call here,
@@ -2443,7 +2468,9 @@ if WorldMapFrame then
     end))
     if WorldMapFrame.OnMapChanged and hooksecurefunc then
         hooksecurefunc(WorldMapFrame, "OnMapChanged", Wrap("Pins", function()
-            if WorldOpen() then a1.OpenWindow() end -- (R3, variant B: another map on the open one)
+            -- (R3, variant B: another map on the open one; R4-M2: only when it is another one - the work of the map shown
+            -- keeps its plan)
+            if WorldOpen() and WantedRoot() ~= world.root then a1.OpenWindow() end
             Timed("change", Reconcile)
         end))
     end
