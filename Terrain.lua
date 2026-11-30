@@ -36,7 +36,10 @@ local byte, char = string.byte, string.char
 local concat = table.concat
 local unpack = unpack or table.unpack
 
-local BUDGET = 1.5      -- ms of unpacking a frame (the order: 2 ms); the clock is asked every CHECK squares
+-- ms of unpacking a frame (the order: at most 2 ms); the clock is asked every CHECK squares and after each row.
+-- (measured, tools/terrain_measure.lua: with 1.5 ms a frame took up to 1.9 ms - the row's string and the garbage
+-- collector come on top; a slower Lua makes more frames, the last look at the clock is at most CHECK squares back)
+local BUDGET = 1.25
 local CHECK = 32
 local MAXBITS = 15      -- the longest Huffman code
 local NLEN = 21         -- length classes
@@ -208,6 +211,11 @@ local function UnpackZone(job)
         job.row = y
         tPrev, tCur = tCur, tPrev
         vPrev, vCur = vCur, vPrev
+        if y < h and Clock() - start >= BUDGET then
+            since = 0
+            coroutine.yield()
+            start = Clock()
+        end
     end
     if pos - 1 ~= #data then error("terrain data: the stream does not end with the zone", 0) end
     return rows
