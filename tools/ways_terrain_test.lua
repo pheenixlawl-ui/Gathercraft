@@ -1006,6 +1006,353 @@ return function(part, env)
                 assert(W.Read().state == "net" and disp.kind == "ter" and d.searches >= 3 and d.found >= 3, ("the new build: searched again, shown again: %s, %d searches, %d found"):format(disp.kind, d.searches, d.found))
             end)
         end
+    elseif part == "arrow" then
+        -- (F2.1 R2-M1, F2.2 R3-M1, F2.3 R4-M1; Codex round 5; Nachtrag 2 N1) the arrow's end: the node itself only
+        -- while the point 30 yd ahead lies on the last bit to the node AND on the last straight piece of the drawing
+        local disp = ns.WaysDisplay()
+        local rad = math.rad
+        -- a list drawn from pieces { length, turn in degrees before it } (left: negative), from (x0, y0) eastwards
+        local function list(x0, y0, parts, tail)
+            local v = { wx = { x0 }, wy = { y0 }, cum = { 0 }, n = 1, len = 0, tail = tail or 0 }
+            local dir = 0
+            for _, p in ipairs(parts) do
+                dir = dir + rad(p[2] or 0)
+                local n = v.n + 1
+                v.wx[n], v.wy[n] = v.wx[n - 1] + p[1] * math.cos(dir), v.wy[n - 1] + p[1] * math.sin(dir)
+                v.cum[n] = v.cum[n - 1] + p[1]
+                v.n, v.len = n, v.cum[n]
+            end
+            return v
+        end
+        local function straight(parts) return (TR.Straight(list(0, 0, parts))) end
+        -- 1. the last straight piece of a list
+        assert(Near(straight({ { 100 } }), 100) and Near(straight({ { 60 }, { 40 } }), 100), "a straight line: all of it")
+        assert(Near(straight({ { 60 }, { 40, 90 } }), 40) and Near(straight({ { 60 }, { 40, -90 } }), 40), "a corner: from the corner on")
+        assert(Near(straight({ { 60 }, { 40, 10 } }), 40), "a turn of exactly 10 degrees ends it")
+        assert(Near(straight({ { 60 }, { 40, 9.9 } }), 100), "a turn of 9.9 degrees does not")
+        -- two turns far apart: summed up - 6 + 6 degrees: from the one further from the node on
+        assert(Near(straight({ { 50 }, { 300, 6 }, { 40, 6 } }), 340), "6 and 6 degrees, 300 yd apart: the sum ends it at the second from the node")
+        assert(Near(straight({ { 50 }, { 300, 6 }, { 40, -6 } }), 340), "... left and right the same: the turns are summed up, not the direction")
+        assert(Near(straight({ { 50 }, { 300, 4 }, { 40, 4 } }), 390), "4 and 4 degrees: within the 10")
+        -- an arc counts as a whole: 30 degrees in four pieces (turns of 7.5 degrees, 5 yd apart) - the straight
+        -- piece begins at the arc's end, although the last turn alone is below 10 degrees
+        for _, sign in ipairs({ 1, -1 }) do
+            local t = 7.5 * sign
+            assert(Near(straight({ { 250 }, { 5, t }, { 5, t }, { 5, t }, { 35, t } }), 35), "a 30 degree arc of four pieces: the straight piece begins behind all of it")
+            -- ... an arc of 8 degrees in all is no bend
+            assert(Near(straight({ { 250 }, { 5, 2 * sign }, { 5, 2 * sign }, { 5, 2 * sign }, { 35, 2 * sign } }), 300), "an arc of 8 degrees in all: straight")
+        end
+        -- a zero piece and a point twice change nothing
+        assert(Near(straight({ { 60 }, { 0, 90 }, { 40 } }), 40), "a piece of no length: the turn is the one between its neighbours")
+        -- a long list: the look ends after 32 points
+        local many = {}
+        for i = 1, 100 do many[i] = { 3 } end
+        local st, pts = TR.Straight(list(0, 0, many))
+        assert(pts <= 33 and Near(st, 96), ("a hundred points in a row: looked at %d, straight from there: %s"):format(pts, tostring(st)))
+        -- 2. Codex' arcs on the arrow itself: a way of 300 yd east, drawn with a 30 degree arc of four pieces from
+        -- 250 to 265 yd and a last straight piece of 35 yd; the last bit to the node counts as 60 yd. The point 30
+        -- yd ahead before the arc, in its middle, on its last piece: the arrow turns to the point; at the start
+        -- of the straight piece and on it: to the node
+        for _, sign in ipairs({ 1, -1 }) do
+            run(pieces(line(10, 22, 10)), function(W)
+                W.At(10, 10)
+                W.Run({ W.Node(22, 10) }, 2)
+                assert(W.Read().state == "net" and Near(W.Read().yards, 300), "test setup: a ridden way of 300 yd")
+                local t = 7.5 * sign
+                local px, py = world()
+                local v = list(px, py, { { 250 }, { 5, t }, { 5, t }, { 5, t }, { 35, t } }, 60)
+                ns.WaysPublishDisplay(v, "centre")
+                assert(Near(disp.tail, 35), "the arrow's end on this drawing: the last 35 yd: " .. tostring(disp.tail))
+                local function at(pos)
+                    W.At(10, 10, pos, 0)
+                    advance(0.2)
+                    local wx, wy = world()
+                    return ns.WaysArrow(ns.run, wx, wy)
+                end
+                local gen = ns.WaysState().core.gen
+                for pos = 20, 180, 20 do at(pos) end
+                for _, c in ipairs({ { 200, "before the old last bit", true }, { 215, "before the arc", true }, { 227, "in the middle of the arc", true },
+                    { 232, "on the arc's last piece", true }, { 234.9, "at the end of the arc's last piece", true }, { 235, "at the start of the last straight piece", false },
+                    { 250, "on the last straight piece", false } }) do
+                    local ax, ay = at(c[1])
+                    assert(ns.WaysState().core.gen == gen and disp.buf == v, "test setup: the way and its drawing are still the ones")
+                    assert((ax ~= nil) == c[3], ("%s arc, the point 30 yd ahead %s (%s yd): the arrow turns to %s"):format(sign == 1 and "right" or "left", c[2], c[1] + 30, ax and "the point" or "the node"))
+                    if ax then
+                        -- (the point lies on the drawing, 30 yd ahead)
+                        local s = 1
+                        while s < v.n - 1 and v.cum[s + 1] < c[1] + 30 do s = s + 1 end
+                        local f = (c[1] + 30 - v.cum[s]) / (v.cum[s + 1] - v.cum[s])
+                        assert(abs(ax - (v.wx[s] + f * (v.wx[s + 1] - v.wx[s]))) < 1e-3 and abs(ay - (v.wy[s] + f * (v.wy[s + 1] - v.wy[s]))) < 1e-3, "the point lies on the drawing")
+                    end
+                end
+            end, { centre = true })
+        end
+        -- 3. without any terrain (N1: the rule holds always - the option off as well): a real way with its thread,
+        -- a corner at the last square's middle, the last bit to the node 24 yd. The thread leaves that bit straight
+        -- (it is never drawn round: the last square's middle is fixed), so the last straight piece is the last
+        -- bit and the arrow's end is where it was before T2 - TR.cut counts the drawings where it is not
+        for _, off in ipairs({ false, true }) do
+            run(pieces(line(10, 20, 10)), function(W)
+                db.routeTerrainOff = off or nil
+                local cut = TR.cut
+                W.At(10, 10)
+                W.Run({ W.Node(20, 10, 0, 24) }, 3)
+                local r = W.Read()
+                assert(r.state == "net" and disp.kind == "thread" and Near(r.points.tail, 24), "test setup: the thread of a way with a last bit of 24 yd: " .. disp.kind)
+                assert(Near(disp.tail, 24) and TR.cut == cut, ("the option %s: the arrow's end is the last bit, as before: %s"):format(off and "off" or "on", tostring(disp.tail)))
+                local len = r.points.len
+                for at = 15, len - 24 - 31, 15 do
+                    W.At(10, 10, at, 0)
+                    advance(0.2)
+                end
+                W.At(10, 10, len - 24 - 31, 0)
+                advance(0.2)
+                assert(arrow() ~= nil, "the point 30 yd ahead before the last bit: the arrow turns to the point")
+                W.At(10, 10, len - 24 - 29, 0)
+                advance(0.2)
+                assert(arrow() == nil and W.Read().state == "net", "the point in the last bit: the node, as before")
+            end)
+        end
+    elseif part == "ride" then
+        -- (F2 §6, the order's first acceptance) Codex' Hyjal probe through all of S1: the real squares of Hyjal
+        -- (2482) under a run from square (42,55) to (85,55) - the way around is found, the maps' dots and the
+        -- arrow are on the same list, riding it the progress goes along and nothing is taken back
+        run({}, function(W)
+            local Dt = assert(GathercraftTerrainData, "no terrain data")
+            local z = assert(Dt.zones[2482], "Hyjal's block")
+            local size, clock = HBD.GetZoneSize, ns.TerrainClock
+            HBD.GetZoneSize = function(self, m)
+                if m == 2482 then return z.yw, z.yh end
+                return size(self, m)
+            end
+            ns.TerrainClock = function() return 0 end
+            local ok, err = pcall(function()
+                assert(keep.request(2482), "Hyjal is not taken")
+                local n = 0
+                while not keep.ready(2482) do
+                    n = n + 1
+                    assert(n < 100000)
+                    ns.TerrainTick()
+                end
+            end)
+            HBD.GetZoneSize, ns.TerrainClock = size, clock
+            assert(ok, err)
+            fake.class = function(x, y, dx, dy)
+                local c = keep.class(2482, x, y, dirOf(dx, dy))
+                if c == nil then return C.blocked end
+                return c
+            end
+            WorldMapFrame:Show()
+            W.At(42, 55)
+            W.Run({ W.Node(85, 55) }, 4)
+            local xs, ys, n, r = shown(W)
+            assert(said(W) == "net terrain - hint", "Hyjal: the way around is shown: " .. said(W))
+            assert(d.searches == 1 and d.found == 1 and d.pops == 625, ("one search, found after 625 squares: %d, %d"):format(d.searches, d.pops))
+            local side = aside(W)
+            assert(r.points.len > 1100 and side > 25, ("the list is longer than the 1075 yd straight and leaves the straight line: %.0f yd, %.0f yd aside"):format(r.points.len, side))
+            env.note("MEASURE T2 Hyjal ride", ("(42,55) to (85,55): a list of %d points, %.0f yd (the straight line: 1075 yd), up to %.0f yd beside it"):format(n, r.points.len, side))
+            -- every piece of the list makes only steps the squares allow
+            local S = T.New()
+            T.Start(S, 42, 55, 85, 55, function(x, y, dir) return keep.class(2482, x, y, dir) end)
+            local lx, ly
+            for i = 1, n - 1 do
+                local len = sqrt((xs[i + 1] - xs[i]) ^ 2 + (ys[i + 1] - ys[i]) ^ 2)
+                local steps = math.max(1, math.ceil(len * 2))
+                for s = 0, steps do
+                    local tx, ty = floor((xs[i] + (xs[i + 1] - xs[i]) * s / steps) / 25), floor((ys[i] + (ys[i + 1] - ys[i]) * s / steps) / 25)
+                    if lx and (tx ~= lx or ty ~= ly) then
+                        assert(abs(tx - lx) <= 1 and abs(ty - ly) <= 1, "test: a square was passed over")
+                        local c = keep.class(2482, lx, ly, dirOf(tx - lx, ty - ly))
+                        assert(c ~= nil and c ~= C.blocked, ("the list makes a blocked step from %d,%d to %d,%d"):format(lx, ly, tx, ty))
+                    end
+                    lx, ly = tx, ty
+                end
+            end
+            -- the maps' dots: placed along this list, all of them faint
+            advance(1)
+            local dotsW, dotsM, wh = ns.RouteWaysHead()
+            assert(not wh.job and wh.pub == r.pub and wh.n - wh.first + 1 >= 10, "the maps' dots are placed for this list")
+            for i = wh.first, wh.n do
+                assert(dotsW[i].pale and dotsM[i].pale and dotsW[i].arc <= r.points.len, "a dot of the way around that is not faint, or beyond the list")
+            end
+            -- the arrow and the progress, riding the whole of it
+            local searches, pub = d.searches, r.pub
+            local far = 0
+            for at = 20, r.points.len - 40, 20 do
+                along(W, at)
+                advance(0.2)
+                local now = W.Read()
+                assert(now.state == "net" and abs(now.pos - at) < 0.5 and now.pub == pub, ("at %d yd of the list: the progress is %.1f, the way %s"):format(at, now.pos, now.state))
+                local ax, ay = arrow()
+                if at + 30 < r.points.len - r.points.tail then
+                    along(W, at + 30)
+                    local ex, ey = W.Where()
+                    along(W, at)
+                    assert(ax and abs(ax - ex) < 0.01 and abs(ay - ey) < 0.01, ("at %d yd: the arrow turns to the point 30 yd ahead on the list"):format(at))
+                end
+                local _, y = W.Where()
+                if abs(y - 1387.5) > far then far = abs(y - 1387.5) end
+            end
+            assert(far > 25 and d.searches == searches, ("ridden up to %.0f yd beside the straight line: nothing taken back, nothing searched anew"):format(far))
+        end)
+    elseif part == "budget" then
+        -- (F2 §4, F2.1 R2-M5; Nachtrag 2 part A) the terrain's work in S1's frame, and Terrain.lua's loader in it
+        local FRAME, RESERVE, STEP = ns.WaysLimits()
+        assert(FRAME == 1.0 and RESERVE == 0.25 and STEP == 0.25, "S1's frame, its reserve and a step's limit")
+        -- 1. every step of the terrain's work is a step of S1's frame: by the clock of the steps (250 pieces of
+        -- work a step) none is longer than 0.25 ms, no frame of S1 above 1.0 ms - a search over many frames
+        run({}, function(W)
+            fake.class = wall(150, 0, 133)
+            Core.ter.SECONDS = 1000
+            W.Clock("build")
+            local kinds, longest, frames = {}, 0, {}
+            local mark = Core.mark
+            Core.mark = function(kind, used, ms)
+                if kind and kind >= 210 and kind <= 216 then
+                    kinds[kind] = (kinds[kind] or 0) + 1
+                    if ms > longest then longest = ms end
+                    frames[GetTime()] = true
+                end
+            end
+            local peak0 = diag.peak
+            diag.peak = 0
+            W.At(100, 60)
+            local ok, err = pcall(function() W.Run({ W.Node(160, 60) }, 6) end)
+            Core.mark = mark
+            assert(ok, err)
+            local nframes = 0
+            for _ in pairs(frames) do nframes = nframes + 1 end
+            assert(d.limit == 1 and d.pops == 8000, "test setup: a search to its limit")
+            assert(kinds[211] and kinds[211] > 100 and kinds[212] and nframes > 20, ("the search's steps and the steps for its lists' lengths, over many frames: %s, %s, %d frames"):format(tostring(kinds[211]), tostring(kinds[212]), nframes))
+            assert(longest <= STEP + 1e-9, ("the longest step of the terrain's work: %.3f ms"):format(longest))
+            assert(diag.peak <= FRAME + 1e-9, ("S1's largest frame: %.3f ms"):format(diag.peak))
+            env.note("MEASURE T2 budget", ("a search to its limit (8,000 squares): %d steps of the search in %d frames, the longest step %.3f ms, S1's largest frame %.3f ms (the clock of the steps)"):format(kinds[211], nframes, longest, diag.peak))
+            diag.peak = math.max(diag.peak, peak0)
+        end)
+        -- ... a search found: the way back, the smoothing, the world points and the list each a kind of step
+        run({}, function(W)
+            fake.class = wall(20, 0, 60)
+            W.Clock("build")
+            local kinds = {}
+            local mark = Core.mark
+            Core.mark = function(kind) if kind and kind >= 210 and kind <= 216 then kinds[kind] = true end end
+            W.At(10, 10)
+            local ok, err = pcall(function() W.Run({ W.Node(30, 10) }, 4) end)
+            Core.mark = mark
+            assert(ok, err)
+            assert(d.found == 1 and kinds[211] and kinds[213] and kinds[214] and kinds[215] and kinds[216], "the search, the way back, the smoothing, the world points, the list: kinds of step of their own")
+        end)
+        -- 2. S1 goes first: while a way is asked for, a build goes on or a thread is made, the terrain's search
+        -- waits - and its 2 s do not run meanwhile
+        do
+            local e = pieces(line(10, 11, 10))
+            WAYS.Ride(e, { { 12, 10 }, { 12, 11 } })
+            WAYS.Ride(e, line(13, 14, 10))
+            run(e, function(W)
+                fake.class = function(x, y, dx, dy, qx, qy)
+                    if ((x == 11 and qx == 12) or (x == 12 and qx == 11)) and (y <= 60 or qy <= 60) then return C.blocked end
+                end
+                W.Clock("build")
+                local order = {}
+                local mark = Core.mark
+                Core.mark = function(kind)
+                    if kind and kind >= 0 then
+                        local group = (kind >= 210 and kind <= 216) and "terrain" or (kind == 204 and "thread" or ((kind >= 100 and kind < 210 or kind > 1000 and kind % 1000 >= 100) and "request" or "other"))
+                        if order[#order] ~= group then order[#order + 1] = group end
+                    end
+                end
+                W.At(10, 10)
+                local ok, err = pcall(function() W.Run({ W.Node(14, 10) }, 4) end)
+                Core.mark = mark
+                assert(ok, err)
+                local text = table.concat(order, " ")
+                local first = text:find("terrain", 1, true)
+                assert(first and d.found == 1, "test setup: the stretch was searched: " .. text)
+                assert(text:sub(1, first - 1):find("thread", 1, true), "the terrain's work begins after the way's thread: " .. text)
+            end)
+        end
+        -- 3. Terrain.lua's loader (Nachtrag 2 A): driven by S1's work frame alone while a run uses S1 - once a
+        -- frame, after S1's own steps, until a deadline on S1's clock: what is left of the 0.75 ms, or 1.25 ms of
+        -- its own when S1 had nothing to do in that frame. (Terrain.lua has no such functions yet: the test's.)
+        run({}, function(W)
+            local calls, driver, lastStep = {}, nil, -1
+            ns.TerrainSetDriver = function(on) driver = on end
+            fake.spend = 10
+            ns.TerrainStep = function(deadline)
+                local now = ns.WaysNow()
+                calls[#calls + 1] = { frame = GetTime(), room = deadline - now, afterS1 = lastStep == GetTime(), sum = select(2, ns.WaysDiag()) }
+                -- (it works until its deadline, or less)
+                local room = deadline - now
+                W.extra = W.extra + (room < fake.spend and room or fake.spend)
+                return true
+            end
+            fake.class = wall(150, 0, 133)
+            Core.ter.SECONDS = 1000
+            W.Clock("build")
+            local late = false
+            local mark = Core.mark
+            Core.mark = function(kind)
+                if kind and kind >= 0 then
+                    lastStep = GetTime()
+                    if calls[#calls] and calls[#calls].frame == GetTime() then late = true end
+                end
+            end
+            diag.peak = 0
+            W.At(100, 60)
+            local ok, err = pcall(function()
+                W.Run({ W.Node(160, 60) }, 1)
+                assert(driver == true, "a run uses S1: its work frame drives the loader")
+                assert(TR.cur, "test setup: the search is going on")
+            end)
+            if ok then
+                ok, err = pcall(function()
+                    -- while S1 works: one call a frame, after S1's steps, with what is left of its frame
+                    local busy = 0
+                    for i = 2, #calls do
+                        assert(calls[i].frame ~= calls[i - 1].frame, "two calls of the loader in one frame")
+                        if calls[i].afterS1 then
+                            busy = busy + 1
+                            assert(calls[i].room > 0 and calls[i].room <= FRAME - RESERVE - calls[i].sum + 1e-9, ("S1 worked: the loader gets what is left of the frame: %.3f ms after %.3f"):format(calls[i].room, calls[i].sum))
+                        end
+                    end
+                    assert(busy > 5 and not late, ("the loader's turn comes after S1's steps (%d frames), never before one"):format(busy))
+                    assert(diag.peak <= FRAME - RESERVE + 1e-9, ("S1's frame with the loader in it stays below the 0.75 ms: %.3f"):format(diag.peak))
+                    -- S1 has nothing to do (the search is over, you stand): the loader's own 1.25 ms, not counted as S1's
+                    W.Clock("fast")
+                    advance(3)
+                    assert(not TR.cur, "test setup: the search is over")
+                    local n = #calls
+                    diag.peak = 0
+                    advance(1)
+                    assert(#calls > n + 5, "the work frame goes on driving the loader while the run lasts")
+                    local alone = 0
+                    for i = n + 1, #calls do
+                        assert(calls[i].frame ~= calls[i - 1].frame, "two calls of the loader in one frame")
+                        if not calls[i].afterS1 then
+                            alone = alone + 1
+                            assert(Near(calls[i].room, 1.25), ("S1 idle: the loader's own portion: %.3f ms"):format(calls[i].room))
+                        end
+                    end
+                    assert(alone > 5 and diag.peak < 0.5, ("... and its time is not S1's: %d frames, S1's largest frame %.3f ms"):format(alone, diag.peak))
+                    -- the run's end: the loader is on its own again
+                    n = #calls
+                    ns.StopRun(true)
+                    assert(driver == false, "the run's end: the loader's own frame call again")
+                    advance(1)
+                    assert(#calls == n, "... and S1 calls it no more")
+                end)
+            end
+            Core.mark = mark
+            assert(ok, err)
+        end)
+        -- ... without the two functions nothing is driven and the work frame rests when S1 is idle (the state of
+        -- Terrain.lua today)
+        run({}, function(W)
+            W.At(10, 10)
+            W.Run({ W.Node(30, 10) }, 3)
+            local _, _, _, _, _, _, work = ns.WaysState()
+            assert(not TR.driver and not work:IsShown(), "no ns.TerrainStep: no driver, the work frame hidden when idle")
+        end)
     else
         error("unknown part: " .. tostring(part))
     end

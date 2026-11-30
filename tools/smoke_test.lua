@@ -41819,6 +41819,9 @@ for _, part in ipairs({
     { "direct", "no usable way of the net: the straight rest is searched around terrain - one list for the maps, the arrow and the progress; near, the options, no data: no search; a failure is locked for 50 yd; squares still being unpacked wait; another target drops everything, one valid number a section" },
     { "way", "a way of the net: its stretches of connectors and the bits from you and to the node, 40 yd or more, are searched - the way around in the one list, the progress and the 25 yd on it; 39.9 and 40 yd; never the guessed way back; several gaps, two open; a gap that fails stays as it was; the option; the run's end" },
     { "withdraw", "a known directed edge frees exactly its step - your own, or a shared one let in; shared ways off: gone in that frame, during a search and after; a new revision of the net" },
+    { "arrow", "the arrow's end: the last straight piece - turns summed up, an arc as a whole, 10 degrees; Codex' 30 degree arcs left and right; a real thread's last bit stays the arrow's end, with the option on and off" },
+    { "ride", "Codex' Hyjal probe through all of S1: found, the maps' dots and the arrow on the one list, the progress along it, nothing taken back" },
+    { "budget", "the terrain's work as steps of S1's frame - none above 0.25 ms, no frame above 1.0 ms, after S1's own work; Terrain.lua's loader driven by S1's work frame alone: once a frame, after S1, until a deadline" },
 }) do
     step("Terrain T2: " .. part[1] .. " - " .. part[2], function()
         assert(loadfile(ROOT .. "/tools/ways_terrain_test.lua"))()(part[1], { ns = ns, fire = fire, slash = slash, advance = advance, player = player,
@@ -41826,6 +41829,9 @@ for _, part in ipairs({
     end)
 end
 
+-- (0.2.6-t2a) the arrow's end in all the steps above: the drawings shown, and those whose last bit to the node is not
+-- straight all along (only there the arrow turns to the node later than before T2)
+note("MEASURE T2 arrow's end:", ns.WaysCore.ter.tails, "drawings shown,", ns.WaysCore.ter.cut, "of them with a last bit that is not straight all along")
 -- (0.2.4 a2) how many collects of farm runs were compared with a full collect (see step)
 note("MEASURE collect check:", ns.RouteCollectCheck.checks, "collects compared with a full collect,", ns.RouteCollectCheck.partial,
     "of them by zones,", #ns.RouteCollectCheck.bad, "differed")

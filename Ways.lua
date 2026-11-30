@@ -4100,10 +4100,18 @@ M.ter = { any = false, shownDirect = false, driver = false, SECONDS = 2, MAX = 8
         return v.len - cum[stop], n - stop + 1
     end
     -- the arrow's end on a list drawn: the last bit to the node, where it is straight (and the points looked at)
+    -- (TR.tails, TR.cut: the drawings asked, and those whose last bit is not straight all along - only there the
+    -- arrow's end is another than before T2)
+    TR.tails, TR.cut = 0, 0
     function TR.Tail(v)
         local s, pts = TR.Straight(v)
         local t = v.tail
-        return (s < t) and s or t, pts
+        TR.tails = TR.tails + 1
+        if s < t - 1e-6 then
+            TR.cut = TR.cut + 1
+            return s, pts
+        end
+        return t, pts
     end
 
     -- a search that is going on ends from outside
@@ -4826,6 +4834,10 @@ M.ter = { any = false, shownDirect = false, driver = false, SECONDS = 2, MAX = 8
         if not (TR.driver and ns.TerrainStep) then return 0 end
         local room = idle and TR.LOADER_MS or left
         if room <= 0 then return 0 end
+        -- (once a frame, whatever calls the work frame: a frame is one value of GetTime, as for S1's sum)
+        local frame = GetTime()
+        if TR.loadAt == frame then return 0 end
+        TR.loadAt = frame
         local t0 = Clock()
         ns.TerrainStep(t0 + room)
         local ms = Clock() - t0
@@ -5489,7 +5501,7 @@ ns.WaysMapFull = function() return M.convs - convStep > MAP_POINTS - 2 end
 ns.WaysPublishDisplay = function(buf, kind)
     if nav and nav.core.state == "net" then
         if not kind and M.displayCentreTest then buf, kind = nav.core.cf.view, "centre" end
-        PublishDisplay(buf, kind or "straight")
+        PublishDisplay(buf, kind or "straight", buf and M.ter.Tail(buf) or nil)
     end
 end
 ns.WaysDisplay = function() return disp end
