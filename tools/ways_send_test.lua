@@ -411,6 +411,82 @@ return function(part, env)
         ns.db.sync.enabled, ns.db.sync.public = keepEnabled, keepPublic
         restore()
         assert(ok, err)
+    elseif part == "batch" then
+        -- (0.2.6 syncfix; the live test of 0.2.6-m3, 01.12.2026: "Ways sent today: 0 of 2400", "Sending ways: on", three
+        -- open passes) A pass left open from an earlier day closes with nothing due and is opened anew at once - its
+        -- pieces of yesterday are due now; it is worked in the same batch, and the zones without a pass get theirs.
+        -- Before: a zone whose pass closed was done for the day - the pass opened anew took one of the three places
+        -- and was never worked; with three such passes nothing went until the next day (and then the same again).
+        -- Through Sync.lua's own send tick and the work frame, as the game runs them.
+        local fire, advance = env.fire, env.advance
+        local out = {}
+        local keepSend, keepState, keepEnabled, keepPublic = C_ChatInfo.SendAddonMessage, W.State, ns.db.sync.enabled, ns.db.sync.public
+        local state = { send = true, generation = 1 }
+        local ok, err = pcall(function()
+            advance(80)
+            C_ChatInfo.SendAddonMessage = function(prefix, msg, chan, target)
+                out[#out + 1] = { prefix = prefix, msg = msg, chan = chan, target = target, t = GetTime() }
+                return 0
+            end
+            local db = ns.db
+            local sync = db.sync
+            local keepPaths, keepPass, keepShared, keepDay = db.paths, db.waysPass, db.waysShared, db.waysDay
+            local today = ns.PathsToday()
+            ns.PathsGrid = function(id) if id >= 1434 and id <= 1437 then return 512, 32 end end
+            W.State = function() return state end
+            W.WasTouched = function(_, k) return touched[k] == true end
+            sync.enabled, sync.public = true, true
+            local inner, innerErr = pcall(function()
+                -- three zones with pieces of yesterday, each with a pass left open from yesterday (its cut: yesterday;
+                -- the zone sent up to the day before yesterday's day before); a fourth zone, never sent, pieces of five
+                -- days ago - as the saved data of the live test
+                local zones = {}
+                for zone = 1434, 1436 do
+                    local e = {}
+                    for x = 0, 9 do e[key(x, 2, 5)] = pack(100, 0, today - 1) end
+                    zones[zone] = { n = 10, e = e }
+                end
+                local e = {}
+                for x = 0, 9 do e[key(x, 3, 5)] = pack(100, 0, today - 5) end
+                zones[1437] = { n = 10, e = e }
+                db.paths = { zones = zones }
+                db.waysPass, db.waysShared, db.waysDay = {}, {}, nil
+                for zone = 1434, 1436 do
+                    db.waysPass[zone] = { cut = today - 1, cursor = -1, rest = {} }
+                    db.waysShared[zone] = today - 3
+                end
+                S.Reset()
+                local function ways(zone)
+                    local n = 0
+                    for _, o in ipairs(out) do
+                        if o.prefix == S.PREFIX and (not zone or W.Decode(o.msg) == zone) then n = n + 1 end
+                    end
+                    return n
+                end
+                advance(120)
+                local list = {}
+                for zone in pairs(db.waysPass) do list[#list + 1] = zone end
+                table.sort(list)
+                assert(ways() == 4, ("four ways messages - the three zones of yesterday and the one never sent - not %d (open passes: %s; %s)"):format(
+                    ways(), table.concat(list, ", "), table.concat({ ways(1434), ways(1435), ways(1436), ways(1437) }, "/")))
+                for zone = 1434, 1437 do
+                    assert(ways(zone) == 1 and db.waysShared[zone] == today - 1, ("zone %d: %d messages, sent up to %s"):format(zone, ways(zone),
+                        tostring(db.waysShared[zone])))
+                end
+                assert(next(db.waysPass) == nil, "passes left open: " .. table.concat(list, ", "))
+                assert(db.waysDay and db.waysDay.steps == 40, "the day's steps: " .. tostring(db.waysDay and db.waysDay.steps))
+                -- a pass opened today closes for the day: no pass again, nothing more goes
+                advance(120)
+                assert(ways() == 4 and next(db.waysPass) == nil, "a zone sent today was opened again")
+            end)
+            db.paths, db.waysPass, db.waysShared, db.waysDay = keepPaths, keepPass, keepShared, keepDay
+            S.Reset()
+            if not inner then error(innerErr, 0) end
+        end)
+        C_ChatInfo.SendAddonMessage, W.State = keepSend, keepState
+        ns.db.sync.enabled, ns.db.sync.public = keepEnabled, keepPublic
+        restore()
+        assert(ok, err)
     elseif part == "transitions" then
         -- Every line of F4 §F's column "Senden" (with F4.1 Nr. 3), with the real W.State(): the switches, the
         -- channel, a login; also while a zone is being sorted. Whatever happens, no key goes twice and at the
@@ -1279,13 +1355,16 @@ return function(part, env)
             slash("ways heard")
             local nr, none = L["not readable"], L["not joined"]
             local line = L["  %d. %s, %s, channel %s / %s, GathercraftSync now %s: %s; fields 5-9: %s"]
+            -- (0.2.6 syncdiag) under each message its text's length and its first 5 characters
+            local text = L["     text: %d characters, begins %s"]
             local want = {
                 (L["Ways heard: the last %d P/W messages looked at, the newest first (kept in memory only). Messages turned away for a full window, full places or a burst are only counted (see /gcr ways):"]):format(5),
-                line:format(1, "P", "CHANNEL", nr, "-", "7", "unknown", "string, number, " .. nr .. ", nil, number"),
-                line:format(2, "P", "GUILD", "-", "-", "7", "other", "nil, nil, nil, nil, nil"),
-                line:format(3, "P", "CHANNEL", "-", "-", "7", "unknown", "nil, nil, nil, nil, nil"),
-                line:format(4, "P", "CHANNEL", "7", "GathercraftSync", "7", "self", "nil, nil, number, string, nil"),
+                line:format(1, "P", "CHANNEL", nr, "-", "7", "unknown", "string, number, " .. nr .. ", nil, number"), text:format(1, "P"),
+                line:format(2, "P", "GUILD", "-", "-", "7", "other", "nil, nil, nil, nil, nil"), text:format(1, "P"),
+                line:format(3, "P", "CHANNEL", "-", "-", "7", "unknown", "nil, nil, nil, nil, nil"), text:format(1, "P"),
+                line:format(4, "P", "CHANNEL", "7", "GathercraftSync", "7", "self", "nil, nil, number, string, nil"), text:format(1, "P"),
                 line:format(5, "W", "CHANNEL", "7", "GathercraftSync", "7", "foreign, waiting", "nil, nil, number, string, nil"), -- (0.2.5 a6: with what became of the W)
+                text:format(10, "WAAWa"),
             }
             assert(#printed == #want, ("/gcr ways heard said %d lines, not %d: %s"):format(#printed, #want, table.concat(printed, " | ")))
             for i = 1, #want do assert(printed[i] == want[i], ("line %d: %s (wanted %s)"):format(i, tostring(printed[i]), want[i])) end
@@ -1322,6 +1401,7 @@ return function(part, env)
             local keys = { "Ways heard: nothing since the load (kept in memory only).",
                 "Ways heard: the last %d P/W messages looked at, the newest first (kept in memory only). Messages turned away for a full window, full places or a burst are only counted (see /gcr ways):",
                 "  %d. %s, %s, channel %s / %s, GathercraftSync now %s: %s; fields 5-9: %s", "not readable",
+                "     text: %d characters, begins %s",
                 "  /gcr ways heard   - the last five P/W messages heard (kept in memory only)" }
             for lang, dict in pairs(ns.Locales) do
                 for _, k in ipairs(keys) do
@@ -2353,13 +2433,17 @@ return function(part, env)
                 note("MEASURE S4a-2 budget: garbage in 1,000 frames and takes, " .. why .. " (KB)", ("%.2f"):format(made))
                 assert(made < 1, ("%s: %.2f KB garbage in 1,000 frames"):format(why, made))
             end
-            -- (at rest: the second pass looked through to its end and closed, the zone done for this batch; the
-            -- next pass, begun at once, waits for the next day's batch)
+            -- (at rest: the second pass looked through to its end and closed; (0.2.6 syncfix) a pass opened anew at
+            -- once - pieces of a day before still due - is worked in the same batch and closes for the day: no pass
+            -- left, or the zone done for this batch)
+            local function atRest()
+                return #S.queue == 0 and db.waysShared[1435] and (S.run.seen[1435] or not (db.waysPass and db.waysPass[1435]))
+            end
             for _ = 1, 120 do
-                if S.run.seen[1435] and #S.queue == 0 and db.waysShared[1435] then break end
+                if atRest() then break end
                 advance(1)
             end
-            assert(S.run.seen[1435] and #S.queue == 0, "test setup: not at rest")
+            assert(atRest(), "test setup: not at rest")
             garbage("at rest")
             -- (waiting: pieces the open pass covers - after its zone's mark, before its cut)
             local p3, m3 = db.waysPass and db.waysPass[1435], db.waysShared[1435]

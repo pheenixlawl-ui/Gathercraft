@@ -74,7 +74,10 @@ local dropped = { other = 0, unknown = 0, identity = 0, unwanted = 0, busy = 0, 
 local REASONS = { "busy", "other", "unknown", "identity", "unwanted", "quota", "accounts", "invalid", "buffer", "old", "aborted", "burst" }
 local RESULT = { waiting = "waiting", taken = "taken in" }
 for _, reason in ipairs(REASONS) do RESULT[reason] = "dropped (" .. reason .. ")" end
-R.stats, R.dropped = stats, dropped
+-- (0.2.6 syncdiag; the live test of 01.12.2026: every W heard "invalid") the causes of "invalid": no sender code
+-- (id), the text protected at the decoding (secret), a zone without a map grid (grid), a text that is no W (decode)
+local invalidWhy = { id = 0, secret = 0, grid = 0, decode = 0 }
+R.stats, R.dropped, R.invalidWhy = stats, dropped, invalidWhy
 
 -- (0.2.6, S4a-4; F3 §8, Nachtrag 1 N1/N2) The route's net (Ways.lua) uses the pieces fit for the net - two sender
 -- codes or more, not older than 90 days - through the narrow reading side further down (R.Net, R.Copy): it gives
@@ -137,8 +140,13 @@ local function FitSet(st, db, lists, counts)
 end
 
 -- a message is dropped: counted by its reason; /gcr ways heard says it with the message
-local function Drop(reason, entry)
+local function Drop(reason, entry, why)
     dropped[reason] = dropped[reason] + 1
+    if reason == "invalid" and invalidWhy[why] then
+        invalidWhy[why] = invalidWhy[why] + 1
+        if entry then entry.result = "dropped (invalid: " .. why .. ")" end
+        return
+    end
     if entry then entry.result = RESULT[reason] end
 end
 R.Drop = Drop
@@ -710,7 +718,7 @@ function R.Offer(text, id, entry, at, stamp)
     -- (F4 §F) a change since the message came: it had its place in the window, and never writes
     if stamp ~= nil and stamp ~= epoch then return Drop("aborted", entry) end
     if not st.receive then return Drop("unwanted", entry) end
-    if type(id) ~= "number" then return Drop("invalid", entry) end
+    if type(id) ~= "number" then return Drop("invalid", entry, "id") end
     -- the sender's account: full, or no place for a new sender - dropped without a look at the message
     local a = accounts[id]
     if a then
@@ -753,7 +761,7 @@ local function JobStep(job, budget, st, today)
         local used = W.DecodeStep(d, budget)
         if d.failed then
             current = nil
-            Drop("invalid", job.entry)
+            Drop("invalid", job.entry, "decode")
         elseif d.done then
             job.count = d.count
             local why = Reserve(job, today)
@@ -1014,12 +1022,12 @@ function R.Work(budget)
     elseif GetTime() - m.at > LIMITS.age then
         Drop("old", m.entry)
     else
-        local d = W.DecodeBegin(m.text)
+        local d, why = W.DecodeBegin(m.text)
         if d then
             m.d, m.phase = d, "decode"
             current = m
         else
-            Drop("invalid", m.entry)
+            Drop("invalid", m.entry, why or "decode")
         end
     end
     return 1
@@ -1182,6 +1190,7 @@ function R.Reset()
     win.start, win.count = -math.huge, 0
     for k in pairs(stats) do stats[k] = 0 end
     for k in pairs(dropped) do dropped[k] = 0 end
+    for k in pairs(invalidWhy) do invalidWhy[k] = 0 end
     countedFor, total = nil, 0
     indexes, building = {}, nil
     pass.db, pass.gen, pass.day, pass.run = nil, nil, nil, nil
@@ -1227,6 +1236,11 @@ function R.Status()
     ns.Print((L["Ways dropped: %d busy, %d other channel, %d unknown origin, %d own name not known, %d not wanted, %d over a sender's limit, %d sender accounts full, %d invalid, %d buffer full, %d too old, %d aborted."]):format(
         dropped.busy, dropped.other, dropped.unknown, dropped.identity, dropped.unwanted, dropped.quota, dropped.accounts,
         dropped.invalid, dropped.buffer, dropped.old, dropped.aborted))
+    -- (0.2.6 syncdiag) "invalid" by its cause: only when there was one
+    if dropped.invalid > 0 then
+        ns.Print((L["Ways invalid: %d no sender code (id), %d protected text (secret), %d no map grid (grid), %d not decodable (decode)."]):format(
+            invalidWhy.id, invalidWhy.secret, invalidWhy.grid, invalidWhy.decode))
+    end
     -- (0.2.5 a8, R2-M1) what a burst dropped: only when there was one
     if dropped.burst > 0 then
         ns.Print((L["Ways not looked at, more than %d in one frame: %d."]):format(LIMITS.burst, dropped.burst))

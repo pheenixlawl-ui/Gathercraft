@@ -829,6 +829,8 @@ ns.Locales.koKR = {
     ["Shared ways: %d, of them usable for the net (reported by 2 or more characters): %d. Sender accounts in this session: %d of %d."] = "공유 경로: %d, 그중 경로망에 쓸 수 있는 것(캐릭터 2명 이상이 보고): %d. 이번 세션의 발신자 계정: %d / %d.",
     ["Ways taken in: %d messages (%d steps), %d waiting. Pieces not stored at the limits: %d, pushed out: %d, expired: %d."] = "반영한 경로: 메시지 %d개(%d걸음), 대기 %d. 한도 때문에 저장하지 않은 구간: %d, 밀려난 구간: %d, 만료된 구간: %d.",
     ["Ways dropped: %d busy, %d other channel, %d unknown origin, %d own name not known, %d not wanted, %d over a sender's limit, %d sender accounts full, %d invalid, %d buffer full, %d too old, %d aborted."] = "버린 경로: 혼잡 %d, 다른 채널 %d, 출처 불명 %d, 내 이름 미확인 %d, 원하지 않음 %d, 발신자 한도 초과 %d, 발신자 계정 가득 참 %d, 잘못됨 %d, 버퍼 가득 참 %d, 너무 오래됨 %d, 중단됨 %d.",
+    ["Ways invalid: %d no sender code (id), %d protected text (secret), %d no map grid (grid), %d not decodable (decode)."] = "잘못된 경로: 발신자 코드 없음 %d (id), 보호된 텍스트 %d (secret), 지도 격자 없음 %d (grid), 해독 불가 %d (decode).",
+    ["     text: %d characters, begins %s"] = "     텍스트: %d자, 시작 %s",
     ["Ways not looked at, more than %d in one frame: %d."] = "확인하지 않은 경로, 한 프레임에 %d개 초과: %d.",
     ["Shared ways deleted: %d."] = "공유 경로 삭제: %d.",
     -- Manual ways donation (0.2.3).

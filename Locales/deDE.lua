@@ -873,6 +873,8 @@ ns.Locales.deDE = {
     ["Shared ways: %d, of them usable for the net (reported by 2 or more characters): %d. Sender accounts in this session: %d of %d."] = "Geteilte Wege: %d, davon netzfähig (von 2 oder mehr Charakteren gemeldet): %d. Absenderkonten in dieser Sitzung: %d von %d.",
     ["Ways taken in: %d messages (%d steps), %d waiting. Pieces not stored at the limits: %d, pushed out: %d, expired: %d."] = "Wege übernommen: %d Nachrichten (%d Schritte), %d warten. An den Grenzen nicht gespeicherte Stücke: %d, verdrängt: %d, verfallen: %d.",
     ["Ways dropped: %d busy, %d other channel, %d unknown origin, %d own name not known, %d not wanted, %d over a sender's limit, %d sender accounts full, %d invalid, %d buffer full, %d too old, %d aborted."] = "Wege verworfen: %d ausgelastet, %d anderer Kanal, %d unbekannte Herkunft, %d eigener Name unbekannt, %d nicht gewünscht, %d über der Grenze eines Absenders, %d Absenderkonten voll, %d ungültig, %d Puffer voll, %d zu alt, %d abgebrochen.",
+    ["Ways invalid: %d no sender code (id), %d protected text (secret), %d no map grid (grid), %d not decodable (decode)."] = "Wege ungültig: %d ohne Absendercode (id), %d geschützter Text (secret), %d ohne Kartenraster (grid), %d nicht entschlüsselbar (decode).",
+    ["     text: %d characters, begins %s"] = "     Text: %d Zeichen, beginnt mit %s",
     ["Ways not looked at, more than %d in one frame: %d."] = "Wege nicht angesehen, mehr als %d in einem Bild: %d.",
     ["Shared ways deleted: %d."] = "Geteilte Wege gelöscht: %d.",
     -- Manual ways donation (0.2.3).
