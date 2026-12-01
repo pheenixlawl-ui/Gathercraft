@@ -1060,7 +1060,10 @@ function S.Heard(text, distribution, sender, localID, name, f5, f6, f9)
     local b = text:byte(1)
     if b ~= 80 and b ~= 87 then return end
     if ns.SyncSenderBlocked(sender) then return end
-    local channel = GetChannelName and GetChannelName("GathercraftSync")
+    -- (0.2.6-kanal1, Codex' check of m4b, M1) the number the sending uses (Sync.lua: GetChannelName's, else the channel
+    -- list's) - before, GetChannelName alone: on /6 only in the list every P and W was dropped as "unknown"
+    local channel = ns.SyncWayChannel and ns.SyncWayChannel()
+    if channel == nil then channel = GetChannelName and GetChannelName("GathercraftSync") end
     -- (0.2.5 a6, S4a-3: a W that ends here is counted by its reason - the guild or another channel, an origin not
     -- known, the own name not known)
     if distribution ~= "CHANNEL" then
