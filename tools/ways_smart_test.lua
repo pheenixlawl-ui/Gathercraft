@@ -1081,8 +1081,13 @@ return function(part, env)
             end
             clockAt = clockAt + 15
             all = drain()
-            seen, n = keysOf(all)
-            assert(n == 15, "the three zones go when their size is there: " .. n)
+            n = 0
+            local zonesSent = {}
+            for _, o in ipairs(all) do
+                n = n + o.steps
+                zonesSent[o.zone] = (zonesSent[o.zone] or 0) + o.steps
+            end
+            assert(n == 15 and zonesSent[1434] == 5 and zonesSent[1435] == 5 and zonesSent[1436] == 5, "the three zones go when their size is there: " .. n)
             -- 5. a piece really taken out of the own ways leaves the list - as before (its own test)
             setup({ [1434] = { [k] = pack(100, 0, TODAY - 5), [key(11, 2, 5)] = pack(100, 0, TODAY - 5) } }, TODAY)
             confirm(1434, k, { B, C })
@@ -1276,10 +1281,13 @@ return function(part, env)
             db.waysShareNotices = { [ns.PlayerKey()] = time() - 100000 }
             -- (the frames' clock is the test's own: no timer of the mock runs, Sync.lua's send tick takes nothing; five
             -- minutes after the login)
-            clockAt = clockAt + 400
+            -- (far on: a step before may have left the login's time on a clock of its own - five minutes after
+            -- the login in any case, and nothing of the session is touched for the steps after this one)
+            clockAt = clockAt + 1000000
             GetTime = function() return keep.getTime() + clockAt end
             local st = W.State()
-            assert(st.send and st.useForeign and W.SelfID(), "test setup: the real state sends and uses shared ways, the own code is known")
+            assert(st.send and st.useForeign and W.SelfID(), ("test setup: the real state sends and uses shared ways, the own code is known (send %s, use %s, code %s; enabled %s, public %s, joined %s, share %s)"):format(
+                tostring(st.send), tostring(st.useForeign), tostring(W.SelfID()), tostring(st.enabled), tostring(st.public), tostring(st.joined), tostring(st.share)))
             local results = {}
             for series = 1, 2 do
                 for _, case in ipairs({ "all due pieces confirmed", "every third confirmed, W coming" }) do

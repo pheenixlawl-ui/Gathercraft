@@ -834,7 +834,7 @@ ns.Locales.deDE = {
     ["Gathercraft will start sharing your ridden ways from earlier days in 10 minutes. Your character is visible in the channel while it sends. Turn off: Options › Sharing › Share ridden ways."] = "Gathercraft beginnt in 10 Minuten, deine gerittenen Wege früherer Tage zu teilen. Dein Charakter ist im Kanal sichtbar, solange er sendet. Abschalten: Optionen › Teilen › Gerittene Wege teilen.",
     -- (0.2.5 S4a-2) /gcr ways: the sending and what was heard
     ["Ways sent today: %d of %d steps."] = "Heute gesendete Wege: %d von %d Schritten.",
-    ["  Of them new or better: %d, confirmed elsewhere: %d. Confirmed pieces waiting: %d."] = "  Davon neu oder besser: %d, anderswo bestätigt: %d. Bestätigte Stücke, die warten: %d.",
+    ["  Of them sent first: %d, held back and sent later: %d. Held back and waiting: %d."] = "  Davon zuerst gesendet: %d, zurückgestellt und später gesendet: %d. Zurückgestellt und wartend: %d.",
     ["Open passes: none."] = "Offene Durchgänge: keine.",
     ["Open passes: %d (%s)."] = "Offene Durchgänge: %d (%s).",
     ["Sending ways: on."] = "Wege senden: an.",

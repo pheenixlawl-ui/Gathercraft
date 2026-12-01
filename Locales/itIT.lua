@@ -790,7 +790,7 @@ ns.Locales.itIT = {
     ["Gathercraft will start sharing your ridden ways from earlier days in 10 minutes. Your character is visible in the channel while it sends. Turn off: Options › Sharing › Share ridden ways."] = "Gathercraft inizierà tra 10 minuti a condividere i percorsi che hai fatto nei giorni precedenti. Il tuo personaggio è visibile nel canale mentre invia. Disattiva: Opzioni › Condivisione › Condividi percorsi.",
     -- (0.2.5 S4a-2) /gcr ways: the sending and what was heard
     ["Ways sent today: %d of %d steps."] = "Percorsi inviati oggi: %d di %d passi.",
-    ["  Of them new or better: %d, confirmed elsewhere: %d. Confirmed pieces waiting: %d."] = "  Di cui nuovi o migliori: %d, confermati altrove: %d. Tratti confermati in attesa: %d.",
+    ["  Of them sent first: %d, held back and sent later: %d. Held back and waiting: %d."] = "  Di cui inviati per primi: %d, trattenuti e inviati dopo: %d. Trattenuti e in attesa: %d.",
     ["Open passes: none."] = "Passaggi aperti: nessuno.",
     ["Open passes: %d (%s)."] = "Passaggi aperti: %d (%s).",
     ["Sending ways: on."] = "Invio percorsi: attivo.",
