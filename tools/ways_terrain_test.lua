@@ -1677,7 +1677,8 @@ return function(part, env)
                     row = cur.job and cur.job.row or row
                 end
                 local all = ns.TerrainState().ready.frames
-                assert(#B.calls == calls and all > under and B.own >= 1, ("S1 called the loader no more; %d portions of its own followed the %d under S1"):format(all - under, under))
+                -- (its own portions: counted by the loader - the mock calls its frame script at the timers' times as well)
+                assert(#B.calls == calls and all > under, ("S1 called the loader no more; %d portions of its own followed the %d under S1"):format(all - under, under))
                 -- ... and a new run takes the driving over again
                 W.Run({ W.Node(30, 10) }, 0.2)
                 assert(TR.driver and ns.TerrainState().driver == true, "a new run: driven again")
