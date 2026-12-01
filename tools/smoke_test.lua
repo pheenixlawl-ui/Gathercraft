@@ -22115,6 +22115,107 @@ step("Sync 0.2.6 kanal1: one join for every way in, the events kept while a numb
     advance(10)
     if not ok then error(err, 0) end
 end)
+-- (0.2.6-kanal2, Codex' check of kanal1, R2-M1) The login's zone question and its public catch-up each wait a moment of
+-- their own; they shared one 10-minute pause for the zone, whatever they reached. When the catch-up went first, the
+-- login's question found the zone asked and never reached the guild. Now every recipient has its own pause: exactly one
+-- Q to each recipient that may be asked, in both orders of the two timers; another player's public question only keeps
+-- the channel quiet, never the guild. The moments are set through math.random (QUERY_JITTER 15 s).
+step("Sync 0.2.6 kanal2: the login's zone question and its public catch-up - one Q to the guild and one to the channel in both orders of their moments; another player's public question does not use up the guild's", function()
+    local keep = { chan = GetChannelName, join = JoinTemporaryChannel, leave = LeaveChannelByName, list = GetChannelList,
+        server = EnumerateServerChannels, guild = IsInGuild, send = C_ChatInfo.SendAddonMessage, print = ns.Print, random = math.random,
+        public = ns.db.sync.public, enabled = ns.db.sync.enabled, lastQuery = ns.db.sync.lastQuery }
+    local sync
+    for f in pairs(eventFrames.PLAYER_LOGIN or {}) do
+        if eventFrames.CHAT_MSG_ADDON and eventFrames.CHAT_MSG_ADDON[f] and eventFrames.ZONE_CHANGED_NEW_AREA and eventFrames.ZONE_CHANGED_NEW_AREA[f] then
+            sync = f
+        end
+    end
+    assert(sync, "test setup: the Sync module's frame")
+    local listed, qs, moments = {}, {}, {}
+    local ok, err = pcall(function()
+        GetChannelList = function()
+            local ids = {}
+            for name, id in pairs(listed) do ids[#ids + 1] = { id, name } end
+            table.sort(ids, function(a, b) return a[1] < b[1] end)
+            local t = {}
+            for _, x in ipairs(ids) do t[#t + 1], t[#t + 2], t[#t + 3] = x[1], x[2], false end
+            return unpack(t)
+        end
+        EnumerateServerChannels = function() return "General", "Trade", "LocalDefense", "LookingForGroup" end
+        GetChannelName = function(name)
+            if name == "GathercraftSync" and listed.GathercraftSync then return listed.GathercraftSync, name end
+            return 0
+        end
+        local function Comes(name, id)
+            listed[name] = id
+            fire("CHAT_MSG_CHANNEL_NOTICE", "YOU_JOINED", "", "", id .. ". " .. name, "", "", 0, id, name)
+            fire("CHANNEL_UI_UPDATE")
+        end
+        JoinTemporaryChannel = function() end
+        LeaveChannelByName = function(name) if name == "GathercraftSync" then listed.GathercraftSync = nil end end
+        IsInGuild = function() return true end
+        ns.Print = function() end
+        -- the moments of the zone questions, in the order they are drawn (then 0.5)
+        math.random = function(a, b)
+            if a == nil and #moments > 0 then return table.remove(moments, 1) end
+            if a == nil then return keep.random() end
+            if b == nil then return keep.random(a) end
+            return keep.random(a, b)
+        end
+        C_ChatInfo.SendAddonMessage = function(prefix, text, chan, target)
+            if prefix == "Gathercraft" and type(text) == "string" and text:match("^Q:" .. ns.PlayerMap() .. ":") then qs[#qs + 1] = chan end
+            return keep.send(prefix, text, chan, target)
+        end
+        local function Login(plan, draws)
+            slash("sync off")
+            advance(30) -- (what waits from the steps before goes out before the counting begins)
+            listed = {}
+            ns.db.sync.enabled, ns.db.sync.public = true, true
+            ns.db.sync.lastQuery = {}
+            for k in pairs(qs) do qs[k] = nil end
+            moments = {}
+            for i, d in ipairs(draws) do moments[i] = d / 15 end
+            sync.__scripts.OnEvent(sync, "PLAYER_LOGIN")
+            for i = 1, 600 do -- (150 s)
+                advance(0.25)
+                if plan[i * 0.25] then plan[i * 0.25]() end
+            end
+            local n = { CHANNEL = 0, GUILD = 0 }
+            for _, c in ipairs(qs) do n[c] = (n[c] or 0) + 1 end
+            return n
+        end
+        local zones = function() Comes("General", 1) Comes("Trade", 2) Comes("LocalDefense", 3) Comes("Services", 4) Comes("TradeLocal", 5) end
+        local fails = {}
+        local function case(what, plan, draws, wantC, wantG)
+            local n = Login(plan, draws)
+            if n.CHANNEL ~= wantC or n.GUILD ~= wantG then
+                fails[#fails + 1] = ("%s: %d public, %d guild (wanted %d, %d)"):format(what, n.CHANNEL, n.GUILD, wantC, wantG)
+            end
+        end
+        local at12 = { [3] = zones, [12] = function() Comes("GathercraftSync", 6) end }
+        -- the login's question at 10 s (no number yet: the guild), the catch-up at 14 s (the channel)
+        case("/6 at 12 s, the login's question waits 13.5 s, the catch-up 0.15 s", at12, { 13.5, 0.15 }, 1, 1)
+        case("/6 at 12 s, both wait 0.15 s", at12, { 0.15, 0.15 }, 1, 1)
+        case("/6 at 12 s, the login's question waits 0.15 s, the catch-up 13.5 s", at12, { 0.15, 13.5 }, 1, 1)
+        case("/6 at 100 s, both wait 0.15 s", { [3] = zones, [100] = function() Comes("GathercraftSync", 6) end }, { 0.15, 0.15 }, 1, 1)
+        -- another player's public question for the zone at 13 s: the channel stays quiet, the guild is asked
+        local heard = { [3] = zones, [12] = function() Comes("GathercraftSync", 6) end,
+            [13] = function() fire("CHAT_MSG_ADDON", "Gathercraft", ("Q:%d:0"):format(ns.PlayerMap()), "CHANNEL", "Other-Forever", "", 0, 6, "GathercraftSync", 0) end }
+        case("another player's public question at 13 s, the login's question waits 13.5 s, the catch-up 0.15 s", heard, { 13.5, 0.15 }, 0, 1)
+        case("another player's public question at 13 s, both wait 0.15 s", heard, { 0.15, 0.15 }, 0, 1)
+        -- (no guild: one public question, as in kanal1)
+        IsInGuild = function() return false end
+        case("no guild, /6 at 12 s, the login's question waits 13.5 s, the catch-up 0.15 s", at12, { 13.5, 0.15 }, 1, 0)
+        assert(#fails == 0, #fails .. " case(s) wrong:\n" .. table.concat(fails, "\n"))
+    end)
+    GetChannelName, JoinTemporaryChannel, LeaveChannelByName = keep.chan, keep.join, keep.leave
+    GetChannelList, EnumerateServerChannels, IsInGuild = keep.list, keep.server, keep.guild
+    C_ChatInfo.SendAddonMessage, ns.Print, math.random = keep.send, keep.print, keep.random
+    ns.db.sync.enabled, ns.db.sync.public, ns.db.sync.lastQuery = keep.enabled, keep.public, keep.lastQuery
+    slash("sync on")
+    advance(10)
+    if not ok then error(err, 0) end
+end)
 -- (0.2.4 a21, order 2026-11-28_claude_auftrag_0.2.4-a21; Sven's live test with a20, 28.11.) GathercraftSync on /1 from
 -- an older version: the game keeps a channel of one's own over the logout and joins it at the login itself, before
 -- General; Gathercraft sees "in it already" and joins nothing (a18). Now that is seen - once a zone channel is in the
