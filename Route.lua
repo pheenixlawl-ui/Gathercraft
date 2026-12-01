@@ -1269,6 +1269,9 @@ ns.RouteRound = { sig = nil, dots = {} }
 --       before, the spacing in yards alone)
 --   (b) BUDGET: the line's world map dots put on the map in portions of at most this many ms a frame (as A1)
 ns.RouteRound.LINE_PX, ns.RouteRound.HEAD_PX, ns.RouteRound.ZOOM, ns.RouteRound.BUDGET = 4, 2, 1.3, 2
+-- ((0.2.6-karte3, Codex' M3 of m4c) RESERVE: of the 2 ms a frame at most BUDGET - RESERVE planned - a dearer call than
+-- the dearest so far, or one the library makes longer, still stays under 2 ms)
+ns.RouteRound.RESERVE = 0.5
 function ns.RouteRound.YardsPerPixel()
     local f = WorldMapFrame
     if not (f and f.GetCanvasScale and f.GetCanvas and f.GetMapID) then return nil end
@@ -1293,6 +1296,7 @@ end
 ns.RouteRound.q, ns.RouteRound.qi, ns.RouteRound.ahead = {}, 1, {}
 function ns.RouteRound.Queue(x, y, seg)
     local q = ns.RouteRound.q
+    if not q[1] then ns.RouteRound.costMax = 0 end -- ((M3) a new drawing: its calls' costs anew)
     q[#q + 1], q[#q + 2], q[#q + 3] = x, y, seg or false
 end
 function ns.RouteRound.QueueOff()
@@ -1308,10 +1312,12 @@ function ns.RouteRound.Work()
     -- was spent; the first dot of a frame always comes)
     local frame = GetTime()
     if RR.workFrame ~= frame then RR.workFrame, RR.workSpent = frame, 0 end
-    local t0, last = debugprofilestop(), 0
+    -- ((Codex' M3 of m4c) the next call guessed as the dearest of this drawing so far, also when called again in the
+    -- frame; at most BUDGET - RESERVE planned)
+    local t0, limit = debugprofilestop(), RR.BUDGET - RR.RESERVE
     while a and RR.qi <= #q do
         local now = debugprofilestop()
-        if RR.workSpent + (now - t0) + last > RR.BUDGET and (now > t0 or RR.workSpent > 0) then break end
+        if RR.workSpent + (now - t0) + (RR.costMax or 0) > limit and (now > t0 or RR.workSpent > 0) then break end
         local i = RR.qi
         RR.qi = i + 3
         local dot = GetDot(a.size, a.rgb)
@@ -1323,7 +1329,8 @@ function ns.RouteRound.Work()
             RR.dots[#RR.dots + 1] = dot
         end
         HBDPins:AddWorldMapIconWorld(LINE_REF, dot, a.instance, q[i], q[i + 1], a.flag)
-        last = debugprofilestop() - now
+        local cost = debugprofilestop() - now
+        if cost > (RR.costMax or 0) then RR.costMax = cost end
     end
     RR.workSpent = RR.workSpent + (debugprofilestop() - t0)
     if RR.qi > #q then
@@ -1760,6 +1767,13 @@ local function UpdateHead()
     -- this does nothing.
     if ns.WaysTick then ns.WaysTick(run, px, py, instance) end
     if not px or instance ~= run.instance then return end
+    -- ((0.2.6-karte3) (a) the zoom changed: the line's world map dots drawn anew for it - the head with them. (Codex' M1
+    -- of m4c: before the way of the net, which leaves here - with it shown the zoom was never looked at))
+    local RR = ns.RouteRound
+    if RR.ypp and WorldLineShown() and WorldMapOpen() then
+        local ypp = RR.YardsPerPixel()
+        if ypp and (ypp > RR.ypp * RR.ZOOM or ypp * RR.ZOOM < RR.ypp) and ns.RedrawRouteLine then return ns.RedrawRouteLine() end
+    end
     -- (0.2.4 S1) a way is shown: its dots are looked after instead of the straight head
     local way = ns.WaysRead and ns.WaysRead(run)
     if way and way.state == "net" and not way.straight then
@@ -1771,12 +1785,6 @@ local function UpdateHead()
     -- ((luft1) the straight head is drawn again when its look changes, also while you stand: S1's result became
     -- final, or is final no more)
     local pale = way ~= nil and way.direct == true and WDist(px, py, run.targetPoint.wx, run.targetPoint.wy) >= PALE_YARDS
-    -- ((0.2.6-karte3) (a) the zoom changed: the line's world map dots drawn anew for it - the head with them)
-    local RR = ns.RouteRound
-    if RR.ypp and WorldLineShown() and WorldMapOpen() then
-        local ypp = RR.YardsPerPixel()
-        if ypp and (ypp > RR.ypp * RR.ZOOM or ypp * RR.ZOOM < RR.ypp) and ns.RedrawRouteLine then return ns.RedrawRouteLine() end
-    end
     local same = run.headTarget == run.targetPoint and run.headPale == pale
     if same and run.headX and WDist(px, py, run.headX, run.headY) < HEAD_MOVE then return end
     -- ((c) the world map's head dots: anew for another target or look, or moved HEAD_PX screen pixels - riding they
@@ -1824,6 +1832,7 @@ function ns.RouteRound.Draw(run, path, instance, style, rgb, showFlag)
             local a, b = pts[i], pts[i % n + 1]
             if a and b then
                 local seg = WDist(a.wx, a.wy, b.wx, b.wy)
+                local placed = false
                 while nextAt < along + seg do
                     local d = nextAt - along
                     -- keep the node pins themselves clear
@@ -1831,9 +1840,13 @@ function ns.RouteRound.Draw(run, path, instance, style, rgb, showFlag)
                         local t = seg > 0 and d / seg or 0
                         -- ((b) through the queue: put on the map below, in portions)
                         round.Queue(a.wx + (b.wx - a.wx) * t, a.wy + (b.wy - a.wy) * t, i)
+                        placed = true
                     end
                     nextAt = nextAt + spacing
                 end
+                -- ((Codex' M2 of m4c) thinned, every sample of this part fell within 6 yd of its nodes: one dot in its
+                -- middle, so no connection between two nodes goes without one)
+                if not placed and seg > 12 then round.Queue((a.wx + b.wx) / 2, (a.wy + b.wy) / 2, i) end
                 along = along + seg
             end
         end
@@ -1896,21 +1909,26 @@ local function DrawLine(path, length, instance, px, py)
     local showFlag = HBD_PINS_WORLDMAP_SHOW_PARENT or 1
     local mini2 = MINI_YARDS * MINI_YARDS
     -- dots at fixed distances along the whole path (not per segment)
-    local function Walk(spacing, add)
+    -- ((0.2.6-karte3, Codex' M2 of m4c) fill: a part between two nodes whose every sample fell within 6 yd of them gets
+    -- one dot in its middle - thinned on the world map, nodes about one spacing apart left whole connections bare)
+    local function Walk(spacing, add, fill)
         local along, nextAt = 0, spacing
         cx, cy = path[1].wx, path[1].wy
         for i = 2, #path do
             local p = path[i]
             local seg = WDist(cx, cy, p.wx, p.wy)
+            local placed = false
             while nextAt < along + seg do
                 local d = nextAt - along
                 local t = seg > 0 and d / seg or 0
                 -- keep the node pins themselves clear
                 if d > 6 and seg - d > 6 then
                     add(cx + (p.wx - cx) * t, cy + (p.wy - cy) * t)
+                    placed = true
                 end
                 nextAt = nextAt + spacing
             end
+            if fill and not placed and seg > 12 then add((cx + p.wx) / 2, (cy + p.wy) / 2) end
             along = along + seg
             cx, cy = p.wx, p.wy
         end
@@ -1924,7 +1942,7 @@ local function DrawLine(path, length, instance, px, py)
     elseif WorldLineShown() and WorldMapOpen() then
         RR.plain = true -- (0.2.6-karte3: see ClearLine)
         RR.qArgs = { size = style.map, rgb = rgb, instance = instance, flag = showFlag }
-        Walk(RR.Spacing(style, length, RR.yppNow), function(x, y) RR.Queue(x, y) end)
+        Walk(RR.Spacing(style, length, RR.yppNow), function(x, y) RR.Queue(x, y) end, RR.yppNow ~= nil)
         RR.Work()
     end
     if MiniLineShown() then
