@@ -21995,6 +21995,126 @@ step("Sync 0.2.6 m4b: GathercraftSync's number after the login join is taken whe
     advance(10)
     if not ok then error(err, 0) end
 end)
+-- (0.2.6-kanal1, Codex' check of m4b: M2, M3, N1) The join after the login and the other ways in: one join that is
+-- under way is used by every way in (the login, /gcr sync on, the public switch) - no second call to the game - and the
+-- channel events stay listened to while a number is still awaited (M2); the login's public question for the zone, which
+-- had no target while the number was missing, is asked once when the number comes (M3); a membership only in the list
+-- is taken at 8 s by the login, without a join, and "sync off" or the public switch off leave it (N1). The waiting
+-- behind General stays for a join that is really new. The Sync module's login alone, the mock's clock in 0.25 s.
+step("Sync 0.2.6 kanal1: one join for every way in, the events kept while a number is awaited; the login's public question asked once the number comes; a membership only in the list taken at 8 s and left by sync off", function()
+    local keep = { chan = GetChannelName, join = JoinTemporaryChannel, leave = LeaveChannelByName, list = GetChannelList,
+        server = EnumerateServerChannels, guild = IsInGuild, send = C_ChatInfo.SendAddonMessage, print = ns.Print,
+        public = ns.db.sync.public, enabled = ns.db.sync.enabled, lastQuery = ns.db.sync.lastQuery }
+    local sync
+    for f in pairs(eventFrames.PLAYER_LOGIN or {}) do
+        if eventFrames.CHAT_MSG_ADDON and eventFrames.CHAT_MSG_ADDON[f] and eventFrames.ZONE_CHANGED_NEW_AREA and eventFrames.ZONE_CHANGED_NEW_AREA[f] then
+            sync = f
+        end
+    end
+    assert(sync, "test setup: the Sync module's frame")
+    local listed, nameKnows, joins, leaves, qs = {}, true, {}, 0, {}
+    local ok, err = pcall(function()
+        GetChannelList = function()
+            local ids = {}
+            for name, id in pairs(listed) do ids[#ids + 1] = { id, name } end
+            table.sort(ids, function(a, b) return a[1] < b[1] end)
+            local t = {}
+            for _, x in ipairs(ids) do t[#t + 1], t[#t + 2], t[#t + 3] = x[1], x[2], false end
+            return unpack(t)
+        end
+        EnumerateServerChannels = function() return "General", "Trade", "LocalDefense", "LookingForGroup" end
+        GetChannelName = function(name)
+            if name == "GathercraftSync" and listed.GathercraftSync and nameKnows then return listed.GathercraftSync, name end
+            return 0
+        end
+        local function Comes(name, id)
+            listed[name] = id
+            fire("CHAT_MSG_CHANNEL_NOTICE", "YOU_JOINED", "", "", id .. ". " .. name, "", "", 0, id, name)
+            fire("CHANNEL_UI_UPDATE")
+        end
+        -- the game: a join is never answered by itself here - the list says when the channel is there
+        JoinTemporaryChannel = function() joins[#joins + 1] = NOW end
+        LeaveChannelByName = function(name) if name == "GathercraftSync" then leaves = leaves + 1 listed.GathercraftSync = nil end end
+        IsInGuild = function() return false end
+        ns.Print = function() end
+        C_ChatInfo.SendAddonMessage = function(prefix, text, chan, target)
+            if prefix == "Gathercraft" and type(text) == "string" and text:match("^Q:") then qs[#qs + 1] = { t = NOW, chan = chan, target = target } end
+            return keep.send(prefix, text, chan, target)
+        end
+        local t0
+        local function Login(plan, seconds)
+            slash("sync off")
+            advance(1)
+            listed, nameKnows = {}, true
+            if plan.setup then plan.setup() end
+            ns.db.sync.enabled, ns.db.sync.public = true, true
+            ns.db.sync.lastQuery = {}
+            for k in pairs(joins) do joins[k] = nil end
+            for k in pairs(qs) do qs[k] = nil end
+            leaves = 0
+            t0 = NOW
+            sync.__scripts.OnEvent(sync, "PLAYER_LOGIN")
+            local at
+            for i = 1, (seconds or 60) * 4 do
+                advance(0.25)
+                local s = i * 0.25
+                if plan[s] then plan[s]() end
+                if not at and select(4, ns.SyncSummary()) then at = NOW - t0 end
+            end
+            return at
+        end
+        local zones = function() Comes("General", 1) Comes("Trade", 2) Comes("LocalDefense", 3) Comes("Services", 4) Comes("TradeLocal", 5) end
+        local fails = {}
+        local function check(cond, text) if not cond then fails[#fails + 1] = text end end
+        local function listening() return (eventFrames.CHANNEL_UI_UPDATE or {})[sync] and (eventFrames.CHAT_MSG_CHANNEL_NOTICE or {})[sync] end
+        -- M2: /gcr sync on at 5 s (General since 3 s), the login join at 8 s: one join; the list's /6 at 12 s taken at once
+        local heard12
+        local at = Login({ [3] = zones, [5] = function() slash("sync on") end,
+            [11] = function() heard12 = listening() end,
+            [12] = function() Comes("GathercraftSync", 6) end })
+        check(#joins == 1, ("M2 on at 5 s + login at 8 s: %d joins (wanted 1)"):format(#joins))
+        check(heard12, "M2: the channel events not listened to while the number is awaited (11 s)")
+        check(at and math.abs(at - 12) < 0.01, ("M2: in the channel at %s s (wanted 12)"):format(tostring(at)))
+        -- M2: the login's join at 8 s, /gcr sync on at 10 and 12 s: still one join; /6 at 14 s
+        at = Login({ [3] = zones, [10] = function() slash("sync on") end, [12] = function() slash("sync on") end,
+            [14] = function() Comes("GathercraftSync", 6) end })
+        check(#joins == 1, ("M2 login at 8 s + on at 10 and 12 s: %d joins (wanted 1)"):format(#joins))
+        check(at and math.abs(at - 14) < 0.01, ("M2 (2): in the channel at %s s (wanted 14)"):format(tostring(at)))
+        check(not listening(), "M2: the channel events still listened to once in the channel")
+        -- M3: no guild, the number at 100 s: one public question within 150 s; the control: the number early - one too
+        at = Login({ [3] = zones, [100] = function() Comes("GathercraftSync", 6) end }, 150)
+        local public = 0
+        for _, q in ipairs(qs) do if q.chan == "CHANNEL" then public = public + 1 end end
+        check(at and math.abs(at - 100) < 0.01, ("M3: in the channel at %s s (wanted 100)"):format(tostring(at)))
+        check(public == 1, ("M3 the number at 100 s: %d public questions in 150 s (wanted 1)"):format(public))
+        at = Login({ [1] = function() Comes("General", 1) end, [2] = function() Comes("GathercraftSync", 2) end }, 150)
+        public = 0
+        for _, q in ipairs(qs) do if q.chan == "CHANNEL" then public = public + 1 end end
+        check(public == 1, ("M3 control, the number early: %d public questions in 150 s (wanted 1)"):format(public))
+        -- N1: a membership only in the list (/6 since 3 s, GetChannelName says none), no zone channel: taken at 8 s, no join
+        at = Login({ setup = function() nameKnows = false end, [3] = function() Comes("GathercraftSync", 6) end })
+        check(at and math.abs(at - 8) < 0.01, ("N1 only in the list: in the channel at %s s (wanted 8)"):format(tostring(at)))
+        check(#joins == 0, ("N1 only in the list: %d joins (wanted 0)"):format(#joins))
+        -- ... and sync off leaves it; the public switch off too
+        slash("sync off")
+        check(leaves == 1, ("N1 sync off: LeaveChannelByName %d times (wanted 1)"):format(leaves))
+        at = Login({ setup = function() nameKnows = false end, [3] = function() Comes("GathercraftSync", 6) end })
+        slash("sync public")
+        check(leaves == 1, ("N1 public off: LeaveChannelByName %d times (wanted 1)"):format(leaves))
+        -- the waiting behind General stays for a real join: General at 10 s, the join not before it
+        at = Login({ [10] = zones, [12] = function() Comes("GathercraftSync", 6) end })
+        check(#joins == 1 and joins[1] - t0 >= 10 - 0.01, ("behind General: %d joins, the first at %s s (wanted 1, not before 10)"):format(#joins,
+            joins[1] and tostring(joins[1] - t0) or "-"))
+        assert(#fails == 0, #fails .. " case(s) wrong:\n" .. table.concat(fails, "\n"))
+    end)
+    GetChannelName, JoinTemporaryChannel, LeaveChannelByName = keep.chan, keep.join, keep.leave
+    GetChannelList, EnumerateServerChannels, IsInGuild = keep.list, keep.server, keep.guild
+    C_ChatInfo.SendAddonMessage, ns.Print = keep.send, keep.print
+    ns.db.sync.enabled, ns.db.sync.public, ns.db.sync.lastQuery = keep.enabled, keep.public, keep.lastQuery
+    slash("sync on")
+    advance(10)
+    if not ok then error(err, 0) end
+end)
 -- (0.2.4 a21, order 2026-11-28_claude_auftrag_0.2.4-a21; Sven's live test with a20, 28.11.) GathercraftSync on /1 from
 -- an older version: the game keeps a channel of one's own over the logout and joins it at the login itself, before
 -- General; Gathercraft sees "in it already" and joins nothing (a18). Now that is seen - once a zone channel is in the
@@ -42441,7 +42561,7 @@ for _,part in ipairs({"format", "identity", "touch", "controls"}) do
     end)
 end
 -- (0.2.5 a3) S4a-2: sending the ways
-for _, part in ipairs({ "passes", "send", "batch", "transitions", "notice", "receive", "ping", "status", "budget", "channel", "origin", "restfirst", "chain", "reload", "frame", "encoder", "foreign", "rebuild", "secret", "heardlog", "keepfree" }) do
+for _, part in ipairs({ "passes", "send", "batch", "transitions", "notice", "receive", "ping", "status", "budget", "channel", "origin", "listonly", "restfirst", "chain", "reload", "frame", "encoder", "foreign", "rebuild", "secret", "heardlog", "keepfree" }) do
     step("S4a-2: " .. part, function()
         assert(loadfile(ROOT .. "/tools/ways_send_test.lua"))()(part, { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note, timers = timers })
     end)

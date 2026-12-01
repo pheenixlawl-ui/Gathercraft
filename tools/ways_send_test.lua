@@ -1321,6 +1321,68 @@ return function(part, env)
         db.waysShareOff, db.waysUseOff, db.waysCollector = keep.shareOff, keep.useOff, keep.collector
         restore()
         assert(ok, err)
+    elseif part == "listonly" then
+        -- (0.2.6-kanal1, Codex' check of m4b, M1) GathercraftSync only in the channel list (/6), GetChannelName says none
+        -- (the tester's login): the sending used the list's number since m4b, the receiving still asked GetChannelName
+        -- alone and dropped a P or W from /6 as "unknown". Now the receiving reads the same number as the sending; where
+        -- a message came from is still told by the event's own fields. Codex' probe through the real handler: a foreign
+        -- P and W on /6 - a ping seen and a way heard; the control: the same from another channel stays "other".
+        local fire = env.fire
+        local db = ns.db
+        local sync = db.sync
+        local keep = { chan = GetChannelName, list = GetChannelList, full = UnitFullName, print = ns.Print, enabled = sync.enabled,
+            public = sync.public, shareOff = db.waysShareOff, useOff = db.waysUseOff, collector = db.waysCollector }
+        local ok, err = pcall(function()
+            GetChannelName = function() return 0 end
+            GetChannelList = function() return 1, "General", false, 2, "Trade", false, 6, "GathercraftSync", false end
+            UnitFullName = function(u) if u == "player" then return "Test Player", "Forever" end end
+            ns.Print = function() end
+            sync.enabled, sync.public = true, true
+            db.waysShareOff, db.waysUseOff, db.waysCollector = nil, nil, nil
+            local h = S.heard
+            local function at() return { ways = h.ways, pings = h.pings, echo = h.echo, other = h.other or 0, unknown = h.unknown or 0 } end
+            local function event(text, who, localID, name)
+                local a = at()
+                fire("CHAT_MSG_ADDON", S.PREFIX, text, "CHANNEL", who, nil, nil, localID, name)
+                local b = at()
+                return ("ways %+d pings %+d echo %+d other %+d unknown %+d"):format(b.ways - a.ways, b.pings - a.pings, b.echo - a.echo,
+                    b.other - a.other, b.unknown - a.unknown)
+            end
+            local OTHER, ME = "Other Player-Forever", "Test Player-Forever"
+            local W1 = "WAAWaAoFAg"
+            assert(W.State().joined == true and ns.SyncWayChannel() == 6, "test setup: /6 from the list for the sending and /gcr ways")
+            local cases = {
+                { "P", OTHER, 6, "GathercraftSync", "ways +0 pings +1 echo +0 other +0 unknown +0", "a foreign P on /6, only in the list" },
+                { W1, OTHER, 6, "GathercraftSync", "ways +1 pings +0 echo +0 other +0 unknown +0", "a foreign W on /6, only in the list" },
+                { "P", OTHER, 6, nil, "ways +0 pings +1 echo +0 other +0 unknown +0", "a foreign P, the number 6 alone" },
+                { "P", ME, 6, "GathercraftSync", "ways +0 pings +0 echo +1 other +0 unknown +0", "the own echo on /6" },
+                -- the control: another channel stays another channel
+                { "P", OTHER, 2, "Trade", "ways +0 pings +0 echo +0 other +1 unknown +0", "a P from Trade (/2)" },
+                { W1, OTHER, 2, "Trade", "ways +0 pings +0 echo +0 other +1 unknown +0", "a W from Trade (/2)" },
+                { "P", OTHER, 6, "Trade", "ways +0 pings +0 echo +0 other +1 unknown +0", "the number 6 and another name" },
+            }
+            local fails = {}
+            for _, c in ipairs(cases) do
+                local got = event(c[1], c[2], c[3], c[4])
+                if got ~= c[5] then fails[#fails + 1] = ("%s: %s (wanted %s)"):format(c[6], got, c[5]) end
+            end
+            -- nothing in the list either: a W dropped as "unknown", as before
+            GetChannelList = function() return 1, "General", false, 2, "Trade", false end
+            local R = ns.WaysReceive
+            local d0 = R.dropped.unknown or 0
+            local got = event(W1, OTHER, 6, "GathercraftSync")
+            local d1 = R.dropped.unknown or 0
+            if got ~= "ways +0 pings +0 echo +0 other +0 unknown +0" or d1 - d0 ~= 1 then
+                fails[#fails + 1] = ("GathercraftSync nowhere: %s, W dropped as unknown %+d (wanted +1)"):format(got, d1 - d0)
+            end
+            assert(#fails == 0, #fails .. " case(s) wrong:\n" .. table.concat(fails, "\n"))
+        end)
+        GetChannelName, GetChannelList, UnitFullName, ns.Print = keep.chan, keep.list, keep.full, keep.print
+        sync.enabled, sync.public = keep.enabled, keep.public
+        db.waysShareOff, db.waysUseOff, db.waysCollector = keep.shareOff, keep.useOff, keep.collector
+        restore()
+        W.State()
+        assert(ok, err)
     elseif part == "foreign" then
         -- (0.2.5 a5, R2-M1) Where a P or W came from (and whether its sender is blocked) is asked before anything that
         -- learns who oneself is: a message from another channel, or from a blocked player, moments after the own one
