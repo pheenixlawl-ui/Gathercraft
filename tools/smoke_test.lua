@@ -34155,8 +34155,17 @@ step("World map pins 0.2.2 W-B1: the route line on the world map only while the 
         assert((W.dup[HEAD] or 0) == d0.head and (W.dup[LINE] or 0) == d0.line,
             ("with the map open %d head and %d line dots were added again while still on the map"):format((W.dup[HEAD] or 0) - d0.head, (W.dup[LINE] or 0) - d0.line))
         -- the same line every time it is drawn on the open map ((0.2.6-karte3 (2b)) its world map dots come in portions
-        -- of at most 2 ms a frame: a few frames for all of them)
-        local function Drain() for _ = 1, 10 do advance(1 / 30) end end
+        -- of at most 2 ms a frame: the rest of them put on here, frame after frame, without moving the mock's clock - the
+        -- Terrain T2 steps later in the run cut their frames by the tickers' phase)
+        local function Drain()
+            local RR = ns.RouteRound
+            for _ = 1, 1000 do
+                if RR.qi > #RR.q then break end
+                RR.workFrame = nil
+                RR.Work()
+            end
+            assert(RR.qi > #RR.q, "the line's portions did not end")
+        end
         LINE_PTS = {}
         ns.RedrawRouteLine() Drain()
         local first = LINE_PTS
