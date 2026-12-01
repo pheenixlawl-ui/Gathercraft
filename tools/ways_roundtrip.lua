@@ -14,6 +14,8 @@
 --     receiver  empty: the receiver knows nothing; one: it holds one other character's report of every piece -
 --               the sender's message is the second voice there
 --     passes    keep: the passes open in the saved data are kept (passes of a build before have no phases)
+--     rday      the receiver's limit of steps a day per sender (6,000; 3000: a receiver of a build before this one -
+--               what goes over its day is dropped there as "over a sender's limit", message by message)
 --
 -- What it says: the messages and steps of first and second phases, day by day; whether any message of a second
 -- phase went while work of a first phase was left that day; whether every due piece went exactly once and the
@@ -21,7 +23,7 @@
 -- whether every piece is stored there under the sender's code.
 local ROOT = arg[1]
 assert(ROOT, "usage: ways_roundtrip.lua <Gathercraft folder> [saved=...] [every=3] [days=8] [receiver=empty|one] [passes=drop|keep]")
-local opts = { saved = "", every = 3, days = 8, receiver = "empty", passes = "drop" }
+local opts = { saved = "", every = 3, days = 8, receiver = "empty", passes = "drop", rday = 0 }
 for i = 2, #arg do
     local k, v = arg[i]:match("^(%w+)=(.*)$")
     if k and opts[k] ~= nil then opts[k] = tonumber(v) or v end
@@ -254,6 +256,7 @@ local senderName = "Test Player-Forever"
 local B = World("Other Player")
 local S2, R2, W2 = B.S, B.R, B.W
 local senderID = assert(W2.SenderID(senderName), "the receiver has no code for the sender")
+if opts.rday > 0 then R2.LIMITS.daySteps = opts.rday end
 if opts.receiver == "one" then
     for zone, list in pairs(due) do
         for _, k in ipairs(list) do R2.Put(zone, k, 33, 100, true, A.today) end
@@ -308,5 +311,5 @@ R2.Status()
 for _, line in ipairs(B.said) do
     if line:find("dropped", 1, true) or line:find("taken in", 1, true) then out("  receiver /gcr ways: " .. line .. "\n") end
 end
-local okAll = missing == 0 and twice == 0 and wrongPhase == 0 and order == 0 and notThere == 0 and R2.stats.taken == #sent
+local okAll = missing == 0 and twice == 0 and wrongPhase == 0 and order == 0 and (opts.rday > 0 or (notThere == 0 and R2.stats.taken == #sent))
 out(okAll and "RESULT: ok\n" or "RESULT: NOT ok\n")
