@@ -1591,6 +1591,155 @@ step("Route 0.2.6-karte3: the world map line is the planned path - a loop's roun
     WORLDMAP.Back()
     if not ok then error(err, 0) end
 end)
+-- (0.2.6-karte3 (2), Sven's measurement on m4 in Winterspring: a loop of 575 nodes, the world map open, "Whole route" -
+-- 1,605 world map pins, ~1,030 of them the line's, 256 of 8,347 frames over 33 ms, Route longest 41.6 ms; "Next 10
+-- points": 617 pins, 4 of 13,066 frames over 33 ms) (a) the line's world map dots by the zoom: zoomed out at most half
+-- of them, all on the path, no part without dots; the zoom changed: drawn anew by itself; (b) put on the map in portions
+-- of at most 2 ms a frame (the test's clock: 0.02 ms a call), all of them in the end, none after the map closed; (c) the
+-- head's world map dots set anew only for a real change - riding 10 s, the minimap's head goes on as before
+step("Route 0.2.6-karte3 (2): Whole route on the open world map - dots by the zoom (at most half zoomed out, on the path, drawn anew when the zoom changes), put on the map in portions of at most 2 ms a frame, the head's world map dots only for a real change", function()
+    local Z = 1452
+    local P = LibStub("HereBeDragons-Pins-2.0")
+    local keep = { nodes = ns.db.nodes[Z], mode = ns.db.routeMode, len = ns.db.routeLineLength, style = ns.db.routeLineStyle,
+        add = P.AddWorldMapIconWorld, all = P.RemoveAllWorldMapIcons, addM = P.AddMinimapIconWorld, x = player.x, y = player.y,
+        map = player.map, gcs = WorldMapFrame.GetCanvasScale, gc = WorldMapFrame.GetCanvas, dps = debugprofilestop }
+    local LINE, HEAD = "GathercraftRoute", "GathercraftRouteHead"
+    local live, adds, alls, miniHead = {}, { [LINE] = 0, [HEAD] = 0 }, { [LINE] = 0, [HEAD] = 0 }, 0
+    local fake, cost, byFrame = nil, 0.02, {}
+    P.AddWorldMapIconWorld = function(self, ref, icon, inst, x, y, ...)
+        if ref == LINE then
+            live[icon] = { x, y }
+            if fake then
+                fake = fake + cost
+                local f = GetTime()
+                byFrame[f] = (byFrame[f] or 0) + cost
+            end
+        end
+        if adds[ref] then adds[ref] = adds[ref] + 1 end
+        return keep.add(self, ref, icon, inst, x, y, ...)
+    end
+    P.RemoveAllWorldMapIcons = function(self, ref, ...)
+        if ref == LINE then live = {} end
+        if alls[ref] then alls[ref] = alls[ref] + 1 end
+        return keep.all(self, ref, ...)
+    end
+    P.AddMinimapIconWorld = function(self, ref, ...)
+        if ref == HEAD then miniHead = miniHead + 1 end
+        return keep.addM(self, ref, ...)
+    end
+    local SCALE = 4
+    local canvas = { GetWidth = function() return 1002 end, GetHeight = function() return 668 end }
+    WorldMapFrame.GetCanvasScale = function() return SCALE end
+    WorldMapFrame.GetCanvas = function() return canvas end
+    local ok, err = pcall(function()
+        local function vein(x, y) return { id = "o1731", name = "Copper Vein", type = "ore", x = x, y = y, count = 3, last = 1 } end
+        ns.db.nodes[Z] = {}
+        local seed = 7
+        local function rnd() seed = (seed * 1103515245 + 12345) % 2147483648 return seed / 2147483648 end
+        for _ = 1, 300 do table.insert(ns.db.nodes[Z], vein(0.1 + 0.8 * rnd(), 0.1 + 0.8 * rnd())) end
+        ns.db.routeMode, ns.db.routeLineLength, ns.db.routeLineStyle = "loop", "all", nil
+        player.map, player.x, player.y = Z, 0.5, 0.5
+        WORLDMAP.On(Z)
+        ns.StartRun("ore", Z) advance(1)
+        local run = ns.run
+        assert(run and run.loopMode and #run.loop >= 250, "test setup: the loop")
+        local function Registered() local n = 0 for _ in pairs(live) do n = n + 1 end return n end
+        -- the dots on the path (within 5 yd of a part of it) and no part over 4 spacings without one
+        local function OnPath(what, spacing)
+            local path = run.path
+            local pts = {}
+            for icon, at in pairs(live) do if rawget(icon, "tex") and icon.tex.__shown ~= false then pts[#pts + 1] = at end end -- (the dots seen)
+            local function Near(x, y, a, b)
+                local dx, dy = b.wx - a.wx, b.wy - a.wy
+                local l2 = dx * dx + dy * dy
+                local u = l2 > 0 and math.max(0, math.min(1, ((x - a.wx) * dx + (y - a.wy) * dy) / l2)) or 0
+                return math.sqrt((a.wx + u * dx - x) ^ 2 + (a.wy + u * dy - y) ^ 2), u
+            end
+            local stray, gaps = 0, 0
+            for _, at in ipairs(pts) do
+                local best = math.huge
+                for k = 1, #path - 1 do best = math.min(best, (Near(at[1], at[2], path[k], path[k + 1]))) end
+                if best > 5 then stray = stray + 1 end
+            end
+            for k = 1, #path - 1 do
+                local a, b = path[k], path[k + 1]
+                if math.sqrt((b.wx - a.wx) ^ 2 + (b.wy - a.wy) ^ 2) > 4 * spacing then
+                    local has = false
+                    for _, at in ipairs(pts) do
+                        local d, u = Near(at[1], at[2], a, b)
+                        if d <= 5 and u > 0 and u < 1 then has = true break end
+                    end
+                    if not has then gaps = gaps + 1 end
+                end
+            end
+            assert(stray == 0 and gaps == 0, ("%s: %d dots, %d off the path, %d parts over %.0f yd without dots"):format(what, #pts, stray, gaps, 4 * spacing))
+        end
+        -- (a) zoomed in (scale 4: about 1.2 yd a pixel) against zoomed out (0.554: about 9 yd a pixel)
+        ns.RedrawRouteLine() advance(1)
+        local zoomedIn = Registered()
+        OnPath("zoomed in", 25)
+        SCALE = 0.554
+        local a0 = alls[LINE]
+        advance(0.5) -- (the head's tick sees the zoom)
+        local zoomedOut = Registered()
+        assert(alls[LINE] > a0, "the zoom changed: the line was not drawn anew")
+        assert(zoomedOut > 20 and zoomedOut * 2 <= zoomedIn, ("zoomed out %d dots, zoomed in %d - want at most half"):format(zoomedOut, zoomedIn))
+        OnPath("zoomed out", 4 * 4 * 9)
+        -- (b) a whole drawing anew (another look), zoomed in: in portions of at most 2 ms a frame of the test's clock
+        SCALE = 4
+        ns.RedrawRouteLine() advance(1)
+        local want = Registered()
+        fake, byFrame = 0, {}
+        debugprofilestop = function() return fake end
+        ns.db.routeLineStyle = "dots"
+        ns.RedrawRouteLine()
+        local first = Registered()
+        for _ = 1, 120 do advance(1 / 30) end
+        debugprofilestop = keep.dps
+        local most, frames = 0, 0
+        for _, ms in pairs(byFrame) do frames = frames + 1 if ms > most then most = ms end end
+        local all = Registered()
+        assert(all > 200 and first < all, ("test setup: %d dots in the first frame of %d"):format(first, all))
+        assert(most <= 2 + cost + 1e-9 and frames >= 2, ("the drawing: %d frames, the most line work in one %.2f ms - want at most 2"):format(frames, most))
+        -- ... and the map closed half-way: nothing more after it
+        fake = 0
+        debugprofilestop = function() return fake end
+        ns.db.routeLineStyle = nil
+        ns.RedrawRouteLine()
+        assert(Registered() < all, "test setup: the drawing done at once")
+        WorldMapFrame:Hide()
+        local after = adds[LINE]
+        for _ = 1, 30 do advance(1 / 30) end
+        debugprofilestop = keep.dps
+        assert(adds[LINE] == after and Registered() == 0, ("the map closed: %d dots put on it after"):format(adds[LINE] - after))
+        WORLDMAP.On(Z)
+        ns.RedrawRouteLine() advance(1)
+        -- (c) riding 10 s at 7 yd/s, zoomed out: the head's world map dots set anew only every 2 pixels (18 yd) or so
+        SCALE = 0.554
+        advance(1)
+        local tp = assert(run.targetPoint, "no target")
+        local h0, m0 = alls[HEAD], miniHead
+        local W, H = 5000, 3333
+        for _ = 1, 100 do
+            local dx, dy = (tp.node.x - player.x) * W, (tp.node.y - player.y) * H
+            local d = math.sqrt(dx * dx + dy * dy)
+            if d > 30 then player.x, player.y = player.x + dx / d * 0.7 / W, player.y + dy / d * 0.7 / H end
+            advance(0.1)
+        end
+        assert(run.targetPoint == tp, "test setup: the target changed while riding")
+        assert(alls[HEAD] - h0 <= 10, ("riding 10 s: the head's world map dots taken off %d times - want at most 10 (a real change)"):format(alls[HEAD] - h0))
+        assert(miniHead - m0 >= 20, ("riding 10 s: the minimap's head dots put on %d times - it goes on as before"):format(miniHead - m0))
+        ns.StopRun(true)
+    end)
+    debugprofilestop = keep.dps
+    P.AddWorldMapIconWorld, P.RemoveAllWorldMapIcons, P.AddMinimapIconWorld = keep.add, keep.all, keep.addM
+    WorldMapFrame.GetCanvasScale, WorldMapFrame.GetCanvas = keep.gcs, keep.gc
+    if ns.run then ns.StopRun(true) end
+    ns.db.nodes[Z], ns.db.routeMode, ns.db.routeLineLength, ns.db.routeLineStyle = keep.nodes, keep.mode, keep.len, keep.style
+    player.x, player.y, player.map = keep.x, keep.y, keep.map
+    WORLDMAP.Back()
+    if not ok then error(err, 0) end
+end)
 step("Farm run: Loop gets shorter where spots come back fast, longer where not (v0.1.13)", function()
     local Z = 1467
     local keep = ns.db.nodes[Z]
