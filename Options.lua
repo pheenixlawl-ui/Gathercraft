@@ -251,9 +251,8 @@ end
 
 -- a grey line under the control above it. (0.2.6-karte1, Sven's live test of m3: General in frFR and ptBR - the line
 -- wrapped and lay behind the button below it; his game has larger fonts, a long translation does the same.) On a page
--- whose rows do not flow it stays one line - a longer one is cut ("...") instead of lying over the row below -, or it
--- gets room for the lines asked for (lines: 2 - the rows below start after them)
-local function AddHint(text, lines)
+-- whose rows do not flow it stays one line: a longer one is cut ("...") instead of lying over the row below
+local function AddHint(text)
     local fs = page:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     fs:SetPoint("TOPLEFT", colX + 30, nextY + 2)
     fs:SetPoint("RIGHT", page, "RIGHT", 0, 0)
@@ -261,9 +260,6 @@ local function AddHint(text, lines)
     ns.LText(fs, text)
     if page.rows then
         page.rows[#page.rows + 1] = { fs = fs, x = colX }
-    elseif lines and lines > 1 then
-        if fs.SetMaxLines then fs:SetMaxLines(lines) end
-        nextY = nextY - 14 * (lines - 1)
     else
         fs:SetWordWrap(false)
     end
@@ -1421,7 +1417,7 @@ local function Build()
             ns.db.trackButtonHidden = not on or nil
             if ns.UpdateTrackButton then ns.UpdateTrackButton() end
         end)
-    AddHint("Next to the minimap, when you know both: one click switches your tracking.", 2) -- (0.2.6-karte1: two lines' room)
+    AddHint("Next to the minimap, when you know both: one click switches your tracking.")
     do
         local macro = CreateFrame("Button", nil, page, "UIPanelButtonTemplate")
         macro:SetSize(180, 22)

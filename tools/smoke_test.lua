@@ -18172,7 +18172,7 @@ end)
 -- (0.2.6-karte1, Sven's live test of m3, 01.12.2026: General in frFR and ptBR - the line under the herbs/minerals switch
 -- wraps and lies behind "Put it on an action bar"; frFR: the footer's key line over the credits, the credits' end cut off
 -- by the Discord button. His game has larger fonts than the game's own - a long translation does the same.)
-step("Options 0.2.6-karte1: a larger font or a long translation lays no text over another - the herbs/minerals line has room for two lines, the footer's lines end before the Discord button and stay one line, the lines of the fixed pages stay one line, the buttons are as wide as their labels in every language", function()
+step("Options 0.2.6-karte1: a larger font or a long translation lays no text over another - the lines of the fixed pages (the herbs/minerals line too) stay one line, the footer's lines end before the Discord button and stay one line, the buttons are as wide as their labels in every language", function()
     local function Find(kind, text)
         for _, o in ipairs(allFrames) do
             if o.__kind == kind and o.__text == text then return o end
@@ -18180,13 +18180,13 @@ step("Options 0.2.6-karte1: a larger font or a long translation lays no text ove
     end
     local Lx = ns.L
     local opts = assert(_G.GathercraftOptions, "the options window")
-    -- 1. the line under the herbs/minerals switch: two lines of room before the macro button's row
+    -- 1. the line under the herbs/minerals switch: one line - a longer one is cut, it never lies behind the macro button
+    -- (General keeps its three free rows: no room for a second line)
     local hint = assert(Find("FontString", Lx["Next to the minimap, when you know both: one click switches your tracking."]), "the herbs/minerals line")
     local macro = assert(Find("Button", Lx["Put it on an action bar"]), "the macro button")
     local hy, my = hint.__pts.TOPLEFT[2], macro.__pts.TOPLEFT[2]
     assert(type(hy) == "number" and type(my) == "number", "test setup: the line and the button not placed on the page")
-    assert(hy - my >= 30, ("the herbs/minerals line has %d px before the macro button's row, want 30 (two lines of a 14 px font)"):format(hy - my))
-    assert(hint.__wrap ~= false, "the herbs/minerals line may not wrap")
+    assert(hint.__wrap == false, "the herbs/minerals line may wrap into the macro button's row")
     -- 2. the footer: the key line ends before the Discord button and stays one line; the credits stay one line, a 15 px
     -- line of them below the button
     local keys = assert(Find("FontString", Lx["Key bindings: Esc > Options > Keybindings > AddOns > Gathercraft"]), "the key line")
@@ -18203,7 +18203,7 @@ step("Options 0.2.6-karte1: a larger font or a long translation lays no text ove
     local n = 0
     for _, o in ipairs(allFrames) do
         local pg = o.__parent
-        if o.__kind == "FontString" and pages[pg] and not rawget(pg, "rows") and o.__text ~= hint.__text and o.__pts and o.__pts.RIGHT and o.__pts.TOPLEFT
+        if o.__kind == "FontString" and pages[pg] and not rawget(pg, "rows") and o.__pts and o.__pts.RIGHT and o.__pts.TOPLEFT
             and o.__pts.RIGHT[1] == pg and o.__justify == "LEFT" and type(o.__pts.TOPLEFT[1]) == "number" and o.__pts.TOPLEFT[1] % 264 == 30 then
             n = n + 1
             assert(o.__wrap == false, ("a line of the page %s may wrap: %s"):format(pages[pg], tostring(o.__text)))
@@ -23810,8 +23810,7 @@ step("Options: a page of its own for fishing - four switches with a line each, t
         -- General has its rows back (one of the four went to the ping switch
         -- right away: P3), and every page that does not flow still ends above the footer
         local used = ns.OptionsUsedHeight()
-        -- (0.2.6-karte1: the line under the herbs/minerals switch has room for a second line - 14 px of the three rows)
-        assert(used.general <= ROOM - 3 * 26 + 14, ("General still goes down to %d px"):format(used.general))
+        assert(used.general <= ROOM - 3 * 26, ("General still goes down to %d px"):format(used.general))
         for key, h in pairs(used) do
             if key ~= "level" and key ~= "fishing" then assert(h <= ROOM, ("Options %s: %d px of %d"):format(key, h, ROOM)) end
         end
