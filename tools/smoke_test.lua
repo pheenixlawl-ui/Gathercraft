@@ -38330,6 +38330,44 @@ step("Ways 0.2.4 S1.1 B1: the maps and the arrow show the centre line of the way
                 advance(0.1)
                 assert(wh.job and wh.pub == r.pub, "test setup: a drawing under way")
                 keepStep(3) -- (the first step takes the world map's dots off in one call)
+                -- (Codex' check of 0.2.6-t2d, R2-M2) At the border of the dots there are: one pair is made, the next
+                -- one is not. A step of three pieces of work never does more than three - calls to the maps and
+                -- frames made together: the pair that is there goes on both maps (two), and the next pair is made in
+                -- the step after, not in the room that is left (it was two calls and two frames: 0.260 ms).
+                do
+                    local pool, poolMini = ns.RouteWaysHead()
+                    if not pool[1] then keepStep(1) end
+                    assert(pool[1] and wh.job and wh.top == 0, "test setup: one pair of dots made, none placed yet")
+                    local saved, savedMini = {}, {}
+                    for k = 2, #pool do
+                        saved[k], savedMini[k] = pool[k], poolMini[k]
+                        pool[k], poolMini[k] = nil, nil
+                    end
+                    local made, create = 0, CreateFrame
+                    CreateFrame = function(...)
+                        made = made + 1
+                        return create(...)
+                    end
+                    local most, both, grown, seq = 0, false, 0, {}
+                    local okP, errP = pcall(function()
+                        for _ = 1, 8 do
+                            local adds0, made0 = T.adds.world + T.adds.mini, made
+                            keepStep(3)
+                            local adds, new = T.adds.world + T.adds.mini - adds0, made - made0
+                            seq[#seq + 1] = adds .. "+" .. new
+                            if adds + new > most then most = adds + new end
+                            if adds == 2 then both = true end
+                            grown = grown + new
+                        end
+                    end)
+                    CreateFrame = create
+                    for k, f in pairs(saved) do
+                        if not pool[k] then pool[k], poolMini[k] = f, savedMini[k] end
+                    end
+                    assert(okP, errP)
+                    assert(both and grown >= 4, "test setup: dots on both maps, and pairs made anew (calls+frames a step: " .. table.concat(seq, " ") .. ")")
+                    assert(most <= 3, ("a step of three pieces of work did %d (calls to the maps + frames made, step by step: %s)"):format(most, table.concat(seq, " ")))
+                end
                 -- ((0.2.6-t2) a step's work is counted in calls to the maps: a dot made anew and put on both maps is four)
                 for _ = 1, 4 do keepStep(8) end
                 assert(wh.job and wh.top >= 3 and #T.Seen("world") >= 3, "test setup: a drawing half done")

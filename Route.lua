@@ -1407,7 +1407,10 @@ local function WaysStep(ops)
             -- A dot on no map (the world map closed, beyond the minimap's reach) is no piece of work - it cost
             -- next to nothing, and counted, a row of them made the step's setting grow until 16 and more dots
             -- were put on the maps in one step; eight of them at the most in a step.)
+            -- ((t2d R2-M2) ... and only where the step has room for the two: after a dot put on both maps in a
+            -- step of three pieces, the next pair is made in the step after, not in the one piece left.)
             if not waysWorld[i + 1] then
+                if used > 0 and used + 2 > ops then break end
                 waysWorld[i + 1], waysMini[i + 1] = MakeDot(), MakeDot(true)
                 used = used + 2
                 if used >= ops then break end
