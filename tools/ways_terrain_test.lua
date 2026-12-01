@@ -247,6 +247,11 @@ return function(part, env)
         assert(through, "the way does not lead through the passage")
         result, pops = T.Run(S, 0, 49, 99, 49, wall(false))
         assert(result == "exhausted" and pops == 5000, ("the wall closed: exhausted after the 5,000 squares on this side: %s, %d"):format(tostring(result), pops))
+        -- ... the tie: of two squares with the same sum the one with the larger cost so far comes first (as S1's own
+        -- search) - on free ground the search goes straight to the target: as many squares taken off as the way has
+        -- (the smaller cost first: 208 for these 31)
+        result, pops = T.Run(S, 0, 0, 30, 12, grid(40, 40))
+        assert(result == "found" and S.pn == 31 and pops == 31, ("free ground, 30 squares east and 12 south: %d squares taken off for a way of %d"):format(pops, S.pn))
         -- 2. a larger room behind a closed wall: the limit - 8,000 squares, the list not empty
         local big = grid(200, 200, function(x, y, dx, dy, qx, qy) if qx == 150 then return C.blocked end end)
         result, pops = T.Run(S, 0, 100, 199, 100, big)
