@@ -402,7 +402,7 @@ local WATCH_SECONDS = 1
 local watch, watchedAt = CreateFrame("Frame"), nil
 local function Watch()
     local now = GetTime()
-    if watchedAt and now - watchedAt < WATCH_SECONDS then return end
+    if watchedAt and now >= watchedAt and now - watchedAt < WATCH_SECONDS then return end
     watchedAt = now
     if not ns.TerrainEnabled() then return end
     local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
