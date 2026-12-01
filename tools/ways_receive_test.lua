@@ -483,7 +483,7 @@ return function(part, env)
                 settle()
                 return dropped(zero)
             end
-            assert(R.LIMITS.minuteSteps == 300 and R.LIMITS.daySteps == 3000 and R.LIMITS.accounts == 200 and R.LIMITS.minute == 60
+            assert(R.LIMITS.minuteSteps == 300 and R.LIMITS.daySteps == 6000 and R.LIMITS.accounts == 200 and R.LIMITS.minute == 60
                 and R.LIMITS.window == 10 and R.LIMITS.buffer == 20 and R.LIMITS.age == 30, "the limits are not the concept's")
             -- 1. 300 in a sliding 60 s: 240, a second later 60 - full; the next step is dropped without a look at it,
             -- until the 240 are 60 s old; then 240 more do not fit beside the 60 and the 1 (301)
@@ -507,17 +507,20 @@ return function(part, env)
             assert(send(row(1434, 0, 4, 240)) == "" and minute() == 241, "240 beside 1: " .. minute())
             assert(day() == 541, "the day's steps: " .. day())
 
-            -- 2. 3,000 a day: 240 every 61 s up to 2,880, then 120 (3,000) - the next step is dropped, 61 s later too; the
+            -- 2. 6,000 a day ((0.2.6-teilen1) 3,000 before: a sender sends up to 4,800 a day now): 240 every 61 s up to
+            -- 5,760, then 120 (5,880); 240 more do not fit, 120 do (6,000) - the next step is dropped, 61 s later too; the
             -- next day it is taken
             fresh()
             advance(61)
-            for i = 1, 12 do
+            for i = 1, 24 do
                 assert(send(row(1435, 0, i, 240)) == "", "a message of the day " .. i)
                 advance(61)
             end
-            -- (2,880 used: 240 more are looked at and do not fit into the day; 120 do)
-            assert(send(row(1435, 0, 13, 240)) == "quota 1" and day() == 2880 and minute() == 0, "240 steps beside 2,880 of the day")
-            assert(send(row(1435, 0, 13, 120)) == "" and day() == 3000, "3,000 steps a day: " .. day())
+            assert(send(row(1435, 0, 25, 120)) == "" and day() == 5880, "5,880 steps of the day: " .. day())
+            advance(61)
+            -- (5,880 used: 240 more are looked at and do not fit into the day - 6,120; 120 do - 6,000)
+            assert(send(row(1435, 0, 26, 240)) == "quota 1" and day() == 5880 and minute() == 0, "240 steps beside 5,880 of the day")
+            assert(send(row(1435, 0, 26, 120)) == "" and day() == 6000, "6,000 steps a day: " .. day())
             advance(61)
             decodes = 0
             W.DecodeBegin = function(...) decodes = decodes + 1 return begin(...) end
@@ -558,7 +561,7 @@ return function(part, env)
             -- (a sender with an account still may; one of them at the day's limit may not)
             assert(send(row(1437, 7, 2, 1), "Account7-Forever") == "", "a sender with an account")
             local a9 = R.Account(id("Account9-Forever"))
-            a9.used = 3000
+            a9.used = R.LIMITS.daySteps
             assert(send(row(1437, 9, 2, 1), "Account9-Forever") == "quota 1", "test setup: an account at the day's limit")
             today = today + 1
             advance(1.01)

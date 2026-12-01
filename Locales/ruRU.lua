@@ -790,6 +790,7 @@ ns.Locales.ruRU = {
     ["Gathercraft will start sharing your ridden ways from earlier days in 10 minutes. Your character is visible in the channel while it sends. Turn off: Options › Sharing › Share ridden ways."] = "Через 10 минут Gathercraft начнёт делиться путями, которые вы проехали в прошлые дни. Пока идёт отправка, ваш персонаж виден в канале. Отключить: Настройки › Обмен › Делиться путями.",
     -- (0.2.5 S4a-2) /gcr ways: the sending and what was heard
     ["Ways sent today: %d of %d steps."] = "Сегодня отправлено путей: %d из %d шагов.",
+    ["  Of them new or better: %d, confirmed elsewhere: %d. Confirmed pieces waiting: %d."] = "  Из них новых или лучших: %d, подтверждённых другими: %d. Подтверждённых отрезков в ожидании: %d.",
     ["Open passes: none."] = "Открытые проходы: нет.",
     ["Open passes: %d (%s)."] = "Открытые проходы: %d (%s).",
     ["Sending ways: on."] = "Отправка путей: включена.",

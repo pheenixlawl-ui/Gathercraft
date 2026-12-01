@@ -289,17 +289,18 @@ return function(part, env)
                 w = ways()
                 assert(#w == 4 and w[4].t - t1 >= 60, "the fourth message did not go after the first left the window")
 
-                -- 3. the day's account: 2,400 steps; kept over /reload (S.Reset); another day: anew
+                -- 3. the day's account: 4,800 steps ((0.2.6-teilen1) 2,400 before); kept over /reload (S.Reset); another day: anew
                 out = {}
                 e = {}
                 for x = 0, 19 do e[key(x, 2, 5)] = pack(100, 0, today - 5) end
                 pieces({ [1434] = e })
-                db.waysDay = { day = today, steps = 2390 }
+                assert(S.LIMITS.daySteps == 4800, "the day's limit: 4,800 steps")
+                db.waysDay = { day = today, steps = 4790 }
                 advance(70)
-                assert(#ways() == 0, "a message over the day's 2,400 steps went")
+                assert(#ways() == 0, "a message over the day's 4,800 steps went")
                 S.Reset()
                 advance(70)
-                assert(#ways() == 0 and db.waysDay.steps == 2390, "the day's account is lost over /reload")
+                assert(#ways() == 0 and db.waysDay.steps == 4790, "the day's account is lost over /reload")
                 local keepToday = ns.PathsToday
                 ns.PathsToday = function() return today + 1 end
                 advance(10)
@@ -853,7 +854,7 @@ return function(part, env)
                 local e = {}
                 for y = 0, 39 do for x = 0, 199 do e[key(x, y, 5)] = old end end
                 db.paths = { zones = { [1435] = { n = 8000, e = e } } }
-                db.waysShared, db.waysDay = nil, { day = today, steps = 2400 } -- (the day full: only the sorting works)
+                db.waysShared, db.waysDay = nil, { day = today, steps = S.LIMITS.daySteps } -- (the day full: only the sorting works)
                 db.waysPass = nil
                 S.Reset()
             end
@@ -1517,7 +1518,7 @@ return function(part, env)
             for y = 0, 39 do for x = 0, 199 do e[key(x, y, 5)] = pack(100, 0, today - 5) end end
             setup({ [1435] = e }, today)
             ns.PathsGrid = function(id) if id == 1435 then return 512, 64 end end
-            ns.db.waysDay = { day = today, steps = 2400 } -- (the day full: the sorting is the frames' work)
+            ns.db.waysDay = { day = today, steps = S.LIMITS.daySteps } -- (the day full: the sorting is the frames' work)
             W.State = function() return state end
             local t, step, reads = 0, 0.08, 0
             -- (dearAt: the reading after which the clock goes on by dear - the bite that begins then is that long)
@@ -2396,11 +2397,12 @@ return function(part, env)
                 end
             end
             S.Frame, S.Take = realFrame, realTake
-            assert(count(sent) == 8000 and again == 1 and days >= 4,
+            -- ((0.2.6-teilen1) 4,800 a day: 8,000 pieces take two days and more - four at 2,400)
+            assert(count(sent) == 8000 and again == 1 and days >= 2,
                 ("8,000 pieces: %d sent, the changed one %d times again, %d days (pass %s, rest %s, mark %s, today %d, why %s)"):format(count(sent), again, days,
                 tostring(db.waysPass and db.waysPass[1435] and db.waysPass[1435].cursor), tostring(db.waysPass and db.waysPass[1435] and #db.waysPass[1435].rest),
                 tostring(db.waysShared and db.waysShared[1435]), day - today, tostring((S.Why(GetTime())))))
-            for d, steps in pairs(perDay) do assert(steps <= 2400, ("day %d: %d steps"):format(d, steps)) end
+            for d, steps in pairs(perDay) do assert(steps <= S.LIMITS.daySteps, ("day %d: %d steps"):format(d, steps)) end
             -- the sliding 60 s, over every minute boundary of the run: 3 messages and 240 steps at the most
             for i, m in ipairs(list) do
                 local msgs, steps = 0, 0
@@ -2453,7 +2455,7 @@ return function(part, env)
             db.paths.zones[1435].n = 8100
             day = day + 1
             ns.PathsToday = function() return day end
-            db.waysDay = { day = day, steps = 2400 }
+            db.waysDay = { day = day, steps = S.LIMITS.daySteps }
             for _ = 1, 30 do
                 if #S.queue > 0 then break end
                 advance(1)

@@ -51,7 +51,7 @@ return function(part, env)
     -- the foreign store looked through (R.Usable()), nothing being taken in
     local function look()
         local guard = 0
-        while not (R.Usable() and not R.Job()) do
+        while not (R.Usable() and not R.Job() and R.Waiting() == 0) do
             guard = guard + 1
             assert(guard < 100000, "the foreign store is never looked through")
             R.Work(100000)
@@ -658,7 +658,12 @@ return function(part, env)
             for x = 0, 499 do confirm(1434, key(x, 2, 5), { B, C }) end
             look()
             -- (the first bites put the first pieces back; then Use goes off)
-            for _ = 1, 4 do S.Work(64) end
+            local guard = 0
+            while laterN(1434) == 0 do
+                guard = guard + 1
+                assert(guard < 1000, "test setup: nothing is ever put back")
+                S.Work(64)
+            end
             local putBack = laterN(1434)
             assert(putBack > 0 and putBack < 500, "test setup: the pass is in the middle of its first phase: " .. putBack)
             state.use, state.useForeign = false, false
@@ -789,74 +794,132 @@ return function(part, env)
         end)
 
     elseif part == "frame" then
+        -- (F1 §4 "Zeit", Codex round 1 point 5) No frame of WaysSync above 0.5 ms - the work frame and the coordinator's
+        -- take and result together -, also with the foreign store full (30,000 pieces) and a zone of 8,000 own pieces:
+        -- the look at the store for every due piece, pieces put back by the hundred, the list's merges, the second
+        -- phase's look through the list; and with W of other characters coming meanwhile. By the thread's CPU time, the
+        -- JIT off (the game's Lua has none), the memory collected before a run and not during its frames - as the
+        -- frame test of the receiving measures.
+        local ffi = require("ffi")
+        pcall(ffi.cdef, "int QueryPerformanceCounter(int64_t *); int QueryPerformanceFrequency(int64_t *);")
+        pcall(ffi.cdef, "void *GetCurrentThread(void); int QueryThreadCycleTime(void *, uint64_t *);")
+        local qc, cyc, me = ffi.new("int64_t[1]"), ffi.new("uint64_t[1]"), ffi.C.GetCurrentThread()
+        ffi.C.QueryPerformanceFrequency(qc)
+        local freq = tonumber(qc[0])
+        local function Wall() ffi.C.QueryPerformanceCounter(qc) return tonumber(qc[0]) * 1000 / freq end
+        local function Cycles() ffi.C.QueryThreadCycleTime(me, cyc) return tonumber(cyc[0]) end
+        local perMs = 0
+        for _ = 1, 10 do
+            local w0, c0 = Wall(), Cycles()
+            while Wall() - w0 < 20 do end
+            local r = (Cycles() - c0) / (Wall() - w0)
+            if r > perMs then perMs = r end
+        end
+        local jitOn = jit and jit.status and jit.status()
+        local keepClock = S.clock
         run(function()
-            -- (F1 §4 "Zeit", Codex round 1 point 5) No work frame of WaysSync above 0.5 ms, also with the foreign
-            -- store full (30,000 pieces) and a zone of 8,000 own pieces: all confirmed (every piece put back - the
-            -- look at the store for each), mixed, and with a W being taken in meanwhile. By a clock of the test: a
-            -- piece of the sender's work 0.001 ms, as the frame tests of the sending have it.
-            local zoneE, n = {}, 0
-            for y = 2, 17 do
-                for x = 0, 499 do
-                    zoneE[key(x, y, 5)] = pack(100, 0, TODAY - 5)
-                    n = n + 1
-                end
-            end
-            assert(n == 8000)
-            for _, case in ipairs({ "all confirmed", "every third confirmed" }) do
-                setup({ [1434] = zoneE }, TODAY)
-                local i = 0
-                for y = 2, 17 do
-                    for x = 0, 499 do
-                        i = i + 1
-                        if case == "all confirmed" or i % 3 == 0 then confirm(1434, key(x, y, 5), { B, C }) end
-                    end
-                end
-                -- (the rest of the store's 30,000 pieces: other zones)
-                local fill = 30000 - R.Total()
-                local z, x, y = 1435, 0, 2
-                while fill > 0 do
-                    R.Put(z, key(x, y, 5), B, 100, true, TODAY)
-                    fill = fill - 1
-                    x = x + 1
-                    if x == 500 then x, y = 0, y + 1 end
-                    if y == 18 then z, y = z + 1, 2 end
-                end
-                look()
-                assert(R.Total() == 30000, "test setup: the store full: " .. R.Total())
-                -- the clock: every look at it 0.01 ms later (a bite's own cost), and what the bites count
-                local now, units = 0, 0
-                local keepClock = S.clock
-                local realWork, realRWork = S.Work, R.Work
-                S.clock = function()
-                    now = now + 0.01
-                    return now
-                end
-                local worst, frames, sent = 0, 0, 0
-                local ok, err = pcall(function()
-                    for f = 1, 6000 do
-                        clockAt = clockAt + 1 / 60
-                        local t0 = now
-                        S.Frame()
-                        local ms = now - t0
-                        if ms > worst then worst = ms end
-                        frames = f
-                        if f % 60 == 0 then
-                            coord = coord + 21
-                            local text = S.Take(coord)
-                            if text then
-                                S.Result(true, coord)
-                                sent = sent + 1
+            local results = {}
+            for _, case in ipairs({ "all due pieces confirmed", "every third confirmed, W coming" }) do
+                local cpuMost, wallMost, over, frames, setApart = 0, 0, 0, 0, 0
+                for rep = 1, 5 do
+                    -- 8,000 own pieces: 6,000 sent long ago (not due), 2,000 due
+                    local e, due = {}, {}
+                    for y = 2, 17 do
+                        for x = 0, 499 do
+                            local k = key(x, y, 5)
+                            if (x + y) % 4 == 0 then
+                                e[k] = pack(100, 0, TODAY - 5)
+                                due[#due + 1] = k
+                            else
+                                e[k] = pack(100, 0, TODAY - 50)
                             end
                         end
-                        if passOf(1434) and passOf(1434).phase == 2 and sent >= 2 then break end
                     end
-                end)
-                S.clock = keepClock
-                assert(ok, err)
-                assert(passOf(1434) and passOf(1434).phase == 2, case .. ": test setup: the first phase of 8,000 pieces is over after " .. frames .. " frames")
-                assert(laterN(1434) == (case == "all confirmed" and 2000 or 2000), case .. ": the list is full: " .. laterN(1434))
-                assert(worst <= 0.5 + 1e-9, ("%s: a work frame of %.3f ms (the limit of WaysSync: 0.5 ms)"):format(case, worst))
-                env.note("MEASURE smart sharing frame", ("%s: 8,000 own pieces, the store of 30,000 full: %d frames, the longest %.3f ms (the test's clock)"):format(case, frames, worst))
+                    setup({ [1434] = e }, TODAY)
+                    ns.db.waysShared = { [1434] = TODAY - 20 }
+                    assert(#due == 2000, "test setup: 2,000 due pieces: " .. #due)
+                    table.sort(due)
+                    for i, k in ipairs(due) do
+                        if case == "all due pieces confirmed" or i % 3 == 0 then confirm(1434, k, { B, C }) end
+                    end
+                    local fill = 30000 - R.Total()
+                    local z, x, y = 1435, 0, 2
+                    while fill > 0 do
+                        R.Put(z, key(x, y, 5), B, 100, true, TODAY)
+                        fill = fill - 1
+                        x = x + 1
+                        if x == 500 then x, y = 0, y + 1 end
+                        if y == 18 then z, y = z + 1, 2 end
+                    end
+                    look()
+                    assert(R.Total() == 30000, "test setup: the store full: " .. R.Total())
+                    -- the W that come in the second case: ten of 60 steps each, of ten other characters, into zone 1436
+                    local incoming = {}
+                    if case ~= "all due pieces confirmed" then
+                        for i = 1, 10 do
+                            local mk, mv = {}, {}
+                            for s = 0, 59 do
+                                local k = key(s + 60 * (i % 5), 2 + i, 5)
+                                mk[#mk + 1], mv[k] = k, pack(100, 0, TODAY - 5)
+                            end
+                            incoming[i] = assert(S.Make(1436, mk, mv, 0, false, mk[#mk])).text
+                        end
+                    end
+                    S.clock = Wall
+                    if jit and jit.off then
+                        jit.off()
+                        jit.flush()
+                    end
+                    collectgarbage("collect")
+                    collectgarbage("stop")
+                    local sentLater, came, finished = 0, 0, false
+                    local ok, err = pcall(function()
+                        for f = 1, 20000 do
+                            clockAt = clockAt + 1 / 60
+                            local w0, c0 = Wall(), Cycles()
+                            if incoming[1] and f % 61 == 0 and came < #incoming then
+                                came = came + 1
+                                if R.Arrive(GetTime()) then R.Offer(incoming[came], 100 + came, nil, GetTime(), R.Stamp(GetTime())) end
+                            end
+                            S.Frame()
+                            if f % 60 == 0 then
+                                coord = coord + 61
+                                local text = S.Take(coord)
+                                if text then
+                                    local later = false
+                                    for i = 1, #S.queue do if S.queue[i].text == text then later = S.queue[i].later == true end end
+                                    S.Result(true, coord)
+                                    if later then sentLater = sentLater + 1 end
+                                end
+                            end
+                            local wall, cpu = Wall() - w0, (Cycles() - c0) / perMs
+                            if wall > 0.5 and wall - cpu >= 0.1 then
+                                setApart = setApart + 1 -- (the thread was off the CPU: the machine's other work)
+                            elseif wall > wallMost then
+                                wallMost = wall
+                            end
+                            if cpu > cpuMost then cpuMost = cpu end
+                            if cpu > 0.5 then over = over + 1 end
+                            if sentLater >= 2 and came >= #incoming and R.Waiting() == 0 and not R.Job() then
+                                finished, frames = true, f
+                                break
+                            end
+                        end
+                    end)
+                    collectgarbage("restart")
+                    if jitOn and jit and jit.on then jit.on() end
+                    S.clock = keepClock
+                    assert(ok, err)
+                    assert(finished, case .. ": test setup: two messages of the second phase never went")
+                    local p = passOf(1434)
+                    assert(p and p.phase == 2, case .. ": test setup: the pass is in its second phase")
+                end
+                results[#results + 1] = { case = case, cpu = cpuMost, wall = wallMost, over = over, frames = frames, apart = setApart }
+                env.note("MEASURE smart sharing frame", ("%s: 8,000 own pieces (2,000 due), the store of 30,000 full, 5 runs: the most in a frame %.3f ms CPU, %.3f ms wall; %d frames over 0.5 ms CPU; %d frames set apart (thread off the CPU); %d frames in the last run"):format(
+                    case, cpuMost, wallMost, over, setApart, frames))
+            end
+            for _, r in ipairs(results) do
+                assert(r.over == 0, ("%s: %d frames of WaysSync over 0.5 ms by the CPU time, the most %.3f ms"):format(r.case, r.over, r.cpu))
             end
         end)
 

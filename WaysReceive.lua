@@ -15,7 +15,7 @@ local floor = math.floor
 --   work frame (WaysSend.lua's S.Frame, within WaysSync's 0.5 ms a frame) decodes a message in bites, all
 --   or nothing, reserves its steps on the sender's account and takes its pieces in, in bites.
 --   Accounts, by the sender's code (24 bits, WaysIdentity.lua), per session of the receiver: 300 steps in
---   a sliding 60 s (by the time the message came) and 3,000 a day. At most 200 accounts a session; with
+--   a sliding 60 s (by the time the message came) and 6,000 a day (3,000 before 0.2.6-teilen1). At most 200 accounts a session; with
 --   all 200 taken every new code stays out until the session ends (midnight frees none: it only empties
 --   the days' counters; the 60 s go on over it). Counted are the steps as they were sent - a piece sent
 --   twice in one message counts twice and is stored once. The steps are reserved when the message is
@@ -52,7 +52,7 @@ ns.WaysReceive = R
 local LIMITS = {
     window = 10,                     -- W in a second window
     minute = 60, minuteSteps = 300,  -- steps per sender in a sliding 60 s
-    daySteps = 3000,                 -- steps per sender a day
+    daySteps = 6000,                 -- steps per sender a day ((0.2.6-teilen1) 3,000 before: a sender sends 4,800 a day now)
     accounts = 200,                  -- senders a session
     buffer = 20, age = 30,           -- messages waiting, and for how long (s)
     burst = 60,                      -- (0.2.5 a8, R2-M1) P/W told apart in one frame; the ones after: dropped as a burst
@@ -1282,6 +1282,27 @@ function R.Put(zoneID, key, id, cost, normal, day, collector)
         if what == "wait" then BuildStep(building, math.huge) end
     until what ~= "wait"
     return what
+end
+-- (0.2.6-teilen1, "Schlaues Teilen" F2.3 P3) What the sender asks before it puts a piece of its own back: how many
+-- OTHER characters (`own`: the own sender code, never counted) have reported this very piece - zone, square and
+-- direction - as it is stored and still valid (reported within 90 days), and what they reported: walked normally
+-- (true) or only fallen, and the cost's step (0-3). 0: no such piece, or none valid.
+-- Only for a store that is booked: the sender asks R.Usable() and R.Job() first - while a message is being taken in
+-- (its pieces written, not booked yet) or the store is not looked through, it does not ask at all.
+function R.Confirmed(zoneID, key, own)
+    local s = Store()
+    local z = s and Zone(s, zoneID)
+    if not z then return 0 end
+    local meta, b = Find(z, key)
+    if type(meta) ~= "number" then return 0 end
+    local id1, n, normal, stage, day = Unpack(meta)
+    if ns.PathsToday() - day > LIMITS.expire then return 0 end
+    n = ReadIds(z, b, key, id1, n)
+    local others = 0
+    for j = 1, n do
+        if ids[j] ~= own then others = others + 1 end
+    end
+    return others, normal == 1, stage
 end
 R.Job = function() return current end
 R.Waiting = function() return bufN end
