@@ -524,6 +524,47 @@ return function(part, H)
                 ns.TerrainOptionChanged()
                 assert(ns.TerrainState().job and ns.TerrainState().job.map == 1413, "the switch on again: the player's zone")
                 Finish(1413)
+                -- 3b. (Codex' check of 0.2.6-t2d, R2-M1) the switch off and on again while the client gives no map for
+                -- a moment: no job at the switch - and the look catches up as soon as the same map is there again
+                -- (it was passed over as "seen": no job and nothing unpacked for the rest of the stay)
+                assert(ns.TerrainReady(1413), "test setup: the Barrens unpacked")
+                ns.db.routeTerrainOff = true
+                ns.TerrainOptionChanged()
+                ns.db.routeTerrainOff = nil
+                H.player.map = nil
+                ns.TerrainOptionChanged()
+                st = ns.TerrainState()
+                assert(not st.job and not st.ready, "test setup: on again without a map - nothing asked for")
+                H.player.map = 1413
+                mark = #told
+                Later(1)
+                Later(1)
+                st = ns.TerrainState()
+                assert(st.job and st.job.map == 1413, "on again, the map back after a moment: the Barrens are not asked for (2 s)")
+                Finish(1413)
+                for _ = 1, 5 do Later(2) end
+                assert(#told == mark + 1 and told[#told] == "ready 1413" and not ns.TerrainState().job, "ready once: " .. table.concat(told, ", ", mark + 1))
+                -- ... the same at a zone event that finds no map: the look catches up
+                H.player.map = nil
+                H.fire("ZONE_CHANGED_NEW_AREA")
+                H.player.map = 1411
+                Later(2)
+                assert(ns.TerrainState().job and ns.TerrainState().job.map == 1411, "a zone event without a map, then Durotar: not asked for")
+                Finish(1411)
+                -- 3c. (R2-N1) a look that finds another map asks the client once, not twice
+                do
+                    local asks, best = 0, C_Map.GetBestMapForUnit
+                    C_Map.GetBestMapForUnit = function(...)
+                        asks = asks + 1
+                        return best(...)
+                    end
+                    H.player.map = 1413
+                    Later(2)
+                    C_Map.GetBestMapForUnit = best
+                    assert(ns.TerrainState().job and ns.TerrainState().job.map == 1413, "test setup: the look found the Barrens")
+                    assert(asks == 1, "the look that found another map asked the client " .. asks .. " times")
+                    Finish(1413)
+                end
                 -- 4. the look is cheap: within a second of the last one it does not ask the client for the map
                 local asks, best = 0, C_Map.GetBestMapForUnit
                 C_Map.GetBestMapForUnit = function(...)

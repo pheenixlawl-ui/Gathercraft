@@ -383,10 +383,16 @@ end
 -- of the areas, and the client's map of the player's place may still be the old one then (or none) - it changes
 -- later without any event, and the new zone was unpacked only with the next such event, minutes later. So the
 -- player's map is also looked at once a second (watch, below); seenMap is the map last acted on.
+-- ((t2d R2-M1) seenMap is nil whenever the player's zone is not looked after: the client gave no map, or the
+-- switches went off and took the job and the unpacked zone with them - so the look takes the same map again.
+-- (R2-N1) A look that found another map hands it on: the client is asked once.)
 local seenMap
-local function PlayerMap(self)
-    local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
-    if not map then return end
+local function PlayerMap(self, _, map)
+    if type(map) ~= "number" then map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player") end
+    if not map then
+        seenMap = nil
+        return
+    end
     seenMap = map
     if not Request(map, true) and job and job.player then
         job = nil
@@ -406,7 +412,7 @@ local function Watch()
     watchedAt = now
     if not ns.TerrainEnabled() then return end
     local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
-    if map and map ~= seenMap then PlayerMap() end
+    if map and map ~= seenMap then PlayerMap(nil, nil, map) end
 end
 watch:SetScript("OnUpdate", Watch)
 -- for the tests: one frame's look, as the game calls it
@@ -453,12 +459,10 @@ end
 function ns.TerrainOptionChanged()
     if ns.TerrainEnabled() then
         local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
-        if map then
-            seenMap = map
-            Request(map, true)
-        end
+        seenMap = map or nil
+        if map then Request(map, true) end
     else
-        job, ready = nil, nil
+        job, ready, seenMap = nil, nil, nil
         frame:Hide()
     end
 end
