@@ -1248,12 +1248,37 @@ local function MiniGapTest(px, py)
 end
 
 local ClearHead, ClearStraight -- below
+-- (0.2.6-karte2, V2; Sven's live test of m3 in The Barrens: a loop run, the world map open, the picture stood about
+-- every second) A loop run's whole round on the open world map: each node reached drew all of the line anew - every dot
+-- off the library in one call and on again (up to 1,200). The round does not change while you ride it: its dots sit at
+-- fixed places along it, from the loop's first point on (not from the next node), and stay on the map; the part no
+-- longer ahead - reached, gone on cooldown - has its dots' textures hidden (no call to the library), the rest stays
+-- where it is. Drawn anew, off in one call and on again, only for another round (a new or shortened loop, a node
+-- moved), another look of the line (style, colour, size), another world; off with the map's closing, as all of the line.
+-- (Route.lua's main chunk is at Lua's 200 locals: the round's state and its two functions in one table of the namespace)
+ns.RouteRound = { sig = nil, dots = {} }
+-- the round's dots back into the pool (they are off the world map: the caller took them off)
+function ns.RouteRound.Off()
+    local round = ns.RouteRound
+    for _, dot in ipairs(round.dots) do
+        dot:Hide()
+        dot.tex:Show()
+        dot.seg, dot.on = nil, nil
+        freeDots[#freeDots + 1] = dot
+    end
+    wipe(round.dots)
+    round.sig = nil
+end
 -- (0.2.4 S1) keepWays: the dots of a way along your paths stay (the line is drawn again right away;
--- whoever draws it decides about them)
-local function ClearLine(keepWays)
+-- whoever draws it decides about them). (0.2.6-karte2, V2) keepRound: the round's dots on the world map stay
+local function ClearLine(keepWays, keepRound)
     if not HBDPins then return end
     if keepWays then ClearStraight() else ClearHead() end
-    HBDPins:RemoveAllWorldMapIcons(LINE_REF)
+    if not keepRound then
+        HBDPins:RemoveAllWorldMapIcons(LINE_REF)
+        local round = ns.RouteRound
+        if round.dots[1] or round.sig then round.Off() end
+    end
     HBDPins:RemoveAllMinimapIcons(LINE_REF)
     for _, dot in ipairs(usedDots) do
         dot:Hide()
@@ -1608,6 +1633,77 @@ local function UpdateHead()
     DrawHead(px, py, instance)
 end
 
+-- (0.2.6-karte2, V2) the round of a loop run on the open world map: drawn once (see `round` above), then only the part
+-- ahead shown - the loop's segments from each point of the path to the next. A point is where the run has it (its
+-- points); the round's look and places are its mark: another mark, another drawing
+function ns.RouteRound.Draw(run, path, instance, style, rgb, showFlag)
+    local round = ns.RouteRound
+    local at = {}
+    for _, p in ipairs(run.points or {}) do at[p.node] = p end
+    local loop, n = run.loop, #run.loop
+    local parts = { tostring(loop), n, tostring(instance), tostring(style.code), style.map, style.far, rgb[1], rgb[2], rgb[3] }
+    local pts = {}
+    for i = 1, n do
+        local p = at[loop[i]]
+        pts[i] = p
+        parts[#parts + 1] = p and (("%.1f,%.1f"):format(p.wx, p.wy)) or "-"
+    end
+    local sig = table.concat(parts, "|")
+    if round.sig ~= sig then
+        if round.dots[1] then
+            HBDPins:RemoveAllWorldMapIcons(LINE_REF)
+            round.Off()
+        end
+        round.sig = sig
+        local length = 0
+        for i = 1, n do
+            local a, b = pts[i], pts[i % n + 1]
+            if a and b then length = length + WDist(a.wx, a.wy, b.wx, b.wy) end
+        end
+        local spacing = math.max(style.far, length / MAX_DOTS)
+        local along, nextAt = 0, spacing
+        for i = 1, n do
+            local a, b = pts[i], pts[i % n + 1]
+            if a and b then
+                local seg = WDist(a.wx, a.wy, b.wx, b.wy)
+                while nextAt < along + seg do
+                    local d = nextAt - along
+                    -- keep the node pins themselves clear
+                    if d > 6 and seg - d > 6 then
+                        local t = seg > 0 and d / seg or 0
+                        local dot = GetDot(style.map, rgb)
+                        usedDots[#usedDots] = nil -- (the round's own, not the drawing's of a moment)
+                        dot.seg, dot.on = i, true
+                        round.dots[#round.dots + 1] = dot
+                        HBDPins:AddWorldMapIconWorld(LINE_REF, dot, instance, a.wx + (b.wx - a.wx) * t, a.wy + (b.wy - a.wy) * t, showFlag)
+                    end
+                    nextAt = nextAt + spacing
+                end
+                along = along + seg
+            end
+        end
+    end
+    -- the part ahead: from each point of the path to the next, along the round
+    local idx, ahead = run.loopIndex, {}
+    for k = 1, #path - 1 do
+        local i, j = idx and idx[path[k].node], idx and idx[path[k + 1].node]
+        if i and j and i ~= j then
+            local s = i
+            repeat
+                ahead[s] = true
+                s = s % n + 1
+            until s == j
+        end
+    end
+    for _, dot in ipairs(round.dots) do
+        local on = ahead[dot.seg] == true
+        if dot.on ~= on then
+            dot.on = on
+            dot.tex:SetShown(on)
+        end
+    end
+end
+
 -- Draws the path: (you ->) first node -> ... -> last node. The part from you
 -- to the first node is the head (above).
 --   World map: the same spacing all the way, so the line never falls apart
@@ -1615,7 +1711,11 @@ end
 --   Minimap: only the part around you (the rest isn't visible there anyway,
 --   and the line is drawn again as you ride), dense.
 local function DrawLine(path, length, instance, px, py)
-    ClearLine(true)
+    -- (0.2.6-karte2, V2) a loop run's whole round on the open world map: kept (ns.RouteRound.Draw)
+    local run = ns.run
+    local keepRound = run ~= nil and run.loopMode and run.loop ~= nil and #run.loop > 1 and path == run.path and #path > 0
+        and LineLength() == "all" and WorldLineShown() and WorldMapOpen() and true or false
+    ClearLine(true, keepRound)
     if not path or #path == 0 or not (WorldLineShown() or MiniLineShown()) or LineLength() == "off" then
         -- (0.2.4 S1) no line: the dots of a way along your paths go too (DrawHead below looks after them otherwise)
         if wh.top > 0 or wh.job then WaysHide() end
@@ -1658,7 +1758,9 @@ local function DrawLine(path, length, instance, px, py)
             cx, cy = p.wx, p.wy
         end
     end
-    if WorldLineShown() and WorldMapOpen() then
+    if keepRound then
+        ns.RouteRound.Draw(run, path, instance, style, rgb, showFlag)
+    elseif WorldLineShown() and WorldMapOpen() then
         Walk(math.max(style.far, length / MAX_DOTS), function(x, y)
             HBDPins:AddWorldMapIconWorld(LINE_REF, GetDot(style.map, rgb), instance, x, y, showFlag)
         end)

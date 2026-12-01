@@ -1353,6 +1353,77 @@ step("Farm run: Loop rides a fixed round, new spots go in on the way", function(
     ns.db.nodes[Z] = nil
     player.map, player.x, player.y = 1412, 0.45, 0.72
 end)
+-- (0.2.6-karte2, V2; Sven's live test of m3 in The Barrens: a loop run, the world map open, the picture stood about
+-- every second) A loop run's whole round on the open world map: each node reached drew all of the line anew - every
+-- dot off the library in one call and on again (in his zone up to 1,200). The round does not change while you ride it.
+step("Route 0.2.6-karte2 V2: a loop run's round on the open world map - a node reached draws nothing anew (no call to the library for the line), the part behind you hidden, the dots ahead where they were; another look, another round or the map closed: drawn anew / off", function()
+    local Z = 1468
+    local P = LibStub("HereBeDragons-Pins-2.0")
+    local keep = { nodes = ns.db.nodes[Z], mode = ns.db.routeMode, len = ns.db.routeLineLength, style = ns.db.routeLineStyle,
+        add = P.AddWorldMapIconWorld, all = P.RemoveAllWorldMapIcons, x = player.x, y = player.y, map = player.map }
+    local REF = "GathercraftRoute"
+    local adds, alls, live = 0, 0, {}
+    P.AddWorldMapIconWorld = function(self, ref, icon, inst, x, y, ...)
+        if ref == REF then adds = adds + 1 live[icon] = { x, y } end
+        return keep.add(self, ref, icon, inst, x, y, ...)
+    end
+    P.RemoveAllWorldMapIcons = function(self, ref, ...)
+        if ref == REF then alls = alls + 1 live = {} end
+        return keep.all(self, ref, ...)
+    end
+    local ok, err = pcall(function()
+        local function vein(x, y) return { id = "o1731", name = "Copper Vein", type = "ore", x = x, y = y, count = 3, last = 1 } end
+        ns.db.nodes[Z] = {}
+        for i = 1, 40 do
+            local a = i * math.pi / 20
+            table.insert(ns.db.nodes[Z], vein(0.5 + 0.35 * math.cos(a), 0.5 + 0.35 * math.sin(a)))
+        end
+        ns.db.routeMode, ns.db.routeLineLength, ns.db.routeLineStyle = "loop", "all", nil
+        player.map, player.x, player.y = Z, 0.85, 0.5
+        WORLDMAP.On(Z)
+        ns.StartRun("ore", Z) advance(1)
+        local run = ns.run
+        assert(run and run.loopMode and run.loop and #run.loop >= 30, "test setup: no loop run")
+        local function Seen()
+            local n = 0
+            for icon in pairs(live) do if rawget(icon, "tex") and icon.tex.__shown ~= false then n = n + 1 end end
+            return n
+        end
+        local dots0, seen0 = 0, Seen()
+        for _ in pairs(live) do dots0 = dots0 + 1 end
+        assert(dots0 > 20 and seen0 > 20, ("test setup: %d dots of the round on the map, %d seen"):format(dots0, seen0))
+        local before = {}
+        for icon, at in pairs(live) do before[icon] = at end
+        -- three nodes reached, one after the other
+        for k = 1, 3 do
+            local tp = assert(run.targetPoint, "no target")
+            local a0, r0 = adds, alls
+            player.x, player.y = tp.node.x, tp.node.y
+            advance(1)
+            assert(adds == a0 and alls == r0, ("node %d reached: %d dots registered, %d calls that take all off - want none (the round is the same)"):format(k, adds - a0, alls - r0))
+        end
+        for icon, at in pairs(live) do
+            assert(before[icon] and before[icon][1] == at[1] and before[icon][2] == at[2], "a dot of the round moved")
+        end
+        assert(Seen() < seen0, ("three nodes reached: %d of %d dots seen - the part behind you is not hidden"):format(Seen(), seen0))
+        -- another look of the line: drawn anew, in one call off and on again
+        local a0, r0 = adds, alls
+        ns.db.routeLineStyle = "dots"
+        ns.RedrawRouteLine()
+        assert(alls == r0 + 1 and adds > a0, ("another look: %d calls that take all off, %d dots registered - want the round anew"):format(alls - r0, adds - a0))
+        -- the map closed: the line's dots off the world map
+        r0 = alls
+        WorldMapFrame:Hide()
+        assert(alls >= r0 + 1 and next(live) == nil, "the map closed: the round's dots stayed on the world map")
+        ns.StopRun()
+    end)
+    P.AddWorldMapIconWorld, P.RemoveAllWorldMapIcons = keep.add, keep.all
+    if ns.run then ns.StopRun() end
+    ns.db.nodes[Z], ns.db.routeMode, ns.db.routeLineLength, ns.db.routeLineStyle = keep.nodes, keep.mode, keep.len, keep.style
+    player.x, player.y, player.map = keep.x, keep.y, keep.map
+    WORLDMAP.Back()
+    if not ok then error(err, 0) end
+end)
 step("Farm run: Loop gets shorter where spots come back fast, longer where not (v0.1.13)", function()
     local Z = 1467
     local keep = ns.db.nodes[Z]
