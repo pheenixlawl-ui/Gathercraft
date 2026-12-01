@@ -83,6 +83,9 @@ local freeWorld, freeMini = {}, {}
 local pinsByNode = {}
 local miniOn = {}        -- minimap pins in use (pin -> true)
 local world -- (0.2.6 A1: the world map's state, below - a spot that goes tells a build going on, the pins' guard)
+-- (0.2.6-karte1) the library's work for our world map pins outside our own work: its start, its booking (below, with
+-- the A1 work)
+local LibStart, LibBook
 -- the other kinds at a pin's spot (Copper or Tin can spawn here), or nil
 local function Others(pin)
     local spot = pin and pin.spot
@@ -234,7 +237,7 @@ local function ShowTooltip(pin)
     if not n then return end
     -- (0.2.6-m1c, R4-M1) a world map pin of a kind switched off (its look out of sight with its kind's holder, its own
     -- frame not yet hidden) tells nothing
-    if pin.face and pin.face:GetParent() and not pin.face:GetParent():IsShown() then return end
+    if pin.lookHolder and not pin.lookHolder:IsShown() then return end
     if n.pendingReport and ns.SyncDisplayName then
         -- the item name may have loaded since the pin was made
         n.name = ns.SyncDisplayName(n.id, n.pendingReport.item, n.type)
@@ -262,13 +265,24 @@ end
 -- Minimap pins sit one level higher: the route line lies right above the
 -- minimap and below every pin (Route.lua)
 local function KeepLayer(pin)
+    -- (0.2.6-karte1: a world map pin shown by the library outside our work - its time is the frame's A1 work)
+    local t0 = pin.isWorld and LibStart and LibStart()
     local parent = pin:GetParent()
     local level = parent and parent.GetFrameLevel and parent:GetFrameLevel()
     if level and not pin.isTarget then
         pin:SetFrameLevel(level + (pin.layer or 1) + (pin.isMini and 1 or 0))
-        -- (0.2.6-m1c, R4-M1) a world map pin's look is drawn by its face: at the pin's level
-        if pin.face then pin.face:SetFrameLevel(level + (pin.layer or 1)) end
+        -- (0.2.6-m1c, R4-M1; 0.2.6-karte2) a world map pin's look is drawn by its kind's holder for its layer: at the
+        -- pins' level and the layer (the layers of all kinds in their order, as the pins' own levels were)
+        local lh = pin.lookHolder
+        if lh then
+            local want = level + (pin.layer or 1)
+            if lh.gcLevel ~= want then
+                lh.gcLevel = want
+                lh:SetFrameLevel(want)
+            end
+        end
     end
+    if t0 then LibBook(t0) end
 end
 
 -- World map pins: their tooltip always (the default, as before), or only
@@ -317,8 +331,7 @@ end
 -- (0.2.2 P2e) the pass every 3 s (UpdateAlpha) looks at the shown world map
 -- pins only: one that comes into sight gets its colour and alpha now
 local RefreshPin -- (below, once Tint and SetAlpha are there)
-local function WorldPinShown(pin)
-    if not pin.isWorld then return end
+local function WorldPinShownNow(pin)
     -- (R3, /gcr perf on) the time of this hook apart: the part of ours in a pin's registration (world.cost)
     local cost = world and world.cost
     local c0 = cost and (ns.PinsClock or debugprofilestop)()
@@ -337,17 +350,28 @@ local function WorldPinShown(pin)
         return
     end
     worldShown[pin] = true
-    if pin.face then pin.face:Show() end -- (0.2.6-m1c, R4-M1: the look with the pin)
+    if pin.lookHolder then world.LookShown(pin, true) end -- (0.2.6-m1c, R4-M1; karte2: the look with the pin)
     pin:EnableMouse(WorldMouse())
     if diag.nomouse then DiagMouse(pin) end
     -- (R3) a pin its build gives its colour and alpha now (world.Attach) is not coloured a second time
     if RefreshPin and pin.node and not pin.isTarget and world.attaching ~= pin then RefreshPin(pin) end
     if cost then cost.shown = cost.shown + (ns.PinsClock or debugprofilestop)() - c0 end
 end
+-- (0.2.6-karte1, Sven's live test of m3 01.12.2026: the world map stood about a second at every opening) A world map
+-- pin's scripts run where the library shows or hides it - in our own work (a build: booked there), or in the library's
+-- (its refresh when the map shows or changes, its own events): that time is the frame's A1 work too, "library"
+local function WorldPinShown(pin)
+    if not pin.isWorld then return end
+    local t0 = LibStart and LibStart()
+    WorldPinShownNow(pin)
+    if t0 then LibBook(t0) end
+end
 local function WorldPinHidden(pin)
+    local t0 = pin.isWorld and LibStart and LibStart()
     worldShown[pin] = nil
-    if pin.face then pin.face:Hide() end -- (0.2.6-m1c, R4-M1: the look with the pin)
+    if pin.lookHolder then world.LookShown(pin, false) end -- (0.2.6-m1c, R4-M1; karte2: the look with the pin)
     if not pin.selfHide then pin.held = nil end -- (the library let go of it, or the map closed)
+    if t0 then LibBook(t0) end
 end
 
 -- (/gcr perf on: the pins' own scripts, wrapped once - not once per pin)
@@ -373,7 +397,7 @@ end
 -- /gcr mapdiag noring, nomask: a node's world map pin without its ring (it
 -- is there all the same: Tint colours it, off shows it) or its round mask
 local function DiagLook(pin)
-    if diag.noring and pin.ring and pin.ring:IsShown() then
+    if diag.noring and pin.ring and pin.ringOn and not pin.diagRing then
         pin.ring:Hide()
         pin.diagRing = true
     end
@@ -387,32 +411,23 @@ end
 -- ring = texture of a ring around a round icon, or nil for the plain square
 -- icon. Pins are reused, so this always sets every part. Call after SetSize.
 local function Decorate(pin, ring)
-    -- (0.2.6-m1c, R4-M1) a world map pin's textures are in its face (a frame under its kind's holder, on the pin's place):
-    -- made there, and the icon inside the ring measured on a frame of the pin itself (its units, also when the map zooms)
-    local host = pin.face or pin
+    -- (0.2.6-m1c, R4-M1; 0.2.6-karte2) a world map pin's textures are drawn by its kind's holder (made there, anchored to
+    -- the pin): the pin is the one frame of its own. The icon inside the ring by offsets from the pin's corners - in the
+    -- holder's units, which differ from the pin's by the library's pin scale (1 to 1.2): at most a fifth of the inset
+    local host = pin.lookHolder or pin
     if ring then
         if not pin.ring then
             pin.ring = host:CreateTexture(nil, "OVERLAY", nil, 2)
             pin.ring:SetAllPoints(pin)
         end
         pin.ring:SetTexture(ring)
-        pin.ring:Show()
+        pin.ring.gcTex = ring -- (0.2.6-karte2, V1: the ring's look as Tint keeps it - PutRing)
+        pin.ringOn = true
+        if pin.lookHolder then pin.ring:SetShown(pin:IsVisible() and true or false) else pin.ring:Show() end
         local inset = math.max(1, math.floor((pin:GetWidth() or 12) * 0.17 + 0.5))
         pin.icon:ClearAllPoints()
-        if pin.face then
-            local inner = pin.inner
-            if not inner then
-                inner = CreateFrame("Frame", nil, pin)
-                pin.inner = inner
-            end
-            inner:ClearAllPoints()
-            inner:SetPoint("TOPLEFT", pin, "TOPLEFT", inset, -inset)
-            inner:SetPoint("BOTTOMRIGHT", pin, "BOTTOMRIGHT", -inset, inset)
-            pin.icon:SetAllPoints(inner)
-        else
-            pin.icon:SetPoint("TOPLEFT", inset, -inset)
-            pin.icon:SetPoint("BOTTOMRIGHT", -inset, inset)
-        end
+        pin.icon:SetPoint("TOPLEFT", pin, "TOPLEFT", inset, -inset)
+        pin.icon:SetPoint("BOTTOMRIGHT", pin, "BOTTOMRIGHT", -inset, inset)
         -- round icon inside the ring (clients without mask textures keep it square)
         if pin.mask == nil then
             pin.mask = host.CreateMaskTexture and host:CreateMaskTexture() or false
@@ -427,6 +442,7 @@ local function Decorate(pin, ring)
         end
     else
         if pin.ring then pin.ring:Hide() end
+        pin.ringOn = false
         pin.icon:ClearAllPoints()
         pin.icon:SetAllPoints(pin)
         if pin.masked then
@@ -485,26 +501,46 @@ local function PlanGlow(pin)
 end
 
 -- The ring in the trainer colour (pins with a ring only). Call after Decorate.
+-- (0.2.6-karte2, V1; Sven's live test of m3 in The Barrens: the map open, 1,991 of our pins, 190 of 2,838 frames over
+-- 33 ms) A pin's alpha and its ring's look are set only when they change: the value last set is kept on the region.
+-- The pass every 3 s goes over every shown pin; most of them have what they had - and every set is a call into the
+-- game. Every alpha, ring texture and ring colour of a node pin goes through these two.
+local function PutAlpha(r, a)
+    if r.gcAlpha ~= a then
+        r.gcAlpha = a
+        r:SetAlpha(a)
+    end
+end
+local function PutRing(ring, tex, cr, cg, cb)
+    if ring.gcTex ~= tex then
+        ring.gcTex = tex
+        ring:SetTexture(tex)
+    end
+    if ring.gcR ~= cr or ring.gcG ~= cg or ring.gcB ~= cb then
+        ring.gcR, ring.gcG, ring.gcB = cr, cg, cb
+        ring:SetVertexColor(cr, cg, cb)
+    end
+end
+ns.PinsPutAlpha = PutAlpha -- (the tests)
+
 local function Tint(pin)
     if not pin or pin.isTarget then return end
     pin.level = nil
-    if not (pin.ring and (pin.ring:IsShown() or pin.diagRing)) then return end -- (diagRing: hidden by /gcr mapdiag noring)
+    -- (diagRing: hidden by /gcr mapdiag noring; karte2: ringOn - a world map pin's ring is hidden while the pin is)
+    if not (pin.ring and (pin.ringOn or pin.diagRing)) then return end
     local level = PinLevel(pin)
     pin.level = level
     if PlanGlow(pin) == 1 then
         -- a node of the plan: a gold ring (the level stays what it is)
-        pin.ring:SetTexture(RING_WHITE)
-        pin.ring:SetVertexColor(PLAN_GOLD[1], PLAN_GOLD[2], PLAN_GOLD[3])
+        PutRing(pin.ring, RING_WHITE, PLAN_GOLD[1], PLAN_GOLD[2], PLAN_GOLD[3])
         return
     end
     local kind = not level and pin.ringOnly and KIND_TINT[pin.node and pin.node.type]
     if level or kind then
         local c = level and SKILL_TINT[level] or kind
-        pin.ring:SetTexture(RING_WHITE)
-        pin.ring:SetVertexColor(c[1], c[2], c[3])
+        PutRing(pin.ring, RING_WHITE, c[1], c[2], c[3])
     else
-        pin.ring:SetTexture(RING_SILVER)
-        pin.ring:SetVertexColor(1, 1, 1)
+        PutRing(pin.ring, RING_SILVER, 1, 1, 1)
     end
 end
 
@@ -533,31 +569,40 @@ local function Fade(pin, alpha)
     -- (the plan run's factor only ever multiplies: a hidden pin stays hidden)
     local glow = PlanGlow(pin)
     if glow == 0 then alpha = alpha * PLAN_DIM_ALPHA elseif glow == 2 then alpha = alpha * PLAN_SEEN_ALPHA end
-    pin:SetAlpha(alpha * (pin.isMini and (ns.db.miniPinAlpha or 1) or 1))
-    if pin.face then pin.face:SetAlpha(pin:GetAlpha()) end -- (0.2.6-m1c, R4-M1: the look takes the pin's alpha)
+    local a = alpha * (pin.isMini and (ns.db.miniPinAlpha or 1) or 1)
+    PutAlpha(pin, a)
+    -- (0.2.6-m1c, R4-M1; karte2) a world map pin's look is not its child: its ring takes the pin's alpha, its icon below
+    if pin.lookHolder and pin.ring then PutAlpha(pin.ring, a) end
+end
+-- the icon's own alpha; a world map pin's icon is drawn by its kind's holder: the pin's alpha with it
+local function IconAlpha(pin, f)
+    PutAlpha(pin.icon, pin.lookHolder and f * (pin.gcAlpha or 1) or f)
 end
 local function SetAlpha(pin)
     local n = pin.node
     if not n then return end
     if n == target.node or (pin.isMini and questLit[n]) then
-        pin:SetAlpha(0) -- the bigger gold-ringed target pin stands here
-        if pin.face then pin.face:SetAlpha(0) end
+        PutAlpha(pin, 0) -- the bigger gold-ringed target pin stands here
+        if pin.lookHolder then
+            PutAlpha(pin.icon, 0)
+            if pin.ring then PutAlpha(pin.ring, 0) end
+        end
         return
     end
     if n.pendingReport then
         Fade(pin, PENDING_ALPHA)
-        pin.icon:SetAlpha(1)
+        IconAlpha(pin, 1)
         return
     end
     if ns.IsParked and ns.IsParked(n) then
         Fade(pin, PARKED_ALPHA)
-        pin.icon:SetAlpha(1)
+        IconAlpha(pin, 1)
         return
     end
     local alpha = ns.IsOnCooldown(n) and DIM_ALPHA or (n.source and KNOWN_ALPHA or 1)
     if pin.level == "grey" then alpha = alpha * GREY_ALPHA end
     Fade(pin, alpha)
-    pin.icon:SetAlpha(pin.subtle and SUBTLE_ICON_ALPHA or 1)
+    IconAlpha(pin, pin.subtle and SUBTLE_ICON_ALPHA or 1)
 end
 RefreshPin = function(pin)
     Tint(pin)
@@ -851,8 +896,9 @@ end
 --       library would show on it; whether one really shows is still the
 --       library's to say;
 --     a continent, the world, the cosmic map, no map: none (one call);
---     the world map closed: what was registered stays (one zone with its
---       maps): the same map opened again builds nothing;
+--     the world map closed: none - the closing takes all of ours off in
+--       one call (0.2.6-karte1: the library shows every pin it holds at an
+--       opening, at once); opened again, the window builds them anew;
 --     before the first opening after the login: none.
 --   One place does it, Reconcile: it compares what is wanted (the map) with
 --   what is registered and does what is missing. The maps with work to do
@@ -1003,6 +1049,22 @@ function a1.Unit(fn, ...)
     local u = Clock() - u0
     if u > a1.unit then a1.unit = u end
 end
+-- (0.2.6-karte1, Sven's live test of m3: the frame of an opening 533 ms, our show hook 107.6 ms of it, the A1 work 0.04 ms)
+-- The library's work for our world map pins is the frame's A1 work too: the scripts of our pins it runs outside our own
+-- work (its refresh when the map shows or changes, its own events) - and, while /gcr perf on times its refresh, the
+-- refresh as a whole when ours are on it (the scripts in it then go with it, not twice). Booked as "library": the frame's
+-- sum has it (what is planned after it in the frame sees it), a frame over its limit counts by it, /gcr perf shows it.
+a1.lib, a1.inRefresh = { n = 0, ms = 0 }, false
+function a1.Library(ms)
+    local l = a1.lib
+    l.n, l.ms = l.n + 1, l.ms + ms
+    Spend("library", ms)
+end
+LibStart = function()
+    if a1.depth > 0 or a1.inRefresh then return nil end
+    return Clock()
+end
+LibBook = function(t0) a1.Library(Clock() - t0) end
 
 -- The map's type (a zone or below, or a continent and above), by the game's map info; HereBeDragons' table else
 local function MapType(m)
@@ -1120,6 +1182,34 @@ function world.RemoveAll()
 end
 -- our world map pins registered with HereBeDragons (/gcr perf on): what the booking holds (0.2.6 A1 R1, Codex M2)
 ns.WorldPinCount = function() return world.reg end
+-- (0.2.6-karte1, Sven's live test of m3, 01.12.2026: Azshara, 722 of our pins - the world map stood about a second at
+-- EVERY opening; with /gcr worldpins off it did not.) Every pin the library holds when the map shows comes into sight at
+-- once, and the library's refresh lets go of it and acquires it again: all of it in the opening's frame, before any of
+-- our work, our pins' scripts with it (their look, colour, mouse) - since the A1 build keeps what was registered over a
+-- closing (pins3 and 0.2.4 the same; since 0.2.6-m1c a pin's look is a frame of its own, shown and hidden with it). So the
+-- closing takes all of ours off the library in ONE call (one by one, the library goes over every pin of the map for each);
+-- the frames stay with their spots, nothing else changes. The next opening finds none of ours on the library: its window
+-- builds them again (R3, variant B: 6 ms a frame for 0.5 s) - they come within a few frames, and the opening's frame
+-- keeps its 6 ms.
+function world.CloseOff()
+    if not world.opened then return end
+    world.RemoveAll() -- (none on it: no call)
+    -- (the pins that waited to go are off the library now: into the pool)
+    for _, w in ipairs(world.orphans) do
+        if w.orphan then world.Release(w, true) end
+    end
+    wipe(world.orphans)
+    world.job = nil
+    world.closedOff = true
+end
+-- the opening after a closing: the maps of the world map's zone have their pins to come again (before the window
+-- begins: they are its work)
+function world.Reopen()
+    if not world.closedOff then return end
+    world.closedOff = nil
+    for map in pairs(world.maps) do world.dirty[map] = true end
+    if next(world.dirty) then a1.wantAt, a1.wantClock, a1.workFrames = GetTime(), Clock(), 0 end
+end
 
 -- (0.2.6 A1 R1, Codex M4) a world map pin back into the pool: off the map first (a pin in the pool is never on it)
 function world.Release(w, bulk)
@@ -1205,14 +1295,23 @@ end
 -- pin's (the pin keeps its place on the library, its mouse and its tooltip). The holder of a kind the filters leave none
 -- of is hidden at the rebuild, before the frame is drawn; its pins are taken off one by one in the frames after, in the
 -- frame's 2 ms (the rebuild's portions). Minimap pins and the run target's pin keep their look in themselves.
+-- (0.2.6-karte2; Sven's live test of m3 in The Barrens: since m1c three frames of its own a pin - the pin, its face, a
+-- frame inside it for the ring's inset - and pins3 one) The pin is the one frame of its own: its textures are drawn by
+-- the holder of its kind and layer (one frame for all of them), anchored to the pin. A kind off is still one Hide a
+-- holder (its layers: one call each, in the same frame). The holders of the layers stand at the pins' level and the
+-- layer (KeepLayer): own finds above shared ones above known spawn points, of every kind, as the pins' levels were.
 world.holders = {}
-function world.Holder(kind)
-    local h = world.holders[kind]
+function world.Holder(kind, layer)
+    local key = kind .. "|" .. (layer or 1)
+    local h = world.holders[key]
     if not h then
         local canvas = WorldMapFrame and WorldMapFrame.GetCanvas and WorldMapFrame:GetCanvas() or WorldMapFrame or UIParent
         h = CreateFrame("Frame", nil, canvas)
         h:SetAllPoints(canvas)
-        world.holders[kind] = h
+        h.gcKind, h.gcLayer = kind, layer or 1
+        world.holders[key] = h
+        -- (a holder made for a kind that is off now: hidden at once, as the rebuild hides the others)
+        if world.kindOff and world.kindOff[kind] then h:Hide() end
     end
     return h
 end
@@ -1226,24 +1325,30 @@ function world.KindsOff(now)
     end
     return off
 end
--- a world map pin's face under the holder of its kind (made once; a pin of the pool may come with another kind); its
--- alpha is set with the pin's (Fade, SetAlpha)
-function world.Face(w, kind)
-    local h = world.Holder(kind or "other")
-    local f = w.face
-    if not f then
-        f = CreateFrame("Frame", nil, h)
-        f:SetAllPoints(w)
-        w.face = f
-        for _, r in ipairs({ w.icon, w.ring or false, w.mask or false }) do
-            if r then r:SetParent(f) end
-        end
-        f:SetAlpha(w:GetAlpha() or 1)
-        if w:IsShown() then f:Show() else f:Hide() end
-    elseif f:GetParent() ~= h then
-        f:SetParent(h)
+-- a world map pin's look (icon, ring, mask) to the holder of its kind and layer - the first time, or when a pin of the
+-- pool comes with another kind or layer: moved together (the mask taken off and put on again around the move); the icon
+-- anchored to the pin (Decorate sets its inset); shown as the pin is
+function world.Look(w, kind)
+    local h = world.Holder(kind or "other", w.layer or 1)
+    if w.lookHolder == h then return h end
+    local masked = w.masked and w.mask
+    if masked then w.icon:RemoveMaskTexture(w.mask) end
+    for _, r in ipairs({ w.icon, w.ring or false, w.mask or false }) do
+        if r then r:SetParent(h) end
     end
-    return f
+    if masked then w.icon:AddMaskTexture(w.mask) end
+    if not w.lookHolder then
+        w.icon:ClearAllPoints()
+        w.icon:SetAllPoints(w)
+    end
+    w.lookHolder = h
+    world.LookShown(w, w:IsVisible() and true or false)
+    return h
+end
+-- the look in sight with the pin, or not (its ring only with a ring look, not while /gcr mapdiag noring hides it)
+function world.LookShown(w, on)
+    w.icon:SetShown(on)
+    if w.ring then w.ring:SetShown(on and w.ringOn and not w.diagRing or false) end
 end
 function world.Attach(spot)
     local cost = world.cost
@@ -1265,7 +1370,7 @@ function world.Attach(spot)
     w.sgen, w.okgen = world.rgen, nil -- (the rebuild its spot is of: a pin of an older one waits - R2-M2)
     local worldSize = Sizes(n)
     w.node, w.mapID, w.isMini, w.layer, w.isWorld, w.spot = n, mapID, nil, Layer(n), true, spot
-    world.Face(w, n.type) -- (0.2.6-m1c, R4-M1: its look under its kind's holder)
+    world.Look(w, n.type) -- (0.2.6-m1c, R4-M1; karte2: its look drawn by its kind's holder)
     spot.world = w
     w:EnableMouse(WorldMouse()) -- (see WorldMouse: always, or with Shift)
     -- (R3, cost per pin) size, icon, grey and ring only when the pin has another look: a pin taken again or from the pool
@@ -1840,9 +1945,9 @@ local function PlaceTarget()
         Decorate(pin, bare and RING_GOLD_BOLD or RING_GOLD) -- the icon inset follows the size
         pin.icon:SetTexture(NodeIcon(n))
         pin.icon:SetDesaturated(false)
-        pin.icon:SetAlpha(1)
+        PutAlpha(pin.icon, 1)
         pin.icon:SetShown(not bare)
-        pin:SetAlpha(1)
+        PutAlpha(pin, 1)
     end
     target.world:EnableMouse(WorldMouse())
     target.mini:EnableMouse(false) -- like all minimap pins (see AddNodePins)
@@ -1882,9 +1987,9 @@ local function LookQuest(pin, n)
     Decorate(pin, RING_GOLD)
     pin.icon:SetTexture(NodeIcon(n))
     pin.icon:SetDesaturated(false)
-    pin.icon:SetAlpha(1)
+    PutAlpha(pin.icon, 1)
     pin.icon:SetShown(not bare)
-    pin:SetAlpha(1)
+    PutAlpha(pin, 1)
     pin:EnableMouse(false) -- like all minimap pins
 end
 
@@ -2064,6 +2169,14 @@ end
 -- the world map open, its dirty maps and the pins that wait to go; all of it within BUDGET_MS of the frame's A1 work
 local function WorldWork()
     local open = WorldOpen()
+    -- (0.2.6-karte2, Codex' check of karte1, M1) the frame of an opening, or of another map on the open one: the library
+    -- refreshes the map in it - before our hook or after it, the client decides. A pin we register in that frame is one
+    -- more for that refresh (after our hook, karte1's first portion of 42 pins and the refresh: 7.98 ms in the test). So
+    -- the frame does no A1 work: the window's first portion comes in the next frame, the frame's 6 ms are the library's
+    if open and world.openFrame == GetTime() then
+        ShowDriver()
+        return
+    end
     if not (world.down[1] or world.zjob or (open and (next(world.dirty) or #world.orphans > 0))) then
         if driver then driver:Hide() end
         return
@@ -2189,9 +2302,9 @@ local function SetRoot(m)
 end
 
 -- The one place that decides what the world map has: while it is open, the wanted map against the registered one,
--- then the work that is left (its first portion now). Closed: nothing - what is registered stays, the marks wait
--- (0.2.6 A1 R1, Codex M4: no call to the library while it is closed; the pins of the old state are hidden before
--- anything is drawn - WorldPinShown -, the ones still wanted taken again where they are, the rest taken off).
+-- then the work that is left (its first portion now). Closed: nothing - the marks wait (0.2.6 A1 R1, Codex M4: no
+-- call to the library while it is closed - since 0.2.6-karte1 the closing has taken all of ours off in one call,
+-- world.CloseOff; the pins of the old state are hidden before anything is drawn - WorldPinShown -, the rest goes).
 local function Reconcile()
     if not (ns.db and HBDPins) or loginHold then return end
     if not WorldOpen() then return end
@@ -2223,13 +2336,19 @@ function a1.Watch(on)
             a1.keepRefresh = keep
             a1.hookFn = function(self, ...)
                 if not a1.measuring then return keep(self, ...) end
+                -- (0.2.6-karte1) with ours on it, the refresh is the library's work for our pins: the frame's A1 work
+                local ours = world.reg > 0 and a1.depth == 0
                 local t0 = Clock()
-                keep(self, ...)
+                a1.inRefresh = ours
+                local ok, err = pcall(keep, self, ...)
+                a1.inRefresh = false
                 local ms = Clock() - t0
                 local rf = a1.rf
                 rf.n, rf.total = rf.n + 1, rf.total + ms
                 if ms > rf.max then rf.max = ms end
                 if (...) then rf.open = ms end -- (fromOnShow: the refresh of an opening)
+                if ours then a1.Library(ms) end
+                if not ok then error(err, 0) end
             end
             prov.RefreshAllData = a1.hookFn
         end
@@ -2259,13 +2378,14 @@ ns.PinsPerf = function(reset)
         a1.rf = { n = 0, max = 0, total = 0, open = nil }
         a1.ft = { n = 0, max = 0, over = 0, mapMax = 0, mapOver = 0, open = nil }
         a1.win = { frames = 0, peak = 0, over = 0, total = 0 }
+        a1.lib = { n = 0, ms = 0 }
         world.cost = a1.NewCost()
         a1.Watch(true)
         return
     end
     local s = ns.PinsWorldState()
     local where = {}
-    for _, k in ipairs({ "build", "open", "change", "node", "zone", "rebuild", "diag" }) do
+    for _, k in ipairs({ "build", "open", "change", "node", "zone", "rebuild", "diag", "library", "close" }) do
         if a1.overWhere[k] then where[#where + 1] = k .. " " .. a1.overWhere[k] end
     end
     local done = a1.doneMs and ("%.1f ms (%d frames)"):format(a1.doneMs, a1.doneFrames or 0) or "-"
@@ -2280,16 +2400,21 @@ ns.PinsPerf = function(reset)
     local per = c.n > 0 and ("%.3f ms a pin"):format((c.take + c.look + c.colour + c.place) / c.n) or "-"
     local parts = ("%d pins, %s: frame %.1f ms (%d new), look %.1f ms (%d kept), colour %.1f ms, library %.1f ms (our show hook %.1f ms)")
         :format(c.n, per, c.take, c.new, c.look, c.same, c.colour, c.place, c.shown)
-    return ("world map pins: ours %d (grey %d)%s, map %s with %d maps below, %d free frames, %d dirty maps, %d waiting to go, complete: %s, generation %d; A1 work: largest frame %.2f ms (limit %.1f), %d frames over (%s), %.1f ms in %d frames, %d pins built, %d times all taken off in one call, the last build complete after %s; the opening's window: %s; the pins made: %s; HereBeDragons' refresh of the world map: %s; frame time: %s")
-        :format(s.reg, s.grey, (not s.open and s.root) and " (last shown map)" or "", tostring(s.root or "none"), s.below, s.free, s.dirty,
+    -- (0.2.6-karte1) the library's work for our pins outside our own: its refresh with ours on it, their scripts it ran
+    local lib = ("the library's work for our pins: %.1f ms in %d calls (its refresh with ours on it, their scripts outside our work)")
+        :format(a1.lib.ms, a1.lib.n)
+    -- (0.2.6-karte1) closed: none of ours on the library (the closing took them off)
+    local closed = (not s.open and s.root) and (world.closedOff and " (map closed: none on the library)" or " (last shown map)") or ""
+    return ("world map pins: ours %d (grey %d)%s, map %s with %d maps below, %d free frames, %d dirty maps, %d waiting to go, complete: %s, generation %d; A1 work: largest frame %.2f ms (limit %.1f), %d frames over (%s), %.1f ms in %d frames, %d pins built, %d times all taken off in one call, the last build complete after %s; the opening's window: %s; the pins made: %s; %s; HereBeDragons' refresh of the world map: %s; frame time: %s")
+        :format(s.reg, s.grey, closed, tostring(s.root or "none"), s.below, s.free, s.dirty,
             s.waiting, s.complete and "yes" or "no", s.gen, a1.peak, BUDGET_MS, a1.over, #where > 0 and table.concat(where, ", ") or "none",
-            a1.total, a1.frames, a1.builds, a1.removeAll, done, window, parts, refresh, frames)
+            a1.total, a1.frames, a1.builds, a1.removeAll, done, window, parts, lib, refresh, frames)
 end
 -- (the tests) the same as numbers
 ns.PinsPerfStats = function()
     return { peak = a1.peak, over = a1.over, total = a1.total, frames = a1.frames, builds = a1.builds, removeAll = a1.removeAll,
         doneIn = a1.doneIn, doneFrames = a1.doneFrames, doneMs = a1.doneMs, overWhere = a1.overWhere, refresh = a1.rf,
-        hooked = a1.hookFn ~= nil, frameTime = a1.ft, win = a1.win, cost = world.cost }
+        hooked = a1.hookFn ~= nil, frameTime = a1.ft, win = a1.win, cost = world.cost, library = a1.lib }
 end
 
 -- (0.2.6 A1, F2.1 §5) what the world map has now: for /gcr mapdiag status, /gcr perf and the tests
@@ -2362,8 +2487,9 @@ local function Rebuild()
         -- the frame is drawn, every pin of the kind out of sight; a kind wanted again: its holder shown. The pins of a kind
         -- that is off are not checked and not hidden here: the rebuild's portions take them off (world.Down, 2 ms a frame)
         local off = world.KindsOff(now)
-        for kind, h in pairs(world.holders) do
-            if off[kind] then
+        world.kindOff = off
+        for _, h in pairs(world.holders) do
+            if off[h.gcKind] then
                 if h:IsShown() then h:Hide() end
             elseif not h:IsShown() then
                 h:Show()
@@ -2373,7 +2499,7 @@ local function Rebuild()
             local ng = world.rgen + 1
             local over = false
             for pin in pairs(worldShown) do
-                if pin.node and not pin.isTarget and pin.face and off[pin.node.type] then
+                if pin.node and not pin.isTarget and pin.lookHolder and off[pin.node.type] then
                     pin.okgen = nil -- (out of sight with its kind; off the map in the portions)
                 elseif pin.node and not pin.isTarget then
                     local t = pin.node.type
@@ -2574,11 +2700,15 @@ if WorldMapFrame then
         -- (0.2.6 A1 R1, Codex M3: the opening's work in the frame's A1 work; R2-M3: a rebuild asked for first)
         Timed("open", function()
             world.RebuildDue()
+            world.Reopen() -- (0.2.6-karte1: the pins the closing took off come again - the window's work)
             a1.OpenWindow() -- (R3, variant B: after the rebuild asked for, which keeps its 2 ms)
+            world.openFrame = GetTime() -- (0.2.6-karte2, Codex M1: its first portion in the next frame - WorldWork)
             Reconcile()
         end)
     end))
     WorldMapFrame:HookScript("OnHide", Wrap("Pins", function()
+        -- (0.2.6-karte1) all of ours off the library in one call: the next opening finds none of them to show at once
+        Timed("close", world.CloseOff)
         -- (no world map work while it is closed: what is left waits for the next opening; the zone you are in goes on)
         if driver and not world.zjob and not world.down[1] then driver:Hide() end
     end))
@@ -2586,7 +2716,10 @@ if WorldMapFrame then
         hooksecurefunc(WorldMapFrame, "OnMapChanged", Wrap("Pins", function()
             -- (R3, variant B: another map on the open one; R4-M2: only when it is another one - the work of the map shown
             -- keeps its plan)
-            if WorldOpen() and WantedRoot() ~= world.root then a1.OpenWindow() end
+            if WorldOpen() and WantedRoot() ~= world.root then
+                a1.OpenWindow()
+                world.openFrame = GetTime() -- (0.2.6-karte2, Codex M1: the library refreshes in this frame too)
+            end
             Timed("change", Reconcile)
         end))
     end
@@ -2915,8 +3048,8 @@ local function DiagOff()
     diagOn = false
     local function Back(w)
         if w.diagRing then
-            w.ring:Show()
             w.diagRing = nil
+            if w.lookHolder then w.ring:SetShown(w:IsVisible() and true or false) else w.ring:Show() end
         end
         if w.diagMask then
             w.icon:AddMaskTexture(w.mask)
@@ -2939,7 +3072,8 @@ local function DiagStatus()
     local s = ns.PinsWorldState()
     ns.Print(("mapdiag A1: registered map %s (%s), %d maps below%s, ours %d (grey %d), generation %d, free frames %d, dirty maps %d, waiting to go %d, complete: %s"):format(
         tostring(s.root or "none"), tostring(s.root and ns.GetZoneName and ns.GetZoneName(s.root) or "-"), s.below,
-        (not s.open and s.root) and " (last shown map)" or "", s.reg, s.grey, s.gen, s.free, s.dirty, s.waiting, s.complete and "yes" or "no"))
+        (not s.open and s.root) and (world.closedOff and " (map closed: none on the library)" or " (last shown map)") or "", s.reg, s.grey, s.gen,
+        s.free, s.dirty, s.waiting, s.complete and "yes" or "no"))
     -- (0.2.6 A1 R1, Codex' deviation 5) the fields stay English keys for a copied line; a language that has the line
     -- explained (German) says what they are below it
     local key = "mapdiag A1, the fields (they stay English): registered map = the map whose node pins are on the world map; maps below = its micro maps and floors; ours = our node pins on the map, grey = of them grey reports; generation = counts every change of the map and every rebuild; free frames = pins kept for reuse; dirty maps = maps with work left; waiting to go = pins without a spot, hidden, still on the map; complete = nothing left to do."

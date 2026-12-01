@@ -1353,6 +1353,77 @@ step("Farm run: Loop rides a fixed round, new spots go in on the way", function(
     ns.db.nodes[Z] = nil
     player.map, player.x, player.y = 1412, 0.45, 0.72
 end)
+-- (0.2.6-karte2, V2; Sven's live test of m3 in The Barrens: a loop run, the world map open, the picture stood about
+-- every second) A loop run's whole round on the open world map: each node reached drew all of the line anew - every
+-- dot off the library in one call and on again (in his zone up to 1,200). The round does not change while you ride it.
+step("Route 0.2.6-karte2 V2: a loop run's round on the open world map - a node reached draws nothing anew (no call to the library for the line), the part behind you hidden, the dots ahead where they were; another look, another round or the map closed: drawn anew / off", function()
+    local Z = 1468
+    local P = LibStub("HereBeDragons-Pins-2.0")
+    local keep = { nodes = ns.db.nodes[Z], mode = ns.db.routeMode, len = ns.db.routeLineLength, style = ns.db.routeLineStyle,
+        add = P.AddWorldMapIconWorld, all = P.RemoveAllWorldMapIcons, x = player.x, y = player.y, map = player.map }
+    local REF = "GathercraftRoute"
+    local adds, alls, live = 0, 0, {}
+    P.AddWorldMapIconWorld = function(self, ref, icon, inst, x, y, ...)
+        if ref == REF then adds = adds + 1 live[icon] = { x, y } end
+        return keep.add(self, ref, icon, inst, x, y, ...)
+    end
+    P.RemoveAllWorldMapIcons = function(self, ref, ...)
+        if ref == REF then alls = alls + 1 live = {} end
+        return keep.all(self, ref, ...)
+    end
+    local ok, err = pcall(function()
+        local function vein(x, y) return { id = "o1731", name = "Copper Vein", type = "ore", x = x, y = y, count = 3, last = 1 } end
+        ns.db.nodes[Z] = {}
+        for i = 1, 40 do
+            local a = i * math.pi / 20
+            table.insert(ns.db.nodes[Z], vein(0.5 + 0.35 * math.cos(a), 0.5 + 0.35 * math.sin(a)))
+        end
+        ns.db.routeMode, ns.db.routeLineLength, ns.db.routeLineStyle = "loop", "all", nil
+        player.map, player.x, player.y = Z, 0.85, 0.5
+        WORLDMAP.On(Z)
+        ns.StartRun("ore", Z) advance(1)
+        local run = ns.run
+        assert(run and run.loopMode and run.loop and #run.loop >= 30, "test setup: no loop run")
+        local function Seen()
+            local n = 0
+            for icon in pairs(live) do if rawget(icon, "tex") and icon.tex.__shown ~= false then n = n + 1 end end
+            return n
+        end
+        local dots0, seen0 = 0, Seen()
+        for _ in pairs(live) do dots0 = dots0 + 1 end
+        assert(dots0 > 20 and seen0 > 20, ("test setup: %d dots of the round on the map, %d seen"):format(dots0, seen0))
+        local before = {}
+        for icon, at in pairs(live) do before[icon] = at end
+        -- three nodes reached, one after the other
+        for k = 1, 3 do
+            local tp = assert(run.targetPoint, "no target")
+            local a0, r0 = adds, alls
+            player.x, player.y = tp.node.x, tp.node.y
+            advance(1)
+            assert(adds == a0 and alls == r0, ("node %d reached: %d dots registered, %d calls that take all off - want none (the round is the same)"):format(k, adds - a0, alls - r0))
+        end
+        for icon, at in pairs(live) do
+            assert(before[icon] and before[icon][1] == at[1] and before[icon][2] == at[2], "a dot of the round moved")
+        end
+        assert(Seen() < seen0, ("three nodes reached: %d of %d dots seen - the part behind you is not hidden"):format(Seen(), seen0))
+        -- another look of the line: drawn anew, in one call off and on again
+        local a0, r0 = adds, alls
+        ns.db.routeLineStyle = "dots"
+        ns.RedrawRouteLine()
+        assert(alls == r0 + 1 and adds > a0, ("another look: %d calls that take all off, %d dots registered - want the round anew"):format(alls - r0, adds - a0))
+        -- the map closed: the line's dots off the world map
+        r0 = alls
+        WorldMapFrame:Hide()
+        assert(alls >= r0 + 1 and next(live) == nil, "the map closed: the round's dots stayed on the world map")
+        ns.StopRun()
+    end)
+    P.AddWorldMapIconWorld, P.RemoveAllWorldMapIcons = keep.add, keep.all
+    if ns.run then ns.StopRun() end
+    ns.db.nodes[Z], ns.db.routeMode, ns.db.routeLineLength, ns.db.routeLineStyle = keep.nodes, keep.mode, keep.len, keep.style
+    player.x, player.y, player.map = keep.x, keep.y, keep.map
+    WORLDMAP.Back()
+    if not ok then error(err, 0) end
+end)
 step("Farm run: Loop gets shorter where spots come back fast, longer where not (v0.1.13)", function()
     local Z = 1467
     local keep = ns.db.nodes[Z]
@@ -6028,7 +6099,7 @@ step("Skill plan 2.0: texts in every language, the release 0.2.0 - its what's ne
     -- which stays for players who skip a version. The changelog holds the
     -- current version only: the 0.2.0 section is in the history (tag v0.2.0).
     -- the changelog is 0.2.4's (0.2.3's is in the history, tag v0.2.3); the TOC says the build's version
-    assert(version == "0.2.6-m3", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-karte1", "TOC version: " .. tostring(version))
     version = "0.2.0"
     -- the two files of building block 2 load last: they read the data files only after login
     assert(toc:gsub("\r", ""):match("\nStarter%.lua\nSpawnCounts%.lua\nItemTooltip%.lua\n?$"), "the TOC does not end with Starter.lua, SpawnCounts.lua, ItemTooltip.lua")
@@ -10831,9 +10902,11 @@ step("World map pins in a ring (default), normal by option", function()
     ns.db.worldPinStyle = nil
     ns.NotifyNodesChanged() advance(2)
     local ringed, plain = 0, 0
+    -- (0.2.6-karte2: a world map pin's ring is drawn by its kind's holder and shown with the pin - its look is ringOn)
+    local function Ringed(f) if rawget(f, "lookHolder") then return f.ringOn == true end return f.ring:IsShown() end
     for _, f in ipairs(allFrames) do
         if f.node and f.isMini == nil and not f.isTarget and f.icon then
-            if f.ring and f.ring:IsShown() then ringed = ringed + 1 else plain = plain + 1 end
+            if f.ring and Ringed(f) then ringed = ringed + 1 else plain = plain + 1 end
         end
     end
     assert(ringed > 0, "no world map pin in a ring")
@@ -10841,7 +10914,7 @@ step("World map pins in a ring (default), normal by option", function()
     ns.NotifyNodesChanged() advance(2)
     local ringedAfter = 0
     for _, f in ipairs(allFrames) do
-        if f.node and f.isMini == nil and not f.isTarget and f.icon and f.ring and f.ring:IsShown() then ringedAfter = ringedAfter + 1 end
+        if f.node and f.isMini == nil and not f.isTarget and f.icon and f.ring and Ringed(f) then ringedAfter = ringedAfter + 1 end
     end
     assert(ringedAfter == 0, "world map pins still in rings with the normal style")
     ns.db.worldPinStyle = nil
@@ -18169,6 +18242,75 @@ step("Options: the herbs/minerals switch is under General, every page fits (v0.1
         end
     end
 end)
+-- (0.2.6-karte1, Sven's live test of m3, 01.12.2026: General in frFR and ptBR - the line under the herbs/minerals switch
+-- wraps and lies behind "Put it on an action bar"; frFR: the footer's key line over the credits, the credits' end cut off
+-- by the Discord button. His game has larger fonts than the game's own - a long translation does the same.)
+step("Options 0.2.6-karte1: a larger font or a long translation lays no text over another - the lines of the fixed pages (the herbs/minerals line too) stay one line, the footer's lines end before the Discord button and stay one line, the buttons are as wide as their labels in every language", function()
+    local function Find(kind, text)
+        for _, o in ipairs(allFrames) do
+            if o.__kind == kind and o.__text == text then return o end
+        end
+    end
+    local Lx = ns.L
+    local opts = assert(_G.GathercraftOptions, "the options window")
+    -- 1. the line under the herbs/minerals switch: one line - a longer one is cut, it never lies behind the macro button
+    -- (General keeps its three free rows: no room for a second line)
+    local hint = assert(Find("FontString", Lx["Next to the minimap, when you know both: one click switches your tracking."]), "the herbs/minerals line")
+    local macro = assert(Find("Button", Lx["Put it on an action bar"]), "the macro button")
+    local hy, my = hint.__pts.TOPLEFT[2], macro.__pts.TOPLEFT[2]
+    assert(type(hy) == "number" and type(my) == "number", "test setup: the line and the button not placed on the page")
+    assert(hint.__wrap == false, "the herbs/minerals line may wrap into the macro button's row")
+    -- 2. the footer: the key line ends before the Discord button and stays one line; the credits stay one line, a 15 px
+    -- line of them below the button
+    local keys = assert(Find("FontString", Lx["Key bindings: Esc > Options > Keybindings > AddOns > Gathercraft"]), "the key line")
+    local credits = assert(Find("FontString", Lx["Gathercraft by pheenixlawl · GPLv3  ·  Data: Questie, SkillUp Forever (cjber)  ·  Map pins: HereBeDragons"]), "the credits")
+    local discord = assert(Find("Button", "Discord"), "the Discord button")
+    local kr = keys.__pts.BOTTOMRIGHT or keys.__pts.RIGHT
+    assert(kr and kr[1] == discord, "the key line does not end at the Discord button")
+    assert(keys.__wrap == false and credits.__wrap == false, "a footer line may wrap (into the line above it)")
+    local db, cb = discord.__pts.BOTTOMRIGHT, credits.__pts.BOTTOMLEFT
+    assert(db and cb and db[2] - cb[2] >= 15, ("the Discord button %s px above the credits' bottom, want 15"):format(db and cb and (db[2] - cb[2]) or "?"))
+    -- 3. the lines under the switches of the pages that do not flow: one line, a longer one is cut ("...")
+    local pages = {}
+    for _, o in ipairs(allFrames) do if type(rawget(o, "key")) == "string" and o.__parent and o.__parent.__parent == opts then pages[o] = o.key end end
+    local n = 0
+    for _, o in ipairs(allFrames) do
+        local pg = o.__parent
+        if o.__kind == "FontString" and pages[pg] and not rawget(pg, "rows") and o.__pts and o.__pts.RIGHT and o.__pts.TOPLEFT
+            and o.__pts.RIGHT[1] == pg and o.__justify == "LEFT" and type(o.__pts.TOPLEFT[1]) == "number" and o.__pts.TOPLEFT[1] % 264 == 30 then
+            n = n + 1
+            assert(o.__wrap == false, ("a line of the page %s may wrap: %s"):format(pages[pg], tostring(o.__text)))
+        end
+    end
+    assert(n >= 5, ("test setup: %d lines under switches found on the pages that do not flow"):format(n))
+    -- 4. the buttons with a long label: as wide as it is in every language (7 px a letter, 12 for a wide one)
+    local keepW, keepFS, keepLang = methods.GetStringWidth, methods.GetFontString, ns.db.language
+    local function Wide(text)
+        local w = 0
+        for ch in tostring(text or ""):gmatch("[%z\1-\127\194-\244][\128-\191]*") do w = w + (#ch >= 3 and 12 or 7) end
+        return w
+    end
+    methods.GetStringWidth = function(self) return Wide(self.__text) end
+    methods.GetFontString = function(self) return { GetStringWidth = function() return Wide(self.__text) end } end
+    local ok, err = pcall(function()
+        local reload = assert(Find("Button", Lx["Reload UI"]), "the Reload UI button")
+        local list = ns.UsableLanguages and ns.UsableLanguages() or ns.LANGUAGES
+        for _, lang in ipairs(list) do
+            ns.db.language = lang.code
+            ns.ApplyLanguage()
+            opts:Refresh()
+            for _, b in ipairs({ macro, reload }) do
+                local w = b.__w or 0
+                assert(w >= Wide(b.__text) + 16, ("%s: the button '%s' is %d px wide, its label %d px"):format(lang.code, tostring(b.__text), w, Wide(b.__text)))
+            end
+        end
+    end)
+    methods.GetStringWidth, methods.GetFontString = keepW, keepFS
+    ns.db.language = keepLang
+    ns.ApplyLanguage()
+    opts:Refresh()
+    if not ok then error(err, 0) end
+end)
 step("Herbs / minerals switch button: on the edge of a round and a square minimap, above its frame (v0.1.20 K1)", function()
     -- Sven (09.11.): with a square minimap (Ellesmere UI) the button was
     -- never seen. It sat on a circle around the centre, whatever the shape.
@@ -19271,7 +19413,10 @@ step("Minimap style: ring only is the default, a choice stays (v0.1.17)", functi
     assert(rings > 0, "test setup: no minimap pins")
     -- world map pins are not touched (the run target has its own step)
     for _, f in ipairs(allFrames) do
-        if f.node and not f.isMini and not f.isTarget and f.icon then assert(not f.ringOnly and f.icon:IsShown(), "a world map pin went ring-only") end
+        -- (0.2.6-karte2: a world map pin's icon is shown with the pin - one not shown now has it hidden with it)
+        if f.node and not f.isMini and not f.isTarget and f.icon then
+            assert(not f.ringOnly and (f.icon:IsShown() or (rawget(f, "lookHolder") and not f:IsShown())), "a world map pin went ring-only")
+        end
     end
     -- your choice stays: normal and subtle, saved by name, with the icon back
     for _, style in ipairs({ "normal", "subtle" }) do
@@ -19856,7 +20001,7 @@ end)
 step("What's new: 0.2.4 after an update, in this language and all translations; the README and the changelog of 0.2.4", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- the release 0.2.4 (Sven, 28.11.2026); a 0.2.5 test build: the TOC says its mark, the window checked is 0.2.4's
-    assert(version == "0.2.6-m3", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-karte1", "TOC version: " .. tostring(version))
     version = "0.2.4"
     assert(toc:match("## Interface: (%d+)") == "16001", "TOC interface changed")
     local f = assert(io.open(ROOT .. "/Welcome.lua"))
@@ -28329,7 +28474,7 @@ step("Farm for plan: every text in nine languages with the same placeholders, th
     -- The order's part 6; concept test 10 (long names in all 11 language
     -- codes). Since the release 0.2.0 the changelog and "What's new" name it.
     local toc = assert(io.open(ROOT .. "/Gathercraft.toc")):read("*a")
-    assert(toc:match("## Version: ([%w%.%-]+)") == "0.2.6-m3", "TOC version: " .. tostring(toc:match("## Version: ([%w%.%-]+)"))) -- (0.2.2, 0.2.3, 0.2.4)
+    assert(toc:match("## Version: ([%w%.%-]+)") == "0.2.6-karte1", "TOC version: " .. tostring(toc:match("## Version: ([%w%.%-]+)"))) -- (0.2.2, 0.2.3, 0.2.4)
     local function Read(name) return assert(io.open(ROOT .. "/" .. name)):read("*a") end
     local farm = Read("PlanFarm.lua")
     -- ---- the texts: every L["..."] of PlanFarm.lua, the reasons it looks up, and the three in Route.lua and UI.lua
@@ -31230,7 +31375,7 @@ end)
 step("Version 0.2.1: the TOC says it, /gcr shows it, the What's new window of 0.2.1 once after 0.2.0, 0.2.1-a1 or 0.1.23 (0.2.1)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- the TOC says the build's version (own step); the window checked is 0.2.1's
-    assert(version == "0.2.6-m3", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-karte1", "TOC version: " .. tostring(version))
     version = "0.2.1"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.1, none for the test build
@@ -32598,7 +32743,7 @@ end)
 step("Version 0.2.2: the TOC says it, /gcr shows it, the What's new window of 0.2.2 once after 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.2)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.5 test build: the TOC says its mark (own step); the window checked is 0.2.2's
-    assert(version == "0.2.6-m3", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-karte1", "TOC version: " .. tostring(version))
     version = "0.2.2"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.2, none for a test build
@@ -32640,7 +32785,7 @@ end)
 step("Version 0.2.3: the TOC says it, /gcr shows it, the What's new window of 0.2.3 once after 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.3)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.5 test build: the TOC says its mark (own step); the window checked is 0.2.3's
-    assert(version == "0.2.6-m3", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-karte1", "TOC version: " .. tostring(version))
     version = "0.2.3"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.3, none for a test build; 0.2.2's stays
@@ -32709,7 +32854,7 @@ end)
 step("Version 0.2.4: the TOC says it, /gcr shows it, the What's new window of 0.2.4 once after 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.4)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.5 test build: the TOC says its mark (own step); the window checked is 0.2.4's
-    assert(version == "0.2.6-m3", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-karte1", "TOC version: " .. tostring(version))
     version = "0.2.4"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.4, none for a test build; 0.2.3's and 0.2.2's stay
@@ -32789,11 +32934,12 @@ end)
 -- 0.2.6-luft2 for S1's base build in portions; 0.2.6-t2a for the terrain T2 on its own branch (dev-0.2.6-t2);
 -- 0.2.6-t2b for T2 with 0.2.6-m2 merged in and the integration test with the loader.
 -- 0.2.6-m3 for the terrain T2 (0.2.6-t2b) merged into dev-0.2.6 on 0.2.6-m2.
+-- 0.2.6-karte1 for the world map's opening (our pins off the library at the closing) and the options' space, on 0.2.6-m3.
 -- No What's new window for them - not after the release 0.2.4 either (its window is not shown again), and not after
 -- 0.2.3 (a test build has no What's new of its own): 0.2.5, its changelog and its What's new come with its release commit.
-step("Version 0.2.6-m3: the TOC says it, /gcr shows it, no What's new window after 0.2.6-t2b, 0.2.6-m2, 0.2.6-t2a, 0.2.6-luft2, 0.2.6-m1c, 0.2.6-terrain2, 0.2.6-m1b, 0.2.6-m1, 0.2.6-luft1, 0.2.6-terrain1, 0.2.6-pins6, 0.2.6-pins5, 0.2.6-pins4, 0.2.6-pins3, 0.2.6-pins2, 0.2.6-pins1, 0.2.6-s4a4-4, 0.2.6-s4a4-3, 0.2.6-s4a4-2, 0.2.6-a1, 0.2.5-a10, 0.2.5-a9, 0.2.5-a8, 0.2.5-a7, 0.2.5-a6, 0.2.5-a5, 0.2.5-a4, 0.2.5-a3, 0.2.5-a2, 0.2.5-a1, 0.2.4, 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0, 0.1.23", function()
+step("Version 0.2.6-karte1: the TOC says it, /gcr shows it, no What's new window after 0.2.6-m3, 0.2.6-t2b, 0.2.6-m2, 0.2.6-t2a, 0.2.6-luft2, 0.2.6-m1c, 0.2.6-terrain2, 0.2.6-m1b, 0.2.6-m1, 0.2.6-luft1, 0.2.6-terrain1, 0.2.6-pins6, 0.2.6-pins5, 0.2.6-pins4, 0.2.6-pins3, 0.2.6-pins2, 0.2.6-pins1, 0.2.6-s4a4-4, 0.2.6-s4a4-3, 0.2.6-s4a4-2, 0.2.6-a1, 0.2.5-a10, 0.2.5-a9, 0.2.5-a8, 0.2.5-a7, 0.2.5-a6, 0.2.5-a5, 0.2.5-a4, 0.2.5-a3, 0.2.5-a2, 0.2.5-a1, 0.2.4, 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0, 0.1.23", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
-    assert(version == "0.2.6-m3", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-karte1", "TOC version: " .. tostring(version))
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has no entry for it, nor for 0.2.5 yet: the build is not a release; 0.2.4's, 0.2.3's and 0.2.2's stay
     local welcome = Read("Welcome.lua")
@@ -32814,14 +32960,14 @@ step("Version 0.2.6-m3: the TOC says it, /gcr shows it, no What's new window aft
     local ok, err = pcall(function()
         C_AddOns.GetAddOnMetadata = function(_, field) if field == "Version" then return version end end
         ns.freshInstall = false
-        for _, before in ipairs({ "0.2.6-t2b", "0.2.6-m2", "0.2.6-t2a", "0.2.6-luft2", "0.2.6-m1c", "0.2.6-terrain2", "0.2.6-m1b", "0.2.6-m1", "0.2.6-luft1", "0.2.6-terrain1", "0.2.6-pins6", "0.2.6-pins5", "0.2.6-pins4", "0.2.6-pins3", "0.2.6-pins2", "0.2.6-pins1", "0.2.6-s4a4-4", "0.2.6-s4a4-3", "0.2.6-s4a4-2", "0.2.6-a1", "0.2.5-a10", "0.2.5-a9", "0.2.5-a8", "0.2.5-a7", "0.2.5-a6", "0.2.5-a5", "0.2.5-a4", "0.2.5-a3", "0.2.5-a2", "0.2.5-a1", "0.2.4", "0.2.4-a21", "0.2.4-a20", "0.2.4-a19", "0.2.4-a18", "0.2.4-a17", "0.2.4-a16", "0.2.4-a15", "0.2.4-a14", "0.2.4-a13", "0.2.4-a12", "0.2.4-a11", "0.2.4-a10", "0.2.4-a9", "0.2.4-a8", "0.2.4-a7", "0.2.4-a6", "0.2.4-a5", "0.2.4-a4", "0.2.4-a3", "0.2.4-a2", "0.2.4-a1", "0.2.3", "0.2.3-a14", "0.2.3-a13", "0.2.3-a12", "0.2.3-a11", "0.2.3-a10", "0.2.3-a9", "0.2.3-a8", "0.2.3-a7", "0.2.3-a6", "0.2.3-a5", "0.2.3-a4", "0.2.3-a3", "0.2.3-a2", "0.2.3-a1", "0.2.2", "0.2.2-a8", "0.2.2-a7", "0.2.2-a6", "0.2.2-a5", "0.2.2-a4", "0.2.2-a3", "0.2.2-a2", "0.2.2-a1", "0.2.1", "0.2.1-a1", "0.2.0", "0.1.23" }) do
+        for _, before in ipairs({ "0.2.6-m3", "0.2.6-t2b", "0.2.6-m2", "0.2.6-t2a", "0.2.6-luft2", "0.2.6-m1c", "0.2.6-terrain2", "0.2.6-m1b", "0.2.6-m1", "0.2.6-luft1", "0.2.6-terrain1", "0.2.6-pins6", "0.2.6-pins5", "0.2.6-pins4", "0.2.6-pins3", "0.2.6-pins2", "0.2.6-pins1", "0.2.6-s4a4-4", "0.2.6-s4a4-3", "0.2.6-s4a4-2", "0.2.6-a1", "0.2.5-a10", "0.2.5-a9", "0.2.5-a8", "0.2.5-a7", "0.2.5-a6", "0.2.5-a5", "0.2.5-a4", "0.2.5-a3", "0.2.5-a2", "0.2.5-a1", "0.2.4", "0.2.4-a21", "0.2.4-a20", "0.2.4-a19", "0.2.4-a18", "0.2.4-a17", "0.2.4-a16", "0.2.4-a15", "0.2.4-a14", "0.2.4-a13", "0.2.4-a12", "0.2.4-a11", "0.2.4-a10", "0.2.4-a9", "0.2.4-a8", "0.2.4-a7", "0.2.4-a6", "0.2.4-a5", "0.2.4-a4", "0.2.4-a3", "0.2.4-a2", "0.2.4-a1", "0.2.3", "0.2.3-a14", "0.2.3-a13", "0.2.3-a12", "0.2.3-a11", "0.2.3-a10", "0.2.3-a9", "0.2.3-a8", "0.2.3-a7", "0.2.3-a6", "0.2.3-a5", "0.2.3-a4", "0.2.3-a3", "0.2.3-a2", "0.2.3-a1", "0.2.2", "0.2.2-a8", "0.2.2-a7", "0.2.2-a6", "0.2.2-a5", "0.2.2-a4", "0.2.2-a3", "0.2.2-a2", "0.2.2-a1", "0.2.1", "0.2.1-a1", "0.2.0", "0.1.23" }) do
             local win = _G.GathercraftWhatsNew
             if win then win:Hide() end
             ns.db.lastVersion = before
             ns.WelcomeOnLogin()
             win = _G.GathercraftWhatsNew
             assert(not (win and win:IsShown()), "a What's new window after " .. before)
-            assert(ns.db.lastVersion == "0.2.6-m3", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
+            assert(ns.db.lastVersion == "0.2.6-karte1", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
         end
     end)
     local win = _G.GathercraftWhatsNew
@@ -33570,7 +33716,16 @@ step("World map pins 0.2.2: the pass every 3 s looks only at the shown ones - no
         -- off, is not registered, not on the minimap: its look comes when it is near, W4's own step)
         local mb = Spy(Pin(B, true))
         assert(wa and wb and wc and mb, "test setup: the pins of the three nodes")
-        local function Reset() for f in pairs(calls) do calls[f] = 0 end end
+        -- (0.2.6-karte2, V1: a pin's alpha and its ring are set only when they change - the step forgets what was set
+        -- before each look, so that every look is a call it can count)
+        local function Forget()
+            for f in pairs(calls) do
+                f.gcAlpha = nil
+                local r = rawget(f, "ring")
+                if r then r.gcTex, r.gcR, r.gcG, r.gcB = nil, nil, nil, nil end
+            end
+        end
+        local function Reset() for f in pairs(calls) do calls[f] = 0 end Forget() end
         -- 1. the map closed: no world map pin is looked at; the minimap pins are
         Reset()
         ns.PinsUpdateAlpha()
@@ -33580,6 +33735,7 @@ step("World map pins 0.2.2: the pass every 3 s looks only at the shown ones - no
         Reset()
         wa:Show()
         assert(calls[wa] == 1, "A came into sight and got no alpha: " .. calls[wa])
+        Forget()
         ns.PinsUpdateAlpha()
         assert(calls[wa] == 2 and calls[wb] == 0 and calls[wc] == 0, ("A shown: A %d, B %d, C %d calls"):format(calls[wa], calls[wb], calls[wc]))
         -- 3. B's cooldown ran out while it was out of sight: right as soon as it shows
@@ -33593,6 +33749,7 @@ step("World map pins 0.2.2: the pass every 3 s looks only at the shown ones - no
             local real = ring.SetVertexColor
             ring.SetVertexColor = function(self, ...) tinted = tinted + 1 return real(self, ...) end
         end
+        Forget()
         wb:Show()
         assert(wb.__alpha == 1, "B came into sight still dimmed: " .. tostring(wb.__alpha))
         assert(not ring or tinted > 0, "B came into sight without its colour")
@@ -33878,6 +34035,9 @@ step("Minimap pins 0.2.2 W4: the 3-s look sets colour and alpha of the pins near
         for _, f in ipairs(zonePins) do if not near[f] then far[#far + 1] = f end end
         assert(#far > 0 and #zonePins > #far, ("the zone has %d minimap pins, %d far away: nothing to look at"):format(#zonePins, #far))
         local touched = {}
+        -- (0.2.6-karte2, V1: an alpha is set only when it changes - what was set is forgotten here, so that every look
+        -- of the pass is a call this step can see)
+        for _, f in ipairs(zonePins) do f.gcAlpha = nil end
         methods.SetAlpha = function(self, a) touched[self] = true return saved.setAlpha(self, a) end
         ns.PinsUpdateAlpha()
         methods.SetAlpha = saved.setAlpha
@@ -34483,6 +34643,8 @@ step("/gcr mapdiag: switches for a measurement - masks, rings, mouse, one source
             shownMap = m
             WorldMapFrame.GetMapID = function() return m or Z end
             if m then WORLDMAP.On(m) else WorldMapFrame:Hide() end -- (0.2.6 A1: our pins on the world map are the ones of the map it shows)
+            -- (0.2.6-karte2, Codex' check of karte1, M1: the opening's first portion comes in the frame after it)
+            if m then C_Timer.After(0.001, function() end) advance(0.001) end
             for icon in pairs(onMap) do icon:Hide() end
             for icon, e in pairs(onMap) do if e.m == m then icon:Show() end end
         end
@@ -34522,12 +34684,14 @@ step("/gcr mapdiag: switches for a measurement - masks, rings, mouse, one source
             local ic, rg = f.icon, f.ring
             local pts = ic.__pts and ic.__pts.TOPLEFT
             -- (the colour of a ring that is there: shown, or hidden by noring - a pin from the pool keeps an old one hidden)
-            local look = rg and (rg.__shown or f.diagRing)
+            -- (0.2.6-karte2: a world map pin's ring is shown with the pin - its look is ringOn)
+            local look = rg and ((rawget(f, "lookHolder") and f.ringOn) or rg.__shown or f.diagRing)
             return { reg = tostring(reg and true or false), shown = tostring(f.__shown), mouse = tostring(f:IsMouseEnabled()),
                 masks = tostring(ic.__masks or 0), ring = tostring(rg and rg.__shown or false), ringTex = look and tostring(rg.__tex) or "-",
                 ringColor = look and rg.__color and table.concat(rg.__color, ",") or "-", tex = tostring(ic.__tex), iconShown = tostring(ic.__shown),
                 iconAlpha = ("%.3f"):format(ic:GetAlpha()), alpha = ("%.3f"):format(f:GetAlpha()), size = tostring(f.__w),
-                inset = pts and (tostring(pts[1]) .. "," .. tostring(pts[2])) or "-" }
+                -- (0.2.6-karte2: the icon's inset by its offsets - from the pin's corner, or from its parent's as before)
+                inset = pts and (type(pts[1]) == "number" and (tostring(pts[1]) .. "," .. tostring(pts[2])) or (tostring(pts[3]) .. "," .. tostring(pts[4]))) or "-" }
         end
         local function Snap()
             local rows, W, M = {}, HBD_WORLD.reg[REF] or {}, HBD_MINI.reg[REF] or {}
@@ -34703,7 +34867,8 @@ step("/gcr mapdiag: switches for a measurement - masks, rings, mouse, one source
         Same(S0, "nomouse, then off")
 
         -- 6. one source off: its world map pins leave the map (HereBeDragons) - their minimap pins stay
-        local function Gone(keys) return Worlds({ reg = "false", shown = "false" }, keys) end
+        -- (0.2.6-karte2: a world map pin's icon and ring are drawn by its kind's holder and shown with the pin - hidden with it)
+        local function Gone(keys) return Worlds({ reg = "false", shown = "false", ring = "false", iconShown = "false" }, keys) end
         local W = HBD_WORLD
         local function Registered()
             local c = 0
@@ -34731,8 +34896,9 @@ step("/gcr mapdiag: switches for a measurement - masks, rings, mouse, one source
         -- 7. all at once, in one command; then off
         slash("mapdiag nomask noring nomouse noquestie nosync noown")
         -- (the mouse of a pin off the map is not looked at: it is set again when it shows)
-        local all = Worlds({ reg = "false", shown = "false", masks = "0", ring = "false", mouse = ANY }, { "own1", "own2", "far", "sync1", "q1", "q3" })
-        all["report.world"] = { reg = "false", shown = "false", mouse = ANY }
+        -- (0.2.6-karte2: a pin off the map has its icon hidden with it - drawn by its kind's holder)
+        local all = Worlds({ reg = "false", shown = "false", masks = "0", ring = "false", iconShown = "false", mouse = ANY }, { "own1", "own2", "far", "sync1", "q1", "q3" })
+        all["report.world"] = { reg = "false", shown = "false", iconShown = "false", mouse = ANY }
         all["st.world"] = { masks = "0", ring = "false", mouse = "false" }
         all["other.world"] = { reg = "false", masks = "0", ring = "false" } -- (your own too, in another zone; never shown while nomouse was on)
         Same(S0, "all switches", all)
@@ -41995,18 +42161,21 @@ end
 -- A1 with Nachtrag 2.1; Codex rounds 1-3): tools/pins_a1_test.lua
 for _, part in ipairs({
     { "login", "after the login, before the world map is opened: none of our pins on it, the minimap as before; opened while the login waits: right once it is done (F2 §2 Nr. 5)" },
-    { "maps", "the zone shown with its micro map and its floor (by the map group only); another zone; the continent and the world in one call; no map; closed - kept, opened again - nothing built; world map pins off (F2 §2 Nr. 1-4, F2.1 §1)" },
+    { "maps", "the zone shown with its micro map and its floor (by the map group only); another zone; the continent and the world in one call; no map; closed - all off in one call, opened again - the same pins with the same frames; world map pins off (F2 §2 Nr. 1-4, F2.1 §1; 0.2.6-karte1)" },
     { "spots", "you in A, the map A -> B -> A, you to C with B open: one Copper/Tin pin in every view, both kinds in the tooltip, colour, plan ring, the route line's gap; world map pins off/on; its first kind moved and gone; each frame in one place (F2 §4, Codex M4)" },
     { "grouping", "the rule of before: known Copper/Tin at one place one pin, an own Copper and a known Tin two, 12 yd apart two; the first kind filtered - Tin carries it (F2.1 §4)" },
-    { "partial", "closed with part of 100 built: nothing while closed, not complete; opened again exactly 100, the next warm opening adds 0; a node added during the build is in it (F2.1 §2, Codex R2-M2)" },
+    { "partial", "closed with part of 100 built: all off at the closing, nothing while closed, not complete; opened again exactly 100, the next warm opening the 100 again with no frame made new; a node added during the build is in it (F2.1 §2, Codex R2-M2; 0.2.6-karte1)" },
     { "import", "an import done without the word zone: 0 -> 1 pin of the map below, twice still 1; a node deleted or switched off comes not back; A -> B -> C and closed during a build: nothing late (F2 §3, Codex M5)" },
     { "grey", "a map below with only a grey report: its grey pin on the zone, gone with the report, back with it, gone on another continent; the floor by the map group only; the continent: none (F2.1 §1, Codex R2-M1)" },
     { "minimap", "you in A, the world map on B open and closed: a node new or moved in A reaches the minimap of A (F2.1 §2)" },
     { "held", "through four zones three times: spots only for the world map's maps and yours, the pool no bigger than the biggest zone (F2.1 §4)" },
     { "budget", "a dense zone of 1,800 cold: at most 2 ms of A1 work a frame (HereBeDragons' calls in it), in the opening's window at most 6 ms, in portions; the continent in one call; two filter switches; the perf piece (F2 §3, F2.1 §3, R3 variant B)" },
     { "unchanged", "the run target's pin with its own ref: the world map's changes leave it (F2 §2)" },
-    { "diag", "/gcr mapdiag status and the perf piece: the map registered, its maps below, ours and the grey ones, the generation, the pool, dirty, complete; closed: the last shown map; the fields English, in German a line that explains them (F2 §6, F2.1 §5; R1, Codex' deviation 5)" },
+    { "diag", "/gcr mapdiag status and the perf piece: the map registered, its maps below, ours and the grey ones, the generation, the pool, dirty, complete; closed: none on the library (0.2.6-karte1); the fields English, in German a line that explains them (F2 §6, F2.1 §5; R1, Codex' deviation 5)" },
     { "onleave", "one OnLeave function for all node pins (F2 §5)" },
+    { "oneframe", "300 pins with their ring: one frame of its own each, the looks drawn by the kinds' holders; chests off with the map open: none in sight in the frame of the switch, the herbs stay; back on: each under its own kind (0.2.6-karte2)" },
+    { "alpha", "the pass every 3 s with 300 pins shown and nothing changed sets no alpha and no colour; a node on cooldown changes its own pin only, once (0.2.6-karte2, V1; Sven's live test of m3 in The Barrens)" },
+    { "karte", "closed and opened again three times with 600 pins: the opening's frame has at most 6 ms of the world map's work, the library's for our pins in it, all 600 within 0.5 s; the closing takes ours off in one call, closed nothing more; the library's refresh and our pins' scripts it runs are in the A1 measurement (0.2.6-karte1, Sven's live test of m3)" },
     { "switch", "the nodes on the world map on / off - the key, the button on the world map, /gcr worldpins and the option one switch: open map off in the frame, on in portions of 2 ms; closed no call to the library; the continent none; the minimap as it is; the option shows it; right-click the map's options page (0.2.6, a player's wish)" },
     { "cost", "/gcr perf counts what the pins of a build cost by part; colour and alpha once a pin; the same look kept on a pin taken again, another size or icon set anew (R3, cost per pin)" },
     { "window", "after the opening or another map on the open one the world map's work may take up to 6 ms for 0.5 s, then 2 ms; a filter, a rebuild within the window, an import (also one within the window), the minimap pins keep 2 ms; /gcr perf counts the window apart (R3, Sven's variant B, R4-M2)" },
@@ -42019,7 +42188,7 @@ for _, part in ipairs({
     { "regroup3", "Copper, Tin, Silver at 0, 9, 18 yd, Copper moved to 120 yd: Tin carries Silver as a rebuild does; random places with a fixed seed - moved, harvested, filtered, back: every spot the same as a rebuild gives, world map and minimap (Codex R2-M4)" },
     { "regroup", "after a single change the kinds of a spot grouped anew at once, no rebuild, the same as a rebuild: Copper moved 12 yd and back, harvested (an own node), filtered; Tin moved 12 yd and back; world map and minimap (Codex M5, R1)" },
     { "removal", "100 grey reports on a map below, the first removed after the first portion: exactly the 99 others; also closed and opened again after the removal, and the word given twice (Codex M1, R1)" },
-    { "closed", "the map closed: a filter switch, a node moved, new or deleted, another continent - no call to the library for our world map pins, the minimap at once; opened: exactly the filtered pins by the difference, the unchanged one kept, nothing of the old state seen; the continent none at once (Codex M4, R1); opened within the 0.3 s before the rebuild: the chest never seen, then exactly 3 (Codex R2-M3)" },
+    { "closed", "the map closed: all of ours off in one call at the closing (0.2.6-karte1), then a filter switch, a node moved, new or deleted, another continent - no call to the library for our world map pins, the minimap at once; opened: exactly the filtered pins, each registered once, nothing of the old state seen; the continent none at once (Codex M4, R1); opened within the 0.3 s before the rebuild: the chest never seen, then exactly 3 (Codex R2-M3)" },
     { "booking", "one booking for every way on and off the world map: mapdiag noquestie, opened, off - on the map and counted, the continent none; the library refuses the fifth - four counted; no frame in the pool on the map (Codex M2, R1)" },
 }) do
     step("Pins 0.2.6 A1: " .. part[1] .. " - " .. part[2], function()

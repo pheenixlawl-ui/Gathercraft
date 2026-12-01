@@ -153,10 +153,21 @@ local fitLabels = {}
 local LABEL_WIDTH = 150
 local CONTROL_X = 160
 local VALUE_W = 100 -- the value between < > or - +, the same everywhere so the buttons line up
+-- (0.2.6-karte1, Sven's live test of m3: a long translation, a larger font) buttons with a long label: as wide as it
+local fitButtons = {}
+local function FitButton(b, base)
+    b.gcBaseW = base
+    fitButtons[#fitButtons + 1] = b
+end
 local function FitLabels()
     for _, fs in ipairs(fitLabels) do
         fs:SetFontObject(GameFontHighlight)
         if (fs:GetStringWidth() or 0) > LABEL_WIDTH then fs:SetFontObject(GameFontHighlightSmall) end
+    end
+    for _, b in ipairs(fitButtons) do
+        local fs = b.GetFontString and b:GetFontString()
+        local w = fs and fs.GetStringWidth and fs:GetStringWidth()
+        if type(w) == "number" then b:SetWidth(math.max(b.gcBaseW, math.ceil(w) + 20)) end
     end
 end
 
@@ -238,14 +249,20 @@ local function AddHeader(text)
     nextY = nextY - 20
 end
 
--- a grey line under the control above it
+-- a grey line under the control above it. (0.2.6-karte1, Sven's live test of m3: General in frFR and ptBR - the line
+-- wrapped and lay behind the button below it; his game has larger fonts, a long translation does the same.) On a page
+-- whose rows do not flow it stays one line: a longer one is cut ("...") instead of lying over the row below
 local function AddHint(text)
     local fs = page:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     fs:SetPoint("TOPLEFT", colX + 30, nextY + 2)
     fs:SetPoint("RIGHT", page, "RIGHT", 0, 0)
     fs:SetJustifyH("LEFT")
     ns.LText(fs, text)
-    if page.rows then page.rows[#page.rows + 1] = { fs = fs, x = colX } end
+    if page.rows then
+        page.rows[#page.rows + 1] = { fs = fs, x = colX }
+    else
+        fs:SetWordWrap(false)
+    end
     nextY = nextY - 16
 end
 
@@ -425,6 +442,7 @@ local function AddLanguage()
     reload:SetSize(90, 20)
     reload:SetPoint("LEFT", plus, "RIGHT", 10, 0)
     ns.LText(reload, "Reload UI")
+    FitButton(reload, 90) -- (0.2.6-karte1: ruRU, koKR are longer)
     reload:SetScript("OnClick", function() ReloadUI() end)
 
     local hint = page:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
@@ -1445,6 +1463,7 @@ local function Build()
             b:SetScript("OnLeave", GameTooltip_Hide)
         end
         ns.LText(macro, "Put it on an action bar")
+        FitButton(macro, 180) -- (0.2.6-karte1: frFR, esES, itIT, ruRU are longer; the shape's label gives way)
         macro:SetScript("OnClick", function() if ns.TrackMacro then ns.TrackMacro() end end)
         macro:SetScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -1487,21 +1506,28 @@ local function Build()
     line:SetPoint("BOTTOMLEFT", 16, 52)
     line:SetPoint("BOTTOMRIGHT", -16, 52)
 
+    -- (0.2.6-karte1, Sven's live test of m3: frFR - the key line lay over the credits, the credits' end was cut off by
+    -- the Discord button.) Each line stays one line (a longer one is cut, "..."), the key line ends before the button,
+    -- the button stands above a credits line of a larger font too
+    local discord = CreateFrame("Button", nil, options, "UIPanelButtonTemplate")
+    discord:SetSize(110, 22)
+    discord:SetPoint("BOTTOMRIGHT", -16, 29)
+    discord:SetText("Discord")
+    discord:SetScript("OnClick", function() ns.ShowDiscord() end)
+
     local keys = options:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     keys:SetPoint("BOTTOMLEFT", 16, 32)
+    keys:SetPoint("BOTTOMRIGHT", discord, "BOTTOMLEFT", -8, 3)
+    keys:SetJustifyH("LEFT")
+    keys:SetWordWrap(false)
     ns.LText(keys, "Key bindings: Esc > Options > Keybindings > AddOns > Gathercraft")
 
     local credits = options:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     credits:SetPoint("BOTTOMLEFT", 16, 14)
     credits:SetPoint("BOTTOMRIGHT", -16, 14)
     credits:SetJustifyH("LEFT")
+    credits:SetWordWrap(false)
     ns.LText(credits, "Gathercraft by pheenixlawl · GPLv3  ·  Data: Questie, SkillUp Forever (cjber)  ·  Map pins: HereBeDragons")
-
-    local discord = CreateFrame("Button", nil, options, "UIPanelButtonTemplate")
-    discord:SetSize(110, 22)
-    discord:SetPoint("BOTTOMRIGHT", -16, 26)
-    discord:SetText("Discord")
-    discord:SetScript("OnClick", function() ns.ShowDiscord() end)
 end
 
 -- Discord invite: a small popup with the link ready to copy (Ctrl+C)
