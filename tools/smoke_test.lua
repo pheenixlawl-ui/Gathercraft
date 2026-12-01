@@ -33640,7 +33640,16 @@ step("World map pins 0.2.2: the pass every 3 s looks only at the shown ones - no
         -- off, is not registered, not on the minimap: its look comes when it is near, W4's own step)
         local mb = Spy(Pin(B, true))
         assert(wa and wb and wc and mb, "test setup: the pins of the three nodes")
-        local function Reset() for f in pairs(calls) do calls[f] = 0 end end
+        -- (0.2.6-karte2, V1: a pin's alpha and its ring are set only when they change - the step forgets what was set
+        -- before each look, so that every look is a call it can count)
+        local function Forget()
+            for f in pairs(calls) do
+                f.gcAlpha = nil
+                local r = rawget(f, "ring")
+                if r then r.gcTex, r.gcR, r.gcG, r.gcB = nil, nil, nil, nil end
+            end
+        end
+        local function Reset() for f in pairs(calls) do calls[f] = 0 end Forget() end
         -- 1. the map closed: no world map pin is looked at; the minimap pins are
         Reset()
         ns.PinsUpdateAlpha()
@@ -33650,6 +33659,7 @@ step("World map pins 0.2.2: the pass every 3 s looks only at the shown ones - no
         Reset()
         wa:Show()
         assert(calls[wa] == 1, "A came into sight and got no alpha: " .. calls[wa])
+        Forget()
         ns.PinsUpdateAlpha()
         assert(calls[wa] == 2 and calls[wb] == 0 and calls[wc] == 0, ("A shown: A %d, B %d, C %d calls"):format(calls[wa], calls[wb], calls[wc]))
         -- 3. B's cooldown ran out while it was out of sight: right as soon as it shows
@@ -33663,6 +33673,7 @@ step("World map pins 0.2.2: the pass every 3 s looks only at the shown ones - no
             local real = ring.SetVertexColor
             ring.SetVertexColor = function(self, ...) tinted = tinted + 1 return real(self, ...) end
         end
+        Forget()
         wb:Show()
         assert(wb.__alpha == 1, "B came into sight still dimmed: " .. tostring(wb.__alpha))
         assert(not ring or tinted > 0, "B came into sight without its colour")
@@ -33948,6 +33959,9 @@ step("Minimap pins 0.2.2 W4: the 3-s look sets colour and alpha of the pins near
         for _, f in ipairs(zonePins) do if not near[f] then far[#far + 1] = f end end
         assert(#far > 0 and #zonePins > #far, ("the zone has %d minimap pins, %d far away: nothing to look at"):format(#zonePins, #far))
         local touched = {}
+        -- (0.2.6-karte2, V1: an alpha is set only when it changes - what was set is forgotten here, so that every look
+        -- of the pass is a call this step can see)
+        for _, f in ipairs(zonePins) do f.gcAlpha = nil end
         methods.SetAlpha = function(self, a) touched[self] = true return saved.setAlpha(self, a) end
         ns.PinsUpdateAlpha()
         methods.SetAlpha = saved.setAlpha
@@ -42077,6 +42091,7 @@ for _, part in ipairs({
     { "unchanged", "the run target's pin with its own ref: the world map's changes leave it (F2 §2)" },
     { "diag", "/gcr mapdiag status and the perf piece: the map registered, its maps below, ours and the grey ones, the generation, the pool, dirty, complete; closed: none on the library (0.2.6-karte1); the fields English, in German a line that explains them (F2 §6, F2.1 §5; R1, Codex' deviation 5)" },
     { "onleave", "one OnLeave function for all node pins (F2 §5)" },
+    { "alpha", "the pass every 3 s with 300 pins shown and nothing changed sets no alpha and no colour; a node on cooldown changes its own pin only, once (0.2.6-karte2, V1; Sven's live test of m3 in The Barrens)" },
     { "karte", "closed and opened again three times with 600 pins: the opening's frame has at most 6 ms of the world map's work, the library's for our pins in it, all 600 within 0.5 s; the closing takes ours off in one call, closed nothing more; the library's refresh and our pins' scripts it runs are in the A1 measurement (0.2.6-karte1, Sven's live test of m3)" },
     { "switch", "the nodes on the world map on / off - the key, the button on the world map, /gcr worldpins and the option one switch: open map off in the frame, on in portions of 2 ms; closed no call to the library; the continent none; the minimap as it is; the option shows it; right-click the map's options page (0.2.6, a player's wish)" },
     { "cost", "/gcr perf counts what the pins of a build cost by part; colour and alpha once a pin; the same look kept on a pin taken again, another size or icon set anew (R3, cost per pin)" },

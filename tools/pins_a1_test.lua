@@ -2173,6 +2173,68 @@ return function(part, H)
             cost.add = 0
             assert(ok, err)
 
+        elseif part == "alpha" then
+            -- (0.2.6-karte2, V1; Sven's live test of m3 in The Barrens: with the map open and 1,991 of our pins, 190 of
+            -- 2,838 frames over 33 ms) The pass every 3 s sets every shown world map pin's alpha - its frame, its look, its
+            -- icon - also when nothing changed: each set is a call into the game. Wanted: a pass with nothing changed makes
+            -- no call that sets alpha or colour on our pins; a node that goes on cooldown changes its own pin only, to the
+            -- dimmed alpha, once.
+            local Canvas = H.Canvas
+            local FMT = getmetatable(UIParent)
+            local idx = FMT.__index
+            local c
+            local keepCool = ns.IsOnCooldown
+            local ok, err = pcall(function()
+                local list = {}
+                for i = 1, 300 do list[i] = N("o1618", "Peacebloom", "herb", 0.05 + (i % 20) * 0.045, 0.05 + math.floor(i / 20) * 0.06) end
+                ns.db.nodes[HERE] = list
+                Show(CONTINENT) Done() Close()
+                c = Canvas("before")
+                Stand(HERE, 0.5, 0.5) Rebuild()
+                c.Open(HERE) Done()
+                assert(c.Count(list) == 300, ("test setup: %d of 300 seen"):format(c.Count(list)))
+                -- the regions of our world map pins: the frame, its look (0.2.6-m1c), icon and ring
+                local ours = {}
+                local pinOf = {}
+                for icon in pairs(Reg()) do
+                    for _, r in ipairs({ icon, rawget(icon, "face") or false, rawget(icon, "icon") or false, rawget(icon, "ring") or false }) do
+                        if r then ours[r] = true pinOf[r] = icon end
+                    end
+                end
+                local SETS = { SetAlpha = true, SetVertexColor = true, SetTexture = true, SetDesaturated = true }
+                local calls, by = 0, {}
+                FMT.__index = function(t, k)
+                    if SETS[k] and ours[t] then
+                        calls = calls + 1
+                        by[pinOf[t]] = (by[pinOf[t]] or 0) + 1
+                    end
+                    return idx(t, k)
+                end
+                ns.PinsUpdateAlpha() -- (whatever the build left: set now)
+                calls, by = 0, {}
+                ns.PinsUpdateAlpha()
+                assert(calls == 0, ("the 3-second pass with nothing changed: %d calls that set alpha or colour on our 300 pins, want 0"):format(calls))
+                -- one node goes on cooldown: its pin, and no other, gets the dimmed alpha
+                local hot = list[17]
+                ns.IsOnCooldown = function(n) if n == hot then return true end return keepCool(n) end
+                calls, by = 0, {}
+                ns.PinsUpdateAlpha()
+                local touched, pinHot = 0, nil
+                for p in pairs(by) do touched = touched + 1 end
+                for icon in pairs(Reg()) do if icon.node == hot then pinHot = icon end end
+                assert(pinHot and touched == 1 and by[pinHot] and by[pinHot] <= 4,
+                    ("a node on cooldown: %d pins touched (want only its own), its own %s calls"):format(touched, tostring(pinHot and by[pinHot])))
+                assert(math.abs((pinHot:GetAlpha() or 1) - 0.35 * 0.75) < 0.02 or (pinHot:GetAlpha() or 1) < 0.75,
+                    ("the pin on cooldown has alpha %s"):format(tostring(pinHot:GetAlpha())))
+                calls, by = 0, {}
+                ns.PinsUpdateAlpha()
+                assert(calls == 0, ("the next pass, the cooldown unchanged: %d calls, want 0"):format(calls))
+            end)
+            FMT.__index = idx
+            ns.IsOnCooldown = keepCool
+            if c then c.Close() c.Restore() end
+            assert(ok, err)
+
         elseif part == "onleave" then
             -- F2 §5: one OnLeave for all node pins (not one function a pin)
             ns.db.nodes[C] = { N("o1618", "Peacebloom", "herb", 0.30, 0.30), N("o1617", "Silverleaf", "herb", 0.40, 0.40) }

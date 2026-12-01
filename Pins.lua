@@ -412,6 +412,7 @@ local function Decorate(pin, ring)
             pin.ring:SetAllPoints(pin)
         end
         pin.ring:SetTexture(ring)
+        pin.ring.gcTex = ring -- (0.2.6-karte2, V1: the ring's look as Tint keeps it - PutRing)
         pin.ring:Show()
         local inset = math.max(1, math.floor((pin:GetWidth() or 12) * 0.17 + 0.5))
         pin.icon:ClearAllPoints()
@@ -501,6 +502,28 @@ local function PlanGlow(pin)
 end
 
 -- The ring in the trainer colour (pins with a ring only). Call after Decorate.
+-- (0.2.6-karte2, V1; Sven's live test of m3 in The Barrens: the map open, 1,991 of our pins, 190 of 2,838 frames over
+-- 33 ms) A pin's alpha and its ring's look are set only when they change: the value last set is kept on the region.
+-- The pass every 3 s goes over every shown pin; most of them have what they had - and every set is a call into the
+-- game. Every alpha, ring texture and ring colour of a node pin goes through these two.
+local function PutAlpha(r, a)
+    if r.gcAlpha ~= a then
+        r.gcAlpha = a
+        r:SetAlpha(a)
+    end
+end
+local function PutRing(ring, tex, cr, cg, cb)
+    if ring.gcTex ~= tex then
+        ring.gcTex = tex
+        ring:SetTexture(tex)
+    end
+    if ring.gcR ~= cr or ring.gcG ~= cg or ring.gcB ~= cb then
+        ring.gcR, ring.gcG, ring.gcB = cr, cg, cb
+        ring:SetVertexColor(cr, cg, cb)
+    end
+end
+ns.PinsPutAlpha = PutAlpha -- (the tests)
+
 local function Tint(pin)
     if not pin or pin.isTarget then return end
     pin.level = nil
@@ -509,18 +532,15 @@ local function Tint(pin)
     pin.level = level
     if PlanGlow(pin) == 1 then
         -- a node of the plan: a gold ring (the level stays what it is)
-        pin.ring:SetTexture(RING_WHITE)
-        pin.ring:SetVertexColor(PLAN_GOLD[1], PLAN_GOLD[2], PLAN_GOLD[3])
+        PutRing(pin.ring, RING_WHITE, PLAN_GOLD[1], PLAN_GOLD[2], PLAN_GOLD[3])
         return
     end
     local kind = not level and pin.ringOnly and KIND_TINT[pin.node and pin.node.type]
     if level or kind then
         local c = level and SKILL_TINT[level] or kind
-        pin.ring:SetTexture(RING_WHITE)
-        pin.ring:SetVertexColor(c[1], c[2], c[3])
+        PutRing(pin.ring, RING_WHITE, c[1], c[2], c[3])
     else
-        pin.ring:SetTexture(RING_SILVER)
-        pin.ring:SetVertexColor(1, 1, 1)
+        PutRing(pin.ring, RING_SILVER, 1, 1, 1)
     end
 end
 
@@ -549,31 +569,32 @@ local function Fade(pin, alpha)
     -- (the plan run's factor only ever multiplies: a hidden pin stays hidden)
     local glow = PlanGlow(pin)
     if glow == 0 then alpha = alpha * PLAN_DIM_ALPHA elseif glow == 2 then alpha = alpha * PLAN_SEEN_ALPHA end
-    pin:SetAlpha(alpha * (pin.isMini and (ns.db.miniPinAlpha or 1) or 1))
-    if pin.face then pin.face:SetAlpha(pin:GetAlpha()) end -- (0.2.6-m1c, R4-M1: the look takes the pin's alpha)
+    local a = alpha * (pin.isMini and (ns.db.miniPinAlpha or 1) or 1)
+    PutAlpha(pin, a)
+    if pin.face then PutAlpha(pin.face, a) end -- (0.2.6-m1c, R4-M1: the look takes the pin's alpha)
 end
 local function SetAlpha(pin)
     local n = pin.node
     if not n then return end
     if n == target.node or (pin.isMini and questLit[n]) then
-        pin:SetAlpha(0) -- the bigger gold-ringed target pin stands here
-        if pin.face then pin.face:SetAlpha(0) end
+        PutAlpha(pin, 0) -- the bigger gold-ringed target pin stands here
+        if pin.face then PutAlpha(pin.face, 0) end
         return
     end
     if n.pendingReport then
         Fade(pin, PENDING_ALPHA)
-        pin.icon:SetAlpha(1)
+        PutAlpha(pin.icon, 1)
         return
     end
     if ns.IsParked and ns.IsParked(n) then
         Fade(pin, PARKED_ALPHA)
-        pin.icon:SetAlpha(1)
+        PutAlpha(pin.icon, 1)
         return
     end
     local alpha = ns.IsOnCooldown(n) and DIM_ALPHA or (n.source and KNOWN_ALPHA or 1)
     if pin.level == "grey" then alpha = alpha * GREY_ALPHA end
     Fade(pin, alpha)
-    pin.icon:SetAlpha(pin.subtle and SUBTLE_ICON_ALPHA or 1)
+    PutAlpha(pin.icon, pin.subtle and SUBTLE_ICON_ALPHA or 1)
 end
 RefreshPin = function(pin)
     Tint(pin)
@@ -1299,7 +1320,7 @@ function world.Face(w, kind)
         for _, r in ipairs({ w.icon, w.ring or false, w.mask or false }) do
             if r then r:SetParent(f) end
         end
-        f:SetAlpha(w:GetAlpha() or 1)
+        PutAlpha(f, w:GetAlpha() or 1)
         if w:IsShown() then f:Show() else f:Hide() end
     elseif f:GetParent() ~= h then
         f:SetParent(h)
@@ -1901,9 +1922,9 @@ local function PlaceTarget()
         Decorate(pin, bare and RING_GOLD_BOLD or RING_GOLD) -- the icon inset follows the size
         pin.icon:SetTexture(NodeIcon(n))
         pin.icon:SetDesaturated(false)
-        pin.icon:SetAlpha(1)
+        PutAlpha(pin.icon, 1)
         pin.icon:SetShown(not bare)
-        pin:SetAlpha(1)
+        PutAlpha(pin, 1)
     end
     target.world:EnableMouse(WorldMouse())
     target.mini:EnableMouse(false) -- like all minimap pins (see AddNodePins)
@@ -1943,9 +1964,9 @@ local function LookQuest(pin, n)
     Decorate(pin, RING_GOLD)
     pin.icon:SetTexture(NodeIcon(n))
     pin.icon:SetDesaturated(false)
-    pin.icon:SetAlpha(1)
+    PutAlpha(pin.icon, 1)
     pin.icon:SetShown(not bare)
-    pin:SetAlpha(1)
+    PutAlpha(pin, 1)
     pin:EnableMouse(false) -- like all minimap pins
 end
 
