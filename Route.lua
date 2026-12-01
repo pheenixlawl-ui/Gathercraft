@@ -1184,15 +1184,16 @@ end
 -- Route line on the minimap (Options, its own switch since 0.1.17) and on
 -- the world map. Up to 0.1.16 one switch hid both: see MigrateLineSwitch.
 -- How much of the route the line shows (Options): the whole route, the next
--- 10 points, or nothing. Not chosen: Smart routes the next 10 points (they
--- change as you ride, the far end is a guess), loops the whole round (it is
--- fixed and ridden again and again).
+-- 10 points, or nothing. Not chosen: the next 10 points. (Up to 0.2.5 a loop
+-- showed its whole round when not chosen; since 0.2.6 - Sven's order for m4,
+-- his live test of m3: the whole round on the open world map is the most work
+-- of the line - loops too show the next 10 points. A choice saved stays.)
 local LINE_NEXT = 10
 local LINE_LENGTHS = { all = true, next10 = true, off = true }
 local function LineLength()
     local v = ns.db.routeLineLength
     if LINE_LENGTHS[v] then return v end
-    return ns.db.routeMode == "loop" and "all" or "next10"
+    return "next10"
 end
 ns.RouteLineLength = LineLength
 

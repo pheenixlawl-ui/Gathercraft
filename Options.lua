@@ -890,7 +890,7 @@ local function Cycle(list, code, delta)
     return list[(index - 1 + delta) % #list + 1].code
 end
 -- Route line length: < Whole route | Next 10 points | Off >, both maps.
--- Not chosen: by route type (Smart: next 10, Loop: whole route).
+-- Not chosen: next 10, for Smart routes and loops (since 0.2.6; up to 0.2.5 a loop's whole route).
 local LINE_LENGTHS = {
     { code = "all", name = "Whole route" },
     { code = "next10", name = "Next 10 points" },
@@ -926,7 +926,7 @@ local function AddLineLength()
     local function Tip(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:AddLine(L["Route line shows"], 1, 0.82, 0)
-        GameTooltip:AddLine(L["On the world map and the minimap. Until you choose: Smart routes show the next 10 points, loops the whole round."], 1, 1, 1, true)
+        GameTooltip:AddLine(L["On the world map and the minimap. Until you choose: the next 10 points, for Smart routes and loops alike."], 1, 1, 1, true)
         GameTooltip:Show()
     end
     local function Change(self)

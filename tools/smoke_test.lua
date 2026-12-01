@@ -19605,7 +19605,7 @@ step("Nodes on a continent map go to their zone; a gather there too (v0.1.17)", 
     ns.NotifyNodesChanged()
     player.map, player.x, player.y = 1412, 0.45, 0.72
 end)
-step("Route line length: next 10 points for Smart, the whole round for Loop, or off (v0.1.17)", function()
+step("Route line length: next 10 points for Smart and for Loop (since 0.2.6), the whole round or off as chosen (v0.1.17)", function()
     player.map, player.x, player.y = 1412, 0.45, 0.72
     ns.db.routeLineHidden, ns.db.routeLineMiniHidden, ns.db.routeLineLength, ns.db.routeMode = nil, nil, nil, nil
     ns.StartRun("herb") advance(2)
@@ -19647,10 +19647,13 @@ step("Route line length: next 10 points for Smart, the whole round for Loop, or 
     ns.db.routeLineLength = "off"
     MINI_PTS = {}
     assert(Dots() == 0 and #MINI_PTS == 0, "off: still a line")
-    -- loop: the whole round by default
+    -- loop: the next 10 points by default too (0.2.6-m4, Sven's order; up to 0.2.5 the whole round); a choice saved stays
     ns.db.routeLineLength = nil
     ns.db.routeMode = "loop"
-    assert(ns.RouteLineLength() == "all", "Loop default: " .. tostring(ns.RouteLineLength()))
+    assert(ns.RouteLineLength() == "next10", "Loop default: " .. tostring(ns.RouteLineLength()))
+    ns.db.routeLineLength = "all"
+    assert(ns.RouteLineLength() == "all", "Loop, the whole round chosen: " .. tostring(ns.RouteLineLength()))
+    ns.db.routeLineLength = nil
     ns.db.routeMode = nil
     ns.StopRun(true)
 end)
