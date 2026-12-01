@@ -21880,6 +21880,121 @@ step("Sync 0.2.4 a16: GathercraftSync is joined behind General - at 8 s when a z
     advance(10)
     if not ok then error(err, 0) end
 end)
+-- (0.2.6 m4b; the tester's login with 0.2.6-m4: GathercraftSync in the game's list as /6 behind General, Trade,
+-- LocalDefense, Services, TradeLocal, all options on - Gathercraft not in it for a long time, "Not in the sharing
+-- channel yet", /gcr ways "waits - not in the public Sync channel"; after a /reload at once) The game joins a channel
+-- of one's own at the login itself, and a join is answered later, not in the call: the number GathercraftSync has
+-- may come after the login join - it is taken when it comes (a channel notice, the list's update), from the game's
+-- number or, where that says none, from the channel list; a join without an answer is tried again later. Before:
+-- the number was read once, right after the join, and nothing read it again - the mock's join answered at once.
+step("Sync 0.2.6 m4b: GathercraftSync's number after the login join is taken when it comes - the game's own channel restored before or after General (/2, /6), listed while GetChannelName says none, a join answered later or not at all", function()
+    local keep = { chan = GetChannelName, join = JoinTemporaryChannel, leave = LeaveChannelByName, list = GetChannelList,
+        server = EnumerateServerChannels, ticker = C_Timer.NewTicker, public = ns.db.sync.public, enabled = ns.db.sync.enabled }
+    local sync
+    for f in pairs(eventFrames.PLAYER_LOGIN or {}) do
+        if eventFrames.CHAT_MSG_ADDON and eventFrames.CHAT_MSG_ADDON[f] and eventFrames.ZONE_CHANGED_NEW_AREA and eventFrames.ZONE_CHANGED_NEW_AREA[f] then
+            sync = f
+        end
+    end
+    assert(sync, "test setup: the Sync module's frame")
+    -- the game's side: the channels listed (name -> number), whether GetChannelName knows GathercraftSync's number,
+    -- and what a join does (answered after `answer` s with a notice and the list's update, or never)
+    local listed, nameKnows, answer, joins, tickers = {}, true, 1, {}, 0
+    local ok, err = pcall(function()
+        GetChannelList = function()
+            local ids = {}
+            for name, id in pairs(listed) do ids[#ids + 1] = { id, name } end
+            table.sort(ids, function(a, b) return a[1] < b[1] end)
+            local t = {}
+            for _, x in ipairs(ids) do t[#t + 1], t[#t + 2], t[#t + 3] = x[1], x[2], false end
+            return unpack(t)
+        end
+        EnumerateServerChannels = function() return "General", "Trade", "LocalDefense", "LookingForGroup" end
+        GetChannelName = function(name)
+            if name == "GathercraftSync" and listed.GathercraftSync and nameKnows then return listed.GathercraftSync, name end
+            return 0
+        end
+        local function Comes(name, id)
+            listed[name] = id
+            fire("CHAT_MSG_CHANNEL_NOTICE", "YOU_JOINED", "", "", id .. ". " .. name, "", "", 0, id, name)
+            fire("CHANNEL_UI_UPDATE")
+        end
+        JoinTemporaryChannel = function(name)
+            joins[#joins + 1] = NOW
+            if listed[name] then return end
+            if answer then C_Timer.After(answer, function() if not listed[name] then Comes(name, 6) end end) end
+        end
+        LeaveChannelByName = function() end
+        C_Timer.NewTicker = function(...) tickers = tickers + 1 return keep.ticker(...) end
+        local function Login(plan)
+            slash("sync off")
+            advance(1)
+            ns.db.sync.enabled, ns.db.sync.public = true, true
+            for k in pairs(joins) do joins[k] = nil end
+            tickers = 0
+            local t0 = NOW
+            sync.__scripts.OnEvent(sync, "PLAYER_LOGIN")
+            local at
+            for i = 1, 600 do -- (150 s)
+                advance(0.25)
+                local s = i * 0.25
+                if plan[s] then plan[s]() end
+                if not at and select(4, ns.SyncSummary()) then at = NOW - t0 end
+            end
+            return at
+        end
+        local zones = function() Comes("General", 1) Comes("Trade", 2) Comes("LocalDefense", 3) Comes("Services", 4) Comes("TradeLocal", 5) end
+        local fails = {}
+        local function Case(what, plan, want, setup)
+            listed, nameKnows, answer = {}, true, 1
+            if setup then setup() end
+            local at = Login(plan)
+            local function check(cond, text) if not cond then fails[#fails + 1] = what .. ": " .. text end end
+            if want == "later" then
+                check(at ~= nil, "never in the channel")
+            else
+                check(at and math.abs(at - want) < 0.01, ("in the channel at %s s (wanted %s)"):format(tostring(at), want))
+            end
+            check(ns.SyncWayChannel() == listed.GathercraftSync, ("the ways' channel %s (wanted %s)"):format(tostring((ns.SyncWayChannel())),
+                tostring(listed.GathercraftSync)))
+            check(ns.WaysSync.State().joined == true, "/gcr ways: not in the public Sync channel")
+            check(tickers == 0, tickers .. " tickers made")
+            check(not (eventFrames.CHANNEL_UI_UPDATE or {})[sync] and not (eventFrames.CHAT_MSG_CHANNEL_NOTICE or {})[sync],
+                "the channel events are still listened to once in the channel")
+        end
+        -- the game restores the own channel before General (/2: Sven's login): in it at 8 s, no join
+        Case("restored at 2 s as /2", { [1] = function() Comes("General", 1) end, [2] = function() Comes("GathercraftSync", 2) end }, 8)
+        -- the game restores it after the zone channels (/6: the tester's login) - after the login join at 8 s
+        Case("restored at 12 s as /6, General at 3 s", { [3] = zones, [12] = function() Comes("GathercraftSync", 6) end }, 12,
+            function() answer = nil end)
+        Case("restored at 40 s as /6, General at 3 s", { [3] = zones, [40] = function() Comes("GathercraftSync", 6) end }, 40,
+            function() answer = nil end)
+        -- in the game's list as /6 while GetChannelName says none: the number from the list
+        Case("listed as /6 at 12 s, GetChannelName says none", { [3] = zones, [12] = function() Comes("GathercraftSync", 6) end }, 12,
+            function() answer, nameKnows = nil, false end)
+        -- the join at 8 s answered 1 s later
+        Case("the join answered 1 s later", { [3] = zones }, 9)
+        -- the join at 8 s never answered: tried again later - answered then
+        local tries = 0
+        Case("the first join not answered, a later one is", { [3] = zones }, "later", function()
+            JoinTemporaryChannel = function(name)
+                joins[#joins + 1] = NOW
+                tries = tries + 1
+                if tries >= 2 and not listed[name] then C_Timer.After(1, function() if not listed[name] then Comes(name, 6) end end) end
+            end
+        end)
+        if not (#joins >= 2 and joins[2] - joins[1] > 0) then
+            fails[#fails + 1] = ("a join without an answer was not tried again (%d joins)"):format(#joins)
+        end
+        assert(#fails == 0, #fails .. " login case(s) wrong:\n" .. table.concat(fails, "\n"))
+    end)
+    GetChannelName, JoinTemporaryChannel, LeaveChannelByName = keep.chan, keep.join, keep.leave
+    GetChannelList, EnumerateServerChannels, C_Timer.NewTicker = keep.list, keep.server, keep.ticker
+    ns.db.sync.enabled, ns.db.sync.public = keep.enabled, keep.public
+    slash("sync on")
+    advance(10)
+    if not ok then error(err, 0) end
+end)
 -- (0.2.4 a21, order 2026-11-28_claude_auftrag_0.2.4-a21; Sven's live test with a20, 28.11.) GathercraftSync on /1 from
 -- an older version: the game keeps a channel of one's own over the logout and joins it at the login itself, before
 -- General; Gathercraft sees "in it already" and joins nothing (a18). Now that is seen - once a zone channel is in the
