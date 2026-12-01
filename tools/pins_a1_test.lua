@@ -174,9 +174,11 @@ return function(part, H)
             end
             if order == "after" then Refresh() end
         end
+        -- (0.2.6-m1c, R4-M1) seen: acquired, shown, the map open - and its look in sight (a world map pin's textures are
+        -- in a frame of its own under its kind's holder: Pins.lua's face)
         function c.Seen(n)
             for icon, pin in pairs(c.acq) do
-                if icon.node == n and pin.icon == icon and icon.__shown and c.open then return true end
+                if icon.node == n and pin.icon == icon and icon.__shown and c.open and (not icon.face or icon.face:IsVisible()) then return true end
             end
             return false
         end
@@ -1912,6 +1914,33 @@ return function(part, H)
                     Done() advance(2)
                     local st6 = ns.PinsPerfStats()
                     assert(st6.over == 0 and st6.peak <= 2.0 + 1e-9, ("R4-M1, 20 chests off: largest frame %.2f ms, %d over 2 ms"):format(st6.peak, st6.over))
+                    -- 7. (0.2.6-m1c, Codex R4-M1 of round 5) 160 chests seen, both costs on (each Hide 0.02 ms, each call
+                    -- of the filter 0.01 ms): the chest box off - in the frame of the rebuild every herb seen, no chest
+                    -- seen, no frame over 2 ms (the Hide calls alone of 160 pins are 3.2 ms: the kind goes in one change,
+                    -- its pins one by one in the frames after); on again - the 160 back, no frame over 2 ms
+                    local ch7 = {}
+                    for i = 1, 160 do ch7[i] = N("o2843", "Battered Chest", "chest", 0.015 + (i % 20) * 0.045, 0.05 + math.floor(i / 20) * 0.06) end
+                    for _, n in ipairs(ch6) do for k = #l6, 1, -1 do if l6[k] == n then table.remove(l6, k) end end end
+                    for _, n in ipairs(ch7) do l6[#l6 + 1] = n end
+                    ns.db.chestsHidden = nil
+                    ns.NotifyNodesChanged() advance(1) Done()
+                    assert(c.Count(ch7) == 160 and c.Count(h6) == 300, ("R4-M1 160, test setup: %d of 160 chests, %d of 300 herbs seen"):format(c.Count(ch7), c.Count(h6)))
+                    for _, off in ipairs({ true, false }) do
+                        local what = off and "160 chests, the chest box off" or "160 chests, the chest box on again"
+                        Costly()
+                        wipe(hid)
+                        ns.PinsPerf(true)
+                        ns.db.chestsHidden = off or nil
+                        ns.NotifyNodesChanged() advance(0.3)
+                        if off then
+                            assert(c.Count(ch7) == 0 and c.Count(h6) == 300 and HidOf(h6) == 0,
+                                ("R4-M1, %s: in the frame of the rebuild %d chests seen, %d of 300 herbs, %d herbs hidden"):format(what, c.Count(ch7), c.Count(h6), HidOf(h6)))
+                        end
+                        Done() advance(2)
+                        local st7 = ns.PinsPerfStats()
+                        assert(st7.over == 0 and st7.peak <= 2.0 + 1e-9, ("R4-M1, %s: largest frame %.2f ms, %d over 2 ms (%d Hide calls)"):format(what, st7.peak, st7.over, HidOf(ch7)))
+                        assert(c.Count(h6) == 300 and c.Count(ch7) == (off and 0 or 160), ("R4-M1, %s, at the end: %d of 300 herbs, %d chests seen"):format(what, c.Count(h6), c.Count(ch7)))
+                    end
                 end)
                 ns.HiddenByProfession = filter6
                 ns.db.chestsHidden = nil
