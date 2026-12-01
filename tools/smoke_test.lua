@@ -42060,6 +42060,7 @@ for _, part in ipairs({
     { "arrow", "the arrow's end: the last straight piece - turns summed up, an arc as a whole, 10 degrees; Codex' 30 degree arcs left and right; a real thread's last bit stays the arrow's end, with the option on and off" },
     { "ride", "Codex' Hyjal probe through all of S1: found, the maps' dots and the arrow on the one list, the progress along it, nothing taken back" },
     { "budget", "the terrain's work as steps of S1's frame - none above 0.25 ms, no frame above 1.0 ms, after S1's own work; Terrain.lua's loader driven by S1's work frame alone: once a frame, after S1, until a deadline" },
+    { "loader", "the integration with Terrain.lua's loader (0.2.6-m2): S1's work frame drives it - alone with 1.25 ms a frame up to ready, behind S1's steps with the rest of the 0.75 ms and a way taken back in the same frame, both orders of the two frame calls, never two portions in a frame; the driver goes mid-way and comes again" },
     { "texts", "the run window's line in every language; the option's switch takes effect at once and is dimmed while S1's own switch is off; one place asks whether the terrain is used; /gcr paths diag" },
 }) do
     step("Terrain T2: " .. part[1] .. " - " .. part[2], function()

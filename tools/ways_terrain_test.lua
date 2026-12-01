@@ -1459,6 +1459,230 @@ return function(part, env)
                 assert(line:find(piece), "the line lacks: " .. piece .. " - " .. line)
             end
         end)
+    elseif part == "loader" then
+        -- (Nachtrag 2, part A - the integration test, with Terrain.lua's own loader of 0.2.6-m2) S1's work frame
+        -- drives the real loader while a run uses S1. The two registered frame calls - S1's work frame and the
+        -- loader's own - are called as the game calls them, in both orders; the loader unpacks Hyjal's real data.
+        -- One clock for both (S1's by the work it counts, 0.0005 ms a piece; a look at the loader's clock costs
+        -- 0.01 ms - it looks every 32 squares and after each row).
+        local FRAME, RESERVE = ns.WaysLimits()
+        local _, _, _, _, _, _, work = ns.WaysState()
+        local function real(W)
+            ns.TerrainReady, ns.TerrainRequest, ns.TerrainClass, ns.TerrainListen = keep.ready, keep.request, keep.class, keep.listen
+            ns.TerrainStep, ns.TerrainSetDriver = keep.step, keep.driver
+            assert(ns.TerrainStep and ns.TerrainSetDriver and ns.TerrainState, "Terrain.lua has no ns.TerrainStep / ns.TerrainSetDriver (0.2.6-m2)")
+            local z = assert(GathercraftTerrainData.zones[2482], "Hyjal's block")
+            local size = HBD.GetZoneSize
+            HBD.GetZoneSize = function(self, m)
+                if m == 2482 then return z.yw, z.yh end
+                return size(self, m)
+            end
+            -- (whatever a part before left unpacked goes: the switch off and on)
+            db.routeTerrainOff = true
+            ns.TerrainOptionChanged()
+            db.routeTerrainOff = nil
+            assert(not ns.TerrainState().ready and not ns.TerrainState().job, "test setup: nothing unpacked, nothing being unpacked")
+        end
+        -- the clock, the loader's calls (through S1: ns.TerrainStep) and the frames
+        local function bench(W)
+            W.Clock("build")
+            local B = { extra = 0, base = diag.ops, calls = {}, ready = {}, frames = 0, both = 0, mostFrame = 0, mostS1 = 0, portions = 0 }
+            local function now() return (diag.ops - B.base) * 0.0005 + B.extra end
+            B.now = now
+            B.keepClock = ns.TerrainClock
+            ns.WaysClock = now
+            ns.TerrainClock = function()
+                B.extra = B.extra + 0.01
+                return now()
+            end
+            -- the portions the loader has done so far, by its own count
+            local function count()
+                local st = ns.TerrainState()
+                return st.job and st.job.frames or (st.ready and st.ready.frames) or 0
+            end
+            -- (a frame is one value of GetTime: the mock calls the frame scripts at every timer's time as well)
+            B.at, B.own = {}, 0
+            local function portion(from, own)
+                local did = count() - from
+                if did > 0 then
+                    local f = GetTime()
+                    B.at[f] = (B.at[f] or 0) + did
+                    if B.at[f] > 1 then B.both = B.both + 1 end
+                    B.portions = B.portions + did
+                    if own then B.own = B.own + did end
+                end
+            end
+            local step = ns.TerrainStep
+            ns.TerrainStep = function(deadline)
+                local t0, frame = now(), GetTime()
+                local sum = select(2, ns.WaysDiag())
+                local from = count()
+                local more = step(deadline)
+                portion(from, false)
+                B.calls[#B.calls + 1] = { frame = frame, room = deadline - t0, took = now() - t0, sum = sum, more = more, n = B.frames }
+                return more
+            end
+            ns.TerrainListen(function(what, id) if what == "ready" then B.ready[#B.ready + 1] = id end end)
+            local workFn = work:GetScript("OnUpdate")
+            -- one frame of the game: both registered calls, the loader's own first (order 1) or S1's first (order 2);
+            -- returns the portions the loader did in it (by its own count of them)
+            function B.frame(order)
+                advance(1 / 60)
+                local t0 = now()
+                local from
+                if order == 1 then
+                    from = count()
+                    ns.TerrainTick()
+                    portion(from, true)
+                end
+                if work:IsShown() then workFn(work, 1 / 60) end
+                if order ~= 1 then
+                    from = count()
+                    ns.TerrainTick()
+                    portion(from, true)
+                end
+                local spent = now() - t0
+                B.frames = B.frames + 1
+                if spent > B.mostFrame then B.mostFrame = spent end
+            end
+            B.count = count
+            function B.done() ns.TerrainClock = B.keepClock end
+            return B
+        end
+        local function calm(fn, B)
+            local ok, err = pcall(fn)
+            B.done()
+            assert(ok, err)
+        end
+
+        -- 1. the loader alone: a run uses S1, S1 has nothing to do (an empty zone without terrain data of its own),
+        -- Hyjal is asked for meanwhile. The loader's own frame call does nothing; S1's work frame gives it 1.25 ms
+        -- a frame, once a frame, until it says "ready" - a job asked for under the driver gets there.
+        run({}, function(W)
+            real(W)
+            local B = bench(W)
+            calm(function()
+                W.At(10, 10)
+                W.Run({ W.Node(30, 10) }, 1)
+                local st = ns.TerrainState()
+                assert(TR.driver and st.driver == true and st.own == false, "a run uses S1: the loader is driven, its own frame rests")
+                assert(not TR.any and d.searches == 0, "test setup: S1 has nothing to search here")
+                for i = #B.calls, 1, -1 do B.calls[i] = nil end
+                assert(ns.TerrainRequest(2482) and ns.TerrainState().own == false, "Hyjal is asked for: a job, and still no frame call of the loader's own")
+                diag.peak = 0
+                local guard = 0
+                while #B.ready == 0 do
+                    guard = guard + 1
+                    assert(guard < 400, "the loader never gets ready under S1's work frame")
+                    B.frame(guard % 2 + 1)
+                end
+                assert(B.ready[1] == 2482 and ns.TerrainReady(2482), "ready: Hyjal")
+                local n = #B.calls
+                assert(n >= 4 and B.both == 0 and B.own == 0, ("%d calls of the loader by S1, never two portions in a frame (%d), none by the loader's own frame call (%d)"):format(n, B.both, B.own))
+                local most = 0
+                for i = 1, n do
+                    local c = B.calls[i]
+                    assert(i == 1 or c.frame ~= B.calls[i - 1].frame, "two calls of the loader in one frame")
+                    assert(Near(c.room, 1.25), ("S1 idle: the loader's own portion, 1.25 ms: %.3f"):format(c.room))
+                    if c.took > most then most = c.took end
+                end
+                assert(most <= 1.25 + 0.05 and B.mostFrame <= 2.0, ("the longest portion %.3f ms, the longest frame of both %.3f ms (2 ms at the most)"):format(most, B.mostFrame))
+                assert(ns.TerrainState().ready.frames == B.portions and B.portions <= n, ("every portion came through S1's call: %d portions, %d calls"):format(B.portions, n))
+                assert(diag.peak < 0.25, ("the loader's time alone is not S1's: S1's largest frame %.3f ms"):format(diag.peak))
+                env.note("MEASURE T2 loader alone", ("Hyjal unpacked under S1's work frame in %d frames, %d portions, the longest %.3f ms, the longest frame %.3f ms (the test's clock)"):format(guard, B.portions, most, B.mostFrame))
+            end, B)
+        end)
+
+        -- 2. the loader and S1 at work, with a way taken back: a large net is being built anew in the background
+        -- while Hyjal is unpacked. S1's steps come first; the loader gets what is left of the 0.75 ms and its time
+        -- counts in S1's frame; taking the way back in such a frame still fits the 1.0 ms. Both orders of the two
+        -- frame calls, frame by frame in turn.
+        do
+            local own = {}
+            for y = 0, 29 do
+                WAYS.Ride(own, line(y % 2 == 0 and 10 or 54, y % 2 == 0 and 54 or 10, 10 + y))
+                if y < 29 then WAYS.Ride(own, { { y % 2 == 0 and 54 or 10, 10 + y }, { y % 2 == 0 and 54 or 10, 11 + y } }) end
+            end
+            run(own, function(W)
+                real(W)
+                W.At(10, 10)
+                W.Run({ W.Node(40, 10) }, 3)
+                assert(W.Read().state == "net", "test setup: a way of the net is shown")
+                local B = bench(W)
+                calm(function()
+                    assert(ns.TerrainRequest(2482), "Hyjal is asked for")
+                    for _ = 1, 50 do ns.PathsChanged(Z, "new") end
+                    local _, net = ns.WaysState()
+                    assert(net.building, "test setup: the net is being built anew")
+                    diag.peak = 0
+                    local guard, busy, shared, took = 0, 0, 0, false
+                    while #B.ready == 0 or net.building do
+                        guard = guard + 1
+                        assert(guard < 3000, "never done: the loader and the build")
+                        local before = #B.calls
+                        B.frame(guard % 2 + 1)
+                        local sum = select(2, ns.WaysDiag())
+                        if net.building then busy = busy + 1 end
+                        local c = B.calls[#B.calls]
+                        if #B.calls > before and c.sum > 0.25 then
+                            -- (S1 worked in this frame: the loader had the rest of the 0.75 ms)
+                            shared = shared + 1
+                            assert(c.room <= FRAME - RESERVE - c.sum + 1e-9 and c.room > 0, ("S1 worked %.3f ms: the loader gets %.3f ms"):format(c.sum, c.room))
+                            assert(c.took <= c.room + 0.05, ("the loader kept its deadline: %.3f of %.3f ms"):format(c.took, c.room))
+                            assert(sum <= FRAME - RESERVE + 0.05, ("S1's frame with the loader in it: %.3f ms"):format(sum))
+                        end
+                        assert(B.both == 0 and B.own == 0, "two portions of the loader in one frame, or one by its own frame call")
+                        if not took and shared >= 3 and #B.calls > before and c.sum > 0.25 and W.Read().state == "net" then
+                            -- the way is taken back in this very frame (you are 200 yd off it; the arrow reads first)
+                            took = true
+                            W.At(10, 18)
+                            local px, py = world()
+                            ns.WaysArrow(ns.run, px, py)
+                            local after = select(2, ns.WaysDiag())
+                            assert(W.Read().state == "line", "test setup: the way is taken back")
+                            assert(after <= FRAME + 1e-9, ("S1's steps, the loader and the way taken back in one frame: %.3f ms"):format(after))
+                        end
+                    end
+                    assert(B.ready[1] == 2482 and took and shared >= 3 and busy >= 10, ("ready; %d frames with S1 at work and the loader behind it, %d frames of the build; the way taken back in one of them: %s"):format(shared, busy, tostring(took)))
+                    assert(B.both == 0 and diag.peak <= FRAME + 1e-9, ("never two portions in a frame; S1's largest frame %.3f ms"):format(diag.peak))
+                    assert(ns.TerrainState().ready.frames == B.portions, "every portion came through S1's call")
+                    env.note("MEASURE T2 loader with S1", ("%d frames; %d with S1's steps first and the loader in the rest; S1's largest frame %.3f ms, the longest frame of both calls %.3f ms (the test's clock)"):format(guard, shared, diag.peak, B.mostFrame))
+                end, B)
+            end)
+        end
+
+        -- 3. the driver goes while the loader is half done (the run ends): the loader's own frame call goes on from
+        -- where the job was - no portion lost, none done twice, S1 calls it no more
+        run({}, function(W)
+            real(W)
+            local B = bench(W)
+            calm(function()
+                W.At(10, 10)
+                W.Run({ W.Node(30, 10) }, 1)
+                assert(ns.TerrainRequest(2482))
+                while B.count() < 2 do B.frame(1) end
+                local st = ns.TerrainState()
+                assert(st.job and st.own == false and B.own == 0, "test setup: two portions done under S1's work frame")
+                local row, calls, under = st.job.row, #B.calls, B.count()
+                ns.StopRun(true)
+                st = ns.TerrainState()
+                assert(not TR.driver and st.driver == false and st.own == true and st.job and st.job.row == row, "the run's end: the loader's own frame runs, the job where it was")
+                local guard = 0
+                while #B.ready == 0 do
+                    guard = guard + 1
+                    assert(guard < 400, "the loader never gets ready on its own")
+                    B.frame(guard % 2 + 1)
+                    local cur = ns.TerrainState()
+                    assert(cur.ready or (cur.job and cur.job.row >= row), "the job began anew")
+                    row = cur.job and cur.job.row or row
+                end
+                local all = ns.TerrainState().ready.frames
+                assert(#B.calls == calls and all > under and B.own >= 1, ("S1 called the loader no more; %d portions of its own followed the %d under S1"):format(all - under, under))
+                -- ... and a new run takes the driving over again
+                W.Run({ W.Node(30, 10) }, 0.2)
+                assert(TR.driver and ns.TerrainState().driver == true, "a new run: driven again")
+            end, B)
+        end)
     else
         error("unknown part: " .. tostring(part))
     end
