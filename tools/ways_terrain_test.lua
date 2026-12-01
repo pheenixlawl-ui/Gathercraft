@@ -831,6 +831,40 @@ return function(part, env)
                 assert(d.searches == 3, "standing: not tried again")
             end)
         end
+        -- 4b. (Codex' build check M1) nine gaps on one way of 700 yd: no upper bound to the stretches of a way - all
+        -- nine are searched one after the other, two open at the most, and all nine are shown
+        do
+            local e = pieces(line(10, 11, 10))
+            for x = 12, 36, 3 do
+                WAYS.Ride(e, { { x, 10 }, { x, 11 } })
+                WAYS.Ride(e, line(x + 1, x + 2, 10))
+            end
+            run(e, function(W)
+                local most, order = 0, {}
+                local step = T.Step
+                T.Step = function(S, budget)
+                    local open = TR.Count()
+                    if open > most then most = open end
+                    if order[#order] ~= TR.cur then order[#order + 1] = TR.cur end
+                    return step(S, budget)
+                end
+                W.At(10, 10)
+                local ok, err = pcall(function()
+                    W.Run({ W.Node(38, 10) }, 8)
+                end)
+                T.Step = step
+                assert(ok, err)
+                local r = W.Read()
+                assert(r.state == "net" and Near(r.yards, 700) and disp.kind == "ter", "test setup: the way over nine gaps: " .. said(W))
+                assert(TR.nsec == 9 and d.searches == 9 and d.found == 9 and d.shown == 9, ("nine stretches, each searched once and shown: %d %d %d %d"):format(TR.nsec, d.searches, d.found, d.shown))
+                assert(most == 2 and #order == 9, ("two open at the most, searched one after the other: %d open, %d searches in a row"):format(most, #order))
+                for i = 1, 9 do
+                    assert(order[i] == TR.secs[i] and TR.secs[i].state == "found", "searched in their order, each found: " .. i)
+                    assert(i == 1 or TR.secs[i - 1].job < TR.secs[i].job, "each with its own running number")
+                end
+                assert(Near(r.points.len, 700), "free ground: the one list is as long as the way: " .. r.points.len)
+            end)
+        end
         -- 5. the squares still being unpacked when the thread is shown: the thread stays, no failure; ready: searched
         run(halfway(), function(W)
             fake.class = cliff(13)

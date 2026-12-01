@@ -4018,7 +4018,7 @@ end
 -- when S1 had nothing to do, the loader's own 1.25 ms. Through ns.TerrainStep(deadline) and
 -- ns.TerrainSetDriver(on) alone (TR.Loader, TR.Drive) - while Terrain.lua has neither, nothing is driven.
 ---------------------------------------------------------------------------
-M.ter = { any = false, shownDirect = false, driver = false, SECONDS = 2, MAX = 8, LOCK_YARDS = 50, LOADER_MS = 1.25 }
+M.ter = { any = false, shownDirect = false, driver = false, SECONDS = 2, LOCK_YARDS = 50, LOADER_MS = 1.25 }
 ;(function()
     local TR, WT = M.ter, ns.WaysTerrain
     local atan2, abs = math.atan2, math.abs
@@ -4030,8 +4030,10 @@ M.ter = { any = false, shownDirect = false, driver = false, SECONDS = 2, MAX = 8
     TR.d = { searches = 0, found = 0, exhausted = 0, limit = 0, time = 0, stale = 0, discarded = 0, pops = 0, most = 0,
         shown = 0, displaced = 0, loads = 0, loadPeak = 0 }
     TR.S = WT and WT.New() or nil
+    -- (build check M1) the stretches of the way shown: as many as it has - no upper bound; the tables are made
+    -- when a way first needs them and kept (eight to begin with). Only two of them are open at a time (TR.Open).
     TR.secs, TR.nsec = {}, 0
-    for i = 1, TR.MAX do TR.secs[i] = { wx = {}, wy = {}, n = 0, state = "none", job = 0 } end
+    for i = 1, 8 do TR.secs[i] = { wx = {}, wy = {}, n = 0, state = "none", job = 0 } end
     TR.locks, TR.lockAt = {}, 0
     for i = 1, 8 do TR.locks[i] = { node = false } end
     TR.view = { wx = {}, wy = {}, cum = {}, raw = {}, n = 0, len = 0, tail = 0, yards = 0 }
@@ -4247,6 +4249,10 @@ M.ter = { any = false, shownDirect = false, driver = false, SECONDS = 2, MAX = 8
     local function NewSection(direct, fixed, sx, sy, gx, gy, a, b)
         local n = TR.nsec + 1
         local sec = TR.secs[n]
+        if not sec then
+            sec = { wx = {}, wy = {}, n = 0, state = "none", job = 0 }
+            TR.secs[n] = sec
+        end
         TR.nsec = n
         sec.direct, sec.fixed, sec.sx, sec.sy, sec.gx, sec.gy, sec.a, sec.b = direct, fixed, sx, sy, gx, gy, a, b
         sec.n, sec.job, sec.usedNet, sec.vis, sec.inc, sec.counted = 0, 0, false, false, false, false
@@ -4281,7 +4287,7 @@ M.ter = { any = false, shownDirect = false, driver = false, SECONDS = 2, MAX = 8
                 if not from then from = i - 1 end
             elseif from then
                 local to = i - 1
-                if raw[to] - raw[from] >= M.PALE_YARDS and raw[to] > behind and TR.nsec < TR.MAX then
+                if raw[to] - raw[from] >= M.PALE_YARDS and raw[to] > behind then
                     NewSection(false, from ~= 1, floor(c.x[from] / TILE), floor(c.y[from] / TILE), floor(c.x[to] / TILE), floor(c.y[to] / TILE),
                         raw[from], raw[to])
                 end
