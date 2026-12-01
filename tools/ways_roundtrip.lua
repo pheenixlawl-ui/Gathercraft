@@ -243,6 +243,24 @@ for zone, list in pairs(due) do
 end
 local steps = 0
 for _, m in ipairs(sent) do steps = steps + m.count end
+-- ((0.2.6-teilen2) the messages' sizes, and the most steps the sender put into any 60 s and into any 60 s plus the
+-- message that followed them - what a receiver's 60 s can hold when that message comes a little early)
+do
+    local most, big, win, winNext = 0, 0, 0, 0
+    for i, m in ipairs(sent) do
+        if m.count > most then most = m.count end
+        if m.count > 160 then big = big + 1 end
+        local sum, j = 0, i
+        while j <= #sent and sent[j].t - m.t < 60 do
+            sum = sum + sent[j].count
+            j = j + 1
+        end
+        if sum > win then win = sum end
+        if sent[j] and sent[j].day == m.day and sum + sent[j].count > winNext then winNext = sum + sent[j].count end
+    end
+    out(("sender, the messages: the largest %d steps, %d of %d over 160 steps; the most steps in 60 s: %d; in 60 s and the message after them: %d\n")
+        :format(most, big, #sent, win, winNext))
+end
 out(("sender, all days: %d messages, %d steps; due pieces not sent: %d; sent twice: %d; in the wrong phase: %d (pieces put back and sent in a second phase: %d of %d); a first phase's message after a second phase's on the same day: %d\n")
     :format(#sent, steps, missing, twice, wrongPhase, laterSent, laterN, order))
 A.said = {}
