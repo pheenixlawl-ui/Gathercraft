@@ -791,6 +791,20 @@ Phase(function(ctx, job, budget)
     local S = ctx.S
     -- (only the copy - what a piece is worth is looked at afterwards. The receiver reads its list of the zone's
     -- pieces fit for the net from the place the step before left it; a read begun anew starts the lists at 0)
+    -- ((0.2.6-t2a) the room the two lists have: a bite never writes past it; when it is used up they get their
+    -- length first, in steps of their own - as your own pieces' copy does it)
+    local room = job.room
+    if not room then
+        room = #S.gk
+        if #S.gv < room then room = #S.gv end
+        job.room = room
+    end
+    local left = room - job.fcand
+    if left <= 0 then
+        BUILD.More(job, room)
+        return 1
+    end
+    if budget > left then budget = left end
     local c, used, done = job.fcopy(job.fzone, S.gk, S.gv, job.fcand, job.fcur, budget)
     if c >= F_MOST then c, done = F_MOST, true end
     job.fcand = c
@@ -800,7 +814,7 @@ Phase(function(ctx, job, budget)
         Next(job)
     end
     return used
-end)
+end, function(ctx, job) return job.need or 0, ctx.S.gk, ctx.S.gv end)
 -- which of them count: a piece inside the grid, where no piece of your own gives the edge
 Phase(function(ctx, job, budget)
     local S = ctx.S
@@ -903,7 +917,9 @@ Phase(function(ctx, job, budget)
         Next(job)
     end
     return last - i + 1
-end)
+-- ((0.2.6-t2a) the four lists get their length before the stages write them - the squares' list has two places a
+-- candidate, the three lists of the choice get as many: places they never use)
+end, function(ctx, job) return 2 * job.fcand, ctx.S.gs, ctx.S.gnew, ctx.S.gb, ctx.S.gacc end)
 Phase(Radix("gs", "gs2", nil, nil, 65536, 1024, "fsq"))
 Phase(Radix("gs2", "gs", nil, nil, 67108864, 1024, "fsq"))
 -- the squares that are none of yours get a number each; a candidate is given the numbers of its squares (0: yours)

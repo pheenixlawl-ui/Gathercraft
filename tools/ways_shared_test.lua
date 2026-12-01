@@ -478,7 +478,8 @@ return function(part, env)
 
             -- 9. (0.2.6-s4a4-4, Codex R3-M1) the candidates' squares: one list a stage. The squares' list and the
             -- three lists of the choice are written in four stages - no step of the phase makes two lists longer
-            -- (in new lists every step makes exactly one longer)
+            -- (0.2.6-t2a: the four lists get their length before the stages, in steps of their own - one list a step;
+            -- the stages' own steps make none longer)
             fresh()
             for x = 30, 69 do put(x, 300, 1, 0) end
             local SQ = Core.BUILD_FOREIGN + 5
@@ -493,11 +494,12 @@ return function(part, env)
                     local l1, l2, l3, l4 = #S9.gs, #S9.gnew, #S9.gb, #S9.gacc
                     Core.BuildStep(ctx9, bite)
                     if at then
-                        steps = steps + 1
+                        if stage ~= 8 then steps = steps + 1 end
                         stages[stage] = (stages[stage] or 0) + 1
                         local grew = (#S9.gs > l1 and 1 or 0) + (#S9.gnew > l2 and 1 or 0) + (#S9.gb > l3 and 1 or 0) + (#S9.gacc > l4 and 1 or 0)
                         if grew > 1 then bad = ("stage %d: %d lists longer in one step"):format(stage, grew) end
-                        if new and grew ~= 1 then bad = ("stage %d: %d lists longer in a step in new lists"):format(stage, grew) end
+                        if stage ~= 8 and grew ~= 0 then bad = ("stage %d: a list got longer while the stage worked"):format(stage) end
+                        if new and stage == 8 and grew ~= 1 and (#S9.gacc < 80) then bad = ("stage 8: %d lists longer in a step in new lists"):format(grew) end
                     end
                 end
                 return ctx9.sets[ctx9.active], stages, steps, bad
@@ -506,7 +508,8 @@ return function(part, env)
             assert(not bad9, bad9)
             assert(stages9[0] == 6 and stages9[1] == 6 and stages9[2] == 6 and stages9[3] == 6 and steps9 == 24,
                 ("40 candidates in bites of 7: four stages of 6 steps each: %s/%s/%s/%s, %d steps"):format(tostring(stages9[0]), tostring(stages9[1]), tostring(stages9[2]), tostring(stages9[3]), steps9))
-            assert(#S9.gs == 80 and #S9.gnew == 40 and #S9.gb == 40 and #S9.gacc == 40, ("the lists' lengths: 80 squares' places, 40 each for the choice: %d, %d, %d, %d"):format(#S9.gs, #S9.gnew, #S9.gb, #S9.gacc))
+            assert(stages9[8] and stages9[8] >= 4, "the four lists' lengths in steps of their own, before the stages: " .. tostring(stages9[8]))
+            assert(#S9.gs == 80 and #S9.gnew == 80 and #S9.gb == 80 and #S9.gacc == 80, ("the lists' lengths: 80 squares' places, and as many for each list of the choice (40 used): %d, %d, %d, %d"):format(#S9.gs, #S9.gnew, #S9.gb, #S9.gacc))
             assert(set9.foreign == 40 and set9.fleft == 0 and text(set9) == text((build(own5()))), ("the net of the build in bites is the net of a build in one go: %d shared pieces"):format(set9.foreign))
             -- ... and every build starts the three lists of the choice at 0: a second build in the same lists, with
             -- other candidates before the 40 (theirs are other places now) and limits that leave most of them out
@@ -602,6 +605,75 @@ return function(part, env)
             S, Q = ctx.S, ctx.Q
             local set4, _, alone4 = stepped(100000)
             assert(text(set4) == whole and alone4 >= 20, "in steps of 100,000: the same net, the same places alone: " .. alone4)
+        end)
+
+    elseif part == "lengths2" then
+        -- (0.2.6-t2a; the order T2, "the two collector steps") The same for the shared pieces' first lists: the
+        -- reader of the store (the build's phase BUILD_FOREIGN: the keys and the values, two lists that grew
+        -- together) and the candidates' squares (BUILD_FOREIGN + 5: the squares' list, and the three lists of the
+        -- choice). With a large store a step of each took 0.25 - 0.32 ms where 0.25 ms is the rule. Now their
+        -- lists get their length first - one list a step, the place behind a power of two alone - and the phases'
+        -- work makes none longer. The net is the same.
+        local F = assert(Core.BUILD_FOREIGN, "no phases of the shared pieces")
+        local own = {}
+        WAYS.Ride(own, line(10, 30, 10))
+        run(own, function(W)
+            -- 5,000 shared pieces fit for the net, in rows
+            for y = 20, 69 do
+                for x = 10, 109 do put(x, y, 1, 0) end
+            end
+            local whole = text((build(own)))
+            local ctx = Core.New()
+            local S = ctx.S
+            local lists = { S.gk, S.gv, S.gs, S.gnew, S.gb, S.gacc }
+            local names = { "gk", "gv", "gs", "gnew", "gb", "gacc" }
+            local function stepped(bite)
+                local job = Core.BuildStart(ctx, own, given())
+                local len = {}
+                for k = 1, #lists do len[k] = #lists[k] end
+                local grew, alone, steps = 0, 0, 0
+                while not job.done do
+                    local ready = Core.BuildReady(ctx)
+                    local phase, stage = job.phase, job.stage
+                    Core.BuildStep(ctx, bite)
+                    steps = steps + 1
+                    assert(steps < 400000, "the build ends")
+                    local changed, which, from, to = 0, nil, nil, nil
+                    for k = 1, #lists do
+                        local n = #lists[k]
+                        if n ~= len[k] then
+                            changed, which, from, to = changed + 1, names[k], len[k], n
+                            len[k] = n
+                        end
+                    end
+                    if changed > 0 and (phase == F or phase == F + 5) then
+                        grew = grew + 1
+                        local where = ("phase %d, stage %d: %s from %d to %d"):format(phase, stage, which, from, to)
+                        assert(changed == 1, "more than one list longer in a step - " .. where)
+                        assert(not ready and stage == 8, "a list got longer while the phase worked - " .. where)
+                        local p = 1024
+                        while p < from do p = p * 2 end
+                        if from >= 1024 and p == from then
+                            assert(to == from + 1, "the place that moves the list is not written alone - " .. where)
+                            alone = alone + 1
+                        elseif to > 1024 then
+                            assert(to <= p, "a step went past the place that moves the list - " .. where)
+                        end
+                    end
+                end
+                return ctx.sets[ctx.active], grew, alone
+            end
+            local set, grew, alone = stepped(50)
+            assert(text(set) == whole and set.foreign == 5000, ("the net of the build in steps is the net of a build in one go: %d shared pieces"):format(set.foreign or -1))
+            assert(#S.gk >= 5000 and #S.gs >= 10000 and grew > 20 and alone >= 12, ("test setup: the two phases' lists got longer in %d steps, %d of them wrote the one place behind a power of two"):format(grew, alone))
+            stepped(50)
+            local set3, grew3 = stepped(50)
+            assert(grew3 == 0 and text(set3) == whole, ("a build into lists that are long enough makes none longer: %d steps did"):format(grew3))
+            ctx = Core.New()
+            S = ctx.S
+            lists = { S.gk, S.gv, S.gs, S.gnew, S.gb, S.gacc }
+            local set4, _, alone4 = stepped(100000)
+            assert(text(set4) == whole and alone4 >= 12, "in steps of 100,000: the same net, the same places alone: " .. alone4)
         end)
 
     elseif part == "priority" then

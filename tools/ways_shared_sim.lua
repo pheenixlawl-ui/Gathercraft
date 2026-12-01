@@ -434,7 +434,10 @@ local function Measure(case)
         if kind == -4 then
             frameKinds = {}
         elseif kind and kind >= 0 then
-            local k = kind >= 100 and (kind % 1000 >= 200 and kind % 1000 or 100) or 0
+            -- ((0.2.6-t2a, Codex' N1 of the base build's check) the kind without its stage: a build's phase with a stage
+            -- (8013) is the build's, not the search's
+            local m = kind % 1000
+            local k = m >= 200 and m or (m >= 100 and 100 or 0)
             local cms = c - (mc or c)
             kN[k] = (kN[k] or 0) + 1
             if cms > (kMax[k] or 0) then kMax[k], kAt[k] = cms, ("kind %d, %d units"):format(kind, used) end

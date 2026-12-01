@@ -41717,7 +41717,7 @@ for _, part in ipairs({ "merge", "window", "quota", "origin", "validate", "store
     end)
 end
 -- (0.2.6, S4a-4) the shared ways in the route's net
-for _, part in ipairs({ "net", "priority", "limits", "booked", "switches", "stamps", "spacing", "timeout", "alone", "changes", "route", "off", "status", "paths", "lengths" }) do
+for _, part in ipairs({ "net", "priority", "limits", "booked", "switches", "stamps", "spacing", "timeout", "alone", "changes", "route", "off", "status", "paths", "lengths", "lengths2" }) do
     step("S4a-4: " .. part, function()
         assert(loadfile(ROOT .. "/tools/ways_shared_test.lua"))()(part, { ns = ns, fire = fire, advance = advance, slash = slash, root = ROOT, WAYS = WAYS, PathsWorld = PathsWorld, player = player })
     end)
