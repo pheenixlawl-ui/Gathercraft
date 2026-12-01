@@ -487,6 +487,77 @@ return function(part, env)
         ns.db.sync.enabled, ns.db.sync.public = keepEnabled, keepPublic
         restore()
         assert(ok, err)
+    elseif part == "fair" then
+        -- (0.2.6 m4b) The passes in turn: the zone that has waited longest goes first - the one sent the longest ago (its
+        -- mark, saved: over logins too), a zone never sent before all. Before: the smallest map number with pieces due -
+        -- who rides more than 2,400 steps a day in a zone of a small number kept a zone of a larger one out for good.
+        -- 3,000 new steps a day in zone 1434, zone 1437 with 1,000 pieces of ten days ago: 1437 goes within a few days.
+        -- The day's limit (2,400) and the sending itself unchanged. Through Sync.lua's send tick and the work frame.
+        local advance = env.advance
+        local out = {}
+        local keepSend, keepState, keepEnabled, keepPublic = C_ChatInfo.SendAddonMessage, W.State, ns.db.sync.enabled, ns.db.sync.public
+        local keepToday = ns.PathsToday
+        local state = { send = true, generation = 1 }
+        local ok, err = pcall(function()
+            advance(80)
+            C_ChatInfo.SendAddonMessage = function(prefix, msg, chan, target)
+                out[#out + 1] = { prefix = prefix, msg = msg, t = GetTime() }
+                return 0
+            end
+            local db = ns.db
+            local sync = db.sync
+            local keepPaths, keepPass, keepShared, keepDay = db.paths, db.waysPass, db.waysShared, db.waysDay
+            local day = keepToday()
+            ns.PathsToday = function() return day end
+            ns.PathsGrid = function(id) if id >= 1434 and id <= 1437 then return 512, 32 end end
+            W.State = function() return state end
+            W.WasTouched = function(_, k) return touched[k] == true end
+            sync.enabled, sync.public = true, true
+            local inner, innerErr = pcall(function()
+                local small, big = {}, {}
+                for i = 0, 999 do big[key(i % 500, 20 + math.floor(i / 500), 5)] = pack(100, 0, day - 10) end
+                db.paths = { zones = { [1434] = { n = 0, e = small }, [1437] = { n = 1000, e = big } } }
+                db.waysPass, db.waysShared, db.waysDay = nil, nil, nil
+                S.Reset()
+                local function ways(zone)
+                    local n = 0
+                    for _, o in ipairs(out) do
+                        if o.prefix == S.PREFIX and W.Decode(o.msg) == zone then n = n + 1 end
+                    end
+                    return n
+                end
+                local row = 0
+                local firstBig
+                for d = 1, 5 do
+                    -- yesterday's 3,000 new steps in the small zone
+                    for _ = 1, 3000 do
+                        small[key(row % 500, math.floor(row / 500) % 20, 5)] = pack(100, 0, day - 1)
+                        row = row + 1
+                    end
+                    local n = 0
+                    for _ in pairs(small) do n = n + 1 end
+                    db.paths.zones[1434].n = n
+                    db.paths.zones[1434].e = small
+                    state.generation = state.generation + 1
+                    -- (every other day a new session, as at a login: the order holds over it - the marks are saved)
+                    if d % 2 == 0 then S.Reset() end
+                    advance(900) -- (15 minutes: the day's 2,400 steps go in 10)
+                    if not firstBig and ways(1437) > 0 then firstBig = d end
+                    day = day + 1
+                end
+                assert(firstBig and firstBig <= 3, ("zone 1437 (old pieces) not sent within 3 days - first on day %s; zone 1434 %d messages, 1437 %d"):format(
+                    tostring(firstBig), ways(1434), ways(1437)))
+                -- the day's limit unchanged: no day over 2,400 steps
+                assert(db.waysDay and db.waysDay.steps <= 2400, "a day over 2,400 steps")
+            end)
+            db.paths, db.waysPass, db.waysShared, db.waysDay = keepPaths, keepPass, keepShared, keepDay
+            S.Reset()
+            if not inner then error(innerErr, 0) end
+        end)
+        C_ChatInfo.SendAddonMessage, W.State, ns.PathsToday = keepSend, keepState, keepToday
+        ns.db.sync.enabled, ns.db.sync.public = keepEnabled, keepPublic
+        restore()
+        assert(ok, err)
     elseif part == "transitions" then
         -- Every line of F4 §F's column "Senden" (with F4.1 Nr. 3), with the real W.State(): the switches, the
         -- channel, a login; also while a zone is being sorted. Whatever happens, no key goes twice and at the

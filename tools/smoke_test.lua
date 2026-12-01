@@ -6266,7 +6266,7 @@ step("Skill plan 2.0: texts in every language, the release 0.2.0 - its what's ne
     -- which stays for players who skip a version. The changelog holds the
     -- current version only: the 0.2.0 section is in the history (tag v0.2.0).
     -- the changelog is 0.2.4's (0.2.3's is in the history, tag v0.2.3); the TOC says the build's version
-    assert(version == "0.2.6-m4", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-m4b", "TOC version: " .. tostring(version))
     version = "0.2.0"
     -- the two files of building block 2 load last: they read the data files only after login
     assert(toc:gsub("\r", ""):match("\nStarter%.lua\nSpawnCounts%.lua\nItemTooltip%.lua\n?$"), "the TOC does not end with Starter.lua, SpawnCounts.lua, ItemTooltip.lua")
@@ -20171,7 +20171,7 @@ end)
 step("What's new: 0.2.4 after an update, in this language and all translations; the README and the changelog of 0.2.4", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- the release 0.2.4 (Sven, 28.11.2026); a 0.2.5 test build: the TOC says its mark, the window checked is 0.2.4's
-    assert(version == "0.2.6-m4", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-m4b", "TOC version: " .. tostring(version))
     version = "0.2.4"
     assert(toc:match("## Interface: (%d+)") == "16001", "TOC interface changed")
     local f = assert(io.open(ROOT .. "/Welcome.lua"))
@@ -22044,6 +22044,121 @@ step("Sync 0.2.4 a16: GathercraftSync is joined behind General - at 8 s when a z
     ns.db.debug = keep.debug
     ns.db.sync.enabled, ns.db.sync.public = keep.enabled, keep.public
     slash("sync on") -- (joined again at the mock's number)
+    advance(10)
+    if not ok then error(err, 0) end
+end)
+-- (0.2.6 m4b; the tester's login with 0.2.6-m4: GathercraftSync in the game's list as /6 behind General, Trade,
+-- LocalDefense, Services, TradeLocal, all options on - Gathercraft not in it for a long time, "Not in the sharing
+-- channel yet", /gcr ways "waits - not in the public Sync channel"; after a /reload at once) The game joins a channel
+-- of one's own at the login itself, and a join is answered later, not in the call: the number GathercraftSync has
+-- may come after the login join - it is taken when it comes (a channel notice, the list's update), from the game's
+-- number or, where that says none, from the channel list; a join without an answer is tried again later. Before:
+-- the number was read once, right after the join, and nothing read it again - the mock's join answered at once.
+step("Sync 0.2.6 m4b: GathercraftSync's number after the login join is taken when it comes - the game's own channel restored before or after General (/2, /6), listed while GetChannelName says none, a join answered later or not at all", function()
+    local keep = { chan = GetChannelName, join = JoinTemporaryChannel, leave = LeaveChannelByName, list = GetChannelList,
+        server = EnumerateServerChannels, ticker = C_Timer.NewTicker, public = ns.db.sync.public, enabled = ns.db.sync.enabled }
+    local sync
+    for f in pairs(eventFrames.PLAYER_LOGIN or {}) do
+        if eventFrames.CHAT_MSG_ADDON and eventFrames.CHAT_MSG_ADDON[f] and eventFrames.ZONE_CHANGED_NEW_AREA and eventFrames.ZONE_CHANGED_NEW_AREA[f] then
+            sync = f
+        end
+    end
+    assert(sync, "test setup: the Sync module's frame")
+    -- the game's side: the channels listed (name -> number), whether GetChannelName knows GathercraftSync's number,
+    -- and what a join does (answered after `answer` s with a notice and the list's update, or never)
+    local listed, nameKnows, answer, joins, tickers = {}, true, 1, {}, 0
+    local ok, err = pcall(function()
+        GetChannelList = function()
+            local ids = {}
+            for name, id in pairs(listed) do ids[#ids + 1] = { id, name } end
+            table.sort(ids, function(a, b) return a[1] < b[1] end)
+            local t = {}
+            for _, x in ipairs(ids) do t[#t + 1], t[#t + 2], t[#t + 3] = x[1], x[2], false end
+            return unpack(t)
+        end
+        EnumerateServerChannels = function() return "General", "Trade", "LocalDefense", "LookingForGroup" end
+        GetChannelName = function(name)
+            if name == "GathercraftSync" and listed.GathercraftSync and nameKnows then return listed.GathercraftSync, name end
+            return 0
+        end
+        local function Comes(name, id)
+            listed[name] = id
+            fire("CHAT_MSG_CHANNEL_NOTICE", "YOU_JOINED", "", "", id .. ". " .. name, "", "", 0, id, name)
+            fire("CHANNEL_UI_UPDATE")
+        end
+        JoinTemporaryChannel = function(name)
+            joins[#joins + 1] = NOW
+            if listed[name] then return end
+            if answer then C_Timer.After(answer, function() if not listed[name] then Comes(name, 6) end end) end
+        end
+        LeaveChannelByName = function() end
+        C_Timer.NewTicker = function(...) tickers = tickers + 1 return keep.ticker(...) end
+        local function Login(plan)
+            slash("sync off")
+            advance(1)
+            ns.db.sync.enabled, ns.db.sync.public = true, true
+            for k in pairs(joins) do joins[k] = nil end
+            tickers = 0
+            local t0 = NOW
+            sync.__scripts.OnEvent(sync, "PLAYER_LOGIN")
+            local at
+            for i = 1, 600 do -- (150 s)
+                advance(0.25)
+                local s = i * 0.25
+                if plan[s] then plan[s]() end
+                if not at and select(4, ns.SyncSummary()) then at = NOW - t0 end
+            end
+            return at
+        end
+        local zones = function() Comes("General", 1) Comes("Trade", 2) Comes("LocalDefense", 3) Comes("Services", 4) Comes("TradeLocal", 5) end
+        local fails = {}
+        local function Case(what, plan, want, setup)
+            listed, nameKnows, answer = {}, true, 1
+            if setup then setup() end
+            local at = Login(plan)
+            local function check(cond, text) if not cond then fails[#fails + 1] = what .. ": " .. text end end
+            if want == "later" then
+                check(at ~= nil, "never in the channel")
+            else
+                check(at and math.abs(at - want) < 0.01, ("in the channel at %s s (wanted %s)"):format(tostring(at), want))
+            end
+            check(ns.SyncWayChannel() == listed.GathercraftSync, ("the ways' channel %s (wanted %s)"):format(tostring((ns.SyncWayChannel())),
+                tostring(listed.GathercraftSync)))
+            check(ns.WaysSync.State().joined == true, "/gcr ways: not in the public Sync channel")
+            check(tickers == 0, tickers .. " tickers made")
+            check(not (eventFrames.CHANNEL_UI_UPDATE or {})[sync] and not (eventFrames.CHAT_MSG_CHANNEL_NOTICE or {})[sync],
+                "the channel events are still listened to once in the channel")
+        end
+        -- the game restores the own channel before General (/2: Sven's login): in it at 8 s, no join
+        Case("restored at 2 s as /2", { [1] = function() Comes("General", 1) end, [2] = function() Comes("GathercraftSync", 2) end }, 8)
+        -- the game restores it after the zone channels (/6: the tester's login) - after the login join at 8 s
+        Case("restored at 12 s as /6, General at 3 s", { [3] = zones, [12] = function() Comes("GathercraftSync", 6) end }, 12,
+            function() answer = nil end)
+        Case("restored at 40 s as /6, General at 3 s", { [3] = zones, [40] = function() Comes("GathercraftSync", 6) end }, 40,
+            function() answer = nil end)
+        -- in the game's list as /6 while GetChannelName says none: the number from the list
+        Case("listed as /6 at 12 s, GetChannelName says none", { [3] = zones, [12] = function() Comes("GathercraftSync", 6) end }, 12,
+            function() answer, nameKnows = nil, false end)
+        -- the join at 8 s answered 1 s later
+        Case("the join answered 1 s later", { [3] = zones }, 9)
+        -- the join at 8 s never answered: tried again later - answered then
+        local tries = 0
+        Case("the first join not answered, a later one is", { [3] = zones }, "later", function()
+            JoinTemporaryChannel = function(name)
+                joins[#joins + 1] = NOW
+                tries = tries + 1
+                if tries >= 2 and not listed[name] then C_Timer.After(1, function() if not listed[name] then Comes(name, 6) end end) end
+            end
+        end)
+        if not (#joins >= 2 and joins[2] - joins[1] > 0) then
+            fails[#fails + 1] = ("a join without an answer was not tried again (%d joins)"):format(#joins)
+        end
+        assert(#fails == 0, #fails .. " login case(s) wrong:\n" .. table.concat(fails, "\n"))
+    end)
+    GetChannelName, JoinTemporaryChannel, LeaveChannelByName = keep.chan, keep.join, keep.leave
+    GetChannelList, EnumerateServerChannels, C_Timer.NewTicker = keep.list, keep.server, keep.ticker
+    ns.db.sync.enabled, ns.db.sync.public = keep.enabled, keep.public
+    slash("sync on")
     advance(10)
     if not ok then error(err, 0) end
 end)
@@ -28644,7 +28759,7 @@ step("Farm for plan: every text in nine languages with the same placeholders, th
     -- The order's part 6; concept test 10 (long names in all 11 language
     -- codes). Since the release 0.2.0 the changelog and "What's new" name it.
     local toc = assert(io.open(ROOT .. "/Gathercraft.toc")):read("*a")
-    assert(toc:match("## Version: ([%w%.%-]+)") == "0.2.6-m4", "TOC version: " .. tostring(toc:match("## Version: ([%w%.%-]+)"))) -- (0.2.2, 0.2.3, 0.2.4)
+    assert(toc:match("## Version: ([%w%.%-]+)") == "0.2.6-m4b", "TOC version: " .. tostring(toc:match("## Version: ([%w%.%-]+)"))) -- (0.2.2, 0.2.3, 0.2.4)
     local function Read(name) return assert(io.open(ROOT .. "/" .. name)):read("*a") end
     local farm = Read("PlanFarm.lua")
     -- ---- the texts: every L["..."] of PlanFarm.lua, the reasons it looks up, and the three in Route.lua and UI.lua
@@ -31545,7 +31660,7 @@ end)
 step("Version 0.2.1: the TOC says it, /gcr shows it, the What's new window of 0.2.1 once after 0.2.0, 0.2.1-a1 or 0.1.23 (0.2.1)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- the TOC says the build's version (own step); the window checked is 0.2.1's
-    assert(version == "0.2.6-m4", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-m4b", "TOC version: " .. tostring(version))
     version = "0.2.1"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.1, none for the test build
@@ -32913,7 +33028,7 @@ end)
 step("Version 0.2.2: the TOC says it, /gcr shows it, the What's new window of 0.2.2 once after 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.2)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.5 test build: the TOC says its mark (own step); the window checked is 0.2.2's
-    assert(version == "0.2.6-m4", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-m4b", "TOC version: " .. tostring(version))
     version = "0.2.2"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.2, none for a test build
@@ -32955,7 +33070,7 @@ end)
 step("Version 0.2.3: the TOC says it, /gcr shows it, the What's new window of 0.2.3 once after 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.3)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.5 test build: the TOC says its mark (own step); the window checked is 0.2.3's
-    assert(version == "0.2.6-m4", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-m4b", "TOC version: " .. tostring(version))
     version = "0.2.3"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.3, none for a test build; 0.2.2's stays
@@ -33024,7 +33139,7 @@ end)
 step("Version 0.2.4: the TOC says it, /gcr shows it, the What's new window of 0.2.4 once after 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.4)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.5 test build: the TOC says its mark (own step); the window checked is 0.2.4's
-    assert(version == "0.2.6-m4", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-m4b", "TOC version: " .. tostring(version))
     version = "0.2.4"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.4, none for a test build; 0.2.3's and 0.2.2's stay
@@ -33111,15 +33226,16 @@ end)
 -- 0.2.6-syncdiag for the live test of the ways sync: "invalid" by its cause in /gcr ways and /gcr ways heard.
 -- 0.2.6-syncfix1 for the fix of the ways sync after the live test of 0.2.6-m3 (a pass left open from yesterday, a sender without a realm).
 -- 0.2.6-m4 for dev-0.2.6-karte (0.2.6-karte1 and its follow-ups), dev-0.2.6-t2 (0.2.6-t2e) and dev-0.2.6-syncfix (0.2.6-syncfix1) merged into dev-0.2.6 on 0.2.6-m3; the route line's default is the next 10 points for loops too.
+-- 0.2.6-m4b for the release: GathercraftSync's number taken when it comes after the login join, the passes in turn by how long they waited.
 -- No What's new window for them - not after the release 0.2.4 either (its window is not shown again), and not after
 -- 0.2.3 (a test build has no What's new of its own): 0.2.5, its changelog and its What's new come with its release commit.
-step("Version 0.2.6-m4: the TOC says it, /gcr shows it, no What's new window after 0.2.6-syncfix1, 0.2.6-syncdiag, 0.2.6-t2e, 0.2.6-t2d, 0.2.6-t2c, 0.2.6-karte1, 0.2.6-m3, 0.2.6-t2b, 0.2.6-m2, 0.2.6-t2a, 0.2.6-luft2, 0.2.6-m1c, 0.2.6-terrain2, 0.2.6-m1b, 0.2.6-m1, 0.2.6-luft1, 0.2.6-terrain1, 0.2.6-pins6, 0.2.6-pins5, 0.2.6-pins4, 0.2.6-pins3, 0.2.6-pins2, 0.2.6-pins1, 0.2.6-s4a4-4, 0.2.6-s4a4-3, 0.2.6-s4a4-2, 0.2.6-a1, 0.2.5-a10, 0.2.5-a9, 0.2.5-a8, 0.2.5-a7, 0.2.5-a6, 0.2.5-a5, 0.2.5-a4, 0.2.5-a3, 0.2.5-a2, 0.2.5-a1, 0.2.4, 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0, 0.1.23", function()
+step("Version 0.2.6-m4b: the TOC says it, /gcr shows it, no What's new window after 0.2.6-m4, 0.2.6-syncfix1, 0.2.6-syncdiag, 0.2.6-t2e, 0.2.6-t2d, 0.2.6-t2c, 0.2.6-karte1, 0.2.6-m3, 0.2.6-t2b, 0.2.6-m2, 0.2.6-t2a, 0.2.6-luft2, 0.2.6-m1c, 0.2.6-terrain2, 0.2.6-m1b, 0.2.6-m1, 0.2.6-luft1, 0.2.6-terrain1, 0.2.6-pins6, 0.2.6-pins5, 0.2.6-pins4, 0.2.6-pins3, 0.2.6-pins2, 0.2.6-pins1, 0.2.6-s4a4-4, 0.2.6-s4a4-3, 0.2.6-s4a4-2, 0.2.6-a1, 0.2.5-a10, 0.2.5-a9, 0.2.5-a8, 0.2.5-a7, 0.2.5-a6, 0.2.5-a5, 0.2.5-a4, 0.2.5-a3, 0.2.5-a2, 0.2.5-a1, 0.2.4, 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0, 0.1.23", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
-    assert(version == "0.2.6-m4", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-m4b", "TOC version: " .. tostring(version))
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has no entry for it, nor for 0.2.5 yet: the build is not a release; 0.2.4's, 0.2.3's and 0.2.2's stay
     local welcome = Read("Welcome.lua")
-    for _, mark in ipairs({ "0.2.3-a1", "0.2.3-a2", "0.2.3-a3", "0.2.3-a4", "0.2.3-a5", "0.2.3-a6", "0.2.3-a7", "0.2.3-a8", "0.2.3-a9", "0.2.3-a10", "0.2.3-a11", "0.2.3-a12", "0.2.3-a13", "0.2.3-a14", "0.2.4-a1", "0.2.4-a2", "0.2.4-a3", "0.2.4-a4", "0.2.4-a5", "0.2.4-a6", "0.2.4-a7", "0.2.4-a8", "0.2.4-a9", "0.2.4-a10", "0.2.4-a11", "0.2.4-a12", "0.2.4-a13", "0.2.4-a14", "0.2.4-a15", "0.2.4-a16", "0.2.4-a17", "0.2.4-a18", "0.2.4-a19", "0.2.4-a20", "0.2.4-a21", "0.2.5-a1", "0.2.5-a2", "0.2.5-a3", "0.2.5-a4", "0.2.5-a5", "0.2.5-a6", "0.2.5-a7", "0.2.5-a8", "0.2.5-a9", "0.2.5-a10", "0.2.5", "0.2.6-a1", "0.2.6-s4a4-2", "0.2.6-s4a4-3", "0.2.6-s4a4-4", "0.2.6-luft1", "0.2.6", "0.2.6-pins1", "0.2.6-pins2", "0.2.6-pins3", "0.2.6-pins4", "0.2.6-pins5", "0.2.6-pins6", "0.2.6-terrain1", "0.2.6-terrain2", "0.2.6-syncdiag", "0.2.6-syncfix1" }) do
+    for _, mark in ipairs({ "0.2.3-a1", "0.2.3-a2", "0.2.3-a3", "0.2.3-a4", "0.2.3-a5", "0.2.3-a6", "0.2.3-a7", "0.2.3-a8", "0.2.3-a9", "0.2.3-a10", "0.2.3-a11", "0.2.3-a12", "0.2.3-a13", "0.2.3-a14", "0.2.4-a1", "0.2.4-a2", "0.2.4-a3", "0.2.4-a4", "0.2.4-a5", "0.2.4-a6", "0.2.4-a7", "0.2.4-a8", "0.2.4-a9", "0.2.4-a10", "0.2.4-a11", "0.2.4-a12", "0.2.4-a13", "0.2.4-a14", "0.2.4-a15", "0.2.4-a16", "0.2.4-a17", "0.2.4-a18", "0.2.4-a19", "0.2.4-a20", "0.2.4-a21", "0.2.5-a1", "0.2.5-a2", "0.2.5-a3", "0.2.5-a4", "0.2.5-a5", "0.2.5-a6", "0.2.5-a7", "0.2.5-a8", "0.2.5-a9", "0.2.5-a10", "0.2.5", "0.2.6-a1", "0.2.6-s4a4-2", "0.2.6-s4a4-3", "0.2.6-s4a4-4", "0.2.6-luft1", "0.2.6", "0.2.6-pins1", "0.2.6-pins2", "0.2.6-pins3", "0.2.6-pins4", "0.2.6-pins5", "0.2.6-pins6", "0.2.6-terrain1", "0.2.6-terrain2", "0.2.6-syncdiag", "0.2.6-syncfix1", "0.2.6-m4b" }) do
         assert(not welcome:find('["' .. mark .. '"]', 1, true), "Welcome.lua has a What's new entry for " .. mark)
     end
     assert(welcome:find('["0.2.4"]', 1, true) and welcome:find('["0.2.3"]', 1, true) and welcome:find('["0.2.2"]', 1, true),
@@ -33136,14 +33252,14 @@ step("Version 0.2.6-m4: the TOC says it, /gcr shows it, no What's new window aft
     local ok, err = pcall(function()
         C_AddOns.GetAddOnMetadata = function(_, field) if field == "Version" then return version end end
         ns.freshInstall = false
-        for _, before in ipairs({ "0.2.6-syncfix1", "0.2.6-syncdiag", "0.2.6-t2e", "0.2.6-t2d", "0.2.6-t2c", "0.2.6-karte1", "0.2.6-m3", "0.2.6-t2b", "0.2.6-m2", "0.2.6-t2a", "0.2.6-luft2", "0.2.6-m1c", "0.2.6-terrain2", "0.2.6-m1b", "0.2.6-m1", "0.2.6-luft1", "0.2.6-terrain1", "0.2.6-pins6", "0.2.6-pins5", "0.2.6-pins4", "0.2.6-pins3", "0.2.6-pins2", "0.2.6-pins1", "0.2.6-s4a4-4", "0.2.6-s4a4-3", "0.2.6-s4a4-2", "0.2.6-a1", "0.2.5-a10", "0.2.5-a9", "0.2.5-a8", "0.2.5-a7", "0.2.5-a6", "0.2.5-a5", "0.2.5-a4", "0.2.5-a3", "0.2.5-a2", "0.2.5-a1", "0.2.4", "0.2.4-a21", "0.2.4-a20", "0.2.4-a19", "0.2.4-a18", "0.2.4-a17", "0.2.4-a16", "0.2.4-a15", "0.2.4-a14", "0.2.4-a13", "0.2.4-a12", "0.2.4-a11", "0.2.4-a10", "0.2.4-a9", "0.2.4-a8", "0.2.4-a7", "0.2.4-a6", "0.2.4-a5", "0.2.4-a4", "0.2.4-a3", "0.2.4-a2", "0.2.4-a1", "0.2.3", "0.2.3-a14", "0.2.3-a13", "0.2.3-a12", "0.2.3-a11", "0.2.3-a10", "0.2.3-a9", "0.2.3-a8", "0.2.3-a7", "0.2.3-a6", "0.2.3-a5", "0.2.3-a4", "0.2.3-a3", "0.2.3-a2", "0.2.3-a1", "0.2.2", "0.2.2-a8", "0.2.2-a7", "0.2.2-a6", "0.2.2-a5", "0.2.2-a4", "0.2.2-a3", "0.2.2-a2", "0.2.2-a1", "0.2.1", "0.2.1-a1", "0.2.0", "0.1.23" }) do
+        for _, before in ipairs({ "0.2.6-m4", "0.2.6-syncfix1", "0.2.6-syncdiag", "0.2.6-t2e", "0.2.6-t2d", "0.2.6-t2c", "0.2.6-karte1", "0.2.6-m3", "0.2.6-t2b", "0.2.6-m2", "0.2.6-t2a", "0.2.6-luft2", "0.2.6-m1c", "0.2.6-terrain2", "0.2.6-m1b", "0.2.6-m1", "0.2.6-luft1", "0.2.6-terrain1", "0.2.6-pins6", "0.2.6-pins5", "0.2.6-pins4", "0.2.6-pins3", "0.2.6-pins2", "0.2.6-pins1", "0.2.6-s4a4-4", "0.2.6-s4a4-3", "0.2.6-s4a4-2", "0.2.6-a1", "0.2.5-a10", "0.2.5-a9", "0.2.5-a8", "0.2.5-a7", "0.2.5-a6", "0.2.5-a5", "0.2.5-a4", "0.2.5-a3", "0.2.5-a2", "0.2.5-a1", "0.2.4", "0.2.4-a21", "0.2.4-a20", "0.2.4-a19", "0.2.4-a18", "0.2.4-a17", "0.2.4-a16", "0.2.4-a15", "0.2.4-a14", "0.2.4-a13", "0.2.4-a12", "0.2.4-a11", "0.2.4-a10", "0.2.4-a9", "0.2.4-a8", "0.2.4-a7", "0.2.4-a6", "0.2.4-a5", "0.2.4-a4", "0.2.4-a3", "0.2.4-a2", "0.2.4-a1", "0.2.3", "0.2.3-a14", "0.2.3-a13", "0.2.3-a12", "0.2.3-a11", "0.2.3-a10", "0.2.3-a9", "0.2.3-a8", "0.2.3-a7", "0.2.3-a6", "0.2.3-a5", "0.2.3-a4", "0.2.3-a3", "0.2.3-a2", "0.2.3-a1", "0.2.2", "0.2.2-a8", "0.2.2-a7", "0.2.2-a6", "0.2.2-a5", "0.2.2-a4", "0.2.2-a3", "0.2.2-a2", "0.2.2-a1", "0.2.1", "0.2.1-a1", "0.2.0", "0.1.23" }) do
             local win = _G.GathercraftWhatsNew
             if win then win:Hide() end
             ns.db.lastVersion = before
             ns.WelcomeOnLogin()
             win = _G.GathercraftWhatsNew
             assert(not (win and win:IsShown()), "a What's new window after " .. before)
-            assert(ns.db.lastVersion == "0.2.6-m4", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
+            assert(ns.db.lastVersion == "0.2.6-m4b", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
         end
     end)
     local win = _G.GathercraftWhatsNew
@@ -42492,7 +42608,7 @@ for _,part in ipairs({"format", "identity", "touch", "controls"}) do
     end)
 end
 -- (0.2.5 a3) S4a-2: sending the ways
-for _, part in ipairs({ "passes", "send", "batch", "transitions", "notice", "receive", "ping", "status", "budget", "channel", "origin", "restfirst", "chain", "reload", "frame", "encoder", "foreign", "rebuild", "secret", "heardlog", "keepfree" }) do
+for _, part in ipairs({ "passes", "send", "batch", "fair", "transitions", "notice", "receive", "ping", "status", "budget", "channel", "origin", "restfirst", "chain", "reload", "frame", "encoder", "foreign", "rebuild", "secret", "heardlog", "keepfree" }) do
     step("S4a-2: " .. part, function()
         assert(loadfile(ROOT .. "/tools/ways_send_test.lua"))()(part, { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note, timers = timers })
     end)
