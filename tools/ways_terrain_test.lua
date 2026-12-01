@@ -972,6 +972,12 @@ return function(part, env)
                 for k in pairs(d) do d[k] = 0 end
                 W.At(14, 10)
                 W.Run({ W.Node(10, 10) }, 3)
+                -- ((0.2.6-t2) a kind of step starts at 8 pieces now and grows from there: the search to its limit takes
+                -- some frames more of the mock's)
+                for _ = 1, 40 do
+                    if d.limit > 0 then break end
+                    advance(0.5)
+                end
                 -- (the east side has more than 8,000 squares: the search ends at its limit)
                 assert(W.Read().state == "net" and d.searches == 1 and d.limit == 1 and d.found == 0 and disp.kind == "thread", ("westwards the falls free nothing: %d searches, %d at the limit, %s"):format(d.searches, d.limit, disp.kind))
             end)

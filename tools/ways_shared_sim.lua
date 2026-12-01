@@ -35,9 +35,13 @@
 -- rest (201), the dots (202, 203), the thread (204) - are timed the same way, through the core's M.mark; S1's work
 -- frames above 1.0 ms are shown with the kinds of their steps. case=long: a ridden stair of 400 steps that turns at
 -- every middle, ways of up to 10,000 yd on it.
+-- (0.2.6-t2, Sven's live test of m3: steps of 1.0 and 2.1 ms in the game) slow=5: both clocks go five times as
+-- fast - the addon sees a Lua five times as slow as this one, and sets its steps by that. dot=0.06: placing a dot
+-- of the line on a map costs that many ms of the clocks (in the game it is HereBeDragons' work and the frames'; the
+-- mock's costs nothing), taking one off a third of it; conv=0.004: a point put into world yards.
 local ROOT = arg[1]
 assert(ROOT, "usage: ways_shared_sim.lua <Gathercraft folder> mode=sim|measure [...]")
-local opts = { mode = "sim", variant = "all", case = "all", seed = 1, requests = 40, gc = "run" }
+local opts = { mode = "sim", variant = "all", case = "all", seed = 1, requests = 40, gc = "run", slow = 1, dot = 0, conv = 0 }
 for i = 2, #arg do
     local k, v = arg[i]:match("^(%w+)=(.+)$")
     if k and opts[k] ~= nil then opts[k] = tonumber(v) or v end
@@ -82,6 +86,14 @@ do
     end
     Cpu = Cpu or Clock
 end
+-- (slow, dot, conv) the clocks the addon and the tool read: the real ones times `slow`, and what the maps' work costs
+local EXTRA = 0
+MAPCALLS = 0 -- (dots placed on and taken off the maps, counted by the mock's functions)
+if opts.slow ~= 1 or opts.dot > 0 or opts.conv > 0 then
+    local wall, cpu, slow = Clock, Cpu, opts.slow
+    Clock = function() return wall() * slow + EXTRA end
+    Cpu = function() return cpu() * slow + EXTRA end
+end
 
 local function Pack(count, cost, falls) return ((falls * 1024 + cost) * 256 + count) * 16384 + 300 end
 local function Key(tx, ty, dx, dy) return (ty * GRID + tx) * 9 + (dy + 1) * 3 + (dx + 1) end
@@ -106,7 +118,7 @@ local function World(e)
     local ns, player = H.ns, H.player
     local HBD = LibStub("HereBeDragons-2.0")
     HBD.GetZoneSize = function(_, map) if map >= Z and map <= Z + 9 then return ZW, ZH end return 0, 0 end
-    HBD.GetWorldCoordinatesFromZone = function(_, x, y) return x * ZW + OFF, y * ZH, 1 end
+    HBD.GetWorldCoordinatesFromZone = function(_, x, y) EXTRA = EXTRA + opts.conv return x * ZW + OFF, y * ZH, 1 end
     HBD.GetPlayerWorldPosition = function() return player.x * ZW + OFF, player.y * ZH, 1 end
     H.profs[1][2], H.profs[1][3], H.profs[2][2], H.profs[2][3] = 300, 300, 300, 300
     GetChannelName = function(name) if name == "GathercraftSync" then return 7, name end return 0 end
@@ -127,7 +139,11 @@ local function World(e)
     WorldMapFrame:Show()
     local P = LibStub("HereBeDragons-Pins-2.0")
     for _, name in ipairs({ "AddMinimapIconWorld", "AddWorldMapIconWorld", "RemoveMinimapIcon", "RemoveWorldMapIcon", "RemoveAllWorldMapIcons", "RemoveAllMinimapIcons" }) do
-        P[name] = function() end
+        local cost = name:find("^Add") and opts.dot or opts.dot / 3
+        P[name] = function()
+            EXTRA = EXTRA + cost
+            MAPCALLS = MAPCALLS + 1
+        end
     end
     local T = { H = H, ns = ns, player = player, db = db, pieces = pieces, R = ns.WaysReceive, S = ns.WaysSend, WS = ns.WaysSync }
     local work = select(7, ns.WaysState())
@@ -429,8 +445,19 @@ local function Measure(case)
     -- (0.2.6-luft2) every step of S1's work by its kind (the build's steps are the phases above, here kind 0)
     local kN, kMax, kOver, kAt = {}, {}, {}, {}
     local mc, frameKinds, longFrames = nil, {}, {}
+    -- (0.2.6-t2) ... and by the addon's own count (what /gcr perf shows as "longest step"): the longest step of
+    -- each kind, its units and the calls to the maps made inside it; the ways in from outside (kind nil) as well
+    local aMax, aAt, aCalls = {}, {}, MAPCALLS
+    T.aMax, T.aAt = aMax, aAt
     Core.mark = function(kind, used, ms)
         local c = Cpu()
+        do
+            local k = kind == nil and "in" or kind
+            if type(k) == "string" or k >= 0 then
+                if ms and ms > (aMax[k] or 0) then aMax[k], aAt[k] = ms, ("%s units, %d map calls"):format(tostring(used), MAPCALLS - aCalls) end
+            end
+            aCalls = MAPCALLS
+        end
         if kind == -4 then
             frameKinds = {}
         elseif kind and kind >= 0 then
@@ -646,6 +673,21 @@ local function Measure(case)
             :format(T.syncFrames, T.syncOver, T.syncPeak, T.syncCpuOver, T.syncCpuPeak))
     end
     if opts.gc == "stop" then collectgarbage("restart") end
+    do
+        local ks, o = {}, select(5, ns.WaysState())
+        for k, v in pairs(o) do if k >= 200 and k < 1000 then ks[#ks + 1] = k .. "=" .. v end end
+        table.sort(ks)
+        out(("  the settings of the kinds from 200 on (units a step): %s; line options: world hidden %s, minimap hidden %s, length %s\n"):format(table.concat(ks, " "), tostring(db.routeLineHidden), tostring(db.routeLineMiniHidden), tostring(ns.RouteLineLength and ns.RouteLineLength())))
+    end
+    do
+        local ks = {}
+        for k in pairs(T.aMax) do ks[#ks + 1] = k end
+        table.sort(ks, function(a, b) return T.aMax[a] > T.aMax[b] end)
+        local t3 = {}
+        for i = 1, math.min(8, #ks) do t3[#t3 + 1] = ("kind %s %.3f ms (%s)"):format(tostring(ks[i]), T.aMax[ks[i]], T.aAt[ks[i]]) end
+        out(("  the longest steps by the addon's own count, by kind: %s\n"):format(table.concat(t3, "; ")))
+    end
+    out(("  the maps: %d dots placed or taken off; the addon's own count: largest frame %.3f ms, longest step %.3f ms\n"):format(MAPCALLS, d.peak, d.step))
     out(("  in all: %d frames, S1 above 1.0 ms: %d; counted by the addon: %d requests, %d given up, %d late, %d dropped, %d builds, %d over the limits\n")
         :format(T.frames, T.over, d.requests, d.cancelled, d.late, d.dropped, d.builds, d.over))
     ns.StopRun(true)

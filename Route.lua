@@ -1377,7 +1377,7 @@ local function WaysStep(ops)
         -- ((luft1) the faint stretches, gone through by an index as the dots go forwards)
         local st = way.style
         local sa, sb, sn, si = st and st.a, st and st.b, st and st.n or 0, wh.si
-        local used = 0
+        local used, free = 0, 0
         while used < ops do
             -- (0.2.4 a7, S1.1 B1) no more points put into world yards in this step than Ways.lua allows (16)
             if ns.WaysMapFull and ns.WaysMapFull() then break end
@@ -1400,12 +1400,28 @@ local function WaysStep(ops)
             local len = cum[s + 1] - cum[s]
             local t = len > 0 and (arc - cum[s]) / len or 0
             local x, y = wx[s] + (wx[s + 1] - wx[s]) * t, wy[s] + (wy[s + 1] - wy[s]) * t
+            -- ((0.2.6-t2, Sven's live test of m3) A step's work is counted in calls to the maps, not in dots: a
+            -- dot on both maps is two pieces of work, one on a single map one. A dot that no longer fits into the
+            -- step waits for the next one - but a step always places one dot. A dot that does not exist yet is
+            -- made first, two pieces of work of its own: made in one step, put on the maps in the next if need be.
+            -- A dot on no map (the world map closed, beyond the minimap's reach) is no piece of work - it cost
+            -- next to nothing, and counted, a row of them made the step's setting grow until 16 and more dots
+            -- were put on the maps in one step; eight of them at the most in a step.)
+            if not waysWorld[i + 1] then
+                waysWorld[i + 1], waysMini[i + 1] = MakeDot(), MakeDot(true)
+                used = used + 2
+                if used >= ops then break end
+            end
+            local onMini = wh.mini and arc <= wh.miniArc and (not clear or clear(x, y))
+            local cost = (wh.world and 1 or 0) + (onMini and 1 or 0)
+            if cost == 0 then
+                if free >= 8 then break end
+                free = free + 1
+            elseif used > 0 and used + cost > ops then
+                break
+            end
             i = i + 1
             local w, m = waysWorld[i], waysMini[i]
-            if not w then
-                w, m = MakeDot(), MakeDot(true)
-                waysWorld[i], waysMini[i] = w, m
-            end
             w:SetSize(style.map, style.map)
             m:SetSize(style.mini, style.mini)
             local alpha = pale and PALE_ALPHA or DOT_ALPHA
@@ -1419,7 +1435,7 @@ local function WaysStep(ops)
             else
                 w.tex:Hide()
             end
-            if wh.mini and arc <= wh.miniArc and (not clear or clear(x, y)) then
+            if onMini then
                 HBDPins:AddMinimapIconWorld(WAYS_REF, m, wh.instance, x, y, false)
                 if i > wh.reg then wh.reg = i end
                 m.tex:Show()
@@ -1428,7 +1444,7 @@ local function WaysStep(ops)
             end
             if i > wh.top then wh.top = i end
             arc = arc + spacing
-            used = used + 1
+            used = used + cost
             end
         end
         wh.i, wh.arc, wh.s, wh.si = i, arc, s, si

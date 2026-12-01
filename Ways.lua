@@ -3132,7 +3132,10 @@ local REQUEST_SECONDS = 2  -- a request not done by then is given up
 local BUILD_SECONDS = 5    -- ... a build
 local REBUILD_PIECES = 50  -- this many new pieces in the zone: the net is built anew
 local REVISE_SECONDS = 10  -- (0.2.6-s4a4-2) between the starts of two builds asked for by booked messages of shared ways
-local OPS_MIN, OPS_MAX = 16, 200000
+-- (0.2.6-t2, Sven's live test of m3: steps of 1.0 and 2.1 ms in the game) A step may shrink to ONE piece of work:
+-- the least was 16, and 16 dots put on the maps (HereBeDragons' work and the frames') or 16 pieces in a Lua several
+-- times slower than the tests' are far more than a step may take.
+local OPS_MIN, OPS_MAX = 1, 200000
 local STEPS_MAX = 64       -- steps in one frame at the most (a clock that stands still must not hold the frame)
 
 local AnySecret = ns.AnySecret
@@ -3146,7 +3149,7 @@ local function Clock() return (ns.WaysClock or debugprofilestop)() end
 M.mark = nil
 
 -- The frame sum: what S1 took in the frame going on (a frame is one value of GetTime)
-local frameAt, frameSum = -1, 0
+local frameAt, frameSum, frameSteps = -1, 0, 0
 local diag = { peak = 0, step = 0, requests = 0, cancelled = 0, late = 0, over = 0, builds = 0, invalid = 0, dropped = 0, ops = 0,
     -- (0.2.6, S4a-4) revisions: booked messages (and releases) that asked for a new build; (R1) alone: builds that
     -- ended with your own net alone because the shared pieces did not fit with their connectors after four more
@@ -3159,15 +3162,17 @@ local diag = { peak = 0, step = 0, requests = 0, cancelled = 0, late = 0, over =
     -- (0.2.4 a9 R1, Codex M3) the generation of way each of the four way counters counted last: a way counts once,
     -- however often it is drawn (kept with new kinds of edge: drawn anew); shown, it counts among the ways too
     -- (published before the counters were reset)
-    wayGen = -1, shownGen = -1, roundGen = -1, arcGen = -1 }
+    wayGen = -1, shownGen = -1, roundGen = -1, arcGen = -1,
+    -- (0.2.6-t2) the longest step's kind and work; each kind's longest step; of the largest frame: its steps' part
+    stepKind = 0, stepUsed = 0, byKind = {}, peakSteps = 0 }
 local function Frame()
     local now = GetTime()
-    if now ~= frameAt then frameAt, frameSum = now, 0 end
+    if now ~= frameAt then frameAt, frameSum, frameSteps = now, 0, 0 end
 end
 local function Spend(ms)
     Frame()
     frameSum = frameSum + ms
-    if frameSum > diag.peak then diag.peak = frameSum end
+    if frameSum > diag.peak then diag.peak, diag.peakSteps = frameSum, frameSteps end
 end
 -- (0.2.4 r1, Codex S1-N1) Every way in from outside counts its own work into the frame's sum,
 -- once: a call made while another one is counting (the run window's line asked for while a
@@ -3437,8 +3442,9 @@ work:Hide()
 -- how many operations a step of each kind of work does (set by the clock as it goes). (0.2.4 a9 R1, Codex M2) A kind
 -- is a phase of the build or the search and its stage (a radix sort's five stages cost a piece of work very
 -- differently - counting, spreading - and shared one setting: after a cheap step it doubled and the dear one ran
--- over), or one of the other kinds of work. A kind starts at 32 pieces at the most and grows by a quarter at the most.
-local OPS_FIRST = 32
+-- over), or one of the other kinds of work. A kind starts at 8 pieces at the most ((0.2.6-t2) it was 32: a first
+-- step is done before the clock has said what a piece costs here) and grows by a quarter at the most.
+local OPS_FIRST = 8
 local ops = {}
 local function Ops(kind, first, stageStart)
     local n = ops[kind]
@@ -3457,7 +3463,9 @@ local function Ops(kind, first, stageStart)
     return n
 end
 local function Tune(kind, used, ms)
-    if ms > diag.step then diag.step = ms end
+    -- ((0.2.6-t2) the longest step with its kind and work, and the longest of each kind: /gcr paths diag)
+    if ms > diag.step then diag.step, diag.stepKind, diag.stepUsed = ms, kind, used end
+    if ms > (diag.byKind[kind] or 0) then diag.byKind[kind] = ms end
     local n = ops[kind]
     if ms <= 0 or used < 1 or not n then return end -- ((t2a) a kind without a setting: a step that only decides)
     local want = floor(used * STEP_AIM_MS / ms)
@@ -3466,6 +3474,10 @@ local function Tune(kind, used, ms)
     local up = n + floor(n / 4)
     if up < n + 1 then up = n + 1 end
     if want > up then want = up end
+    -- ((0.2.6-t2) more only after a step that did at least half of what it was allowed (the terrain's search does
+    -- half steps): one that ended early - nothing left to do, dots that are on no map, the maps' points of the step
+    -- used up - says nothing about what a full one costs, and a row of such steps let the setting grow without end)
+    if want > n and used * 2 < n then return end
     ops[kind] = want
 end
 
@@ -4726,29 +4738,39 @@ M.ter = { any = false, shownDirect = false, driver = false, SECONDS = 2, LOCK_YA
             return used + 1
         end
         -- (6) the list is whole: shown, if everything it was made for is still there
-        TR.comp = nil
+        -- ((0.2.6-t2, Sven's live test of m3) in two steps: first the arrow's end on the new list (6) - it reads
+        -- only the list that is not shown yet -, then the showing itself (7). Both look whether everything the list
+        -- was made for is still there: a step of other work may lie between them.)
         if net.pub.fz or net.bld.fz then FS.Foreign() end
         if not (TR.base == b and TR.BaseHolds() and TR.Enabled()) or o.n < 2 then
+            TR.comp = nil
             if TR.base == b and not TR.BaseHolds() then TR.Reset() end
             return 1
         end
         for i = 1, TR.nsec do
             local s = TR.secs[i]
             if s.inc and s.state ~= "found" then
+                TR.comp = nil
                 TR.StartComp()
                 return 1
             end
         end
-        o.len = o.cum[o.n]
-        local exit = huge
-        if way then
-            o.yards = nav.core.front.yards
-            if c.last.b < nav.core.cf.raw[nav.core.cf.n] - 1e-6 then exit = bv.tail end
-        else
-            o.yards = o.len
+        if c.ph == 6 then
+            o.len = o.cum[o.n]
+            local exit = huge
+            if way then
+                o.yards = nav.core.front.yards
+                if c.last.b < nav.core.cf.raw[nav.core.cf.n] - 1e-6 then exit = bv.tail end
+            else
+                o.yards = o.len
+            end
+            local st, pts = TR.Straight(o)
+            o.tail = st < exit and st or exit
+            c.ph = 7
+            return pts + 1
         end
-        local st, pts = TR.Straight(o)
-        o.tail = st < exit and st or exit
+        TR.comp = nil
+        local pts = 0
         TR.back, TR.view = TR.view, o
         for i = 1, TR.nsec do
             local s = TR.secs[i]
@@ -4818,7 +4840,7 @@ M.ter = { any = false, shownDirect = false, driver = false, SECONDS = 2, LOCK_YA
             return 210, 1
         end
         if TR.scan then return 210, ScanStep(Ops(210, 64)) end
-        if TR.conv then return 215, ConvStep(Ops(215, 8)) end
+        if TR.conv then return 215, ConvStep(Ops(215, 4)) end
         if TR.comp then return 216, CompStep(Ops(216, 8)) end
         local now = GetTime()
         local sec = TR.cur
@@ -4853,8 +4875,9 @@ M.ter = { any = false, shownDirect = false, driver = false, SECONDS = 2, LOCK_YA
             -- (the search itself in half steps: what a square costs differs by a factor of three from one place to
             -- the next - the net asked for an edge, a row of squares met for the first time - and a step must stay
             -- below 0.25 ms; measured, tools/ways_shared_sim.lua case=terrain. The frame's sum is what limits the work.)
+            -- ((0.2.6-t2) down to one square a step: the least was eight)
             n = floor(n / 2)
-            if n < 8 then n = 8 end
+            if n < 1 then n = 1 end
         end
         local used = WT.Step(S, n)
         if S.done then Finish(sec) end
@@ -5145,7 +5168,7 @@ local function Step()
         local pending = drawer and drawer.Pending()
         if pending == 2 then
             convStep = M.convs -- (the maps' points of this step, see MAP_POINTS)
-            return 202, drawer.Step(Ops(202, 6))
+            return 202, drawer.Step(Ops(202, 1))
         end
         -- (S1.1 B5) the thread of the way shown, after the request and the dots (F4.1 §B: fourth)
         if threadWant then
@@ -5158,7 +5181,7 @@ local function Step()
                 local kind, used = M.ter.Step()
                 if kind then return kind, used end
             end
-            if pending then return 203, drawer.Step(Ops(203, 20)) end
+            if pending then return 203, drawer.Step(Ops(203, 2)) end
             return
         end
         local job = ctx.job
@@ -5226,7 +5249,7 @@ local function Step()
             local b = nav.core.back
             local x, y, wx, wy, n = b.x, b.y, b.wx, b.wy, b.n
             local i = req.i
-            local last = i + Ops(200, 16)
+            local last = i + Ops(200, 4)
             if last > n then last = n end
             local w, h, mapID = net.w, net.h, req.map
             for j = i + 1, last do
@@ -5346,6 +5369,7 @@ local function Work()
         local t1 = Clock()
         local ms = t1 - t0
         t0 = t1
+        frameSteps = frameSteps + ms
         Spend(ms)
         Tune(kind, used, ms)
         if M.mark then M.mark(kind, used, ms) end
@@ -5532,7 +5556,38 @@ ns.WaysTerrainChanged = Wrap("Ways", function()
     if ns.UpdateRunSource then ns.UpdateRunSource() end
 end)
 -- /gcr paths diag (Paths.lua): the terrain's line
-ns.WaysTerrainDiag = function() M.ter.Diag() end
+-- ((0.2.6-t2) and the steps' line: which kind of step was the longest - /gcr perf says only how long. The kinds:
+-- 1-99 a phase of the net's build (+1000 x its stage), 100-199 a phase of the search for a way, 200 a way's points
+-- put into world yards, 201 the check of a way's rest, 202 dots put on the maps, 203 dots taken off, 204 the thread,
+-- 210-216 the way around terrain (scan, search, lengths, trace, smoothing, world points, the one list).)
+local function KindName(kind)
+    local m = kind % 1000
+    if m >= 210 and m <= 216 then return "terrain"
+    elseif m == 204 then return "thread"
+    elseif m == 203 then return "dots off"
+    elseif m == 202 then return "dots on"
+    elseif m == 201 then return "rest check"
+    elseif m == 200 then return "points"
+    elseif m >= 100 then return "search"
+    end
+    return "build"
+end
+ns.WaysTerrainDiag = function()
+    M.ter.Diag()
+    -- (the five longest, picked one by one: a few dozen kinds at the most, and only when the line is asked for)
+    local parts, taken = {}, {}
+    for i = 1, 5 do
+        local best
+        for k, ms in pairs(diag.byKind) do
+            if not taken[k] and (not best or ms > diag.byKind[best] or (ms == diag.byKind[best] and k < best)) then best = k end
+        end
+        if not best then break end
+        taken[best] = true
+        parts[i] = ("%d (%s) %.2f ms"):format(best, KindName(best), diag.byKind[best])
+    end
+    print(("Gathercraft paths diag, steps (since /gcr perf on or its reset): the longest step %.2f ms - kind %d (%s), %d pieces of work; the longest of each kind: %s; the largest frame %.2f ms, %.2f ms of it steps, the rest ways in from outside and the loader")
+        :format(diag.step, diag.stepKind, KindName(diag.stepKind), diag.stepUsed, #parts > 0 and table.concat(parts, ", ") or "none", diag.peak, diag.peakSteps))
+end
 
 -- Route.lua has dots to place or to take off: the work goes on
 ns.WaysWork = function() work:Show() end
@@ -5589,6 +5644,8 @@ ns.WaysPerf = function(reset)
         diag.ways, diag.shown, diag.arcs, diag.sharp, diag.roundWays, diag.arcWays = 0, 0, 0, 0, 0, 0
         diag.wayGen, diag.shownGen, diag.roundGen, diag.arcGen = -1, -1, -1, -1
         diag.revisions, diag.alone, diag.stale = 0, 0, 0
+        diag.stepKind, diag.stepUsed, diag.peakSteps = 0, 0, 0
+        for k in pairs(diag.byKind) do diag.byKind[k] = nil end
         return
     end
     return ("ways: largest frame %.2f ms (limit %.1f), longest step %.2f ms, %d requests (%d given up, %d late, %d dropped), %d builds (%d over the limits), %d taken back at once; %d threads (%d repaired), %d on the straight line (%d counter, %d guard, %d other), %d booked; a change of what is shown read %d distances at the most; %d of %d ways shown as a thread; corners: %d drawn round, %d left sharp by the check; %d of %d ways with a corner to round have an arc; shared ways: %d booked changes, %d builds begun again or not used, %d times your own net alone at the edges' limit")
