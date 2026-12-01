@@ -12,6 +12,7 @@ return function(part, env)
         self = W.SelfID, getTime = GetTime, print = ns.Print, limits = {} }
     for k, v in pairs(R.LIMITS) do keep.limits[k] = v end
     local touched, printed = {}, {}
+    local gridOff = {} -- (zones whose size the map does not give now)
     local TODAY = 5000
     local ME, B, C, D = 7001, 11, 22, 33 -- sender codes: the own one and three other characters'
     -- the switches as W.State() says them: Sync, the public channel, Share and Use on
@@ -27,7 +28,8 @@ return function(part, env)
             all[zone] = { n = n, e = e }
         end
         ns.db = { paths = { zones = all }, sync = { enabled = true, public = true }, waysShareNotices = {} }
-        ns.PathsGrid = function(id) if id >= 1434 and id <= 1441 then return 512, 64 end end
+        for k in pairs(gridOff) do gridOff[k] = nil end
+        ns.PathsGrid = function(id) if id >= 1434 and id <= 1441 and not gridOff[id] then return 512, 64 end end
         ns.PathsToday = function() return TODAY end
         W.WasTouched = function(_, k) return touched[k] == true end
         W.State = function() return state end
@@ -741,9 +743,11 @@ return function(part, env)
 
     elseif part == "status" then
         run(function()
-            -- (F2 §1 "Diagnose") /gcr ways: what was sent today, of it new or better and confirmed elsewhere, and the
-            -- confirmed pieces waiting. Steps are booked when they went, once - a failed send, a message made anew,
-            -- a new session and a new day count nothing twice (Codex round 1 M4).
+            -- (F2 §1 "Diagnose"; Codex' check of 0.2.6-teilen2, V3) /gcr ways: what was sent today, of it sent first
+            -- and sent after it was held back, and the pieces held back that wait - the phases of the sending, not
+            -- what a piece is worth (a piece sent first because the list was full is not "new or better"). Steps are
+            -- booked when they went, once - a failed send, a message made anew, a new session and a new day count
+            -- nothing twice (Codex round 1 M4).
             local e = {}
             for x = 0, 9 do e[key(x, 2, 5)] = pack(100, 0, TODAY - 5) end
             setup({ [1434] = e }, TODAY)
@@ -758,7 +762,7 @@ return function(part, env)
             local function want(sent, first, second, waiting, where)
                 local text = lines()
                 local a = (L["Ways sent today: %d of %d steps."]):format(sent, 4800)
-                local b = (L["  Of them new or better: %d, confirmed elsewhere: %d. Confirmed pieces waiting: %d."]):format(first, second, waiting)
+                local b = (L["  Of them sent first: %d, held back and sent later: %d. Held back and waiting: %d."]):format(first, second, waiting)
                 assert(text:find(a, 1, true), where .. ": no line '" .. a .. "' in:\n" .. text)
                 assert(text:find(b, 1, true), where .. ": no line '" .. b .. "' in:\n" .. text)
             end
@@ -781,12 +785,24 @@ return function(part, env)
             want(10, 6, 4, 0, "after a new session")
             TODAY = TODAY + 1
             want(0, 0, 0, 0, "the next day")
+            -- (Codex' probe) 2,002 pieces, all confirmed and none better: 2,000 are held back, two go at once because
+            -- the list is full - "sent first: 2", and nothing says they were new or better
+            local big = {}
+            for i = 0, 2001 do big[key(i % 500, 2 + math.floor(i / 500), 5)] = pack(100, 0, TODAY - 5) end
+            setup({ [1434] = big }, TODAY)
+            for k in pairs(big) do confirm(1434, k, { B, C }) end
+            look()
+            m = pump()
+            assert(m and m.steps == 2, "test setup: two pieces went at once")
+            want(2, 2, 0, 2000, "the list full")
+            local text = lines()
+            assert(not text:lower():find("new or better", 1, true) and not text:lower():find("confirmed elsewhere", 1, true), "the line still says what the pieces are worth:\n" .. text)
             -- every language has the line, with its three numbers
             for _, loc in ipairs({ "deDE", "esES", "frFR", "itIT", "koKR", "ptBR", "ruRU", "zhCN", "zhTW" }) do
                 local f = assert(io.open(env.root .. "/Locales/" .. loc .. ".lua", "rb"))
                 local text = f:read("*a")
                 f:close()
-                local at = text:find('["  Of them new or better: %d, confirmed elsewhere: %d. Confirmed pieces waiting: %d."] = "', 1, true)
+                local at = text:find('["  Of them sent first: %d, held back and sent later: %d. Held back and waiting: %d."] = "', 1, true)
                 assert(at, loc .. ": the line is not translated")
                 local line = text:match('= "([^\r\n]*)",', at)
                 local n = select(2, tostring(line):gsub("%%d", ""))
@@ -916,8 +932,10 @@ return function(part, env)
                     assert(p and p.phase == 2, case .. ": test setup: the pass is in its second phase")
                 end
                 results[#results + 1] = { case = case, cpu = cpuMost, wall = wallMost, over = over, frames = frames, apart = setApart }
-                env.note("MEASURE smart sharing frame", ("%s: 8,000 own pieces (2,000 due), the store of 30,000 full, 5 runs: the most in a frame %.3f ms CPU, %.3f ms wall; %d frames over 0.5 ms CPU; %d frames set apart (thread off the CPU); %d frames in the last run"):format(
-                    case, cpuMost, wallMost, over, setApart, frames))
+                -- (the numbers first: the mock cuts a note at a fixed length. 8,000 own pieces, 2,000 due and spread, the
+                -- store of 30,000 full, 5 runs)
+                env.note("MEASURE smart frame", ("%s: %.3f ms CPU, %.3f wall, %d over 0.5 ms, %d apart, %d frames"):format(
+                    case == "all due pieces confirmed" and "all confirmed" or "third + W", cpuMost, wallMost, over, setApart, frames))
             end
             for _, r in ipairs(results) do
                 assert(r.over == 0, ("%s: %d frames of WaysSync over 0.5 ms by the CPU time, the most %.3f ms"):format(r.case, r.over, r.cpu))
@@ -961,6 +979,422 @@ return function(part, env)
             end
             assert(got == 60 and R.Total() - before == 60, "every piece arrived once: " .. got)
         end)
+
+    elseif part == "grid" then
+        -- (Codex' check of 0.2.6-teilen2, B1) The zone's size is not known for a while (Paths.lua allows that): no key
+        -- can be looked at then - none may be taken for gone, nothing may close. Before: every key was "outside the
+        -- grid", a key put back left the list as if its piece were gone, the pass closed and the mark was set - the
+        -- piece was never sent, on no later day either.
+        run(function()
+            local k = key(10, 2, 5)
+            -- 1. Codex' probe: one piece, confirmed by two others, put back; phase 2 and the list are saved. A new
+            -- session, and the map gives no size: the list and the mark stay. The size back: the piece goes, once.
+            setup({ [1434] = { [k] = pack(100, 0, TODAY - 5) } }, TODAY)
+            confirm(1434, k, { B, C })
+            look()
+            work()
+            assert(passOf(1434) and passOf(1434).phase == 2 and laterN(1434) == 1, "test setup: the piece put back, phase 2")
+            S.Reset()
+            R.Reset()
+            look()
+            gridOff[1434] = true
+            assert(pump() == nil, "a message went for a zone without a size")
+            assert(passOf(1434) and laterN(1434) == 1 and passOf(1434).later[1] == k and not mark(1434),
+                ("without the zone's size: the list and the mark stay (pass %s, %d put back, mark %s)"):format(tostring(passOf(1434) ~= nil), laterN(1434), tostring(mark(1434))))
+            gridOff[1434] = nil
+            clockAt = clockAt + 15
+            local m = pump()
+            assert(m and m.later and m.steps == 1 and m.keys[1] == k, "the size is back: the piece put back goes")
+            work()
+            assert(mark(1434) == TODAY - 1 and passOf(1434) == nil and ns.db.waysDay.steps == 1, "... once, and the zone closes")
+            -- ... and on no later day again
+            TODAY = TODAY + 1
+            S.Reset()
+            assert(pump() == nil and ns.db.waysDay.steps == 1, "the piece went again on the next day")
+            -- the same over a day's change and a new session while the size is missing (Codex: "0 messages" for good)
+            setup({ [1434] = { [k] = pack(100, 0, TODAY - 5) } }, TODAY)
+            confirm(1434, k, { B, C })
+            look()
+            work()
+            gridOff[1434] = true
+            S.Reset()
+            work()
+            TODAY = TODAY + 1
+            S.Reset()
+            R.Reset()
+            look()
+            work()
+            assert(laterN(1434) == 1 and not mark(1434), "a day and a session without the size: the list and the mark stay")
+            gridOff[1434] = nil
+            S.Reset()
+            m = pump()
+            assert(m and m.later and m.keys[1] == k, "the size back after a day: the piece goes")
+            -- 2. a zone whose size is not known from the start: nothing is sent, nothing closed, no mark; the size
+            -- there: all of it goes once
+            local e = {}
+            for x = 0, 9 do e[key(x, 2, 5)] = pack(100, 0, TODAY - 5) end
+            setup({ [1434] = e }, TODAY)
+            look()
+            gridOff[1434] = true
+            assert(pump() == nil and not mark(1434), "a zone without a size was sent or closed")
+            gridOff[1434] = nil
+            clockAt = clockAt + 15
+            local all = drain()
+            local seen, n = keysOf(all)
+            assert(n == 10 and mark(1434) == TODAY - 1, ("the size there: the ten pieces go once (%d)"):format(n))
+            -- 3. the size goes in the middle of a first phase: the cursor stays, nothing closes; back: the rest goes
+            e = {}
+            for i = 0, 599 do e[key(i % 300, 2 + math.floor(i / 300), 5)] = pack(100, 0, TODAY - 5) end
+            setup({ [1434] = e }, TODAY)
+            look()
+            m = pump()
+            assert(m and m.steps > 0 and passOf(1434), "test setup: the first message of 600 pieces")
+            local cursor = passOf(1434).cursor
+            gridOff[1434] = true
+            S.Drop(false) -- (what was made for the zone is made anew: the size is asked for when a message is made)
+            assert(pump() == nil and passOf(1434) and passOf(1434).cursor == cursor and not mark(1434), "the size gone mid-pass: the cursor moved or the zone closed")
+            gridOff[1434] = nil
+            clockAt = clockAt + 15
+            all = drain()
+            all[#all + 1] = m
+            seen, n = keysOf(all)
+            assert(n == 600 and mark(1434) == TODAY - 1, ("the size back: every piece once (%d of 600)"):format(n))
+            -- 4. zones without a size hold no place: three of them with passes, a fourth with its size and pieces due
+            -- - it is sent
+            local z = {}
+            for zone = 1434, 1437 do
+                z[zone] = {}
+                for x = 0, 4 do z[zone][key(x, 2, 5)] = pack(100, 0, TODAY - 5) end
+            end
+            setup(z, TODAY)
+            look()
+            ns.db.waysPass = {}
+            for zone = 1434, 1436 do
+                ns.db.waysPass[zone] = { cut = TODAY, cursor = -1, rest = {}, phase = 1 }
+                gridOff[zone] = true
+            end
+            m = pump()
+            assert(m and m.zone == 1437 and m.steps == 5, "three passes of zones without a size hold the places: the fourth zone is not sent")
+            for zone = 1434, 1436 do
+                assert(passOf(zone) and passOf(zone).cursor == -1 and not mark(zone), "a pass of a zone without a size was worked or closed: " .. zone)
+                gridOff[zone] = nil
+            end
+            clockAt = clockAt + 15
+            all = drain()
+            seen, n = keysOf(all)
+            assert(n == 15, "the three zones go when their size is there: " .. n)
+            -- 5. a piece really taken out of the own ways leaves the list - as before (its own test)
+            setup({ [1434] = { [k] = pack(100, 0, TODAY - 5), [key(11, 2, 5)] = pack(100, 0, TODAY - 5) } }, TODAY)
+            confirm(1434, k, { B, C })
+            confirm(1434, key(11, 2, 5), { B, C })
+            look()
+            work()
+            assert(laterN(1434) == 2, "test setup: two pieces put back")
+            ns.db.paths.zones[1434].e[k] = nil
+            ns.db.paths.zones[1434].n = 1
+            m = pump()
+            assert(m and m.later and m.steps == 1 and m.keys[1] == key(11, 2, 5), "the piece that is there goes, the one taken out does not")
+            work()
+            assert(mark(1434) == TODAY - 1 and passOf(1434) == nil, "the piece taken out left the list: the zone closes")
+            -- 6. a piece outside a size that IS known is never sent and holds nothing - as before
+            setup({ [1434] = { [k] = pack(100, 0, TODAY - 5), [key(600, 2, 5)] = pack(100, 0, TODAY - 5) } }, TODAY)
+            look()
+            all = drain()
+            seen, n = keysOf(all)
+            assert(n == 1 and seen[k] and mark(1434) == TODAY - 1, "a piece outside the known size: not sent, the zone closes")
+        end)
+
+    elseif part == "rest" then
+        -- (Codex' check of 0.2.6-teilen2, V1) What rest holds and may go again takes its step as any piece does; and
+        -- what may go as first work goes before any second phase's message - also when it waits in the rest of a
+        -- pass that is in its second phase. With the own sender code not known a piece is step 1.
+        run(function()
+            local k1, k2, k3 = key(1, 2, 5), key(2, 2, 5), key(3, 2, 5)
+            -- 1. Codex' probe: a piece left out (touched) is in rest; a new day and session - now two others have
+            -- confirmed it: step 2. It is put back, not sent from rest in the first phase.
+            local e = { [k1] = pack(100, 0, TODAY - 5), [k2] = pack(100, 0, TODAY - 5), [k3] = pack(100, 0, TODAY - 5) }
+            setup({ [1434] = e }, TODAY)
+            look()
+            touched[k1] = true
+            local m = pump()
+            assert(m and m.steps == 2 and has(passOf(1434).rest, k1), "test setup: two sent, the touched piece in rest")
+            touched[k1] = nil
+            TODAY = TODAY + 1
+            S.Reset()
+            R.Reset()
+            confirm(1434, k1, { B, C })
+            look()
+            assert(S.Tier(1434, k1, e[k1]) == 2, "test setup: the piece is step 2 now")
+            local all = drain()
+            assert(#all == 1 and all[1].later and not all[1].fromRest and all[1].keys[1] == k1,
+                ("a piece of rest that is step 2 goes in the second phase, not from rest in the first (%d messages, later %s, from rest %s)"):format(#all, tostring(all[1] and all[1].later), tostring(all[1] and all[1].fromRest)))
+            assert(mark(1434) and passOf(1434) == nil, "the zone closed")
+            -- ... a piece of rest that is step 1 goes from rest, as before
+            e = { [k1] = pack(100, 0, TODAY - 5), [k2] = pack(100, 0, TODAY - 5) }
+            setup({ [1434] = e }, TODAY)
+            look()
+            touched[k1] = true
+            m = pump()
+            touched[k1] = nil
+            S.Reset()
+            m = pump()
+            assert(m and m.fromRest and not m.later and m.keys[1] == k1, "a piece of rest that is not confirmed goes from rest")
+            -- 2. two passes in their second phase are saved: zone 1434 with pieces put back; zone 1435 with pieces put
+            -- back and one piece in rest that may go again and is not confirmed. That piece is first work: it goes
+            -- before any message of a second phase - of either zone.
+            local z = { [1434] = {}, [1435] = {} }
+            for x = 0, 4 do
+                z[1434][key(x, 2, 5)] = pack(100, 0, TODAY - 5)
+                z[1435][key(x, 2, 5)] = pack(100, 0, TODAY - 5)
+            end
+            local kR = key(9, 2, 5)
+            z[1435][kR] = pack(100, 0, TODAY - 5)
+            setup(z, TODAY)
+            for zone = 1434, 1435 do
+                for x = 0, 4 do confirm(zone, key(x, 2, 5), { B, C }) end
+            end
+            look()
+            touched[kR] = true
+            ns.db.waysDay = { day = TODAY, steps = S.LIMITS.daySteps } -- (the day is full: nothing goes yet)
+            work()
+            assert(passOf(1434).phase == 2 and passOf(1435).phase == 2 and has(passOf(1435).rest, kR) and laterN(1434) == 5 and laterN(1435) == 5,
+                "test setup: two passes in their second phase, a piece in the rest of the second")
+            touched[kR] = nil
+            TODAY = TODAY + 1
+            S.Reset()
+            R.Reset()
+            look()
+            all = drain()
+            assert(#all == 3, "three messages - the rest's piece and two second phases - not " .. #all)
+            assert(all[1].zone == 1435 and all[1].fromRest and not all[1].later and all[1].keys[1] == kR,
+                ("the piece of rest goes first (the first message: zone %d, from rest %s, later %s)"):format(all[1].zone, tostring(all[1].fromRest), tostring(all[1].later)))
+            assert(all[2].later and all[3].later, "then the second phases")
+            -- 3. the own sender code is not known: a piece with two codes in the store, one of them the own, must not
+            -- count as confirmed by two others - with the code not known every piece is step 1
+            for _, case in ipairs({ { ME, B }, { B, C } }) do
+                e = { [k1] = pack(100, 0, TODAY - 5), [k2] = pack(100, 0, TODAY - 5) }
+                setup({ [1434] = e }, TODAY)
+                confirm(1434, k1, case)
+                look()
+                W.SelfID = function() return nil end
+                m = pump()
+                assert(m and not m.later and has(m.keys, k1) and laterN(1434) == 0, ("the own code not known, the codes %d and %d stored: step 1"):format(case[1], case[2]))
+            end
+        end)
+
+    elseif part == "reride" then
+        -- (Codex' check of 0.2.6-teilen2, V2) A piece put back is ridden again before it was sent. It went twice,
+        -- byte for byte the same: the old pass sent the new value from its list and closed with its old mark, the
+        -- next pass took the same value again. A piece written after the pass began is not this pass's any more - it
+        -- comes with the next one: once for that ride. A ride after that makes it due again.
+        run(function()
+            local k = key(10, 2, 5)
+            local function count()
+                local n = 0
+                for i = 1, 6 do
+                    S.Reset()
+                    R.Reset()
+                    look()
+                    for _, m in ipairs(drain()) do
+                        if has(m.keys, k) then n = n + 1 end
+                    end
+                    TODAY = TODAY + 1
+                end
+                return n
+            end
+            -- 1. Codex' probe: put back, ridden again today before the second phase sent it
+            setup({ [1434] = { [k] = pack(100, 0, TODAY - 5) } }, TODAY)
+            confirm(1434, k, { B, C })
+            look()
+            work()
+            assert(passOf(1434).phase == 2 and laterN(1434) == 1, "test setup: the piece put back")
+            ns.db.paths.zones[1434].e[k] = pack(100, 0, TODAY, 3) -- (ridden again today: another count, today's day)
+            touched[k] = true
+            assert(pump() == nil, "ridden today: it waits")
+            touched[k] = nil
+            TODAY = TODAY + 1
+            local n = count()
+            assert(n == 1, ("a piece put back and ridden again before it went: sent %d times in the six days after (once for that ride)"):format(n))
+            -- ... a ride after that makes it due again: once more
+            ns.db.paths.zones[1434].e[k] = pack(100, 0, TODAY - 1, 4)
+            n = count()
+            assert(n == 1, "a later ride: due again, once - not " .. n)
+            -- 2. the same with a piece of a first phase's message made and not sent: ridden again, it went from rest
+            -- and with the next pass again
+            local k2 = key(20, 2, 5)
+            setup({ [1434] = { [k] = pack(100, 0, TODAY - 5), [k2] = pack(100, 0, TODAY - 5) } }, TODAY)
+            look()
+            work()
+            assert(S.queue[1] and has(S.queue[1].keys, k), "test setup: a message with the piece is made")
+            ns.db.paths.zones[1434].e[k] = pack(100, 0, TODAY, 3)
+            touched[k] = true
+            local m = pump()
+            assert(m and has(m.keys, k2) and not has(m.keys, k), "test setup: the message goes without the piece ridden again")
+            touched[k] = nil
+            TODAY = TODAY + 1
+            n = count()
+            assert(n == 1, ("a piece of a message made and ridden again before it went: sent %d times (once for that ride)"):format(n))
+        end)
+
+    elseif part == "dense" then
+        -- (Codex' check of 0.2.6-teilen2, V4) The load test with the due pieces side by side: 2,000 due pieces in four
+        -- rows of 500 among 8,000 own pieces, the foreign store full (30,000), and the addon's own functions for the
+        -- state (W.State), the own sender code (W.SelfID) and the touch (W.WasTouched) - a look at 64 keys in a row
+        -- takes the step of every one of them. No frame of WaysSync above 0.5 ms by the thread's CPU time, the JIT off,
+        -- the collector held; two series of five runs each case.
+        local ffi = require("ffi")
+        pcall(ffi.cdef, "int QueryPerformanceCounter(int64_t *); int QueryPerformanceFrequency(int64_t *);")
+        pcall(ffi.cdef, "void *GetCurrentThread(void); int QueryThreadCycleTime(void *, uint64_t *);")
+        local qc, cyc, me = ffi.new("int64_t[1]"), ffi.new("uint64_t[1]"), ffi.C.GetCurrentThread()
+        ffi.C.QueryPerformanceFrequency(qc)
+        local freq = tonumber(qc[0])
+        local function Wall() ffi.C.QueryPerformanceCounter(qc) return tonumber(qc[0]) * 1000 / freq end
+        local function Cycles() ffi.C.QueryThreadCycleTime(me, cyc) return tonumber(cyc[0]) end
+        local perMs = 0
+        for _ = 1, 10 do
+            local w0, c0 = Wall(), Cycles()
+            while Wall() - w0 < 20 do end
+            local r = (Cycles() - c0) / (Wall() - w0)
+            if r > perMs then perMs = r end
+        end
+        local jitOn = jit and jit.status and jit.status()
+        local keepClock = S.clock
+        -- the real saved data and the real state: what this part changes of it, as it was
+        local db = keep.db
+        local sync = db.sync
+        local was = { paths = db.paths, pass = db.waysPass, shared = db.waysShared, day = db.waysDay, foreign = db.waysForeign,
+            shareOff = db.waysShareOff, useOff = db.waysUseOff, collector = db.waysCollector, notices = db.waysShareNotices,
+            enabled = sync.enabled, public = sync.public, chan = GetChannelName, full = UnitFullName }
+        local ok, err = pcall(function()
+            GetChannelName = function(name) if name == "GathercraftSync" then return 7, name end return 0 end
+            UnitFullName = function(u) if u == "player" then return "Test Player", "Forever" end end
+            ns.PathsGrid = function(id) if id >= 1434 and id <= 1441 then return 512, 64 end end
+            ns.PathsToday = function() return TODAY end
+            ns.Print = function() end
+            sync.enabled, sync.public = true, true
+            db.waysShareOff, db.waysUseOff, db.waysCollector = nil, nil, nil
+            db.waysShareNotices = { [ns.PlayerKey()] = time() - 100000 }
+            -- (the frames' clock is the test's own: no timer of the mock runs, Sync.lua's send tick takes nothing; five
+            -- minutes after the login)
+            clockAt = clockAt + 400
+            GetTime = function() return keep.getTime() + clockAt end
+            local st = W.State()
+            assert(st.send and st.useForeign and W.SelfID(), "test setup: the real state sends and uses shared ways, the own code is known")
+            local results = {}
+            for series = 1, 2 do
+                for _, case in ipairs({ "all due pieces confirmed", "every third confirmed, W coming" }) do
+                    local cpuMost, wallMost, over, frames, apart = 0, 0, 0, 0, 0
+                    for rep = 1, 5 do
+                        -- 8,000 own pieces in 16 rows of 500; the rows 5 to 8 are due, the others sent long ago
+                        local e, due = {}, {}
+                        for y = 2, 17 do
+                            for x = 0, 499 do
+                                local k = key(x, y, 5)
+                                if y >= 6 and y <= 9 then
+                                    e[k] = pack(100, 0, TODAY - 5)
+                                    due[#due + 1] = k
+                                else
+                                    e[k] = pack(100, 0, TODAY - 50)
+                                end
+                            end
+                        end
+                        table.sort(due)
+                        assert(#due == 2000)
+                        db.paths = { zones = { [1434] = { n = 8000, e = e } } }
+                        db.waysPass, db.waysDay, db.waysForeign = nil, nil, nil
+                        db.waysShared = { [1434] = TODAY - 20 }
+                        R.Reset()
+                        S.Reset()
+                        for i, k in ipairs(due) do
+                            if case == "all due pieces confirmed" or i % 3 == 0 then confirm(1434, k, { B, C }) end
+                        end
+                        local fill = 30000 - R.Total()
+                        local z, x, y = 1435, 0, 2
+                        while fill > 0 do
+                            R.Put(z, key(x, y, 5), B, 100, true, TODAY)
+                            fill = fill - 1
+                            x = x + 1
+                            if x == 500 then x, y = 0, y + 1 end
+                            if y == 18 then z, y = z + 1, 2 end
+                        end
+                        look()
+                        assert(R.Total() == 30000, "test setup: the store full: " .. R.Total())
+                        local incoming = {}
+                        if case ~= "all due pieces confirmed" then
+                            for i = 1, 10 do
+                                local mk, mv = {}, {}
+                                for s = 0, 59 do
+                                    local k = key(s + 60 * (i % 5), 2 + i, 5)
+                                    mk[#mk + 1], mv[k] = k, pack(100, 0, TODAY - 5)
+                                end
+                                incoming[i] = assert(S.Make(1436, mk, mv, 0, false, mk[#mk])).text
+                            end
+                        end
+                        S.clock = Wall
+                        if jit and jit.off then
+                            jit.off()
+                            jit.flush()
+                        end
+                        collectgarbage("collect")
+                        collectgarbage("stop")
+                        local sentLater, came, finished = 0, 0, false
+                        local okRun, errRun = pcall(function()
+                            for f = 1, 20000 do
+                                clockAt = clockAt + 1 / 60
+                                local w0, c0 = Wall(), Cycles()
+                                if incoming[1] and f % 61 == 0 and came < #incoming then
+                                    came = came + 1
+                                    if R.Arrive(GetTime()) then R.Offer(incoming[came], 100 + came, nil, GetTime(), R.Stamp(GetTime())) end
+                                end
+                                S.Frame()
+                                if f % 60 == 0 then
+                                    coord = coord + 61
+                                    local text = S.Take(coord)
+                                    if text then
+                                        local later = false
+                                        for i = 1, #S.queue do if S.queue[i].text == text then later = S.queue[i].later == true end end
+                                        S.Result(true, coord)
+                                        if later then sentLater = sentLater + 1 end
+                                    end
+                                end
+                                local wall, cpu = Wall() - w0, (Cycles() - c0) / perMs
+                                if wall > 0.5 and wall - cpu >= 0.1 then
+                                    apart = apart + 1
+                                elseif wall > wallMost then
+                                    wallMost = wall
+                                end
+                                if cpu > cpuMost then cpuMost = cpu end
+                                if cpu > 0.5 then over = over + 1 end
+                                if sentLater >= 2 and came >= #incoming and R.Waiting() == 0 and not R.Job() then
+                                    finished, frames = true, f
+                                    break
+                                end
+                            end
+                        end)
+                        collectgarbage("restart")
+                        if jitOn and jit and jit.on then jit.on() end
+                        S.clock = keepClock
+                        assert(okRun, errRun)
+                        assert(finished, case .. ": test setup: two messages of the second phase never went")
+                    end
+                    results[#results + 1] = { case = case, series = series, cpu = cpuMost, over = over }
+                    -- (the numbers first: the mock cuts a note at a fixed length. 2,000 due pieces in four rows of 8,000,
+                    -- the store of 30,000 full, the real state and code, 5 runs)
+                    env.note("MEASURE smart dense", ("s%d %s: %.3f ms CPU, %.3f wall, %d over 0.5 ms, %d apart, %d frames"):format(
+                        series, case == "all due pieces confirmed" and "all confirmed" or "third + W", cpuMost, wallMost, over, apart, frames))
+                end
+            end
+            for _, r in ipairs(results) do
+                assert(r.over == 0, ("series %d, %s: %d frames of WaysSync over 0.5 ms by the CPU time, the most %.3f ms"):format(r.series, r.case, r.over, r.cpu))
+            end
+        end)
+        S.clock = keepClock
+        GetChannelName, UnitFullName = was.chan, was.full
+        db.paths, db.waysPass, db.waysShared, db.waysDay, db.waysForeign = was.paths, was.pass, was.shared, was.day, was.foreign
+        db.waysShareOff, db.waysUseOff, db.waysCollector, db.waysShareNotices = was.shareOff, was.useOff, was.collector, was.notices
+        sync.enabled, sync.public = was.enabled, was.public
+        restore()
+        if not ok then error(err, 0) end
 
     else
         error("unknown part: " .. tostring(part))
