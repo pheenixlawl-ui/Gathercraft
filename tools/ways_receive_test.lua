@@ -2161,6 +2161,10 @@ return function(part, env)
         run(function()
             advance(1.01)
             local realm = GetNormalizedRealmName
+            -- (the client of the live test has GetRealmName, the mock not: other files fall back on it while the
+            -- normalized realm is missing - Prices.lua's frame does)
+            local plain = rawget(_G, "GetRealmName")
+            GetRealmName = plain or function() return "Forever" end
             local ok, err = pcall(function()
                 for _, mode in ipairs({ "nil", "empty" }) do
                     fresh()
@@ -2190,6 +2194,7 @@ return function(part, env)
                 UnitFullName = full
             end)
             GetNormalizedRealmName = realm
+            GetRealmName = plain
             if not ok then error(err, 0) end
         end)
     elseif part == "arrival" then
