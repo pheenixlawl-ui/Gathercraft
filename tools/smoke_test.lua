@@ -42332,7 +42332,7 @@ for _, part in ipairs({ "passes", "send", "batch", "transitions", "notice", "rec
     end)
 end
 -- (0.2.5 a6) S4a-3: receiving the ways
-for _, part in ipairs({ "merge", "window", "quota", "origin", "validate", "store", "transitions", "expiry", "off", "display", "invalid", "realm", "arrival", "frame", "stock", "tables" }) do
+for _, part in ipairs({ "merge", "window", "quota", "jitter", "origin", "validate", "store", "transitions", "expiry", "off", "display", "invalid", "realm", "arrival", "frame", "stock", "tables" }) do
     step("S4a-3: " .. part, function()
         assert(loadfile(ROOT .. "/tools/ways_receive_test.lua"))()(part, { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note, timers = timers, eventFrames = eventFrames })
     end)
