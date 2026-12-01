@@ -923,7 +923,9 @@ end
 -- its name, the 8th), the number GathercraftSync has now, and what they counted as: "self" (the own echo, or an own W
 -- back), "foreign" (another character, from GathercraftSync), "other" (another channel, or not from a channel),
 -- "unknown" (no channel fields, the number of GathercraftSync not known, or the own identity not). For a first look at
--- what the game gives: the types of the event's fields 5 to 9 (only the types). No names, no recipients, no content;
+-- what the game gives: the types of the event's fields 5 to 9 (only the types). (0.2.6 syncdiag) Under each message
+-- the length of its text and its first 5 characters - for a W the kind and the zone's digits. No names, no
+-- recipients, no more of the content;
 -- a value that cannot be read is kept as "not readable" (false), a field the event did not give as nil. Only on the
 -- command: no timer, nothing sent. A blocked player's messages are not kept.
 local HEARD_KEEP = 5
@@ -946,7 +948,7 @@ local function Seen(v, where)
     if ns.AnySecret(where, v) then return false, false end
     return v, type(v)
 end
-local function Keep(b, distribution, localID, name, channel, class, f5, f6, f9)
+local function Keep(b, distribution, localID, name, channel, class, f5, f6, f9, text)
     -- (a8: the channel fields' number and name are checked once - for the value and its type)
     local id, idType = Seen(localID, "ways heard number")
     local label, labelType = Seen(name, "ways heard name")
@@ -957,6 +959,10 @@ local function Keep(b, distribution, localID, name, channel, class, f5, f6, f9)
     local entry = { kind = b == 80 and "P" or "W", distribution = type(distribution) == "string" and distribution or false,
         id = id, name = label, channel = chan, class = class,
         types = { TypeOf(f5), TypeOf(f6), idType, labelType, TypeOf(f9) } }
+    -- (0.2.6 syncdiag) the text's length and its first 5 characters ("|" doubled: no chat code) - no more of it
+    if type(text) == "string" and not ns.AnySecret("ways heard text", text) then
+        entry.len, entry.head = #text, (text:sub(1, 5):gsub("|", "||"))
+    end
     heardLog[#heardLog + 1] = entry
     if #heardLog > HEARD_KEEP then table.remove(heardLog, 1) end
     return entry
@@ -1002,13 +1008,13 @@ local function Look(b, text, sender, localID, name, f5, f6, f9, channel, at, sta
     if not (sync and sync.enabled == true and sync.public == true) then return end
     local own = W.SelfID()
     if not own then
-        local entry = Keep(b, "CHANNEL", localID, name, channel, "unknown", f5, f6, f9)
+        local entry = Keep(b, "CHANNEL", localID, name, channel, "unknown", f5, f6, f9, text)
         if b == 87 then R.Drop("identity", entry) end
         return
     end
     local id = W.SenderID(sender)
     local isSelf = id == own
-    local entry = Keep(b, "CHANNEL", localID, name, channel, isSelf and "self" or "foreign", f5, f6, f9)
+    local entry = Keep(b, "CHANNEL", localID, name, channel, isSelf and "self" or "foreign", f5, f6, f9, text)
     if b == 80 then
         if isSelf then
             heard.echo = heard.echo + 1
@@ -1044,12 +1050,12 @@ function S.Heard(text, distribution, sender, localID, name, f5, f6, f9)
     -- (0.2.5 a6, S4a-3: a W that ends here is counted by its reason - the guild or another channel, an origin not
     -- known, the own name not known)
     if distribution ~= "CHANNEL" then
-        local entry = Keep(b, distribution, localID, name, channel, "other", f5, f6, f9)
+        local entry = Keep(b, distribution, localID, name, channel, "other", f5, f6, f9, text)
         if b == 87 then R.Drop("other", entry) end
         return
     end
     if ns.AnySecret("ways heard channel", channel) or type(channel) ~= "number" or channel <= 0 then
-        local entry = Keep(b, distribution, localID, name, channel, "unknown", f5, f6, f9)
+        local entry = Keep(b, distribution, localID, name, channel, "unknown", f5, f6, f9, text)
         if b == 87 then R.Drop("unknown", entry) end
         return
     end
@@ -1058,19 +1064,19 @@ function S.Heard(text, distribution, sender, localID, name, f5, f6, f9)
     local from = Origin(channel, localID, name)
     if from ~= "sync" then
         heard[from] = heard[from] + 1
-        local entry = Keep(b, distribution, localID, name, channel, from, f5, f6, f9)
+        local entry = Keep(b, distribution, localID, name, channel, from, f5, f6, f9, text)
         if b == 87 then R.Drop(from, entry) end
         return
     end
     if not W.SelfID() then
-        local entry = Keep(b, distribution, localID, name, channel, "unknown", f5, f6, f9)
+        local entry = Keep(b, distribution, localID, name, channel, "unknown", f5, f6, f9, text)
         if b == 87 then R.Drop("identity", entry) end
         return
     end
     -- from the public Sync channel. The own name (it may be learned here, from the echo of an own text): the own
     -- echo ends here - it takes no place, in the window or in line
     if ns.SyncSenderFlags(sender, text) then
-        Keep(b, distribution, localID, name, channel, "self", f5, f6, f9)
+        Keep(b, distribution, localID, name, channel, "self", f5, f6, f9, text)
         if b == 80 then
             heard.echo = heard.echo + 1
             if S.OnEcho then S.OnEcho() end
@@ -1081,7 +1087,7 @@ function S.Heard(text, distribution, sender, localID, name, f5, f6, f9)
         -- (F3 §5.3) not wanted - Use and the collector off: counted, and no place taken
         if R.Unwanted() then
             heard.ways = heard.ways + 1
-            R.Drop("unwanted", Keep(b, distribution, localID, name, channel, "foreign", f5, f6, f9))
+            R.Drop("unwanted", Keep(b, distribution, localID, name, channel, "foreign", f5, f6, f9, text))
             return
         end
         -- (F4.3 §2; R1-M1) the ways' window, counted as the W comes: with it full the W never waits
@@ -1144,6 +1150,7 @@ function S.HeardCommand()
         ns.Print((L["  %d. %s, %s, channel %s / %s, GathercraftSync now %s: %s; fields 5-9: %s"]):format(#heardLog - i + 1, e.kind,
             show(e.distribution, "-"), show(e.id, "-"), show(e.name, "-"), show(e.channel, L["not joined"]),
             e.result and (e.class .. ", " .. e.result) or e.class, table.concat(types, ", ")))
+        if e.len then ns.Print((L["     text: %d characters, begins %s"]):format(e.len, e.head)) end
     end
 end
 function S.Misaddressed() heard.misaddressed = heard.misaddressed + 1 end

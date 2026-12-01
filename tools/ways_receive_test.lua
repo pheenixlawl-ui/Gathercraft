@@ -2091,6 +2091,8 @@ return function(part, env)
                 error(("%s: no line %q in %s"):format(what, text, table.concat(lines, " / ")), 2)
             end
             advance(1.01)
+            -- (the log of /gcr ways heard lives as long as the sender's file: what the parts before left goes)
+            for i = #S.heardLog, 1, -1 do S.heardLog[i] = nil end
             local a = drops()
             -- id: the game gives the sender without a realm, and no realm of its own (the own code was worked out
             -- before, from the player's full name)

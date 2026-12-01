@@ -193,8 +193,9 @@ function W.Encode(zone, edges)
 end
 
 -- Build only local results. The count is the wire count, including duplicates.
--- (0.2.5 a6, S4a-3) In bites, for the receiver: W.DecodeBegin(text) -> the decoding's state, or nil (no text of a W,
--- no zone with a size); W.DecodeStep(d, budget) -> the work of one bite (a chain's start, a step or a separator each
+-- (0.2.5 a6, S4a-3) In bites, for the receiver: W.DecodeBegin(text) -> the decoding's state, or nil and why (0.2.6
+-- syncdiag): "secret" (the text protected), "decode" (no text of a W: its type, length, head or zone's digits), "grid"
+-- (no zone with a size); W.DecodeStep(d, budget) -> the work of one bite (a chain's start, a step or a separator each
 -- count one), until d.done or d.failed. All or nothing: a text that fails leaves nothing to take. Then d.zone, d.count
 -- (the steps as they were sent, a piece sent twice counted twice), and the pieces once each: d.n of them, d.keys[i]
 -- and d.vals[i] = stage * 2 + (1 when one of its steps was sent as normal) - a piece sent twice in one text is joined
@@ -202,13 +203,13 @@ end
 local byteDigit = {}
 for n = 0, 63 do byteDigit[alphabet:byte(n + 1)] = n end
 local function DecodeBegin(text)
-    if ns.AnySecret("ways decode",text) or type(text)~="string" or #text<10 or #text>250
-        or text:sub(1,2)~="WA" then return end
+    if ns.AnySecret("ways decode",text) then return nil, "secret" end
+    if type(text)~="string" or #text<10 or #text>250 or text:sub(1,2)~="WA" then return nil, "decode" end
     local a, b, c = byteDigit[text:byte(3)], byteDigit[text:byte(4)], byteDigit[text:byte(5)]
-    if not (a and b and c) then return end
+    if not (a and b and c) then return nil, "decode" end
     local zone = (a*64+b)*64+c
     local w,h = grid(zone)
-    if not w then return end
+    if not w then return nil, "grid" end
     return { text = text, len = #text, zone = zone, w = w, h = h, pos = 6, x = 0, y = 0, chain = false, count = 0,
         n = 0, keys = {}, vals = {}, at = {} }
 end

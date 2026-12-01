@@ -1279,13 +1279,16 @@ return function(part, env)
             slash("ways heard")
             local nr, none = L["not readable"], L["not joined"]
             local line = L["  %d. %s, %s, channel %s / %s, GathercraftSync now %s: %s; fields 5-9: %s"]
+            -- (0.2.6 syncdiag) under each message its text's length and its first 5 characters
+            local text = L["     text: %d characters, begins %s"]
             local want = {
                 (L["Ways heard: the last %d P/W messages looked at, the newest first (kept in memory only). Messages turned away for a full window, full places or a burst are only counted (see /gcr ways):"]):format(5),
-                line:format(1, "P", "CHANNEL", nr, "-", "7", "unknown", "string, number, " .. nr .. ", nil, number"),
-                line:format(2, "P", "GUILD", "-", "-", "7", "other", "nil, nil, nil, nil, nil"),
-                line:format(3, "P", "CHANNEL", "-", "-", "7", "unknown", "nil, nil, nil, nil, nil"),
-                line:format(4, "P", "CHANNEL", "7", "GathercraftSync", "7", "self", "nil, nil, number, string, nil"),
+                line:format(1, "P", "CHANNEL", nr, "-", "7", "unknown", "string, number, " .. nr .. ", nil, number"), text:format(1, "P"),
+                line:format(2, "P", "GUILD", "-", "-", "7", "other", "nil, nil, nil, nil, nil"), text:format(1, "P"),
+                line:format(3, "P", "CHANNEL", "-", "-", "7", "unknown", "nil, nil, nil, nil, nil"), text:format(1, "P"),
+                line:format(4, "P", "CHANNEL", "7", "GathercraftSync", "7", "self", "nil, nil, number, string, nil"), text:format(1, "P"),
                 line:format(5, "W", "CHANNEL", "7", "GathercraftSync", "7", "foreign, waiting", "nil, nil, number, string, nil"), -- (0.2.5 a6: with what became of the W)
+                text:format(10, "WAAWa"),
             }
             assert(#printed == #want, ("/gcr ways heard said %d lines, not %d: %s"):format(#printed, #want, table.concat(printed, " | ")))
             for i = 1, #want do assert(printed[i] == want[i], ("line %d: %s (wanted %s)"):format(i, tostring(printed[i]), want[i])) end
@@ -1322,6 +1325,7 @@ return function(part, env)
             local keys = { "Ways heard: nothing since the load (kept in memory only).",
                 "Ways heard: the last %d P/W messages looked at, the newest first (kept in memory only). Messages turned away for a full window, full places or a burst are only counted (see /gcr ways):",
                 "  %d. %s, %s, channel %s / %s, GathercraftSync now %s: %s; fields 5-9: %s", "not readable",
+                "     text: %d characters, begins %s",
                 "  /gcr ways heard   - the last five P/W messages heard (kept in memory only)" }
             for lang, dict in pairs(ns.Locales) do
                 for _, k in ipairs(keys) do

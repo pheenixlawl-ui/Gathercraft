@@ -829,6 +829,8 @@ ns.Locales.zhCN = {
     ["Shared ways: %d, of them usable for the net (reported by 2 or more characters): %d. Sender accounts in this session: %d of %d."] = "共享路径：%d，其中可用于路网（由 2 个或更多角色报告）：%d。本次会话的发送者账户：%d / %d。",
     ["Ways taken in: %d messages (%d steps), %d waiting. Pieces not stored at the limits: %d, pushed out: %d, expired: %d."] = "已采用路径：%d 条消息（%d 步），%d 条等待中。因上限未保存的路段：%d，被挤出：%d，已过期：%d。",
     ["Ways dropped: %d busy, %d other channel, %d unknown origin, %d own name not known, %d not wanted, %d over a sender's limit, %d sender accounts full, %d invalid, %d buffer full, %d too old, %d aborted."] = "已丢弃路径：%d 条因繁忙，%d 条来自其他频道，%d 条来源不明，%d 条因自己的名字未知，%d 条不需要，%d 条超出发送者上限，%d 条因发送者账户已满，%d 条无效，%d 条因缓冲区已满，%d 条过旧，%d 条已中止。",
+    ["Ways invalid: %d no sender code (id), %d protected text (secret), %d no map grid (grid), %d not decodable (decode)."] = "无效路径：无发送者代码 %d (id)，受保护文本 %d (secret)，无地图网格 %d (grid)，无法解码 %d (decode)。",
+    ["     text: %d characters, begins %s"] = "     文本：%d 个字符，开头 %s",
     ["Ways not looked at, more than %d in one frame: %d."] = "未查看的路径，一帧内超过 %d 条：%d。",
     ["Shared ways deleted: %d."] = "已删除共享路径：%d。",
     -- Manual ways donation (0.2.3).

@@ -829,6 +829,8 @@ ns.Locales.ptBR = {
     ["Shared ways: %d, of them usable for the net (reported by 2 or more characters): %d. Sender accounts in this session: %d of %d."] = "Caminhos compartilhados: %d, dos quais utilizáveis para a rede (informados por 2 ou mais personagens): %d. Contas de remetentes nesta sessão: %d de %d.",
     ["Ways taken in: %d messages (%d steps), %d waiting. Pieces not stored at the limits: %d, pushed out: %d, expired: %d."] = "Caminhos incorporados: %d mensagens (%d passos), %d aguardando. Trechos não salvos nos limites: %d, removidos: %d, expirados: %d.",
     ["Ways dropped: %d busy, %d other channel, %d unknown origin, %d own name not known, %d not wanted, %d over a sender's limit, %d sender accounts full, %d invalid, %d buffer full, %d too old, %d aborted."] = "Caminhos descartados: %d por sobrecarga, %d de outro canal, %d de origem desconhecida, %d com nome próprio desconhecido, %d não desejados, %d acima do limite de um remetente, %d com contas de remetentes cheias, %d inválidos, %d com buffer cheio, %d antigos demais, %d cancelados.",
+    ["Ways invalid: %d no sender code (id), %d protected text (secret), %d no map grid (grid), %d not decodable (decode)."] = "Caminhos inválidos: %d sem código do remetente (id), %d texto protegido (secret), %d sem grade do mapa (grid), %d não decodificáveis (decode).",
+    ["     text: %d characters, begins %s"] = "     texto: %d caracteres, começa com %s",
     ["Ways not looked at, more than %d in one frame: %d."] = "Caminhos não examinados, mais de %d em um quadro: %d.",
     ["Shared ways deleted: %d."] = "Caminhos compartilhados excluídos: %d.",
     -- Manual ways donation (0.2.3).
