@@ -539,6 +539,8 @@ return function(part, env)
                     db.paths.zones[1434].n = n
                     db.paths.zones[1434].e = small
                     state.generation = state.generation + 1
+                    -- (every other day a new session, as at a login: the order holds over it - the marks are saved)
+                    if d % 2 == 0 then S.Reset() end
                     advance(900) -- (15 minutes: the day's 2,400 steps go in 10)
                     if not firstBig and ways(1437) > 0 then firstBig = d end
                     day = day + 1

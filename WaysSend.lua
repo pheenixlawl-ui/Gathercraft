@@ -568,7 +568,21 @@ function S.Sent(msg)
     end
 end
 
--- The passes of a batch: open ones first, then zones with due pieces as new ones (3 open at the most)
+-- (0.2.6 m4b) The passes in turn: the zone that has waited longest first - the one sent the longest ago (its mark: the
+-- day up to which it was sent, saved, so over logins too); a zone never sent before all; the map number only between
+-- equals. Before: the smallest map number with pieces due - 3,000 steps a day in a zone of a small number kept a zone
+-- of a larger one out for good (the day's 2,400 steps went to the small one every day).
+local function Longest(marks)
+    return function(a, b)
+        local ma, mb = marks and marks[a] or -1, marks and marks[b] or -1
+        if ma ~= mb then return ma < mb end
+        return a < b
+    end
+end
+S.Longest = Longest -- (the tests)
+
+-- The passes of a batch: open ones first, then zones with due pieces as new ones (3 open at the most); both in turn
+-- by how long they waited (Longest)
 function S.Begin(today)
     local zones = Zones()
     if not zones then return end
@@ -580,8 +594,8 @@ function S.Begin(today)
     for zone in pairs(zones) do
         if not (passes and passes[zone]) then candidates[#candidates + 1] = zone end
     end
-    table.sort(candidates)
     local marks = Marks(false)
+    table.sort(candidates, Longest(marks))
     for _, zone in ipairs(candidates) do
         if open >= OPEN_MAX then break end
         -- (a zone marked up to yesterday has nothing due; one with nothing due closes at once)
@@ -592,7 +606,7 @@ function S.Begin(today)
         end
     end
     for zone in pairs(Passes(false) or {}) do list[#list + 1] = zone end
-    table.sort(list)
+    table.sort(list, Longest(marks))
     return list
 end
 
