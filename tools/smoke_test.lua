@@ -42046,6 +42046,8 @@ for _, part in ipairs({
     { "enabled", "for T2: ns.TerrainEnabled and the loader follow the terrain switch and the S1 switch - off: no unpacking, the job ends, the zone goes; on: the player's zone" },
     { "perf", "for T2: /gcr perf on has a part Terrain with the loader's frames" },
     { "driver", "T2 Nachtrag 2 B: ns.TerrainStep keeps its absolute deadline, also with the first look late; with a driver the own frame does nothing; the driver switched while unpacking - nothing lost, nothing twice" },
+    -- (0.2.6-t2, Sven's live test of m3) the player's zone is followed without waiting for the next zone event
+    { "follow", "the player's map changes without a zone event (the event came while the client still gave the old map), no run: asked for within seconds and unpacked by the loader's own frame; a city; the switch off; one look a second" },
 }) do
     step("Terrain T1: " .. part[1] .. " - " .. part[2], function()
         assert(loadfile(ROOT .. "/tools/terrain_test.lua"))()(part[1], { ns = ns, fire = fire, slash = slash, advance = advance, player = player,

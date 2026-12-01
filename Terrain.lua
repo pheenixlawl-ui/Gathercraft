@@ -379,16 +379,38 @@ end
 
 -- the player's zone; (R1 M2) on to a city or a refused map, the player's job ends here - no work and no "ready"
 -- after it (a zone already unpacked stays: back from a short city visit it is there)
-frame:SetScript("OnEvent", Wrap("Terrain", function(self)
+-- (0.2.6-t2, Sven's live test of m3) The zone events alone are not enough: ZONE_CHANGED_NEW_AREA comes at the border
+-- of the areas, and the client's map of the player's place may still be the old one then (or none) - it changes
+-- later without any event, and the new zone was unpacked only with the next such event, minutes later. So the
+-- player's map is also looked at once a second (watch, below); seenMap is the map last acted on.
+local seenMap
+local function PlayerMap(self)
     local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
     if not map then return end
+    seenMap = map
     if not Request(map, true) and job and job.player then
         job = nil
-        self:Hide()
+        frame:Hide()
     end
-end))
+end
+frame:SetScript("OnEvent", Wrap("Terrain", PlayerMap))
 frame:RegisterEvent("PLAYER_ENTERING_WORLD")
 frame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+-- The look, each frame: at most once a second the client is asked for the player's map; another one than the last
+-- acted on is taken as the events are. Nothing while the switches are off (their change asks for itself).
+local WATCH_SECONDS = 1
+local watch, watchedAt = CreateFrame("Frame"), nil
+local function Watch()
+    local now = GetTime()
+    if watchedAt and now - watchedAt < WATCH_SECONDS then return end
+    watchedAt = now
+    if not ns.TerrainEnabled() then return end
+    local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+    if map and map ~= seenMap then PlayerMap() end
+end
+watch:SetScript("OnUpdate", Watch)
+-- for the tests: one frame's look, as the game calls it
+function ns.TerrainWatch() Watch() end
 
 ---------------------------------------------------------------------------
 -- The class of the step from square (tx, ty) of the zone mapID in the direction dir (Paths.lua's), or nil: the
@@ -431,7 +453,10 @@ end
 function ns.TerrainOptionChanged()
     if ns.TerrainEnabled() then
         local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
-        if map then Request(map, true) end
+        if map then
+            seenMap = map
+            Request(map, true)
+        end
     else
         job, ready = nil, nil
         frame:Hide()
