@@ -1525,8 +1525,10 @@ return function(part, env)
             B.now = now
             B.keepClock = ns.TerrainClock
             ns.WaysClock = now
+            -- (B.tick: what a look at the clock costs - larger, and a zone takes more portions)
+            B.tick = 0.01
             ns.TerrainClock = function()
-                B.extra = B.extra + 0.01
+                B.extra = B.extra + B.tick
                 return now()
             end
             -- the portions the loader has done so far, by its own count
@@ -1579,7 +1581,7 @@ return function(part, env)
                 B.frames = B.frames + 1
                 if spent > B.mostFrame then B.mostFrame = spent end
             end
-            B.count = count
+            B.count, B.workFn = count, workFn
             function B.done() ns.TerrainClock = B.keepClock end
             return B
         end
@@ -1693,14 +1695,65 @@ return function(part, env)
             calm(function()
                 W.At(10, 10)
                 W.Run({ W.Node(30, 10) }, 1)
+                -- (a look at the clock costs five times as much here: Hyjal takes some twenty portions, enough for
+                -- the handovers below and the loader's own frames after them)
+                B.tick = 0.05
                 assert(ns.TerrainRequest(2482))
-                while B.count() < 2 do B.frame(1) end
+                -- (Codex' build check N1) one portion under S1's work frame, by one call of it at this very time: no
+                -- time goes by, so no timer an earlier step left behind has a say in how far the job is
+                local at = GetTime()
+                assert(B.count() == 0 and work:IsShown(), "test setup: nothing unpacked yet, S1's work frame runs")
+                -- (S1's call of this frame came before the request and found nothing to do: its turn of this frame is
+                -- given back, and the calls of the run's start are not counted)
+                TR.loadAt = nil
+                for i = #B.calls, 1, -1 do B.calls[i] = nil end
+                B.workFn(work, 1 / 60)
                 local st = ns.TerrainState()
-                assert(st.job and st.own == false and B.own == 0, "test setup: two portions done under S1's work frame")
+                assert(B.count() == 1 and #B.calls == 1 and st.job and st.own == false and GetTime() == at, ("test setup: one portion done under S1's work frame, the job goes on: %d portions, %d calls"):format(B.count(), #B.calls))
                 local row, calls, under = st.job.row, #B.calls, B.count()
                 ns.StopRun(true)
                 st = ns.TerrainState()
                 assert(not TR.driver and st.driver == false and st.own == true and st.job and st.job.row == row, "the run's end: the loader's own frame runs, the job where it was")
+                -- (Codex' build check M2) the stop between the two calls of one frame: S1's work frame gave the loader
+                -- its portion of this frame, the run ended, and the loader's own frame call follows at the same
+                -- GetTime - no second portion in that frame
+                ns.TerrainTick()
+                st = ns.TerrainState()
+                assert(GetTime() == at and B.count() == under and st.job and st.job.row == row, ("the frame of the handover: one portion, not two (%d after the loader's own call in the same frame)"):format(B.count()))
+                -- (the frames from here on: GetTime alone goes on - no timer of the mock runs, every portion is one
+                -- this test asks for)
+                local time, shift = GetTime, 0
+                GetTime = function() return time() + shift end
+                local ok, err = pcall(function()
+                    -- ... the next frame is its own again
+                    shift = shift + 1 / 60
+                    ns.TerrainTick()
+                    assert(B.count() == under + 1, "the frame after the handover: the loader's own portion")
+                    -- ... and the other way round: the loader did its own portion of a frame, a driver comes and
+                    -- calls it with the same frame stamp - nothing; in the next frame the driver's call works
+                    shift = shift + 1 / 60
+                    ns.TerrainTick()
+                    local own = B.count()
+                    assert(own == under + 2 and ns.TerrainState().job, "test setup: the loader's own portion of this frame, the job goes on")
+                    local stamp = GetTime()
+                    TR.Drive(true)
+                    assert(ns.TerrainState().driver == true and ns.TerrainState().own == false, "test setup: driven again")
+                    B.workFn(work, 1 / 60)
+                    assert(GetTime() == stamp and B.count() == own, ("the driver comes in a frame the loader has worked in: no second portion (%d, was %d)"):format(B.count(), own))
+                    assert(ns.TerrainStep(B.now() + 1.25) == true and B.count() == own, "... nor through a call of ns.TerrainStep itself in that frame; it says that work is left")
+                    shift = shift + 1 / 60
+                    B.workFn(work, 1 / 60)
+                    assert(B.count() == own + 1 and ns.TerrainState().job, "the next frame: the driver's portion")
+                    -- ... and back once more in that frame: the stop between the two calls, again
+                    TR.Drive(false)
+                    ns.TerrainTick()
+                    assert(B.count() == own + 1, "the second handover: no second portion in its frame")
+                end)
+                GetTime = time
+                assert(ok, err)
+                st = ns.TerrainState()
+                assert(st.job and st.own == true and st.driver == false, "test setup: the job goes on under the loader's own frame")
+                row, calls, under = st.job.row, #B.calls, B.count()
                 local guard = 0
                 while #B.ready == 0 do
                     guard = guard + 1

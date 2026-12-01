@@ -620,6 +620,12 @@ return function(part, H)
             ns.TerrainSetDriver(true)
             assert(ns.TerrainState().own == false and ns.TerrainState().driver == true, "the loader's own frame runs with a driver")
             local f0 = ns.TerrainState().job.frames
+            -- (T2 build check M2) the driver came in a frame a portion was done in: its call in that frame does nothing
+            -- and says that work is left; the frames after are its own
+            local time, at = GetTime, GetTime()
+            assert(ns.TerrainStep(now + 1.0) == true and ns.TerrainState().job.frames == f0, "a second portion in the frame the driver came in")
+            at = at + 1 / 60
+            GetTime = function() return at end
             for _ = 1, 5 do ns.TerrainTick() end
             assert(ns.TerrainState().job.frames == f0, "the loader's own frame worked with a driver")
             -- the driver goes on, then gives the loader its own frames back: nothing lost, nothing twice, ready once
@@ -629,8 +635,14 @@ return function(part, H)
             ns.TerrainSetDriver(false)
             -- (in the game a hidden frame gets no OnUpdate: the loader's own frame must run again)
             assert(ns.TerrainState().own == true and ns.TerrainState().driver == false, "the loader's own frame does not run again without a driver")
+            -- (T2 build check M2) ... from the next frame on: in the frame of the driver's last portion it does nothing
+            local f1 = ns.TerrainState().job.frames
+            ns.TerrainTick()
+            assert(ns.TerrainState().job.frames == f1, "a second portion in the frame the driver worked in")
             local mark = #told
+            at = at + 1 / 60
             Finish(1413)
+            GetTime = time
             assert(Count(told, "ready 1413", mark + 1) == 1 and #told == mark + 1, "ready not once: " .. table.concat(told, ", ", mark + 1))
             assert(ns.TerrainStep(now + 1) == false, "work left after the zone is ready")
             assert(Hash(1413) == expect.hash, "the Barrens differ from the generator's after the driver changed")

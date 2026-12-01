@@ -235,6 +235,11 @@ end
 -- The loader: one zone unpacked (ready), one being unpacked (job)
 local ready, job, lastRefused, lastFailed
 local driver = false -- (T2 Nachtrag 2 B) an outside driver (ns.TerrainSetDriver): the own frame does nothing
+-- (T2 build check M2) The frame lock both ways of driving share: workedAt is the frame (one value of GetTime) the
+-- last portion was done in, whoever called. Where the driving changes hands in that very frame (ns.TerrainSetDriver),
+-- the frame is locked (handAt): the side that takes over does nothing more in it - one portion a frame also across
+-- the handover, in both directions.
+local workedAt, handAt = nil, nil
 local listeners = {}
 local frame = CreateFrame("Frame")
 frame:Hide()
@@ -306,6 +311,7 @@ local function Work(deadline)
     end
     local t0 = Clock()
     if t0 >= deadline then return true end
+    workedAt = GetTime()
     j.deadline = deadline
     local ok, rows = coroutine.resume(j.co, j)
     local spent = Clock() - t0
@@ -336,6 +342,8 @@ local function Tick(self)
         self:Hide()
         return
     end
+    -- (M2) the driver did this frame's portion before it went: the own frames begin with the next one
+    if handAt == GetTime() then return end
     Work(Clock() + BUDGET)
 end
 -- (0.2.6-terrain2) measured by /gcr perf on as the part "Terrain" (Perf.lua; off, the wrapper only passes it on)
@@ -350,13 +358,18 @@ function ns.TerrainTick() frame:GetScript("OnUpdate")(frame) end
 --   left (true) or not (false: nothing asked for, ready, failed or switched off).
 --   ns.TerrainSetDriver(on): on - the loader's own frame does nothing (it is hidden); off - the loader drives itself
 --   again (its own portion of BUDGET, a frame at most 2 ms). A job goes on where it was when the driver changes.
--- One call a frame is the driver's to keep: Terrain.lua does not count frames.
+-- One call a frame is the driver's to keep: Terrain.lua does not count the driver's calls. Only the frame of a
+-- handover is locked here (M2): where the loader's own frame has done its portion, the driver's call in that same
+-- frame does nothing and says that work is left - and the other way round (Tick).
 ns.TerrainStep = Wrap("Terrain", function(deadline)
     if type(deadline) ~= "number" then return job ~= nil end
+    if handAt == GetTime() then return job ~= nil end
     return Work(deadline)
 end)
 function ns.TerrainSetDriver(on)
-    driver = on and true or false
+    on = on and true or false
+    if on ~= driver and workedAt == GetTime() then handAt = workedAt end
+    driver = on
     if driver then
         frame:Hide()
     elseif job then
