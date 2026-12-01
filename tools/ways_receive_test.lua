@@ -464,6 +464,67 @@ return function(part, env)
             for k in pairs(sync.counts) do sync.counts[k] = counts[k] end
         end
         if not ok then error(err, 0) end
+    elseif part == "grenzen" then
+        -- (0.2.6-grenzen1, Auftrag grenzen-rueckfall 02.12.2026) The receiver's higher limits: 480 steps per sender in a
+        -- sliding 60 s (240 + 240 at the window's edge go through), 6,000 a day - each exactly at the limit and one over;
+        -- a flood (600 in 30 s) is still limited. The other limits unchanged.
+        run(function()
+            local X = "Grenze-Forever"
+            local x = id(X)
+            local function minute()
+                local a, sum = R.Account(x), 0
+                if not a then return 0 end
+                for i = 1, #a.t do if GetTime() - a.t[i] < 60 then sum = sum + a.n[i] end end
+                return sum
+            end
+            local function day() local a = R.Account(x) return a and a.day == today and a.used or 0 end
+            local function send(text, who)
+                local zero = drops()
+                event(text, who or X)
+                settle()
+                return dropped(zero)
+            end
+            local fails = {}
+            local function check(c, t) if not c then fails[#fails + 1] = t end end
+            check(R.LIMITS.minuteSteps == 480 and R.LIMITS.daySteps == 6000, ("the limits: %s in 60 s, %s a day (wanted 480, 6,000)"):format(
+                tostring(R.LIMITS.minuteSteps), tostring(R.LIMITS.daySteps)))
+            check(R.LIMITS.accounts == 200 and R.LIMITS.zone == 8000 and R.LIMITS.total == 30000 and R.LIMITS.ids == 2 and R.LIMITS.minute == 60,
+                "a limit that stays changed")
+            -- 1. 240 + 240 just under 60 s apart: both taken (the sender's two full messages at the window's edge)
+            advance(1.5)
+            check(send(row(1434, 0, 1, 240)) == "", "the first 240")
+            advance(59.9)
+            local said = send(row(1434, 0, 2, 240))
+            check(said == "" and minute() == 480, ("240 more 59.9 s later: %s, %d in the 60 s"):format(said, minute()))
+            -- ... and one step more in that window is over
+            check(send(row(1434, 0, 3, 1)) == "quota 1", "the 481st step in 60 s")
+            -- 2. a flood: 600 in 30 s - 240, 240, 120 ten seconds apart: the 120 are dropped
+            fresh()
+            advance(61)
+            local f1 = send(row(1435, 0, 1, 240))
+            advance(10)
+            local f2 = send(row(1435, 0, 2, 240))
+            advance(10)
+            local f3 = send(row(1435, 0, 3, 120))
+            check(f1 == "" and f2 == "" and f3 == "quota 1" and minute() == 480, ("600 in 30 s: %s/%s/%s, %d in the 60 s"):format(f1, f2, f3, minute()))
+            -- 3. 6,000 a day: twelve times 240 + 240 (61 s apart) = 5,760, then 239 = 5,999; 2 more over, 1 more = 6,000;
+            -- 61 s later one more step is over; another sender may
+            fresh()
+            advance(61)
+            for i = 1, 12 do
+                local a1, a2 = send(row(1436, 0, 2 * i - 1, 240)), send(row(1436, 0, 2 * i, 240))
+                if a1 ~= "" or a2 ~= "" then check(false, ("the day's messages %d: %s/%s"):format(i, a1, a2)) break end
+                advance(61)
+            end
+            check(day() == 5760, "test setup: 5,760 a day: " .. day())
+            check(send(row(1436, 0, 25, 239)) == "" and day() == 5999, "239 more: " .. day())
+            check(send(row(1436, 0, 26, 2)) == "quota 1" and day() == 5999, "2 more (6,001): taken")
+            check(send(row(1436, 0, 26, 1)) == "" and day() == 6000, "1 more (6,000 exactly): " .. day())
+            advance(61)
+            check(send(row(1436, 0, 27, 1)) == "quota 1" and day() == 6000, "the 6,001st step of the day")
+            check(send(row(1436, 0, 27, 1), "Andere-Forever") == "", "another sender on the same day")
+            assert(#fails == 0, #fails .. " case(s) wrong:\n" .. table.concat(fails, "\n"))
+        end)
     elseif part == "quota" then
         -- (F3 §5.2, F4 §D, F4.2 Nr. 3) The senders' accounts: 300 steps in a sliding 60 s, 3,000 a day, 200 accounts a
         -- session; reserved at the check, booked at the take-over, given back at an abort; the steps as they were sent

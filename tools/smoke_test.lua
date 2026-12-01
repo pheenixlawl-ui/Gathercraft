@@ -42812,6 +42812,14 @@ note("MEASURE T2 arrow's end:", ns.WaysCore.ter.tails, "drawings shown,", ns.Way
 -- (0.2.4 a2) how many collects of farm runs were compared with a full collect (see step)
 note("MEASURE collect check:", ns.RouteCollectCheck.checks, "collects compared with a full collect,", ns.RouteCollectCheck.partial,
     "of them by zones,", #ns.RouteCollectCheck.bad, "differed")
+-- (0.2.6-grenzen1) the higher limits: the sending's day (4,800) and the receiving's 60 s (480) and day (6,000), each
+-- exactly at the limit and one over - at the end, with fair: their days take the mock's clock far on
+step("S4a-2: grenzen", function()
+    assert(loadfile(ROOT .. "/tools/ways_send_test.lua"))()("grenzen", { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note, timers = timers })
+end)
+step("S4a-3: grenzen", function()
+    assert(loadfile(ROOT .. "/tools/ways_receive_test.lua"))()("grenzen", { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note, timers = timers, eventFrames = eventFrames })
+end)
 -- (0.2.6 m4b) S4a-2: the passes in turn (tools/ways_send_test.lua "fair"). The last step: its five days through the
 -- real send tick take 75 minutes of the mock's clock - the steps before it see the clock as they did without it (some of
 -- their rides compare frames whose cut depends on the tickers' phase at the start)
