@@ -42609,7 +42609,7 @@ for _,part in ipairs({"format", "identity", "touch", "controls"}) do
     end)
 end
 -- (0.2.5 a3) S4a-2: sending the ways
-for _, part in ipairs({ "passes", "send", "batch", "fair", "transitions", "notice", "receive", "ping", "status", "budget", "channel", "origin", "restfirst", "chain", "reload", "frame", "encoder", "foreign", "rebuild", "secret", "heardlog", "keepfree" }) do
+for _, part in ipairs({ "passes", "send", "batch", "transitions", "notice", "receive", "ping", "status", "budget", "channel", "origin", "restfirst", "chain", "reload", "frame", "encoder", "foreign", "rebuild", "secret", "heardlog", "keepfree" }) do
     step("S4a-2: " .. part, function()
         assert(loadfile(ROOT .. "/tools/ways_send_test.lua"))()(part, { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note, timers = timers })
     end)
@@ -42757,6 +42757,12 @@ note("MEASURE T2 arrow's end:", ns.WaysCore.ter.tails, "drawings shown,", ns.Way
 -- (0.2.4 a2) how many collects of farm runs were compared with a full collect (see step)
 note("MEASURE collect check:", ns.RouteCollectCheck.checks, "collects compared with a full collect,", ns.RouteCollectCheck.partial,
     "of them by zones,", #ns.RouteCollectCheck.bad, "differed")
+-- (0.2.6 m4b) S4a-2: the passes in turn (tools/ways_send_test.lua "fair"). The last step: its five days through the
+-- real send tick take 75 minutes of the mock's clock - the steps before it see the clock as they did without it (some of
+-- their rides compare frames whose cut depends on the tickers' phase at the start)
+step("S4a-2: fair", function()
+    assert(loadfile(ROOT .. "/tools/ways_send_test.lua"))()("fair", { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note, timers = timers })
+end)
 io.write("\n--- errors: " .. #errors .. "\n")
 for _, e in ipairs(errors) do io.write("  " .. e .. "\n") end
 io.write("\n--- notable log lines:\n")
