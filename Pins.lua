@@ -83,6 +83,9 @@ local freeWorld, freeMini = {}, {}
 local pinsByNode = {}
 local miniOn = {}        -- minimap pins in use (pin -> true)
 local world -- (0.2.6 A1: the world map's state, below - a spot that goes tells a build going on, the pins' guard)
+-- (0.2.6-karte1) the library's work for our world map pins outside our own work: its start, its booking (below, with
+-- the A1 work)
+local LibStart, LibBook
 -- the other kinds at a pin's spot (Copper or Tin can spawn here), or nil
 local function Others(pin)
     local spot = pin and pin.spot
@@ -262,6 +265,8 @@ end
 -- Minimap pins sit one level higher: the route line lies right above the
 -- minimap and below every pin (Route.lua)
 local function KeepLayer(pin)
+    -- (0.2.6-karte1: a world map pin shown by the library outside our work - its time is the frame's A1 work)
+    local t0 = pin.isWorld and LibStart and LibStart()
     local parent = pin:GetParent()
     local level = parent and parent.GetFrameLevel and parent:GetFrameLevel()
     if level and not pin.isTarget then
@@ -269,6 +274,7 @@ local function KeepLayer(pin)
         -- (0.2.6-m1c, R4-M1) a world map pin's look is drawn by its face: at the pin's level
         if pin.face then pin.face:SetFrameLevel(level + (pin.layer or 1)) end
     end
+    if t0 then LibBook(t0) end
 end
 
 -- World map pins: their tooltip always (the default, as before), or only
@@ -317,8 +323,7 @@ end
 -- (0.2.2 P2e) the pass every 3 s (UpdateAlpha) looks at the shown world map
 -- pins only: one that comes into sight gets its colour and alpha now
 local RefreshPin -- (below, once Tint and SetAlpha are there)
-local function WorldPinShown(pin)
-    if not pin.isWorld then return end
+local function WorldPinShownNow(pin)
     -- (R3, /gcr perf on) the time of this hook apart: the part of ours in a pin's registration (world.cost)
     local cost = world and world.cost
     local c0 = cost and (ns.PinsClock or debugprofilestop)()
@@ -344,10 +349,21 @@ local function WorldPinShown(pin)
     if RefreshPin and pin.node and not pin.isTarget and world.attaching ~= pin then RefreshPin(pin) end
     if cost then cost.shown = cost.shown + (ns.PinsClock or debugprofilestop)() - c0 end
 end
+-- (0.2.6-karte1, Sven's live test of m3 01.12.2026: the world map stood about a second at every opening) A world map
+-- pin's scripts run where the library shows or hides it - in our own work (a build: booked there), or in the library's
+-- (its refresh when the map shows or changes, its own events): that time is the frame's A1 work too, "library"
+local function WorldPinShown(pin)
+    if not pin.isWorld then return end
+    local t0 = LibStart and LibStart()
+    WorldPinShownNow(pin)
+    if t0 then LibBook(t0) end
+end
 local function WorldPinHidden(pin)
+    local t0 = pin.isWorld and LibStart and LibStart()
     worldShown[pin] = nil
     if pin.face then pin.face:Hide() end -- (0.2.6-m1c, R4-M1: the look with the pin)
     if not pin.selfHide then pin.held = nil end -- (the library let go of it, or the map closed)
+    if t0 then LibBook(t0) end
 end
 
 -- (/gcr perf on: the pins' own scripts, wrapped once - not once per pin)
@@ -1003,6 +1019,22 @@ function a1.Unit(fn, ...)
     local u = Clock() - u0
     if u > a1.unit then a1.unit = u end
 end
+-- (0.2.6-karte1, Sven's live test of m3: the frame of an opening 533 ms, our show hook 107.6 ms of it, the A1 work 0.04 ms)
+-- The library's work for our world map pins is the frame's A1 work too: the scripts of our pins it runs outside our own
+-- work (its refresh when the map shows or changes, its own events) - and, while /gcr perf on times its refresh, the
+-- refresh as a whole when ours are on it (the scripts in it then go with it, not twice). Booked as "library": the frame's
+-- sum has it (what is planned after it in the frame sees it), a frame over its limit counts by it, /gcr perf shows it.
+a1.lib, a1.inRefresh = { n = 0, ms = 0 }, false
+function a1.Library(ms)
+    local l = a1.lib
+    l.n, l.ms = l.n + 1, l.ms + ms
+    Spend("library", ms)
+end
+LibStart = function()
+    if a1.depth > 0 or a1.inRefresh then return nil end
+    return Clock()
+end
+LibBook = function(t0) a1.Library(Clock() - t0) end
 
 -- The map's type (a zone or below, or a continent and above), by the game's map info; HereBeDragons' table else
 local function MapType(m)
@@ -1120,6 +1152,34 @@ function world.RemoveAll()
 end
 -- our world map pins registered with HereBeDragons (/gcr perf on): what the booking holds (0.2.6 A1 R1, Codex M2)
 ns.WorldPinCount = function() return world.reg end
+-- (0.2.6-karte1, Sven's live test of m3, 01.12.2026: Azshara, 722 of our pins - the world map stood about a second at
+-- EVERY opening; with /gcr worldpins off it did not.) Every pin the library holds when the map shows comes into sight at
+-- once, and the library's refresh lets go of it and acquires it again: all of it in the opening's frame, before any of
+-- our work, our pins' scripts with it (their look, colour, mouse) - since the A1 build keeps what was registered over a
+-- closing (pins3 and 0.2.4 the same; since 0.2.6-m1c a pin's look is a frame of its own, shown and hidden with it). So the
+-- closing takes all of ours off the library in ONE call (one by one, the library goes over every pin of the map for each);
+-- the frames stay with their spots, nothing else changes. The next opening finds none of ours on the library: its window
+-- builds them again (R3, variant B: 6 ms a frame for 0.5 s) - they come within a few frames, and the opening's frame
+-- keeps its 6 ms.
+function world.CloseOff()
+    if not world.opened then return end
+    world.RemoveAll() -- (none on it: no call)
+    -- (the pins that waited to go are off the library now: into the pool)
+    for _, w in ipairs(world.orphans) do
+        if w.orphan then world.Release(w, true) end
+    end
+    wipe(world.orphans)
+    world.job = nil
+    world.closedOff = true
+end
+-- the opening after a closing: the maps of the world map's zone have their pins to come again (before the window
+-- begins: they are its work)
+function world.Reopen()
+    if not world.closedOff then return end
+    world.closedOff = nil
+    for map in pairs(world.maps) do world.dirty[map] = true end
+    if next(world.dirty) then a1.wantAt, a1.wantClock, a1.workFrames = GetTime(), Clock(), 0 end
+end
 
 -- (0.2.6 A1 R1, Codex M4) a world map pin back into the pool: off the map first (a pin in the pool is never on it)
 function world.Release(w, bulk)
@@ -2223,13 +2283,19 @@ function a1.Watch(on)
             a1.keepRefresh = keep
             a1.hookFn = function(self, ...)
                 if not a1.measuring then return keep(self, ...) end
+                -- (0.2.6-karte1) with ours on it, the refresh is the library's work for our pins: the frame's A1 work
+                local ours = world.reg > 0 and a1.depth == 0
                 local t0 = Clock()
-                keep(self, ...)
+                a1.inRefresh = ours
+                local ok, err = pcall(keep, self, ...)
+                a1.inRefresh = false
                 local ms = Clock() - t0
                 local rf = a1.rf
                 rf.n, rf.total = rf.n + 1, rf.total + ms
                 if ms > rf.max then rf.max = ms end
                 if (...) then rf.open = ms end -- (fromOnShow: the refresh of an opening)
+                if ours then a1.Library(ms) end
+                if not ok then error(err, 0) end
             end
             prov.RefreshAllData = a1.hookFn
         end
@@ -2259,13 +2325,14 @@ ns.PinsPerf = function(reset)
         a1.rf = { n = 0, max = 0, total = 0, open = nil }
         a1.ft = { n = 0, max = 0, over = 0, mapMax = 0, mapOver = 0, open = nil }
         a1.win = { frames = 0, peak = 0, over = 0, total = 0 }
+        a1.lib = { n = 0, ms = 0 }
         world.cost = a1.NewCost()
         a1.Watch(true)
         return
     end
     local s = ns.PinsWorldState()
     local where = {}
-    for _, k in ipairs({ "build", "open", "change", "node", "zone", "rebuild", "diag" }) do
+    for _, k in ipairs({ "build", "open", "change", "node", "zone", "rebuild", "diag", "library", "close" }) do
         if a1.overWhere[k] then where[#where + 1] = k .. " " .. a1.overWhere[k] end
     end
     local done = a1.doneMs and ("%.1f ms (%d frames)"):format(a1.doneMs, a1.doneFrames or 0) or "-"
@@ -2280,16 +2347,21 @@ ns.PinsPerf = function(reset)
     local per = c.n > 0 and ("%.3f ms a pin"):format((c.take + c.look + c.colour + c.place) / c.n) or "-"
     local parts = ("%d pins, %s: frame %.1f ms (%d new), look %.1f ms (%d kept), colour %.1f ms, library %.1f ms (our show hook %.1f ms)")
         :format(c.n, per, c.take, c.new, c.look, c.same, c.colour, c.place, c.shown)
-    return ("world map pins: ours %d (grey %d)%s, map %s with %d maps below, %d free frames, %d dirty maps, %d waiting to go, complete: %s, generation %d; A1 work: largest frame %.2f ms (limit %.1f), %d frames over (%s), %.1f ms in %d frames, %d pins built, %d times all taken off in one call, the last build complete after %s; the opening's window: %s; the pins made: %s; HereBeDragons' refresh of the world map: %s; frame time: %s")
-        :format(s.reg, s.grey, (not s.open and s.root) and " (last shown map)" or "", tostring(s.root or "none"), s.below, s.free, s.dirty,
+    -- (0.2.6-karte1) the library's work for our pins outside our own: its refresh with ours on it, their scripts it ran
+    local lib = ("the library's work for our pins: %.1f ms in %d calls (its refresh with ours on it, their scripts outside our work)")
+        :format(a1.lib.ms, a1.lib.n)
+    -- (0.2.6-karte1) closed: none of ours on the library (the closing took them off)
+    local closed = (not s.open and s.root) and (world.closedOff and " (map closed: none on the library)" or " (last shown map)") or ""
+    return ("world map pins: ours %d (grey %d)%s, map %s with %d maps below, %d free frames, %d dirty maps, %d waiting to go, complete: %s, generation %d; A1 work: largest frame %.2f ms (limit %.1f), %d frames over (%s), %.1f ms in %d frames, %d pins built, %d times all taken off in one call, the last build complete after %s; the opening's window: %s; the pins made: %s; %s; HereBeDragons' refresh of the world map: %s; frame time: %s")
+        :format(s.reg, s.grey, closed, tostring(s.root or "none"), s.below, s.free, s.dirty,
             s.waiting, s.complete and "yes" or "no", s.gen, a1.peak, BUDGET_MS, a1.over, #where > 0 and table.concat(where, ", ") or "none",
-            a1.total, a1.frames, a1.builds, a1.removeAll, done, window, parts, refresh, frames)
+            a1.total, a1.frames, a1.builds, a1.removeAll, done, window, parts, lib, refresh, frames)
 end
 -- (the tests) the same as numbers
 ns.PinsPerfStats = function()
     return { peak = a1.peak, over = a1.over, total = a1.total, frames = a1.frames, builds = a1.builds, removeAll = a1.removeAll,
         doneIn = a1.doneIn, doneFrames = a1.doneFrames, doneMs = a1.doneMs, overWhere = a1.overWhere, refresh = a1.rf,
-        hooked = a1.hookFn ~= nil, frameTime = a1.ft, win = a1.win, cost = world.cost }
+        hooked = a1.hookFn ~= nil, frameTime = a1.ft, win = a1.win, cost = world.cost, library = a1.lib }
 end
 
 -- (0.2.6 A1, F2.1 §5) what the world map has now: for /gcr mapdiag status, /gcr perf and the tests
@@ -2574,11 +2646,14 @@ if WorldMapFrame then
         -- (0.2.6 A1 R1, Codex M3: the opening's work in the frame's A1 work; R2-M3: a rebuild asked for first)
         Timed("open", function()
             world.RebuildDue()
+            world.Reopen() -- (0.2.6-karte1: the pins the closing took off come again - the window's work)
             a1.OpenWindow() -- (R3, variant B: after the rebuild asked for, which keeps its 2 ms)
             Reconcile()
         end)
     end))
     WorldMapFrame:HookScript("OnHide", Wrap("Pins", function()
+        -- (0.2.6-karte1) all of ours off the library in one call: the next opening finds none of them to show at once
+        Timed("close", world.CloseOff)
         -- (no world map work while it is closed: what is left waits for the next opening; the zone you are in goes on)
         if driver and not world.zjob and not world.down[1] then driver:Hide() end
     end))
@@ -2939,7 +3014,8 @@ local function DiagStatus()
     local s = ns.PinsWorldState()
     ns.Print(("mapdiag A1: registered map %s (%s), %d maps below%s, ours %d (grey %d), generation %d, free frames %d, dirty maps %d, waiting to go %d, complete: %s"):format(
         tostring(s.root or "none"), tostring(s.root and ns.GetZoneName and ns.GetZoneName(s.root) or "-"), s.below,
-        (not s.open and s.root) and " (last shown map)" or "", s.reg, s.grey, s.gen, s.free, s.dirty, s.waiting, s.complete and "yes" or "no"))
+        (not s.open and s.root) and (world.closedOff and " (map closed: none on the library)" or " (last shown map)") or "", s.reg, s.grey, s.gen,
+        s.free, s.dirty, s.waiting, s.complete and "yes" or "no"))
     -- (0.2.6 A1 R1, Codex' deviation 5) the fields stay English keys for a copied line; a language that has the line
     -- explained (German) says what they are below it
     local key = "mapdiag A1, the fields (they stay English): registered map = the map whose node pins are on the world map; maps below = its micro maps and floors; ours = our node pins on the map, grey = of them grey reports; generation = counts every change of the map and every rebuild; free frames = pins kept for reuse; dirty maps = maps with work left; waiting to go = pins without a spot, hidden, still on the map; complete = nothing left to do."
