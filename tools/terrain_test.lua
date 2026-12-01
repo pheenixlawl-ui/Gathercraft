@@ -13,6 +13,21 @@
 --           a city keeps what is unpacked, a zone of another size is refused, the player's zone on a zone change
 --   option  "Route around terrain (estimated)": on, saved, in every language, on Alerts under Farm runs, nothing reads it
 --   diag    /gcr mapdiag terrain: data, mask, unpacked, bytes, the time it took
+-- (0.2.6-terrain2, Codex' check of the T1 build, round 1)
+--   guard      (M1) the size check bound to the map asked for: a Zephras 2665 of another size before, while and after
+--              2521 unpacks; 1445 with a client 0.5 yd narrower - its column 210 outside the client's grid is nil
+--   citychange (M2) the player's job ends on a city or a refused map: no work and no late "ready" after it; a zone
+--              already unpacked stays on a city visit; a job asked for by T2 (a target zone) goes on
+--   budget     (M3) the frame's start counts for the whole portion, the tables of the header too: a first portion
+--              0.90 ms late (Codex' probe); the header itself can give way
+--   alias2     (N1) "ready" for every map asked for that the block makes readable (2521 and 2665)
+--   enabled    (for T2) ns.TerrainEnabled() and the loader follow "Route around terrain (estimated)" and the S1 switch
+--              "Route line and arrow follow your ridden paths": off - no unpacking, the job ends, the zone is let go;
+--              on again - the player's zone
+--   perf       (for T2) /gcr perf on has a part "Terrain" with the loader's frames
+--   driver     (T2 Nachtrag 2, part B) ns.TerrainStep(deadline) works up to an absolute deadline on the loader's clock
+--              (also with the first look late) and says whether work is left; ns.TerrainSetDriver(true): the loader's
+--              own frame does nothing; the driver switched while unpacking: nothing lost, nothing done twice
 local BUILD = "1.60.1.71139"
 local SENTENCE = "Terrain data (walkable/steep/water per 25-yd cell) derived from the WoW: Forever client terrain. No models or textures are included."
 local CITIES = { 1453, 1454, 1455, 1456, 1457, 1458 }
@@ -32,6 +47,9 @@ return function(part, H)
         if s then return s[1], s[2] end
         return keepSize(self, mapID)
     end
+    -- (0.2.6-terrain2) the loader works only with both switches on: on for the part, as they were after it
+    local keepSwitches = { ns.db.routeTerrainOff, ns.db.routeWaysOff }
+    ns.db.routeTerrainOff, ns.db.routeWaysOff = nil, nil
     for id, z in pairs(D.zones) do SizeOf(id, z.yw, z.yh) end
     for alias, id in pairs(D.same) do SizeOf(alias, D.zones[id].yw, D.zones[id].yh) end
     -- unpack a zone at once (a clock that stands still: no portions) or by the ticks of a clock given
@@ -52,6 +70,27 @@ return function(part, H)
         local v = 0
         for k, d in ipairs(DIRS) do v = v + assert(ns.TerrainClass(mapID, tx, ty, d)) * 8 ^ (k - 1) end
         return v
+    end
+    -- (R1) a clock that goes on 0.01 ms at every look; ticks until the map is ready
+    local fakeNow = 0
+    local function Fake() fakeNow = fakeNow + 0.01 return fakeNow end
+    local function Finish(mapID)
+        local n = 0
+        while not ns.TerrainReady(mapID) do
+            n = n + 1
+            assert(n < 10000, "the zone " .. mapID .. " is never ready")
+            ns.TerrainTick()
+        end
+    end
+    local function Told()
+        local t = {}
+        ns.TerrainListen(function(what, mapID) t[#t + 1] = what .. " " .. tostring(mapID) end)
+        return t
+    end
+    local function Count(t, s, from)
+        local c = 0
+        for i = from or 1, #t do if t[i] == s then c = c + 1 end end
+        return c
     end
 
     local ok, err = pcall(function()
@@ -343,16 +382,269 @@ return function(part, H)
             for _, want in ipairs({ "terrain: data of client build " .. BUILD, "44 zones", ("%d bytes packed"):format((function()
                 local c = 0 for _, z in pairs(D.zones) do c = c + #z.data end return c end)()), "(1411): mask yes",
                 "unpacked: ", "(1411), " .. (212 * 141 * 3) .. " bytes", "ms of work in", "frames (longest", "s from the start",
-                "\"Route around terrain (estimated)\": on - no effect yet" }) do
+                "\"Route around terrain (estimated)\": on - the loader follows it, the route does not use the terrain yet" }) do
                 assert(out:find(want, 1, true), "/gcr mapdiag terrain does not say '" .. want .. "':\n" .. out)
             end
             H.player.map = 1454
             assert(Lines("mapdiag terrain"):find("(1454): mask no", 1, true), "a city: mask no")
             H.player.map = keepMap
+
+        elseif part == "guard" then
+            local z1 = D.zones[2521]
+            Unpack(1411)
+            -- 2665 30 yd wider than its block: refused cold, while 2521 unpacks and after
+            SizeOf(2665, z1.yw + 30, z1.yh)
+            assert(ns.TerrainRequest(2665) == false, "a 2665 of another size is taken cold")
+            ns.TerrainClock = Fake
+            assert(ns.TerrainRequest(2521), "2521 is not taken")
+            ns.TerrainTick()
+            assert(ns.TerrainState().job and ns.TerrainState().job.id == 2521, "2521 is not being unpacked")
+            assert(ns.TerrainRequest(2665) == false, "a 2665 of another size is taken while 2521 unpacks")
+            Finish(2521)
+            assert(ns.TerrainRequest(2665) == false, "a 2665 of another size is taken when 2521 is unpacked")
+            assert(not ns.TerrainReady(2665), "a 2665 of another size is ready")
+            assert(ns.TerrainClass(2665, 97, 8, 5) == nil, "a 2665 of another size answers: " .. tostring((ns.TerrainClass(2665, 97, 8, 5))))
+            assert(ns.TerrainClass(2521, 97, 8, 5) ~= nil and ns.TerrainReady(2521), "2521 no longer answers")
+            -- its own size again: 2665 reads 2521's squares
+            SizeOf(2665, z1.yw, z1.yh)
+            assert(ns.TerrainRequest(2665) and ns.TerrainReady(2665), "2665 of its own size not ready")
+            assert(ns.TerrainClass(2665, 97, 8, 5) == ns.TerrainClass(2521, 97, 8, 5), "2665 and 2521 differ")
+            -- 1445 (5250.0001 yd, 211 columns): a client 0.5 yd narrower has 210 - column 210 is outside its grid
+            local z2 = D.zones[1445]
+            SizeOf(1445, z2.yw - 0.5, z2.yh)
+            assert(ns.PathsGrid(1445) == 210, "test setup: the client's grid " .. tostring(ns.PathsGrid(1445)))
+            Unpack(1445)
+            assert(ns.TerrainClass(1445, 210, 0, 5) == nil, "1445: column 210 outside the client's grid answers " .. tostring((ns.TerrainClass(1445, 210, 0, 5))))
+            assert(ns.TerrainClass(1445, 209, 0, 5) ~= nil, "1445: column 209 does not answer")
+            SizeOf(1445, z2.yw, z2.yh)
+            assert(ns.TerrainRequest(1445) and ns.TerrainClass(1445, 210, 0, 5) ~= nil, "1445 of the data's size: column 210 does not answer")
+
+        elseif part == "citychange" then
+            local told = Told()
+            local keepMap = H.player.map
+            local function StartBarrens()
+                Unpack(1411)
+                ns.TerrainClock = Fake
+                H.player.map = 1413
+                H.fire("ZONE_CHANGED_NEW_AREA")
+                local j = ns.TerrainState().job
+                assert(j and j.map == 1413, "the Barrens are not asked for on entering them")
+                ns.TerrainTick()
+                assert(ns.TerrainState().job.row > 0, "test setup: no row of the Barrens done")
+            end
+            for _, case in ipairs({ { 1456, "Thunder Bluff" }, { 1454, "Orgrimmar" }, { 1411, "a map whose mask is refused" } }) do
+                StartBarrens()
+                if case[1] == 1411 then SizeOf(1411, D.zones[1411].yw + 30, D.zones[1411].yh) end
+                local mark = #told
+                H.player.map = case[1]
+                H.fire("ZONE_CHANGED_NEW_AREA")
+                assert(ns.TerrainState().job == nil, "the Barrens' job goes on in " .. case[2])
+                for _ = 1, 40 do ns.TerrainTick() end
+                assert(#told == mark and not ns.TerrainReady(1413), "a late ready in " .. case[2] .. ": " .. table.concat(told, ", ", mark + 1))
+                SizeOf(1411, D.zones[1411].yw, D.zones[1411].yh)
+            end
+            -- a zone already unpacked stays on a short city visit (T1)
+            Unpack(1413)
+            H.player.map = 1456
+            H.fire("ZONE_CHANGED_NEW_AREA")
+            assert(ns.TerrainReady(1413), "the unpacked Barrens are let go in a city")
+            -- a job asked for by T2 (a route's target zone) is not the player's: it goes on in a city
+            ns.TerrainClock = Fake
+            assert(ns.TerrainRequest(1411))
+            ns.TerrainTick()
+            H.player.map = 1454
+            H.fire("ZONE_CHANGED_NEW_AREA")
+            assert(ns.TerrainState().job and ns.TerrainState().job.map == 1411, "a target zone's job ends in a city")
+            Finish(1411)
+            H.player.map = keepMap
+
+        elseif part == "budget" then
+            Unpack(1411)
+            -- Codex' probe: the first look at the clock after the frame's start comes 0.90 ms late (the header's work)
+            local now, calls = 0, 0
+            local bump, bumpAt = 0.90, 2
+            local function Late()
+                calls = calls + 1
+                now = now + 0.01
+                if calls == bumpAt then now = now + bump end
+                return now
+            end
+            ns.TerrainClock = Late
+            assert(ns.TerrainRequest(1413))
+            calls = 0
+            local t0 = now
+            ns.TerrainTick()
+            local first = now - t0
+            assert(first <= 2, ("the first frame took %.2f ms (at most 2 ms)"):format(first))
+            assert(first <= 1.25 + 0.05, ("the first frame took %.2f ms in the clock of the test (a portion: 1.25 ms from the frame's start)"):format(first))
+            local longest = first
+            local n = 0
+            while not ns.TerrainReady(1413) do
+                t0 = now
+                ns.TerrainTick()
+                longest = math.max(longest, now - t0)
+                n = n + 1
+                assert(n < 10000)
+            end
+            assert(longest <= 1.25 + 0.05, ("a frame took %.2f ms"):format(longest))
+            -- the header gives way: the third look (after the first 32 entries of the dictionary) 1.30 ms late - the
+            -- first frame stops while the header is being read, before any square
+            Unpack(1411)
+            now, calls, bump, bumpAt = 0, 0, 1.30, 3
+            ns.TerrainClock = Late
+            assert(ns.TerrainRequest(1413))
+            calls = 0
+            ns.TerrainTick()
+            local j = ns.TerrainState().job
+            assert(j and j.inHeader == true and j.row == 0, "the header did not give way: in the header " .. tostring(j and j.inHeader) .. ", row " .. tostring(j and j.row))
+            ns.TerrainClock = Fake
+            Finish(1413)
+
+        elseif part == "alias2" then
+            local told = Told()
+            Unpack(1411)
+            ns.TerrainClock = Fake
+            local mark = #told
+            assert(ns.TerrainRequest(2521))
+            ns.TerrainTick()
+            assert(ns.TerrainRequest(2665) and ns.TerrainState().job and ns.TerrainState().job.id == 2521, "2665 not taken while 2521 unpacks")
+            assert(not ns.TerrainReady(2665), "2665 ready before its block")
+            Finish(2521)
+            assert(ns.TerrainReady(2665), "2665 not ready with its block")
+            assert(Count(told, "ready 2521", mark + 1) == 1 and Count(told, "ready 2665", mark + 1) == 1,
+                "ready not once for each map asked for: " .. table.concat(told, ", ", mark + 1))
+
+        elseif part == "enabled" then
+            assert(type(ns.TerrainEnabled) == "function", "no ns.TerrainEnabled")
+            local keep = { terrain = ns.db.routeTerrainOff, ways = ns.db.routeWaysOff, map = H.player.map }
+            ns.db.routeTerrainOff, ns.db.routeWaysOff = nil, nil
+            assert(ns.TerrainEnabled() == true, "not enabled with both switches on")
+            ns.ToggleOptions()
+            local function Box(pageKey, label)
+                local page
+                for _, f in ipairs(H.allFrames) do if f.key == pageKey then page = f end end
+                for _, f in ipairs(H.allFrames) do
+                    if f.__parent == page and f.__kind == "FontString" and f:GetText() == ns.L[label] then return f.__pts.LEFT[1] end
+                end
+                error("no switch " .. label)
+            end
+            local terrain = Box("alerts", "Route around terrain (estimated)")
+            local s1 = Box("sync", "Route line and arrow follow your ridden paths")
+            local function Click(cb, on) cb:SetChecked(on) cb.__scripts.OnClick(cb) end
+            for _, sw in ipairs({ { terrain, "Route around terrain (estimated)" }, { s1, "the S1 switch" } }) do
+                -- off with a zone unpacked: it goes, nothing is asked for
+                Unpack(1411)
+                Click(sw[1], false)
+                assert(ns.TerrainEnabled() == false, sw[2] .. " off: still enabled")
+                assert(not ns.TerrainReady(1411) and ns.TerrainClass(1411, 1, 1, 5) == nil, sw[2] .. " off: the zone is not let go")
+                assert(ns.TerrainRequest(1411) == false and ns.TerrainState().job == nil, sw[2] .. " off: a zone is taken")
+                -- on: the player's zone
+                H.player.map = 1413
+                Click(sw[1], true)
+                assert(ns.TerrainEnabled() == true, sw[2] .. " on: not enabled")
+                local j = ns.TerrainState().job
+                assert(j and j.map == 1413, sw[2] .. " on: the player's zone is not asked for")
+                -- off while unpacking: the job ends, no late ready
+                ns.TerrainClock = Fake
+                ns.TerrainTick()
+                local told = Told()
+                Click(sw[1], false)
+                assert(ns.TerrainState().job == nil, sw[2] .. " off: the job goes on")
+                for _ = 1, 40 do ns.TerrainTick() end
+                assert(#told == 0 and not ns.TerrainReady(1413), sw[2] .. " off: a late ready")
+                Click(sw[1], true)
+                Finish(1413)
+            end
+            ns.db.routeTerrainOff, ns.db.routeWaysOff, H.player.map = keep.terrain, keep.ways, keep.map
+            ns.ShowOptionsSection("general")
+
+        elseif part == "perf" then
+            local log = H.log
+            Unpack(1411)
+            H.slash("perf on")
+            ns.TerrainClock = Fake
+            assert(ns.TerrainRequest(1413))
+            local frames = 0
+            while not ns.TerrainReady(1413) do
+                ns.TerrainTick()
+                frames = frames + 1
+                assert(frames < 10000)
+            end
+            local mark = #log
+            H.advance(61)
+            local line
+            for i = mark + 1, #log do if log[i]:find("perf, 60 s:", 1, true) then line = log[i] end end
+            assert(line, "/gcr perf on gave no line after a minute")
+            local total, calls = line:match("Terrain ([%d.]+) ms %([%d.]+ ms/s, longest [%d.]+ ms, (%d+) calls%)")
+            assert(total, "no part Terrain in the line: " .. line)
+            assert(tonumber(calls) >= frames, ("Terrain counted %s calls, %d frames unpacked"):format(calls, frames))
+
+        elseif part == "driver" then
+            assert(type(ns.TerrainStep) == "function" and type(ns.TerrainSetDriver) == "function", "no ns.TerrainStep or ns.TerrainSetDriver")
+            local expect = assert(loadfile(H.root .. "/tools/terrain_expect.lua"))()[1413]
+            local function Hash(id)
+                local z, hash = D.zones[id], 0
+                for ty = 0, z.h - 1 do
+                    for tx = 0, z.w - 1 do hash = (hash * 31 + Value(id, tx, ty)) % 2147483647 end
+                end
+                return hash
+            end
+            local told = Told()
+            Unpack(1411)
+            assert(ns.TerrainStep(0) == false, "work left with a zone ready and none asked for")
+            -- the deadline is kept: 0.60 ms from now, with the first look after the start 0.30 ms late too
+            local now, calls, bumpAt, bump = 0, 0, 0, 0
+            local function Clock2()
+                calls = calls + 1
+                now = now + 0.01
+                if calls == bumpAt then now = now + bump end
+                return now
+            end
+            ns.TerrainClock = Clock2
+            assert(ns.TerrainRequest(1413))
+            for _, late in ipairs({ 0, 0.30 }) do
+                calls, bumpAt, bump = 0, 2, late
+                local dl = now + 0.60
+                local left = ns.TerrainStep(dl)
+                assert(left == true, "no work left after one step")
+                assert(now <= dl + 0.03, ("the step went %.2f ms past its deadline (late %.2f)"):format(now - dl, late))
+            end
+            -- a deadline already past: nothing done
+            local row = ns.TerrainState().job.row
+            local frames = ns.TerrainState().job.frames
+            assert(ns.TerrainStep(now - 1) == true and ns.TerrainState().job.row == row and ns.TerrainState().job.frames == frames,
+                "a step with its deadline past did work")
+            -- a driver: the loader's own frame does nothing, and it is not even shown
+            assert(ns.TerrainState().own == true, "the loader's own frame does not run while unpacking")
+            ns.TerrainSetDriver(true)
+            assert(ns.TerrainState().own == false and ns.TerrainState().driver == true, "the loader's own frame runs with a driver")
+            local f0 = ns.TerrainState().job.frames
+            for _ = 1, 5 do ns.TerrainTick() end
+            assert(ns.TerrainState().job.frames == f0, "the loader's own frame worked with a driver")
+            -- the driver goes on, then gives the loader its own frames back: nothing lost, nothing twice, ready once
+            calls, bumpAt = 0, 0
+            for _ = 1, 4 do ns.TerrainStep(now + 1.0) end
+            assert(ns.TerrainState().job.frames == f0 + 4, "four steps were not four portions")
+            ns.TerrainSetDriver(false)
+            -- (in the game a hidden frame gets no OnUpdate: the loader's own frame must run again)
+            assert(ns.TerrainState().own == true and ns.TerrainState().driver == false, "the loader's own frame does not run again without a driver")
+            local mark = #told
+            Finish(1413)
+            assert(Count(told, "ready 1413", mark + 1) == 1 and #told == mark + 1, "ready not once: " .. table.concat(told, ", ", mark + 1))
+            assert(ns.TerrainStep(now + 1) == false, "work left after the zone is ready")
+            assert(Hash(1413) == expect.hash, "the Barrens differ from the generator's after the driver changed")
+            -- switched off: no step works
+            ns.db.routeTerrainOff = true
+            ns.TerrainOptionChanged()
+            assert(ns.TerrainStep(now + 1) == false and not ns.TerrainReady(1413), "a step with the switch off")
+            ns.db.routeTerrainOff = nil
+            ns.TerrainOptionChanged()
+            ns.TerrainSetDriver(false)
         else
             error("terrain test: no part " .. tostring(part))
         end
     end)
     HBD.GetZoneSize, ns.TerrainClock = keepSize, keepClock
+    ns.db.routeTerrainOff, ns.db.routeWaysOff = keepSwitches[1], keepSwitches[2]
     if not ok then error(err, 0) end
 end

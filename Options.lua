@@ -1243,6 +1243,8 @@ local function Build()
         function(on)
             ns.db.routeWaysOff = not on or nil
             if ns.WaysOptionChanged then ns.WaysOptionChanged() end
+            -- (0.2.6-terrain2) the terrain's loader follows this switch too (Terrain.lua)
+            if ns.TerrainOptionChanged then ns.TerrainOptionChanged() end
         end,
         { "Uses the ways you have ridden yourself. Gaps between them are guessed.",
           "Shared ways that are let in are used too.",
@@ -1338,12 +1340,16 @@ local function Build()
             ns.db.searchRing = on or nil
             if ns.SearchRangeCheck then ns.SearchRangeCheck() end
         end)
-    -- (0.2.6 T1, Gelände) On unless turned off; saved as routeTerrainOff = true when off. In T1 only saved, without
-    -- effect (Terrain.lua); T2 lets the route line and the arrow go round steep slopes and deep water with it. Here
-    -- under Farm runs, as the search range: the run pages are full (Farm runs 436, Sharing 432 of 440 px).
+    -- (0.2.6 T1, Gelände) On unless turned off; saved as routeTerrainOff = true when off. Since 0.2.6-terrain2 the
+    -- terrain's loader follows it (off: nothing unpacked, Terrain.lua); T2 lets the route line and the arrow go round
+    -- steep slopes and deep water with it. Here under Farm runs, as the search range: the run pages are full (Farm
+    -- runs 436, Sharing 432 of 440 px).
     AddCheck("Route around terrain (estimated)",
         function() return not ns.db.routeTerrainOff end,
-        function(on) ns.db.routeTerrainOff = not on or nil end)
+        function(on)
+            ns.db.routeTerrainOff = not on or nil
+            if ns.TerrainOptionChanged then ns.TerrainOptionChanged() end
+        end)
 
     Section("fishing", true) -- (a line under each switch: rows flow)
     AddCheck("Fish key applies a lure when the pole has none",
