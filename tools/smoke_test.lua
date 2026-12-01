@@ -22162,6 +22162,126 @@ step("Sync 0.2.6 m4b: GathercraftSync's number after the login join is taken whe
     advance(10)
     if not ok then error(err, 0) end
 end)
+-- (0.2.6-kanal1, Codex' check of m4b: M2, M3, N1) The join after the login and the other ways in: one join that is
+-- under way is used by every way in (the login, /gcr sync on, the public switch) - no second call to the game - and the
+-- channel events stay listened to while a number is still awaited (M2); the login's public question for the zone, which
+-- had no target while the number was missing, is asked once when the number comes (M3); a membership only in the list
+-- is taken at 8 s by the login, without a join, and "sync off" or the public switch off leave it (N1). The waiting
+-- behind General stays for a join that is really new. The Sync module's login alone, the mock's clock in 0.25 s.
+step("Sync 0.2.6 kanal1: one join for every way in, the events kept while a number is awaited; the login's public question asked once the number comes; a membership only in the list taken at 8 s and left by sync off", function()
+    local keep = { chan = GetChannelName, join = JoinTemporaryChannel, leave = LeaveChannelByName, list = GetChannelList,
+        server = EnumerateServerChannels, guild = IsInGuild, send = C_ChatInfo.SendAddonMessage, print = ns.Print,
+        public = ns.db.sync.public, enabled = ns.db.sync.enabled, lastQuery = ns.db.sync.lastQuery }
+    local sync
+    for f in pairs(eventFrames.PLAYER_LOGIN or {}) do
+        if eventFrames.CHAT_MSG_ADDON and eventFrames.CHAT_MSG_ADDON[f] and eventFrames.ZONE_CHANGED_NEW_AREA and eventFrames.ZONE_CHANGED_NEW_AREA[f] then
+            sync = f
+        end
+    end
+    assert(sync, "test setup: the Sync module's frame")
+    local listed, nameKnows, joins, leaves, qs = {}, true, {}, 0, {}
+    local ok, err = pcall(function()
+        GetChannelList = function()
+            local ids = {}
+            for name, id in pairs(listed) do ids[#ids + 1] = { id, name } end
+            table.sort(ids, function(a, b) return a[1] < b[1] end)
+            local t = {}
+            for _, x in ipairs(ids) do t[#t + 1], t[#t + 2], t[#t + 3] = x[1], x[2], false end
+            return unpack(t)
+        end
+        EnumerateServerChannels = function() return "General", "Trade", "LocalDefense", "LookingForGroup" end
+        GetChannelName = function(name)
+            if name == "GathercraftSync" and listed.GathercraftSync and nameKnows then return listed.GathercraftSync, name end
+            return 0
+        end
+        local function Comes(name, id)
+            listed[name] = id
+            fire("CHAT_MSG_CHANNEL_NOTICE", "YOU_JOINED", "", "", id .. ". " .. name, "", "", 0, id, name)
+            fire("CHANNEL_UI_UPDATE")
+        end
+        -- the game: a join is never answered by itself here - the list says when the channel is there
+        JoinTemporaryChannel = function() joins[#joins + 1] = NOW end
+        LeaveChannelByName = function(name) if name == "GathercraftSync" then leaves = leaves + 1 listed.GathercraftSync = nil end end
+        IsInGuild = function() return false end
+        ns.Print = function() end
+        C_ChatInfo.SendAddonMessage = function(prefix, text, chan, target)
+            if prefix == "Gathercraft" and type(text) == "string" and text:match("^Q:") then qs[#qs + 1] = { t = NOW, chan = chan, target = target } end
+            return keep.send(prefix, text, chan, target)
+        end
+        local t0
+        local function Login(plan, seconds)
+            slash("sync off")
+            advance(1)
+            listed, nameKnows = {}, true
+            if plan.setup then plan.setup() end
+            ns.db.sync.enabled, ns.db.sync.public = true, true
+            ns.db.sync.lastQuery = {}
+            for k in pairs(joins) do joins[k] = nil end
+            for k in pairs(qs) do qs[k] = nil end
+            leaves = 0
+            t0 = NOW
+            sync.__scripts.OnEvent(sync, "PLAYER_LOGIN")
+            local at
+            for i = 1, (seconds or 60) * 4 do
+                advance(0.25)
+                local s = i * 0.25
+                if plan[s] then plan[s]() end
+                if not at and select(4, ns.SyncSummary()) then at = NOW - t0 end
+            end
+            return at
+        end
+        local zones = function() Comes("General", 1) Comes("Trade", 2) Comes("LocalDefense", 3) Comes("Services", 4) Comes("TradeLocal", 5) end
+        local fails = {}
+        local function check(cond, text) if not cond then fails[#fails + 1] = text end end
+        local function listening() return (eventFrames.CHANNEL_UI_UPDATE or {})[sync] and (eventFrames.CHAT_MSG_CHANNEL_NOTICE or {})[sync] end
+        -- M2: /gcr sync on at 5 s (General since 3 s), the login join at 8 s: one join; the list's /6 at 12 s taken at once
+        local heard12
+        local at = Login({ [3] = zones, [5] = function() slash("sync on") end,
+            [11] = function() heard12 = listening() end,
+            [12] = function() Comes("GathercraftSync", 6) end })
+        check(#joins == 1, ("M2 on at 5 s + login at 8 s: %d joins (wanted 1)"):format(#joins))
+        check(heard12, "M2: the channel events not listened to while the number is awaited (11 s)")
+        check(at and math.abs(at - 12) < 0.01, ("M2: in the channel at %s s (wanted 12)"):format(tostring(at)))
+        -- M2: the login's join at 8 s, /gcr sync on at 10 and 12 s: still one join; /6 at 14 s
+        at = Login({ [3] = zones, [10] = function() slash("sync on") end, [12] = function() slash("sync on") end,
+            [14] = function() Comes("GathercraftSync", 6) end })
+        check(#joins == 1, ("M2 login at 8 s + on at 10 and 12 s: %d joins (wanted 1)"):format(#joins))
+        check(at and math.abs(at - 14) < 0.01, ("M2 (2): in the channel at %s s (wanted 14)"):format(tostring(at)))
+        check(not listening(), "M2: the channel events still listened to once in the channel")
+        -- M3: no guild, the number at 100 s: one public question within 150 s; the control: the number early - one too
+        at = Login({ [3] = zones, [100] = function() Comes("GathercraftSync", 6) end }, 150)
+        local public = 0
+        for _, q in ipairs(qs) do if q.chan == "CHANNEL" then public = public + 1 end end
+        check(at and math.abs(at - 100) < 0.01, ("M3: in the channel at %s s (wanted 100)"):format(tostring(at)))
+        check(public == 1, ("M3 the number at 100 s: %d public questions in 150 s (wanted 1)"):format(public))
+        at = Login({ [1] = function() Comes("General", 1) end, [2] = function() Comes("GathercraftSync", 2) end }, 150)
+        public = 0
+        for _, q in ipairs(qs) do if q.chan == "CHANNEL" then public = public + 1 end end
+        check(public == 1, ("M3 control, the number early: %d public questions in 150 s (wanted 1)"):format(public))
+        -- N1: a membership only in the list (/6 since 3 s, GetChannelName says none), no zone channel: taken at 8 s, no join
+        at = Login({ setup = function() nameKnows = false end, [3] = function() Comes("GathercraftSync", 6) end })
+        check(at and math.abs(at - 8) < 0.01, ("N1 only in the list: in the channel at %s s (wanted 8)"):format(tostring(at)))
+        check(#joins == 0, ("N1 only in the list: %d joins (wanted 0)"):format(#joins))
+        -- ... and sync off leaves it; the public switch off too
+        slash("sync off")
+        check(leaves == 1, ("N1 sync off: LeaveChannelByName %d times (wanted 1)"):format(leaves))
+        at = Login({ setup = function() nameKnows = false end, [3] = function() Comes("GathercraftSync", 6) end })
+        slash("sync public")
+        check(leaves == 1, ("N1 public off: LeaveChannelByName %d times (wanted 1)"):format(leaves))
+        -- the waiting behind General stays for a real join: General at 10 s, the join not before it
+        at = Login({ [10] = zones, [12] = function() Comes("GathercraftSync", 6) end })
+        check(#joins == 1 and joins[1] - t0 >= 10 - 0.01, ("behind General: %d joins, the first at %s s (wanted 1, not before 10)"):format(#joins,
+            joins[1] and tostring(joins[1] - t0) or "-"))
+        assert(#fails == 0, #fails .. " case(s) wrong:\n" .. table.concat(fails, "\n"))
+    end)
+    GetChannelName, JoinTemporaryChannel, LeaveChannelByName = keep.chan, keep.join, keep.leave
+    GetChannelList, EnumerateServerChannels, IsInGuild = keep.list, keep.server, keep.guild
+    C_ChatInfo.SendAddonMessage, ns.Print = keep.send, keep.print
+    ns.db.sync.enabled, ns.db.sync.public, ns.db.sync.lastQuery = keep.enabled, keep.public, keep.lastQuery
+    slash("sync on")
+    advance(10)
+    if not ok then error(err, 0) end
+end)
 -- (0.2.4 a21, order 2026-11-28_claude_auftrag_0.2.4-a21; Sven's live test with a20, 28.11.) GathercraftSync on /1 from
 -- an older version: the game keeps a channel of one's own over the logout and joins it at the login itself, before
 -- General; Gathercraft sees "in it already" and joins nothing (a18). Now that is seen - once a zone channel is in the
@@ -33228,6 +33348,7 @@ end)
 -- 0.2.6-m4 for dev-0.2.6-karte (0.2.6-karte1 and its follow-ups), dev-0.2.6-t2 (0.2.6-t2e) and dev-0.2.6-syncfix (0.2.6-syncfix1) merged into dev-0.2.6 on 0.2.6-m3; the route line's default is the next 10 points for loops too.
 -- 0.2.6-m4b for the release: GathercraftSync's number taken when it comes after the login join, the passes in turn by how long they waited.
 -- 0.2.6-m4c for 0.2.6-m4b and dev-0.2.6-karte3 (Codex' M1 of m4: the world map line is the planned path) merged on dev-0.2.6-karte3.
+-- 0.2.6-kanal1 for Codex' check of 0.2.6-m4b: one join for every way in, the login's public question when the number comes, a membership only in the list, the ways' receiving on the sending's number.
 -- No What's new window for them - not after the release 0.2.4 either (its window is not shown again), and not after
 -- 0.2.3 (a test build has no What's new of its own): 0.2.5, its changelog and its What's new come with its release commit.
 step("Version 0.2.6-m4c: the TOC says it, /gcr shows it, no What's new window after 0.2.6-m4b, 0.2.6-m4, 0.2.6-syncfix1, 0.2.6-syncdiag, 0.2.6-t2e, 0.2.6-t2d, 0.2.6-t2c, 0.2.6-karte1, 0.2.6-m3, 0.2.6-t2b, 0.2.6-m2, 0.2.6-t2a, 0.2.6-luft2, 0.2.6-m1c, 0.2.6-terrain2, 0.2.6-m1b, 0.2.6-m1, 0.2.6-luft1, 0.2.6-terrain1, 0.2.6-pins6, 0.2.6-pins5, 0.2.6-pins4, 0.2.6-pins3, 0.2.6-pins2, 0.2.6-pins1, 0.2.6-s4a4-4, 0.2.6-s4a4-3, 0.2.6-s4a4-2, 0.2.6-a1, 0.2.5-a10, 0.2.5-a9, 0.2.5-a8, 0.2.5-a7, 0.2.5-a6, 0.2.5-a5, 0.2.5-a4, 0.2.5-a3, 0.2.5-a2, 0.2.5-a1, 0.2.4, 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0, 0.1.23", function()
@@ -33236,7 +33357,7 @@ step("Version 0.2.6-m4c: the TOC says it, /gcr shows it, no What's new window af
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has no entry for it, nor for 0.2.5 yet: the build is not a release; 0.2.4's, 0.2.3's and 0.2.2's stay
     local welcome = Read("Welcome.lua")
-    for _, mark in ipairs({ "0.2.3-a1", "0.2.3-a2", "0.2.3-a3", "0.2.3-a4", "0.2.3-a5", "0.2.3-a6", "0.2.3-a7", "0.2.3-a8", "0.2.3-a9", "0.2.3-a10", "0.2.3-a11", "0.2.3-a12", "0.2.3-a13", "0.2.3-a14", "0.2.4-a1", "0.2.4-a2", "0.2.4-a3", "0.2.4-a4", "0.2.4-a5", "0.2.4-a6", "0.2.4-a7", "0.2.4-a8", "0.2.4-a9", "0.2.4-a10", "0.2.4-a11", "0.2.4-a12", "0.2.4-a13", "0.2.4-a14", "0.2.4-a15", "0.2.4-a16", "0.2.4-a17", "0.2.4-a18", "0.2.4-a19", "0.2.4-a20", "0.2.4-a21", "0.2.5-a1", "0.2.5-a2", "0.2.5-a3", "0.2.5-a4", "0.2.5-a5", "0.2.5-a6", "0.2.5-a7", "0.2.5-a8", "0.2.5-a9", "0.2.5-a10", "0.2.5", "0.2.6-a1", "0.2.6-s4a4-2", "0.2.6-s4a4-3", "0.2.6-s4a4-4", "0.2.6-luft1", "0.2.6", "0.2.6-pins1", "0.2.6-pins2", "0.2.6-pins3", "0.2.6-pins4", "0.2.6-pins5", "0.2.6-pins6", "0.2.6-terrain1", "0.2.6-terrain2", "0.2.6-syncdiag", "0.2.6-syncfix1", "0.2.6-m4b" }) do
+    for _, mark in ipairs({ "0.2.3-a1", "0.2.3-a2", "0.2.3-a3", "0.2.3-a4", "0.2.3-a5", "0.2.3-a6", "0.2.3-a7", "0.2.3-a8", "0.2.3-a9", "0.2.3-a10", "0.2.3-a11", "0.2.3-a12", "0.2.3-a13", "0.2.3-a14", "0.2.4-a1", "0.2.4-a2", "0.2.4-a3", "0.2.4-a4", "0.2.4-a5", "0.2.4-a6", "0.2.4-a7", "0.2.4-a8", "0.2.4-a9", "0.2.4-a10", "0.2.4-a11", "0.2.4-a12", "0.2.4-a13", "0.2.4-a14", "0.2.4-a15", "0.2.4-a16", "0.2.4-a17", "0.2.4-a18", "0.2.4-a19", "0.2.4-a20", "0.2.4-a21", "0.2.5-a1", "0.2.5-a2", "0.2.5-a3", "0.2.5-a4", "0.2.5-a5", "0.2.5-a6", "0.2.5-a7", "0.2.5-a8", "0.2.5-a9", "0.2.5-a10", "0.2.5", "0.2.6-a1", "0.2.6-s4a4-2", "0.2.6-s4a4-3", "0.2.6-s4a4-4", "0.2.6-luft1", "0.2.6", "0.2.6-pins1", "0.2.6-pins2", "0.2.6-pins3", "0.2.6-pins4", "0.2.6-pins5", "0.2.6-pins6", "0.2.6-terrain1", "0.2.6-terrain2", "0.2.6-syncdiag", "0.2.6-syncfix1", "0.2.6-m4b", "0.2.6-kanal1" }) do
         assert(not welcome:find('["' .. mark .. '"]', 1, true), "Welcome.lua has a What's new entry for " .. mark)
     end
     assert(welcome:find('["0.2.4"]', 1, true) and welcome:find('["0.2.3"]', 1, true) and welcome:find('["0.2.2"]', 1, true),
@@ -42620,7 +42741,7 @@ for _,part in ipairs({"format", "identity", "touch", "controls"}) do
     end)
 end
 -- (0.2.5 a3) S4a-2: sending the ways
-for _, part in ipairs({ "passes", "send", "batch", "transitions", "notice", "receive", "ping", "status", "budget", "channel", "origin", "restfirst", "chain", "reload", "frame", "encoder", "foreign", "rebuild", "secret", "heardlog", "keepfree" }) do
+for _, part in ipairs({ "passes", "send", "batch", "transitions", "notice", "receive", "ping", "status", "budget", "channel", "origin", "listonly", "restfirst", "chain", "reload", "frame", "encoder", "foreign", "rebuild", "secret", "heardlog", "keepfree" }) do
     step("S4a-2: " .. part, function()
         assert(loadfile(ROOT .. "/tools/ways_send_test.lua"))()(part, { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note, timers = timers })
     end)

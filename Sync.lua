@@ -631,13 +631,13 @@ local function ShareHarvest(mapID, node)
 end
 
 -- Pull: ask who knows more nodes for a zone than we do
-local function QueryZone(mapID, now)
+local function QueryZone(mapID, now, only)
     if not DB().enabled or not mapID then return end
     if time() - (lastQuery[mapID] or 0) < QUERY_COOLDOWN then return end
     -- a moment later: when many log in at once (launch, a megaserver), the
     -- first one asks and the others just listen to the answers
     if not now then
-        C_Timer.After(math.random() * QUERY_JITTER, function() QueryZone(mapID, true) end)
+        C_Timer.After(math.random() * QUERY_JITTER, function() QueryZone(mapID, true, only) end)
         return
     end
     local heard = time() - (heardQuery[mapID] or 0) < QUERY_HEARD
@@ -655,8 +655,8 @@ local function QueryZone(mapID, now)
         end
     end
     for _, t in ipairs(Targets()) do
-        -- the channel's answers to someone else's question reach us anyway
-        if not (heard and t == "CHANNEL") then
+        -- the channel's answers to someone else's question reach us anyway; (0.2.6-kanal1) `only`: the one target asked
+        if not (heard and t == "CHANNEL") and (not only or t == only) then
             Enqueue(("Q:%d:%d"):format(mapID, known), t)
         end
     end
@@ -1483,13 +1483,19 @@ local catchUp = { on = false, gen = 0, tries = 0 }
 local catchFrame, LoginWaiting -- (the module's frame and the login join's state: made below, set there)
 local CATCH_UP_WAIT = { 15, 30, 60 }
 local CatchUpTry
+-- (0.2.6-kanal1, Codex' check of m4b, M2) the two channel events are the login join's and the catch-up's: let go only
+-- when neither waits any more (the login join let them go while a number was awaited - the list's update was missed)
+local function ChannelEventsRelease()
+    if catchUp.on or (LoginWaiting and LoginWaiting()) then return end
+    catchFrame:UnregisterEvent("CHANNEL_UI_UPDATE")
+    catchFrame:UnregisterEvent("CHAT_MSG_CHANNEL_NOTICE")
+end
+-- (0.2.6-kanal1, M3) the login's public question for the zone had no target (the number was missing): asked when it comes
+local zoneAskOwed = false
 local function CatchUpEnd()
     catchUp.on = false
     catchUp.gen = catchUp.gen + 1
-    if not (LoginWaiting and LoginWaiting()) then
-        catchFrame:UnregisterEvent("CHANNEL_UI_UPDATE")
-        catchFrame:UnregisterEvent("CHAT_MSG_CHANNEL_NOTICE")
-    end
+    ChannelEventsRelease()
 end
 local function CatchUpRetry(gen)
     if gen ~= catchUp.gen or not catchUp.on then return end
@@ -1523,11 +1529,23 @@ CatchUpTry = function()
     CatchUpEnd()
     Debug("channel: the number came after the join")
     Joined()
+    -- (0.2.6-kanal1, M3) once: the zone's public question of the login, with its rules (the cooldown, another
+    -- player's question, the moment's wait) - only to the channel: the guild was asked at the login
+    if zoneAskOwed then
+        zoneAskOwed = false
+        C_Timer.After(2, function() QueryZone(ns.PlayerMap(), nil, "CHANNEL") end)
+    end
     return true
 end
 
 local function JoinChannel()
     if not DB().enabled or not DB().public then return end
+    -- (0.2.6-kanal1, M2) a join under way (its number awaited): the same one for the login, /gcr sync on and the public
+    -- switch - no second call to the game; its number taken if it is there now
+    if catchUp.on then
+        CatchUpTry()
+        return
+    end
     local id = ChannelNumber()
     if not id then
         JoinTemporaryChannel(CHANNEL)
@@ -1544,7 +1562,9 @@ end
 
 local function LeaveChannel()
     if catchUp.on then CatchUpEnd() end
-    if GetChannelName(CHANNEL) and GetChannelName(CHANNEL) > 0 then
+    zoneAskOwed = false
+    -- (0.2.6-kanal1, N1) a membership only in the channel list is left too
+    if ChannelNumber() then
         LeaveChannelByName(CHANNEL)
     end
     channelID = nil
@@ -1756,9 +1776,11 @@ end
 local function LoginJoin(why)
     if loginJoin ~= "wait" then return end
     loginJoin = "done"
-    frame:UnregisterEvent("CHANNEL_UI_UPDATE")
-    frame:UnregisterEvent("CHAT_MSG_CHANNEL_NOTICE")
     JoinChannel()
+    -- (0.2.6-kanal1, M2) the events stay while the number is awaited
+    ChannelEventsRelease()
+    -- (0.2.6-kanal1, M3) no number yet: the public question goes when it comes
+    zoneAskOwed = catchUp.on
     Debug(("login join: %s (%.1f s after the login)"):format(why, GetTime() - loginAt))
     C_Timer.After(2, CurrentZoneQuery)
 end
@@ -1768,8 +1790,8 @@ end
 local function LoginJoinTry(when)
     if loginJoin ~= "wait" then return end
     if not (DB().enabled and DB().public) then return LoginJoin("sync or the public channel off") end
-    local id = GetChannelName(CHANNEL)
-    if not ns.AnySecret("sync channel number", id) and type(id) == "number" and id > 0 then
+    -- (0.2.6-kanal1, N1) by the shared look: also a membership only in the channel list
+    if ChannelNumber() then
         return LoginJoin("in " .. CHANNEL .. " already")
     end
     if ZoneListed() then return LoginJoin("a zone channel in the list at " .. when) end
