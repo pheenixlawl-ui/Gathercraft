@@ -55,6 +55,7 @@ CreateFrame = function()
     function f:Show() self.shown = true end
     function f:SetScript(k, fn) self.scripts[k] = fn end
     function f:GetScript(k) return self.scripts[k] end
+    function f:IsShown() return self.shown end
     function f:RegisterEvent() end
     frames[#frames + 1] = f
     return f
