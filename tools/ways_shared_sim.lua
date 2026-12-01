@@ -691,6 +691,7 @@ local function Measure(case)
     out(("  in all: %d frames, S1 above 1.0 ms: %d; counted by the addon: %d requests, %d given up, %d late, %d dropped, %d builds, %d over the limits\n")
         :format(T.frames, T.over, d.requests, d.cancelled, d.late, d.dropped, d.builds, d.over))
     ns.StopRun(true)
+    if opts.gc == "stop" then collectgarbage("restart") end
 end
 
 -- The store's reader alone (R.Copy; 0.2.6-s4a4-3: by the zone's list of keys) on a zone of n pieces, each with two
@@ -796,9 +797,17 @@ local function TerrainCase(case)
     local names = { [210] = "the stretches looked for", [211] = "the search", [212] = "its lists' lengths", [213] = "the way back", [214] = "the smoothing",
         [215] = "the world points", [216] = "the one list" }
     local kN, kMax, kOver, kAt, others, otherMax, otherOver = {}, {}, {}, {}, 0, 0, 0
+    -- (0.2.6-t2e, Codex' check of t2d R2-M3) S1's other steps by their kind as well (the build 0, the search 100,
+    -- 200 to 204); every step above 0.25 ms with its kind, its units, the calls to the maps made in it and the
+    -- collector's memory before and after (less after: the collector worked in it); gc=stop holds the collector here
+    -- too, and the tool says what collectgarbage("isrunning") answers at the start, after every node and at the end.
+    local oN, oMax, oOver, oAt = {}, {}, {}, {}
+    local overs, oversN, shrunk = {}, 0, 0
     local mc, frameKinds, longFrames = nil, {}, {}
+    local mapAt, kbAt = MAPCALLS, collectgarbage("count")
     Core.mark = function(kind, used, ms)
         local c = Cpu()
+        local kb = collectgarbage("count")
         if kind == -4 then
             frameKinds = {}
         elseif kind and kind >= 0 then
@@ -808,16 +817,39 @@ local function TerrainCase(case)
                 if cms > (kMax[kind] or 0) then kMax[kind], kAt[kind] = cms, ("%d units"):format(used) end
                 if cms > 0.25 then kOver[kind] = (kOver[kind] or 0) + 1 end
             else
+                local m = kind % 1000
+                local k = m >= 200 and m or (m >= 100 and 100 or 0)
+                oN[k] = (oN[k] or 0) + 1
+                if cms > (oMax[k] or 0) then oMax[k], oAt[k] = cms, ("kind %d, %d units, %d map calls"):format(kind, used, MAPCALLS - mapAt) end
+                if cms > 0.25 then oOver[k] = (oOver[k] or 0) + 1 end
                 others = others + 1
                 if cms > otherMax then otherMax = cms end
                 if cms > 0.25 then otherOver = otherOver + 1 end
+            end
+            if cms > 0.25 then
+                oversN = oversN + 1
+                if kb < kbAt then shrunk = shrunk + 1 end
+                if #overs < 40 then
+                    overs[#overs + 1] = ("%d: %.3f ms, %d units, %d map calls, memory %+.0f KB"):format(kind, cms, used, MAPCALLS - mapAt, kb - kbAt)
+                end
             end
             frameKinds[#frameKinds + 1] = ("%d:%.2f"):format(kind, cms)
         elseif kind == -1 then
             T.lastFrameKinds = table.concat(frameKinds, " ")
         end
+        mapAt, kbAt = MAPCALLS, collectgarbage("count")
         mc = Cpu()
     end
+    local gcStates = {}
+    local function GcState()
+        local ok, running = pcall(collectgarbage, "isrunning")
+        gcStates[#gcStates + 1] = ok and tostring(running) or "?"
+    end
+    if opts.gc == "stop" then
+        collectgarbage("collect")
+        collectgarbage("stop")
+    end
+    GcState()
     T.OnLongFrame = function(cms) if #longFrames < 12 then longFrames[#longFrames + 1] = ("%.3f ms [%s]"):format(cms, T.lastFrameKinds or "?") end end
     -- frames until the terrain has nothing more to do for the node of now (5 at the least)
     local function Settle(limit)
@@ -840,6 +872,7 @@ local function TerrainCase(case)
     if case == "gaps" then
         T.Start(22, 55, 113, 55)
         frames[1] = Settle(3000)
+        GcState()
         for i = 2, opts.requests do
             -- (from a pair's first square to a pair's second, eight pairs or more apart)
             local a = Rand(20)
@@ -850,6 +883,7 @@ local function TerrainCase(case)
                 T.Target(23 + 3 * b, 55, 22 + 3 * a, 55)
             end
             frames[i] = Settle(3000)
+            GcState()
             if ns.WaysDisplay().kind == "ter" then shownN = shownN + 1 else lineN = lineN + 1 end
         end
     else
@@ -858,6 +892,7 @@ local function TerrainCase(case)
         for i = 2, opts.requests do
             T.Target(15 + Rand(110), 15 + Rand(65), 15 + Rand(110), 15 + Rand(65))
             frames[i] = Settle(3000)
+            GcState()
             if TR.shownDirect then shownN = shownN + 1 else lineN = lineN + 1 end
         end
     end
@@ -875,6 +910,22 @@ local function TerrainCase(case)
     end
     out(("  every step of the terrain's work by the thread's CPU time: %d in all, %d above 0.25 ms - %s\n"):format(all, over, table.concat(t2, "; ")))
     out(("  S1's other steps meanwhile: %d, %d above 0.25 ms, the longest %.3f ms\n"):format(others, otherOver, otherMax))
+    do
+        local onames = { [0] = "the build", [100] = "the search", [200] = "a way's points", [201] = "the check of a rest", [202] = "the dots", [203] = "dots taken off", [204] = "the thread" }
+        local t3 = {}
+        for _, k in ipairs({ 0, 100, 200, 201, 202, 203, 204 }) do
+            if oN[k] then t3[#t3 + 1] = ("%s (%d) %d steps, %d above 0.25 ms, the longest %.3f ms (%s)"):format(onames[k], k, oN[k], oOver[k] or 0, oMax[k], oAt[k]) end
+        end
+        out(("  S1's other steps by kind: %s\n"):format(table.concat(t3, "; ")))
+        local running, held = 0, 0
+        for _, s in ipairs(gcStates) do
+            if s == "true" then running = running + 1 elseif s == "false" then held = held + 1 end
+        end
+        out(("  the collector, asked for %s: collectgarbage(\"isrunning\") said true %d times and false %d times (at the start and after each of the %d nodes)\n")
+            :format(opts.gc == "stop" and "held" or "running", running, held, #gcStates - 1))
+        out(("  the steps above 0.25 ms by the thread's CPU time: %d in all, %d of them with less memory after than before (the collector freed in them); the first %d (kind: time, units, calls to the maps, memory): %s\n")
+            :format(oversN, shrunk, #overs, #overs > 0 and table.concat(overs, " | ") or "none"))
+    end
     out(("  S1's work frames above 1.0 ms by the thread's CPU time, with their steps (kind:ms): %s\n"):format(#longFrames > 0 and table.concat(longFrames, " | ") or "none"))
     Core.mark = nil
     out(("  S1's work frames: %d; above 1.0 ms by the wall clock: %d (the longest %.3f ms), by the thread's CPU time: %d (the longest %.3f ms); by the addon's own count: largest frame %.3f ms, longest step %.3f ms\n")
