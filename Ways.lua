@@ -4826,7 +4826,15 @@ M.ter = { any = false, shownDirect = false, driver = false, SECONDS = 2, MAX = 8
         local kind = 210 + S.kind
         local stageStart = S.opsKind ~= kind
         S.opsKind = kind
-        local used = WT.Step(S, Ops(kind, 32, stageStart))
+        local n = Ops(kind, 32, stageStart)
+        if kind == 211 then
+            -- (the search itself in half steps: what a square costs differs by a factor of three from one place to
+            -- the next - the net asked for an edge, a row of squares met for the first time - and a step must stay
+            -- below 0.25 ms; measured, tools/ways_shared_sim.lua case=terrain. The frame's sum is what limits the work.)
+            n = floor(n / 2)
+            if n < 8 then n = 8 end
+        end
+        local used = WT.Step(S, n)
         if S.done then Finish(sec) end
         return kind, used
     end
