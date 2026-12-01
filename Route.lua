@@ -1253,11 +1253,24 @@ local ClearHead, ClearStraight -- below
 -- every second) A loop run's whole round on the open world map: each node reached drew all of the line anew - every dot
 -- off the library in one call and on again (up to 1,200). The round does not change while you ride it: its dots sit at
 -- fixed places along it, from the loop's first point on (not from the next node), and stay on the map; the part no
--- longer ahead - reached, gone on cooldown - has its dots' textures hidden (no call to the library), the rest stays
--- where it is. Drawn anew, off in one call and on again, only for another round (a new or shortened loop, a node
+-- longer ahead - reached - has its dots' textures hidden (no call to the library), the rest stays where it is.
+-- (0.2.6-karte3, Codex' M1 of m4) Only for a path the round can show (ns.RouteRound.Fits): each point of the path in
+-- the round and the next one its next point there. A path that leaves the round - the whole round's stand-ins while
+-- the shorter round is harvested, a target skipped or on cooldown in the middle - is drawn as any path (DrawLine),
+-- as up to m3: the line is always the planned path. Drawn anew, off in one call and on again, only for another round (a new or shortened loop, a node
 -- moved), another look of the line (style, colour, size), another world; off with the map's closing, as all of the line.
 -- (Route.lua's main chunk is at Lua's 200 locals: the round's state and its two functions in one table of the namespace)
 ns.RouteRound = { sig = nil, dots = {} }
+-- (0.2.6-karte3) the path the round can show: every point of it in the round, each next one its next point there
+function ns.RouteRound.Fits(run, path)
+    local idx, n = run.loopIndex, #run.loop
+    if not idx or not idx[path[1].node] then return false end
+    for k = 1, #path - 1 do
+        local i, j = idx[path[k].node], idx[path[k + 1].node]
+        if not j or j ~= i % n + 1 then return false end
+    end
+    return true
+end
 -- the round's dots back into the pool (they are off the world map: the caller took them off)
 function ns.RouteRound.Off()
     local round = ns.RouteRound
@@ -1275,10 +1288,13 @@ end
 local function ClearLine(keepWays, keepRound)
     if not HBDPins then return end
     if keepWays then ClearStraight() else ClearHead() end
-    if not keepRound then
+    -- (0.2.6-karte3) the round kept - but the path's own drawer had its dots on the world map (Next 10 before, the
+    -- stand-ins of the whole round, a target skipped): all off first, the round drawn anew
+    local round = ns.RouteRound
+    if not keepRound or round.plain then
         HBDPins:RemoveAllWorldMapIcons(LINE_REF)
-        local round = ns.RouteRound
         if round.dots[1] or round.sig then round.Off() end
+        round.plain = nil
     end
     HBDPins:RemoveAllMinimapIcons(LINE_REF)
     for _, dot in ipairs(usedDots) do
@@ -1757,7 +1773,7 @@ local function DrawLine(path, length, instance, px, py)
     -- (0.2.6-karte2, V2) a loop run's whole round on the open world map: kept (ns.RouteRound.Draw)
     local run = ns.run
     local keepRound = run ~= nil and run.loopMode and run.loop ~= nil and #run.loop > 1 and path == run.path and #path > 0
-        and LineLength() == "all" and WorldLineShown() and WorldMapOpen() and true or false
+        and LineLength() == "all" and WorldLineShown() and WorldMapOpen() and ns.RouteRound.Fits(run, path) or false
     ClearLine(true, keepRound)
     if not path or #path == 0 or not (WorldLineShown() or MiniLineShown()) or LineLength() == "off" then
         -- (0.2.4 S1) no line: the dots of a way along your paths go too (DrawHead below looks after them otherwise)
@@ -1804,6 +1820,7 @@ local function DrawLine(path, length, instance, px, py)
     if keepRound then
         ns.RouteRound.Draw(run, path, instance, style, rgb, showFlag)
     elseif WorldLineShown() and WorldMapOpen() then
+        ns.RouteRound.plain = true -- (0.2.6-karte3: see ClearLine)
         Walk(math.max(style.far, length / MAX_DOTS), function(x, y)
             HBDPins:AddWorldMapIconWorld(LINE_REF, GetDot(style.map, rgb), instance, x, y, showFlag)
         end)

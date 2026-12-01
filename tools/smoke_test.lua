@@ -1424,6 +1424,173 @@ step("Route 0.2.6-karte2 V2: a loop run's round on the open world map - a node r
     WORLDMAP.Back()
     if not ok then error(err, 0) end
 end)
+-- (0.2.6-karte3, Codex' M1 of m4) "Whole route" on the open world map shows the path the run planned - not the kept
+-- round of V2 where the path leaves it. Codex' case: the shorter round all harvested a moment ago, the run rides to
+-- points of the whole round meanwhile (stand-ins, not in the shorter round): m3 drew 936 dots between them, m4 none.
+-- The same check in every case: the dots seen on the world map lie on the path drawn (none further than 5 yd from it),
+-- and every part of it longer than 100 yd has dots. A loop run in The Barrens' size: a dense patch, a ring round it.
+step("Route 0.2.6-karte3: the world map line is the planned path - a loop's round as it is, shortened, grown back, all of the shorter round harvested (the whole round's stand-ins), a target skipped, Next 10 <-> Whole route", function()
+    local Z = 1467
+    local P = LibStub("HereBeDragons-Pins-2.0")
+    local keep = { nodes = ns.db.nodes[Z], mode = ns.db.routeMode, len = ns.db.routeLineLength, style = ns.db.routeLineStyle,
+        short = ns.db.loopShort, add = P.AddWorldMapIconWorld, all = P.RemoveAllWorldMapIcons, x = player.x, y = player.y, map = player.map }
+    local REF = "GathercraftRoute"
+    local adds, live = 0, {}
+    P.AddWorldMapIconWorld = function(self, ref, icon, inst, x, y, ...)
+        if ref == REF then adds = adds + 1 live[icon] = { x, y } end
+        return keep.add(self, ref, icon, inst, x, y, ...)
+    end
+    P.RemoveAllWorldMapIcons = function(self, ref, ...)
+        if ref == REF then live = {} end
+        return keep.all(self, ref, ...)
+    end
+    local cooled = {}
+    local ok, err = pcall(function()
+        local function vein(x, y) return { id = "o1731", name = "Copper Vein", type = "ore", x = x, y = y, count = 3, last = 1 } end
+        ns.db.nodes[Z] = {}
+        for i = 0, 23 do table.insert(ns.db.nodes[Z], vein(0.42 + (i % 6) * 0.03, 0.42 + math.floor(i / 6) * 0.03)) end
+        for i = 1, 12 do
+            local a = i * math.pi / 6
+            table.insert(ns.db.nodes[Z], vein(0.5 + 0.4 * math.cos(a), 0.5 + 0.4 * math.sin(a)))
+        end
+        ns.db.loopShort = nil
+        ns.db.routeMode, ns.db.routeLineLength, ns.db.routeLineStyle = "loop", "all", nil
+        player.map, player.x, player.y = Z, 0.45, 0.45
+        WORLDMAP.On(Z)
+        ns.StartRun("ore", Z) advance(1)
+        local run = ns.run
+        assert(run and run.loopMode and run.loopN0 == 36 and run.loopSize == 36, "test setup: the loop of 36")
+        -- the dots seen against the path drawn (Whole route: all of it; Next 10: its first 10 points)
+        local function Check(what)
+            local path = assert(run.path, what .. ": no path")
+            local m = ns.RouteLineLength() == "next10" and math.min(#path, 10) or #path
+            assert(m >= 2, ("%s: test setup: a path of %d points"):format(what, m))
+            local seen = {}
+            for icon, at in pairs(live) do
+                if rawget(icon, "tex") and icon.tex.__shown ~= false then seen[#seen + 1] = at end
+            end
+            local function Near(x, y, a, b)
+                local dx, dy = b.wx - a.wx, b.wy - a.wy
+                local l2 = dx * dx + dy * dy
+                local u = l2 > 0 and math.max(0, math.min(1, ((x - a.wx) * dx + (y - a.wy) * dy) / l2)) or 0
+                local ex, ey = a.wx + u * dx - x, a.wy + u * dy - y
+                return math.sqrt(ex * ex + ey * ey), u
+            end
+            -- a round kept: every dot with the library is one of the round's (none of an earlier drawing left there)
+            local registered = 0
+            for _ in pairs(live) do registered = registered + 1 end
+            local rd = #ns.RouteRound.dots
+            assert(rd == 0 or registered == rd, ("%s: %d dots with the library, %d of them the round's - the rest of an earlier drawing"):format(what, registered, rd))
+            local stray, gaps, longest, gapAt = 0, 0, 0, {}
+            for _, at in ipairs(seen) do
+                local best = math.huge
+                for k = 1, m - 1 do best = math.min(best, (Near(at[1], at[2], path[k], path[k + 1]))) end
+                if best > 5 then stray = stray + 1 end
+                if best > longest and best < math.huge then longest = best end
+            end
+            for k = 1, m - 1 do
+                local a, b = path[k], path[k + 1]
+                if math.sqrt((b.wx - a.wx) ^ 2 + (b.wy - a.wy) ^ 2) > 100 then
+                    local has = false
+                    for _, at in ipairs(seen) do
+                        local d, u = Near(at[1], at[2], a, b)
+                        if d <= 5 and u > 0 and u < 1 then has = true break end
+                    end
+                    if not has then
+                        gaps = gaps + 1
+                        if #gapAt < 4 then
+                            gapAt[#gapAt + 1] = ("%d: %.0f yd, round %s -> %s"):format(k, math.sqrt((b.wx - a.wx) ^ 2 + (b.wy - a.wy) ^ 2),
+                                tostring(run.loopIndex and run.loopIndex[a.node]), tostring(run.loopIndex and run.loopIndex[b.node]))
+                        end
+                    end
+                end
+            end
+            assert(#seen > 0 and stray == 0 and gaps == 0, ("%s: %d dots seen for a path of %d points, %d of them off the path (up to %.0f yd), %d parts over 100 yd without dots (%s)")
+                :format(what, #seen, m, stray, longest, gaps, table.concat(gapAt, "; ")))
+            return #seen
+        end
+        local function Redraw() ns.RedrawRouteLine() advance(1) end
+        Check("the whole round")
+        -- shortened: a busy zone (the passes of "Loop gets shorter")
+        local rev = {}
+        for i = 1, 60 do rev[i] = { t = (i % 2 == 0) and 180 or 1800, hit = i % 5 == 0 } end
+        run.loopStats.rev = rev
+        run.adaptAt = 0
+        advance(1)
+        run.loopStats.rev = {}
+        assert(run.loopSize < 36, "test setup: the round did not get shorter: " .. run.loopSize)
+        Redraw()
+        Check("the round shortened to " .. run.loopSize)
+        -- grown back: farming alone
+        rev = {}
+        for i = 1, 60 do
+            local long = i % 2 == 0
+            rev[i] = { t = long and 3600 or 180, hit = long and i % 4 == 0 }
+        end
+        run.loopStats.rev = rev
+        run.adaptAt = 0
+        advance(1)
+        run.loopStats.rev = {}
+        assert(run.loopSize == 36, "test setup: the round did not grow back: " .. run.loopSize)
+        Redraw()
+        Check("the round grown back to 36")
+        -- Codex' case: shorter again, then all of the shorter round harvested a moment ago - the stand-ins of the whole round
+        rev = {}
+        for i = 1, 60 do rev[i] = { t = (i % 2 == 0) and 180 or 1800, hit = i % 5 == 0 } end
+        run.loopStats.rev = rev
+        run.adaptAt = 0
+        advance(1)
+        run.loopStats.rev = {}
+        assert(run.loopSize < 36, "test setup: the round did not get shorter again: " .. run.loopSize)
+        local short = {}
+        for _, node in ipairs(run.loop) do
+            node.emptyUntil = time() + 900
+            short[node] = true
+            cooled[#cooled + 1] = node
+        end
+        run.target, run.targetPoint = nil, nil
+        advance(6)
+        local stand = 0
+        for _, p in ipairs(run.path or {}) do if not short[p.node] then stand = stand + 1 end end
+        assert(run.target and not short[run.target] and stand >= 2, ("test setup: %d stand-ins of the whole round in a path of %d"):format(stand, #(run.path or {})))
+        Redraw()
+        Check(("Codex' case, %d stand-ins of the whole round, Whole route"):format(stand))
+        ns.db.routeLineLength = "next10"
+        Redraw()
+        Check("Codex' case, Next 10")
+        ns.db.routeLineLength = "all"
+        Redraw()
+        Check("Codex' case, back to Whole route")
+        for _, node in ipairs(cooled) do node.emptyUntil = nil end
+        cooled = {}
+        -- the shorter round open again; a target skipped (Skip leaves it out with its spot): the path goes past it
+        run.target, run.targetPoint = nil, nil
+        advance(6)
+        assert(run.target and run.loopIndex[run.target], "test setup: the shorter round's target")
+        Redraw()
+        Check("the shorter round open again")
+        local skipped = run.target
+        slash("skip") advance(1)
+        assert(run.target and run.target ~= skipped, "test setup: the target was not skipped")
+        Redraw()
+        Check("a target skipped")
+        -- Next 10 <-> Whole route on the open map
+        ns.db.routeLineLength = "next10"
+        Redraw()
+        Check("Next 10")
+        ns.db.routeLineLength = "all"
+        Redraw()
+        Check("Whole route again")
+        ns.StopRun(true)
+    end)
+    for _, node in ipairs(cooled) do node.emptyUntil = nil end
+    P.AddWorldMapIconWorld, P.RemoveAllWorldMapIcons = keep.add, keep.all
+    if ns.run then ns.StopRun(true) end
+    ns.db.nodes[Z], ns.db.routeMode, ns.db.routeLineLength, ns.db.routeLineStyle, ns.db.loopShort = keep.nodes, keep.mode, keep.len, keep.style, keep.short
+    player.x, player.y, player.map = keep.x, keep.y, keep.map
+    WORLDMAP.Back()
+    if not ok then error(err, 0) end
+end)
 step("Farm run: Loop gets shorter where spots come back fast, longer where not (v0.1.13)", function()
     local Z = 1467
     local keep = ns.db.nodes[Z]
