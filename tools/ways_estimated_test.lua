@@ -705,6 +705,88 @@ return function(part, env)
                 assert(loc == "enUS" or (t[key] and t[key] ~= key), loc .. ": the legend's text is not translated: " .. key)
             end
         end
+    elseif part == "border" then
+        -- (Codex' check of the build, M1; order T2 Nachtrag 2 part C) the 50 yd of "near" on the way: with a net in
+        -- use and no way of it to the target, the nearness counts at once - not only at the next search, a square
+        -- further. A net far off: no entry.
+        local far = function() return pieces(line(10, 60, 100)) end
+        -- 1. Codex' first: 60 yd, no entry - faint, said; 15 yd on (45 yd): near at once, without a search
+        run(far(), function(W)
+            W.At(10, 10)
+            W.Run({ W.Node(12, 10, 10, 0) }, 2)
+            assert(said(W) == "noentry direct hint" and ns.WaysHint(ns.run), "test setup: 60 yd, a net far off: no entry - estimated: " .. said(W))
+            local requests = diag.requests
+            W.At(10, 10, 15, 0)
+            advance(0.5)
+            assert(said(W) == "near - -", "15 yd on, 45 yd to the target: near, nothing estimated: " .. said(W))
+            assert(not ns.WaysHint(ns.run), "... the run window's line is gone")
+            assert(diag.requests == requests, "... at once: no search was needed for it")
+            -- ... a step back within the 50 yd: still near
+            W.At(10, 10, 12, 0)
+            advance(0.5)
+            assert(said(W) == "near - -", "48 yd: near: " .. said(W))
+        end)
+        -- 2. Codex' second: 45 yd, near; 10 yd away from the target (55 yd): looked at anew, exactly once - no entry
+        run(far(), function(W)
+            W.At(10, 10, 15, 0)
+            W.Run({ W.Node(12, 10, 10, 0) }, 2)
+            assert(said(W) == "near - -", "test setup: 45 yd: near: " .. said(W))
+            local requests = diag.requests
+            W.At(10, 10, 5, 0)
+            advance(0.5)
+            assert(said(W) == "noentry direct hint", "10 yd away, 55 yd to the target: looked at anew - no entry, estimated: " .. said(W))
+            assert(diag.requests == requests + 1, "... by one search: " .. (diag.requests - requests))
+            advance(2)
+            assert(diag.requests == requests + 1 and said(W) == "noentry direct hint", "... and no more while you stand: " .. (diag.requests - requests))
+            -- ... in again and out again: once more, one search
+            W.At(10, 10, 15, 0)
+            advance(0.5)
+            assert(said(W) == "near - -" and diag.requests == requests + 1, "in again: near, no search: " .. said(W))
+            W.At(10, 10, 4, 0)
+            advance(0.5)
+            assert(said(W) == "noentry direct hint" and diag.requests == requests + 2, "out again: one more search: " .. said(W))
+        end)
+        -- 3. exactly 50 yd is not near: from 60 yd to it nothing changes; from 45 yd to it: looked at anew
+        run(far(), function(W)
+            W.At(10, 10)
+            W.Run({ W.Node(12, 10, 10, 0) }, 2)
+            local requests = diag.requests
+            W.At(10, 10, 10, 0)
+            advance(0.5)
+            assert(said(W) == "noentry direct hint" and diag.requests == requests, "from 60 to exactly 50 yd: not near, nothing asked: " .. said(W))
+            W.At(10, 10, 15, 0)
+            advance(0.5)
+            assert(said(W) == "near - -", "45 yd: near: " .. said(W))
+            W.At(10, 10, 10, 0)
+            advance(0.5)
+            assert(said(W) == "noentry direct hint" and diag.requests == requests + 1, "from 45 to exactly 50 yd: looked at anew, no entry: " .. said(W))
+        end)
+        -- 4. a way of the net that is shown and still holds keeps its rules: within 50 yd of the target it stays
+        run(pieces(line(10, 20, 10)), function(W)
+            W.At(10, 10)
+            W.Run({ W.Node(20, 10) }, 2)
+            assert(W.Read().state == "net" and said(W) == "net - -", "test setup: a ridden way to the target")
+            local requests = diag.requests
+            for x = 11, 18 do
+                W.At(x, 10)
+                advance(0.3)
+            end
+            W.At(18, 10, 12, 0)
+            advance(0.5)
+            assert(W.Read().state == "net" and said(W) == "net - -" and diag.requests == requests, "38 yd before the target on the way shown: the way of the net, as before: " .. said(W))
+        end)
+        -- 5. the empty zone's own rule is what it was (nothing to build a net of: the nearness by your place)
+        run({}, function(W)
+            W.At(10, 10)
+            W.Run({ W.Node(12, 10, 10, 0) }, 2)
+            assert(said(W) == "nonet direct hint", "60 yd in an empty zone: " .. said(W))
+            W.At(10, 10, 15, 0)
+            advance(0.5)
+            assert(said(W) == "near - -", "45 yd in an empty zone: " .. said(W))
+            W.At(10, 10, 5, 0)
+            advance(0.5)
+            assert(said(W) == "nonet direct hint", "55 yd in an empty zone: " .. said(W))
+        end)
     else
         error("unknown part: " .. tostring(part))
     end

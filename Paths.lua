@@ -644,6 +644,8 @@ local function Command(rest)
         -- (0.2.4 r1) the jump diagnosis: a line in chat for every time in the air (see Look); this session only
         if arg == "on" or arg == "off" then here.diag = arg == "on" or nil end
         print("Gathercraft paths diag: " .. (here.diag and "on - a line for every time in the air" or "off") .. " (this session only). /gcr paths diag on | off")
+        -- (0.2.6-t2a) the ways around terrain: what was searched and how it ended (Ways.lua)
+        if ns.WaysTerrainDiag then ns.WaysTerrainDiag() end
     elseif cmd == "clear" then
         local total = p.total
         if arg == "yes" then

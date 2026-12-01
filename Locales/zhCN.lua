@@ -779,6 +779,7 @@ ns.Locales.zhCN = {
     ["Path: ridden ways"] = "路径：你走过的路",
     ["Path: ridden ways (%d%% guessed)"] = "路径：你走过的路（%d%% 为推测）",
     ["Path: straight line"] = "路径：直线",
+    ["Path: estimated way around terrain"] = "路径：绕开地形（估算）",
 
     ["Ways"] = "路径",
     ["Share ridden ways"] = "分享走过的路径",

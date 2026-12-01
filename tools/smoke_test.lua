@@ -6028,7 +6028,7 @@ step("Skill plan 2.0: texts in every language, the release 0.2.0 - its what's ne
     -- which stays for players who skip a version. The changelog holds the
     -- current version only: the 0.2.0 section is in the history (tag v0.2.0).
     -- the changelog is 0.2.4's (0.2.3's is in the history, tag v0.2.3); the TOC says the build's version
-    assert(version == "0.2.6-m2", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-t2b", "TOC version: " .. tostring(version))
     version = "0.2.0"
     -- the two files of building block 2 load last: they read the data files only after login
     assert(toc:gsub("\r", ""):match("\nStarter%.lua\nSpawnCounts%.lua\nItemTooltip%.lua\n?$"), "the TOC does not end with Starter.lua, SpawnCounts.lua, ItemTooltip.lua")
@@ -19856,7 +19856,7 @@ end)
 step("What's new: 0.2.4 after an update, in this language and all translations; the README and the changelog of 0.2.4", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- the release 0.2.4 (Sven, 28.11.2026); a 0.2.5 test build: the TOC says its mark, the window checked is 0.2.4's
-    assert(version == "0.2.6-m2", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-t2b", "TOC version: " .. tostring(version))
     version = "0.2.4"
     assert(toc:match("## Interface: (%d+)") == "16001", "TOC interface changed")
     local f = assert(io.open(ROOT .. "/Welcome.lua"))
@@ -28329,7 +28329,7 @@ step("Farm for plan: every text in nine languages with the same placeholders, th
     -- The order's part 6; concept test 10 (long names in all 11 language
     -- codes). Since the release 0.2.0 the changelog and "What's new" name it.
     local toc = assert(io.open(ROOT .. "/Gathercraft.toc")):read("*a")
-    assert(toc:match("## Version: ([%w%.%-]+)") == "0.2.6-m2", "TOC version: " .. tostring(toc:match("## Version: ([%w%.%-]+)"))) -- (0.2.2, 0.2.3, 0.2.4)
+    assert(toc:match("## Version: ([%w%.%-]+)") == "0.2.6-t2b", "TOC version: " .. tostring(toc:match("## Version: ([%w%.%-]+)"))) -- (0.2.2, 0.2.3, 0.2.4)
     local function Read(name) return assert(io.open(ROOT .. "/" .. name)):read("*a") end
     local farm = Read("PlanFarm.lua")
     -- ---- the texts: every L["..."] of PlanFarm.lua, the reasons it looks up, and the three in Route.lua and UI.lua
@@ -31230,7 +31230,7 @@ end)
 step("Version 0.2.1: the TOC says it, /gcr shows it, the What's new window of 0.2.1 once after 0.2.0, 0.2.1-a1 or 0.1.23 (0.2.1)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- the TOC says the build's version (own step); the window checked is 0.2.1's
-    assert(version == "0.2.6-m2", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-t2b", "TOC version: " .. tostring(version))
     version = "0.2.1"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.1, none for the test build
@@ -32598,7 +32598,7 @@ end)
 step("Version 0.2.2: the TOC says it, /gcr shows it, the What's new window of 0.2.2 once after 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.2)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.5 test build: the TOC says its mark (own step); the window checked is 0.2.2's
-    assert(version == "0.2.6-m2", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-t2b", "TOC version: " .. tostring(version))
     version = "0.2.2"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.2, none for a test build
@@ -32640,7 +32640,7 @@ end)
 step("Version 0.2.3: the TOC says it, /gcr shows it, the What's new window of 0.2.3 once after 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.3)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.5 test build: the TOC says its mark (own step); the window checked is 0.2.3's
-    assert(version == "0.2.6-m2", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-t2b", "TOC version: " .. tostring(version))
     version = "0.2.3"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.3, none for a test build; 0.2.2's stays
@@ -32709,7 +32709,7 @@ end)
 step("Version 0.2.4: the TOC says it, /gcr shows it, the What's new window of 0.2.4 once after 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.4)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.5 test build: the TOC says its mark (own step); the window checked is 0.2.4's
-    assert(version == "0.2.6-m2", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-t2b", "TOC version: " .. tostring(version))
     version = "0.2.4"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.4, none for a test build; 0.2.3's and 0.2.2's stay
@@ -32786,11 +32786,13 @@ end)
 -- 0.2.6-m1c for A1 round 6 (R4-M1, R4-M2) and the world map switch's fixes (M1, N1).
 -- 0.2.6-terrain2 for the fixes after Codex' check of the T1 build (round 1) and the loader's switches for T2.
 -- 0.2.6-m2 for the terrain T1 fixes (0.2.6-terrain2) merged into dev-0.2.6 on 0.2.6-m1c.
+-- 0.2.6-luft2 for S1's base build in portions; 0.2.6-t2a for the terrain T2 on its own branch (dev-0.2.6-t2);
+-- 0.2.6-t2b for T2 with 0.2.6-m2 merged in and the integration test with the loader.
 -- No What's new window for them - not after the release 0.2.4 either (its window is not shown again), and not after
 -- 0.2.3 (a test build has no What's new of its own): 0.2.5, its changelog and its What's new come with its release commit.
-step("Version 0.2.6-m2: the TOC says it, /gcr shows it, no What's new window after 0.2.6-m1c, 0.2.6-terrain2, 0.2.6-m1b, 0.2.6-m1, 0.2.6-luft1, 0.2.6-terrain1, 0.2.6-pins6, 0.2.6-pins5, 0.2.6-pins4, 0.2.6-pins3, 0.2.6-pins2, 0.2.6-pins1, 0.2.6-s4a4-4, 0.2.6-s4a4-3, 0.2.6-s4a4-2, 0.2.6-a1, 0.2.5-a10, 0.2.5-a9, 0.2.5-a8, 0.2.5-a7, 0.2.5-a6, 0.2.5-a5, 0.2.5-a4, 0.2.5-a3, 0.2.5-a2, 0.2.5-a1, 0.2.4, 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0, 0.1.23", function()
+step("Version 0.2.6-t2b: the TOC says it, /gcr shows it, no What's new window after 0.2.6-m2, 0.2.6-t2a, 0.2.6-luft2, 0.2.6-m1c, 0.2.6-terrain2, 0.2.6-m1b, 0.2.6-m1, 0.2.6-luft1, 0.2.6-terrain1, 0.2.6-pins6, 0.2.6-pins5, 0.2.6-pins4, 0.2.6-pins3, 0.2.6-pins2, 0.2.6-pins1, 0.2.6-s4a4-4, 0.2.6-s4a4-3, 0.2.6-s4a4-2, 0.2.6-a1, 0.2.5-a10, 0.2.5-a9, 0.2.5-a8, 0.2.5-a7, 0.2.5-a6, 0.2.5-a5, 0.2.5-a4, 0.2.5-a3, 0.2.5-a2, 0.2.5-a1, 0.2.4, 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0, 0.1.23", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
-    assert(version == "0.2.6-m2", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-t2b", "TOC version: " .. tostring(version))
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has no entry for it, nor for 0.2.5 yet: the build is not a release; 0.2.4's, 0.2.3's and 0.2.2's stay
     local welcome = Read("Welcome.lua")
@@ -32811,14 +32813,14 @@ step("Version 0.2.6-m2: the TOC says it, /gcr shows it, no What's new window aft
     local ok, err = pcall(function()
         C_AddOns.GetAddOnMetadata = function(_, field) if field == "Version" then return version end end
         ns.freshInstall = false
-        for _, before in ipairs({ "0.2.6-m1c", "0.2.6-terrain2", "0.2.6-m1b", "0.2.6-m1", "0.2.6-luft1", "0.2.6-terrain1", "0.2.6-pins6", "0.2.6-pins5", "0.2.6-pins4", "0.2.6-pins3", "0.2.6-pins2", "0.2.6-pins1", "0.2.6-s4a4-4", "0.2.6-s4a4-3", "0.2.6-s4a4-2", "0.2.6-a1", "0.2.5-a10", "0.2.5-a9", "0.2.5-a8", "0.2.5-a7", "0.2.5-a6", "0.2.5-a5", "0.2.5-a4", "0.2.5-a3", "0.2.5-a2", "0.2.5-a1", "0.2.4", "0.2.4-a21", "0.2.4-a20", "0.2.4-a19", "0.2.4-a18", "0.2.4-a17", "0.2.4-a16", "0.2.4-a15", "0.2.4-a14", "0.2.4-a13", "0.2.4-a12", "0.2.4-a11", "0.2.4-a10", "0.2.4-a9", "0.2.4-a8", "0.2.4-a7", "0.2.4-a6", "0.2.4-a5", "0.2.4-a4", "0.2.4-a3", "0.2.4-a2", "0.2.4-a1", "0.2.3", "0.2.3-a14", "0.2.3-a13", "0.2.3-a12", "0.2.3-a11", "0.2.3-a10", "0.2.3-a9", "0.2.3-a8", "0.2.3-a7", "0.2.3-a6", "0.2.3-a5", "0.2.3-a4", "0.2.3-a3", "0.2.3-a2", "0.2.3-a1", "0.2.2", "0.2.2-a8", "0.2.2-a7", "0.2.2-a6", "0.2.2-a5", "0.2.2-a4", "0.2.2-a3", "0.2.2-a2", "0.2.2-a1", "0.2.1", "0.2.1-a1", "0.2.0", "0.1.23" }) do
+        for _, before in ipairs({ "0.2.6-m2", "0.2.6-t2a", "0.2.6-luft2", "0.2.6-m1c", "0.2.6-terrain2", "0.2.6-m1b", "0.2.6-m1", "0.2.6-luft1", "0.2.6-terrain1", "0.2.6-pins6", "0.2.6-pins5", "0.2.6-pins4", "0.2.6-pins3", "0.2.6-pins2", "0.2.6-pins1", "0.2.6-s4a4-4", "0.2.6-s4a4-3", "0.2.6-s4a4-2", "0.2.6-a1", "0.2.5-a10", "0.2.5-a9", "0.2.5-a8", "0.2.5-a7", "0.2.5-a6", "0.2.5-a5", "0.2.5-a4", "0.2.5-a3", "0.2.5-a2", "0.2.5-a1", "0.2.4", "0.2.4-a21", "0.2.4-a20", "0.2.4-a19", "0.2.4-a18", "0.2.4-a17", "0.2.4-a16", "0.2.4-a15", "0.2.4-a14", "0.2.4-a13", "0.2.4-a12", "0.2.4-a11", "0.2.4-a10", "0.2.4-a9", "0.2.4-a8", "0.2.4-a7", "0.2.4-a6", "0.2.4-a5", "0.2.4-a4", "0.2.4-a3", "0.2.4-a2", "0.2.4-a1", "0.2.3", "0.2.3-a14", "0.2.3-a13", "0.2.3-a12", "0.2.3-a11", "0.2.3-a10", "0.2.3-a9", "0.2.3-a8", "0.2.3-a7", "0.2.3-a6", "0.2.3-a5", "0.2.3-a4", "0.2.3-a3", "0.2.3-a2", "0.2.3-a1", "0.2.2", "0.2.2-a8", "0.2.2-a7", "0.2.2-a6", "0.2.2-a5", "0.2.2-a4", "0.2.2-a3", "0.2.2-a2", "0.2.2-a1", "0.2.1", "0.2.1-a1", "0.2.0", "0.1.23" }) do
             local win = _G.GathercraftWhatsNew
             if win then win:Hide() end
             ns.db.lastVersion = before
             ns.WelcomeOnLogin()
             win = _G.GathercraftWhatsNew
             assert(not (win and win:IsShown()), "a What's new window after " .. before)
-            assert(ns.db.lastVersion == "0.2.6-m2", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
+            assert(ns.db.lastVersion == "0.2.6-t2b", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
         end
     end)
     local win = _G.GathercraftWhatsNew
@@ -35338,7 +35340,8 @@ step("Ways 0.2.4: the net is built in pieces of any size with the same result; a
     -- while the pieces are copied a new one comes: the copy starts again, the result is the net of all pieces
     local ctx = Core.New()
     local job = Core.BuildStart(ctx, e)
-    for _ = 1, 20 do Core.BuildStep(ctx, 5) end
+    -- ((0.2.6-luft2) the two lists get their length first, in steps of their own: more steps until the copy is half done)
+    for _ = 1, 80 do Core.BuildStep(ctx, 5) end
     assert(job.phase == 1 and job.pieces > 0 and job.pieces < 400, "(in the middle of the copy: " .. job.pieces .. " pieces so far)")
     Piece(e, 200, 200, 1, 0)
     Core.BuildDisturbed(ctx)
@@ -41943,13 +41946,13 @@ for _, part in ipairs({ "merge", "window", "quota", "origin", "validate", "store
     end)
 end
 -- (0.2.6, S4a-4) the shared ways in the route's net
-for _, part in ipairs({ "net", "priority", "limits", "booked", "switches", "stamps", "spacing", "timeout", "alone", "changes", "route", "off", "status", "paths" }) do
+for _, part in ipairs({ "net", "priority", "limits", "booked", "switches", "stamps", "spacing", "timeout", "alone", "changes", "route", "off", "status", "paths", "lengths", "lengths2" }) do
     step("S4a-4: " .. part, function()
         assert(loadfile(ROOT .. "/tools/ways_shared_test.lua"))()(part, { ns = ns, fire = fire, advance = advance, slash = slash, root = ROOT, WAYS = WAYS, PathsWorld = PathsWorld, player = player })
     end)
 end
 -- (0.2.6-luft1) "Luftlinie": the way to the target that is estimated is drawn faint and said
-for _, part in ipairs({ "result", "style", "window", "chat", "legend" }) do
+for _, part in ipairs({ "result", "style", "window", "chat", "legend", "border" }) do
     step("Luftlinie: " .. part, function()
         assert(loadfile(ROOT .. "/tools/ways_estimated_test.lua"))()(part, { ns = ns, fire = fire, advance = advance, slash = slash, root = ROOT, WAYS = WAYS, player = player })
     end)
@@ -42031,7 +42034,7 @@ for _, part in ipairs({
     { "bounds", "nil outside the grid, for dir 4 and wrong arguments, in cities, without data, for a zone not unpacked" },
     { "alias", "Zephras Isle 2665 reads 2521's squares; asking for it unpacks nothing more" },
     { "loader", "portions of at most 2 ms, the zone before let go, ready once, a zone change while unpacking, a city keeps the zone, another size refused, the player's zone" },
-    { "option", "Route around terrain (estimated): on, saved, in every language, on Alerts under Farm runs, read by nothing else" },
+    { "option", "Route around terrain (estimated): on, saved, in every language, on Alerts under Farm runs, read by Ways.lua alone (T2)" },
     { "diag", "/gcr mapdiag terrain: data, mask, unpacked, bytes, load time" },
     -- (0.2.6-terrain2) Codex' check of the T1 build, round 1, and what T2 needs of the loader
     { "guard", "R1 M1: the size check bound to the map asked for - a 2665 of another size before, while and after 2521 unpacks; 1445 0.5 yd narrower: column 210 nil" },
@@ -42048,6 +42051,29 @@ for _, part in ipairs({
     end)
 end
 
+-- (0.2.6 T2, Gelände) the estimated way around the terrain (WaysTerrain.lua, Ways.lua; tools/ways_terrain_test.lua)
+for _, part in ipairs({
+    { "search", "the grid search: found through the one passage, exhausted, the limit of 8,000 squares and the 8,000th, only inside the grid, the costs, a ridden edge frees exactly its direction, in steps of any size, the lists' lengths apart" },
+    { "smooth", "the smoothing: straight where every step is allowed and costs 1, never across a blocked corner or through dearer ground" },
+    { "hyjal", "Hyjal 2482 with the real data: a way around from square (42,55) to (85,55), there and back" },
+    { "direct", "no usable way of the net: the straight rest is searched around terrain - one list for the maps, the arrow and the progress; near, the options, no data: no search; a failure is locked for 50 yd; squares still being unpacked wait; another target drops everything, one valid number a section" },
+    { "way", "a way of the net: its stretches of connectors and the bits from you and to the node, 40 yd or more, are searched - the way around in the one list, the progress and the 25 yd on it; 39.9 and 40 yd; never the guessed way back; several gaps, two open; a gap that fails stays as it was; the option; the run's end" },
+    { "withdraw", "a known directed edge frees exactly its step - your own, or a shared one let in; shared ways off: gone in that frame, during a search and after; a new revision of the net" },
+    { "arrow", "the arrow's end: the last straight piece - turns summed up, an arc as a whole, 10 degrees; Codex' 30 degree arcs left and right; a real thread's last bit stays the arrow's end, with the option on and off" },
+    { "ride", "Codex' Hyjal probe through all of S1: found, the maps' dots and the arrow on the one list, the progress along it, nothing taken back" },
+    { "budget", "the terrain's work as steps of S1's frame - none above 0.25 ms, no frame above 1.0 ms, after S1's own work; Terrain.lua's loader driven by S1's work frame alone: once a frame, after S1, until a deadline" },
+    { "loader", "the integration with Terrain.lua's loader (0.2.6-m2): S1's work frame drives it - alone with 1.25 ms a frame up to ready, behind S1's steps with the rest of the 0.75 ms and a way taken back in the same frame, both orders of the two frame calls, never two portions in a frame; the driver goes mid-way and comes again" },
+    { "texts", "the run window's line in every language; the option's switch takes effect at once and is dimmed while S1's own switch is off; one place asks whether the terrain is used; /gcr paths diag" },
+}) do
+    step("Terrain T2: " .. part[1] .. " - " .. part[2], function()
+        assert(loadfile(ROOT .. "/tools/ways_terrain_test.lua"))()(part[1], { ns = ns, fire = fire, slash = slash, advance = advance, player = player,
+            log = log, note = note, root = ROOT, WAYS = WAYS, PathsWorld = PathsWorld, allFrames = allFrames })
+    end)
+end
+
+-- (0.2.6-t2a) the arrow's end in all the steps above: the drawings shown, and those whose last bit to the node is not
+-- straight all along (only there the arrow turns to the node later than before T2)
+note("MEASURE T2 arrow's end:", ns.WaysCore.ter.tails, "drawings shown,", ns.WaysCore.ter.cut, "of them with a last bit that is not straight all along")
 -- (0.2.4 a2) how many collects of farm runs were compared with a full collect (see step)
 note("MEASURE collect check:", ns.RouteCollectCheck.checks, "collects compared with a full collect,", ns.RouteCollectCheck.partial,
     "of them by zones,", #ns.RouteCollectCheck.bad, "differed")

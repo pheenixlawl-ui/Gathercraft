@@ -779,6 +779,7 @@ ns.Locales.ptBR = {
     ["Path: ridden ways"] = "Caminho: seus caminhos percorridos",
     ["Path: ridden ways (%d%% guessed)"] = "Caminho: seus caminhos percorridos (%d%% estimado)",
     ["Path: straight line"] = "Caminho: linha reta",
+    ["Path: estimated way around terrain"] = "Caminho: contorno estimado do terreno",
 
     ["Ways"] = "Caminhos",
     ["Share ridden ways"] = "Compartilhar caminhos",

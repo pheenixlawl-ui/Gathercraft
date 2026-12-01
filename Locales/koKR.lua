@@ -779,6 +779,7 @@ ns.Locales.koKR = {
     ["Path: ridden ways"] = "길: 내가 다닌 길",
     ["Path: ridden ways (%d%% guessed)"] = "길: 내가 다닌 길 (%d%% 추측)",
     ["Path: straight line"] = "길: 직선",
+    ["Path: estimated way around terrain"] = "길: 지형 우회 (추정)",
 
     ["Ways"] = "경로",
     ["Share ridden ways"] = "이동 경로 공유",

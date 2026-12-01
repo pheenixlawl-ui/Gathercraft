@@ -3,7 +3,7 @@
 --
 -- Usage:
 --   luajit tools/ways_shared_sim.lua <Gathercraft folder> mode=sim [variant=own|off|on|relock|grow|all] [seed=1] [requests=40]
---   luajit tools/ways_shared_sim.lua <Gathercraft folder> mode=measure [case=own|store|collector|limit|copy|all] [requests=30] [gc=run|stop]
+--   luajit tools/ways_shared_sim.lua <Gathercraft folder> mode=measure [case=own|store|collector|limit|copy|all|terrain|gaps] [requests=30] [gc=run|stop]
 --
 -- sim: a made-up zone - two fields of ridden squares with a gap between them and a long ridden way around it; nodes
 -- by the seed, one after another. Every frame is made here (60 a second), the addon's clock goes by the operations
@@ -31,6 +31,10 @@
 -- (0.2.6-s4a4-4, Codex R3-M1) ... and those above 0.50 ms. For the longest step of a phase by the CPU time the tool
 -- says where it began: the place in the phase's list (job.i), the units it did, the phase's stage. The phase of the
 -- shared candidates' squares (BUILD_FOREIGN + 5) is always shown, with every one of its steps above 0.20 ms.
+-- (0.2.6-luft2) The steps of S1's other work - the search (kinds 100 + phase), a way's points (200), the check of a
+-- rest (201), the dots (202, 203), the thread (204) - are timed the same way, through the core's M.mark; S1's work
+-- frames above 1.0 ms are shown with the kinds of their steps. case=long: a ridden stair of 400 steps that turns at
+-- every middle, ways of up to 10,000 yd on it.
 local ROOT = arg[1]
 assert(ROOT, "usage: ways_shared_sim.lua <Gathercraft folder> mode=sim|measure [...]")
 local opts = { mode = "sim", variant = "all", case = "all", seed = 1, requests = 40, gc = "run" }
@@ -152,7 +156,10 @@ local function World(e)
             if ms > T.workPeak then T.workPeak = ms end
             if ms > 1.0 then T.workOver = T.workOver + 1 end
             if cms > T.workCpuPeak then T.workCpuPeak = cms end
-            if cms > 1.0 then T.workCpuOver = T.workCpuOver + 1 end
+            if cms > 1.0 then
+                T.workCpuOver = T.workCpuOver + 1
+                if T.OnLongFrame then T.OnLongFrame(cms) end
+            end
         end
         GathercraftArrow:GetScript("OnUpdate")(GathercraftArrow, 1 / 60)
         T.frames = T.frames + 1
@@ -364,10 +371,18 @@ local CASES = {
     store = "30,000 shared pieces in four zones (8,000 in this one), half of them fit for the net",
     collector = "the collector's store: 200,000 pieces in four zones (50,000 in this one), half of them fit for the net",
     limit = "your own net at the limits (8,000 squares, about 19,000 edges) and 2,000 shared pieces between its squares",
+    long = "a ridden stair of 400 steps that turns at every middle (10,000 yd), nothing stored: long ways along it",
 }
 local function Measure(case)
     local e = {}
-    if case == "limit" then
+    -- (the stair's square number k, from 0: east, south, east, ...)
+    local function Stair(k) return 20 + floor((k + 1) / 2), 20 + floor(k / 2) end
+    if case == "long" then
+        for k = 0, 399 do
+            local x, y = Stair(k)
+            if k % 2 == 0 then Own(e, x, y, 1, 0) else Own(e, x, y, 0, 1) end
+        end
+    elseif case == "limit" then
         Field(e, 20, 20, 100, 80)
         for x = 0, 99, 5 do
             for y = 0, 78 do if not ((x == 0 and y % 2 == 1)) then Own(e, 20 + x, 20 + y, 0, 1) end end
@@ -411,6 +426,29 @@ local function Measure(case)
         if cms > 0.25 then stepCpuOver[phase] = (stepCpuOver[phase] or 0) + 1 end
         return used
     end
+    -- (0.2.6-luft2) every step of S1's work by its kind (the build's steps are the phases above, here kind 0)
+    local kN, kMax, kOver, kAt = {}, {}, {}, {}
+    local mc, frameKinds, longFrames = nil, {}, {}
+    Core.mark = function(kind, used, ms)
+        local c = Cpu()
+        if kind == -4 then
+            frameKinds = {}
+        elseif kind and kind >= 0 then
+            -- ((0.2.6-t2a, Codex' N1 of the base build's check) the kind without its stage: a build's phase with a stage
+            -- (8013) is the build's, not the search's
+            local m = kind % 1000
+            local k = m >= 200 and m or (m >= 100 and 100 or 0)
+            local cms = c - (mc or c)
+            kN[k] = (kN[k] or 0) + 1
+            if cms > (kMax[k] or 0) then kMax[k], kAt[k] = cms, ("kind %d, %d units"):format(kind, used) end
+            if cms > 0.25 then kOver[k] = (kOver[k] or 0) + 1 end
+            frameKinds[#frameKinds + 1] = ("%d:%.2f"):format(kind, cms)
+        elseif kind == -1 then
+            T.lastFrameKinds = table.concat(frameKinds, " ")
+        end
+        mc = Cpu()
+    end
+    T.OnLongFrame = function(cms) if #longFrames < 12 then longFrames[#longFrames + 1] = ("%.3f ms [%s]"):format(cms, T.lastFrameKinds or "?") end end
     out(("\ncase %s: %s\n"):format(case, CASES[case]))
     -- the store
     local t0 = Clock()
@@ -465,7 +503,13 @@ local function Measure(case)
     -- cold: the run starts, the net is built, the first way found and drawn
     if opts.gc ~= "stop" then collectgarbage("collect") end
     local kb0 = collectgarbage("count")
-    local run = T.Start(25, 25, 60, 50)
+    local run
+    if case == "long" then
+        local x1, y1 = Stair(398)
+        run = T.Start(20, 20, x1, y1)
+    else
+        run = T.Start(25, 25, 60, 50)
+    end
     d.peak, d.step = 0, 0
     local buildFrames, buildMs = 0, 0
     local _, net = ns.WaysState()
@@ -497,7 +541,17 @@ local function Measure(case)
     local msList, frameList, states = {}, {}, {}
     d.peak, d.step = 0, 0
     for _ = 1, opts.requests do
-        T.Target(20 + Rand(fw), 20 + Rand(fh), 20 + Rand(fw), 20 + Rand(fh))
+        if case == "long" then
+            -- (two places on the stair, at least 100 steps apart)
+            local a = Rand(300)
+            local b = a + 100 + Rand(300 - a)
+            if Rand(2) == 1 then a, b = b, a end
+            local ax, ay = Stair(a)
+            local bx, by = Stair(b)
+            T.Target(ax, ay, bx, by)
+        else
+            T.Target(20 + Rand(fw), 20 + Rand(fh), 20 + Rand(fw), 20 + Rand(fh))
+        end
         local fr, m = T.Settle(600)
         msList[#msList + 1], frameList[#frameList + 1] = m, fr
         local s = ns.WaysRead(run).state
@@ -509,7 +563,7 @@ local function Measure(case)
         :format(opts.requests, states.net or 0, states.line or 0, mMean, mP90, mMax, fMean, fMax, d.peak, d.step))
     -- a message of another character is taken in while the run goes on: 200 steps, twice (the second sender's makes
     -- the pieces fit for the net: one new build in the background)
-    if case ~= "own" and case ~= "limit" then
+    if case ~= "own" and case ~= "limit" and case ~= "long" then
         local text = Wtext(150, 300, 200)
         local builds, revisions = d.builds, d.revisions or 0
         d.peak, d.step = 0, 0
@@ -573,6 +627,19 @@ local function Measure(case)
         if Fz and stepN[Fz] then
             out(("  the store's reader (phase %d): %d steps, the longest %.3f ms wall, %.3f ms CPU\n"):format(Fz, stepN[Fz], stepMax[Fz], stepCpuMax[Fz]))
         end
+        do
+            local names = { [0] = "the build", [100] = "the search", [200] = "a way's points", [201] = "the check of a rest", [202] = "the dots", [203] = "dots taken off", [204] = "the thread" }
+            local t2, all, over = {}, 0, 0
+            for _, k in ipairs({ 0, 100, 200, 201, 202, 203, 204 }) do
+                if kN[k] then
+                    all, over = all + kN[k], over + (kOver[k] or 0)
+                    t2[#t2 + 1] = ("%s %d steps, %d above 0.25 ms, the longest %.3f ms (%s)"):format(names[k], kN[k], kOver[k] or 0, kMax[k], kAt[k])
+                end
+            end
+            out(("  every step of S1 by the thread's CPU time: %d in all, %d above 0.25 ms - %s\n"):format(all, over, table.concat(t2, "; ")))
+            out(("  S1's work frames above 1.0 ms by the thread's CPU time, with their steps (kind:ms): %s\n"):format(#longFrames > 0 and table.concat(longFrames, " | ") or "none"))
+        end
+        Core.mark = nil
         out(("  S1's work frames: %d; above 1.0 ms by the wall clock: %d (the longest %.3f ms), by the thread's CPU time: %d (the longest %.3f ms)\n")
             :format(T.workFrames, T.workOver, T.workPeak, T.workCpuOver, T.workCpuPeak))
         out(("  the sync's frames: %d; above 0.5 ms by the wall clock: %d (the longest %.3f ms), by the thread's CPU time: %d (the longest %.3f ms)\n")
@@ -638,14 +705,149 @@ local function CopyCase()
     end
 end
 
+-- (0.2.6-t2a) case=terrain / case=gaps: the ways around terrain (Ways.lua's M.ter, WaysTerrain.lua) on the real squares
+-- of Hyjal (2482, 139 x 93 squares, unpacked by Terrain.lua's own loader and read through its ns.TerrainClass), under
+-- the zone of this tool. terrain: no piece of yours - every node gets a search from you to it (the squares of both by
+-- chance). gaps: a row of ridden pairs with two guessed connectors between each two - a way of the net with eight
+-- stretches to search. Every step of the terrain's work (kinds 210 the stretches looked for, 211 the search, 212 its
+-- lists' lengths, 213 the way back, 214 the smoothing, 215 the world points, 216 the one list) by the thread's CPU
+-- time, as S1's other steps; S1's work frames.
+local function TerrainCase(case)
+    local e = {}
+    if case == "gaps" then
+        for x = 22, 112, 3 do
+            Own(e, x, 55, 1, 0)
+            Own(e, x + 2, 55, 0, 1)
+        end
+    end
+    local T = World(e)
+    local ns, db = T.ns, T.db
+    local Core = ns.WaysCore
+    local TR = assert(Core.ter, "no terrain part in this Gathercraft")
+    local HBD = LibStub("HereBeDragons-2.0")
+    out(("\ncase %s: %s\n"):format(case, case == "gaps" and "a way of the net with guessed connectors (eight stretches searched), Hyjal's squares" or "no piece of yours: every node searched from you to it, Hyjal's squares"))
+    -- Hyjal's squares, unpacked by the loader itself
+    local z = assert(GathercraftTerrainData.zones[2482], "no data of Hyjal")
+    local size, clock = HBD.GetZoneSize, ns.TerrainClock
+    HBD.GetZoneSize = function(self, m)
+        if m == 2482 then return z.yw, z.yh end
+        return size(self, m)
+    end
+    ns.TerrainClock = function() return 0 end
+    assert(ns.TerrainRequest(2482), "Hyjal is not taken")
+    local guard = 0
+    while not ns.TerrainReady(2482) do
+        guard = guard + 1
+        assert(guard < 100000)
+        ns.TerrainTick()
+    end
+    HBD.GetZoneSize, ns.TerrainClock = size, clock
+    local class = ns.TerrainClass
+    ns.TerrainReady = function(m) return m == Z end
+    ns.TerrainRequest = function(m) return m == Z end
+    ns.TerrainClass = function(m, x, y, dir)
+        if m ~= Z then return nil end
+        return class(2482, x, y, dir)
+    end
+    ns.WaysClock = Clock
+    local d, td = ns.WaysDiag(), TR.d
+    local names = { [210] = "the stretches looked for", [211] = "the search", [212] = "its lists' lengths", [213] = "the way back", [214] = "the smoothing",
+        [215] = "the world points", [216] = "the one list" }
+    local kN, kMax, kOver, kAt, others, otherMax, otherOver = {}, {}, {}, {}, 0, 0, 0
+    local mc, frameKinds, longFrames = nil, {}, {}
+    Core.mark = function(kind, used, ms)
+        local c = Cpu()
+        if kind == -4 then
+            frameKinds = {}
+        elseif kind and kind >= 0 then
+            local cms = c - (mc or c)
+            if kind >= 210 and kind <= 216 then
+                kN[kind] = (kN[kind] or 0) + 1
+                if cms > (kMax[kind] or 0) then kMax[kind], kAt[kind] = cms, ("%d units"):format(used) end
+                if cms > 0.25 then kOver[kind] = (kOver[kind] or 0) + 1 end
+            else
+                others = others + 1
+                if cms > otherMax then otherMax = cms end
+                if cms > 0.25 then otherOver = otherOver + 1 end
+            end
+            frameKinds[#frameKinds + 1] = ("%d:%.2f"):format(kind, cms)
+        elseif kind == -1 then
+            T.lastFrameKinds = table.concat(frameKinds, " ")
+        end
+        mc = Cpu()
+    end
+    T.OnLongFrame = function(cms) if #longFrames < 12 then longFrames[#longFrames + 1] = ("%.3f ms [%s]"):format(cms, T.lastFrameKinds or "?") end end
+    -- frames until the terrain has nothing more to do for the node of now (5 at the least)
+    local function Settle(limit)
+        local n = 0
+        repeat
+            T.Frame()
+            n = n + 1
+            local open = TR.Count()
+        until n >= limit or (n >= 5 and not (TR.cur or TR.scan or TR.conv or TR.comp) and open == 0 and not select(3, ns.WaysState()).active
+            and not select(2, ns.WaysThread()) and not select(2, ns.WaysState()).building)
+        return n
+    end
+    local seed = 4711
+    local function Rand(k)
+        seed = (seed * 16807) % 2147483647
+        return seed % k
+    end
+    local frames, shownN, lineN = {}, 0, 0
+    d.peak, d.step = 0, 0
+    if case == "gaps" then
+        T.Start(22, 55, 113, 55)
+        frames[1] = Settle(3000)
+        for i = 2, opts.requests do
+            -- (from a pair's first square to a pair's second, eight pairs or more apart)
+            local a = Rand(20)
+            local b = a + 8 + Rand(22 - a)
+            if Rand(2) == 1 then
+                T.Target(22 + 3 * a, 55, 23 + 3 * b, 55)
+            else
+                T.Target(23 + 3 * b, 55, 22 + 3 * a, 55)
+            end
+            frames[i] = Settle(3000)
+            if ns.WaysDisplay().kind == "ter" then shownN = shownN + 1 else lineN = lineN + 1 end
+        end
+    else
+        T.Start(42, 55, 85, 55)
+        frames[1] = Settle(3000)
+        for i = 2, opts.requests do
+            T.Target(15 + Rand(110), 15 + Rand(65), 15 + Rand(110), 15 + Rand(65))
+            frames[i] = Settle(3000)
+            if TR.shownDirect then shownN = shownN + 1 else lineN = lineN + 1 end
+        end
+    end
+    local fMean, fP90, fMax = Stat(frames)
+    out(("  %d nodes: %d with a way around terrain shown at the end, %d without; frames until the terrain's work for a node is done: mean %.1f, 9 of 10 under %d, at most %d\n")
+        :format(opts.requests, shownN, lineN, fMean, fP90, fMax))
+    out(("  the terrain's count: %d searches - %d found, %d no way (exhausted), %d at the limit, %d out of time (2 s), %d stamp invalid, %d dropped with their target; %d squares taken off the lists, %d the most in one search; %d stretches shown\n")
+        :format(td.searches, td.found, td.exhausted, td.limit, td.time, td.stale, td.discarded, td.pops, td.most, td.shown))
+    local t2, all, over = {}, 0, 0
+    for k = 210, 216 do
+        if kN[k] then
+            all, over = all + kN[k], over + (kOver[k] or 0)
+            t2[#t2 + 1] = ("%s (%d) %d steps, %d above 0.25 ms, the longest %.3f ms (%s)"):format(names[k], k, kN[k], kOver[k] or 0, kMax[k], kAt[k])
+        end
+    end
+    out(("  every step of the terrain's work by the thread's CPU time: %d in all, %d above 0.25 ms - %s\n"):format(all, over, table.concat(t2, "; ")))
+    out(("  S1's other steps meanwhile: %d, %d above 0.25 ms, the longest %.3f ms\n"):format(others, otherOver, otherMax))
+    out(("  S1's work frames above 1.0 ms by the thread's CPU time, with their steps (kind:ms): %s\n"):format(#longFrames > 0 and table.concat(longFrames, " | ") or "none"))
+    Core.mark = nil
+    out(("  S1's work frames: %d; above 1.0 ms by the wall clock: %d (the longest %.3f ms), by the thread's CPU time: %d (the longest %.3f ms); by the addon's own count: largest frame %.3f ms, longest step %.3f ms\n")
+        :format(T.workFrames, T.workOver, T.workPeak, T.workCpuOver, T.workCpuPeak, d.peak, d.step))
+    ns.StopRun(true)
+end
+
 if opts.mode == "sim" then
     local list = opts.variant == "all" and { "own", "off", "on", "relock", "grow" } or { opts.variant }
     for _, v in ipairs(list) do Sim(v) end
 else
     out(("Ways with shared pieces, measured %s with %s\n"):format(os.date("%Y-%m-%d %H:%M"), jit and (jit.version .. ", without its compiler") or _VERSION))
     out(("clocks: the wall clock and the thread's CPU time; the garbage collector %s\n"):format(opts.gc == "stop" and "held after the store is filled" or "runs"))
-    local list = opts.case == "all" and { "own", "store", "collector", "limit", "copy" } or { opts.case }
+    local list = opts.case == "all" and { "own", "store", "collector", "limit", "long", "copy" } or { opts.case }
     for _, c in ipairs(list) do
-        if c == "copy" then CopyCase() else Measure(c) end
+        if c == "copy" then CopyCase() elseif c == "terrain" or c == "gaps" then TerrainCase(c) else Measure(c) end
     end
 end

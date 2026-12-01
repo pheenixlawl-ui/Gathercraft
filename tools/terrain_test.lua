@@ -358,8 +358,9 @@ return function(part, H)
                 assert(width(dict[label]) <= 510 - 28, lang .. ": the label does not fit")
             end
             assert(langs >= 9, "the translations: " .. langs)
-            -- in T1 it has no effect: only Options.lua and Terrain.lua know its field
-            for _, f in ipairs({ "Route.lua", "Ways.lua", "Paths.lua", "UI.lua", "Pins.lua", "Core.lua", "Main.lua" }) do
+            -- only Options.lua, Terrain.lua and (T2: the ways around terrain) Ways.lua know its field
+            assert(Read("Ways.lua"):find("routeTerrainOff", 1, true), "T2: Ways.lua reads the option")
+            for _, f in ipairs({ "Route.lua", "Paths.lua", "UI.lua", "Pins.lua", "Core.lua", "Main.lua" }) do
                 assert(not Read(f):find("routeTerrainOff", 1, true), f .. " reads the option")
             end
             ns.db.routeTerrainOff = keep
