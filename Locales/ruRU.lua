@@ -435,7 +435,7 @@ ns.Locales.ruRU = {
     ["Show nodes on the world map"] = "Показывать точки на карте мира",
     ["Show nodes on the minimap"] = "Показывать точки на миникарте",
     ["Minimap style"] = "Стиль миникарты",
-    ["Minimap opacity"] = "Непрозрачность миникарты",
+    ["Minimap opacity"] = "Видимость на миникарте",
     ["Show chests"] = "Показывать сундуки",
     ["Tell me in chat when spots of other players arrive"] = "Сообщать в чат, когда приходят места других игроков",
     ["Right now"] = "Сейчас",
@@ -846,7 +846,7 @@ ns.Locales.ruRU = {
     ["Preparing..."] = "Подготовка...",
     ["Could not prepare the ways. Close this window and try again."] = "Не удалось подготовить пути. Закрой это окно и попробуй ещё раз.",
     ["The form is not ready yet"] = "Форма ещё не готова",
-    ["Donation hint in chat"] = "Напоминание о путях в чате",
+    ["Donation hint in chat"] = "Напоминание о передаче путей",
     ["You have recorded %d path steps. Help build the path network for everyone: /gcr shareways (this hint will not show again)"] = "Записано %d отрезков пути. Помоги создать сеть для всех: /gcr shareways (это напоминание больше не появится)",
     ["  /gcr shareways    - copy your ridden ways for the donation form"] = "  /gcr shareways    - скопировать свои пути для формы",
     -- (0.2.4 a15) the paths diagnosis of a time in the air, its end and why it was stopped
