@@ -83,7 +83,8 @@ return function(part, env)
             return fake.class and fake.class(x, y, dx, dy, qx, qy) or C.free
         end
         ns.TerrainListen = function(fn) fake.listeners[#fake.listeners + 1] = fn end
-        ns.TerrainStep, ns.TerrainSetDriver, ns.TerrainEnabled = nil, nil, nil
+        -- (the loader's two functions for S1's work frame: none unless a part gives its own - the part "loader" has the real ones)
+        ns.TerrainStep, ns.TerrainSetDriver = nil, nil
         TR.listening, TR.noMask = false, nil
         TR.Unlocks()
         db.routeTerrainOff = nil

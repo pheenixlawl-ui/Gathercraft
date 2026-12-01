@@ -869,4 +869,23 @@ ns.Locales.koKR = {
     ["a loading screen"] = "로딩 화면",
     -- (0.2.6 T1) the terrain switch on Alerts, Farm runs
     ["Route around terrain (estimated)"] = "지형 우회 (추정)",
+    -- (0.2.6-m1b) the texts new since 0.2.4 that only English and German had: the world map's switch, the run
+    -- window's lines, the line switches' tooltips, the donation's chat line, the shared ways' count, the help line,
+    -- the two explanations of the diagnosis' fields (the fields stay English)
+    ["  /gcr worldpins [on|off] - show/hide the nodes on the world map"] = "  /gcr worldpins [on|off] - 세계 지도에 채집물 표시/숨기기",
+    ["Show / hide nodes on the world map"] = "세계 지도에 채집물 표시 / 숨기기",
+    ["Nodes on the world map: shown"] = "세계 지도의 채집물: 표시",
+    ["Nodes on the world map: hidden"] = "세계 지도의 채집물: 숨김",
+    ["Click: show / hide. Right-click: options."] = "클릭: 표시 / 숨기기. 오른쪽 클릭: 설정.",
+    ["no key set (Key Bindings > AddOns > Gathercraft)"] = "키가 지정되지 않음 (단축키 > 애드온 > Gathercraft)",
+    ["Some shared ways left out."] = "일부 공유 경로가 제외되었습니다.",
+    ["Way to the current target is mostly estimated."] = "현재 목표까지의 길은 대부분 추정입니다.",
+    ["Faint: estimated course or unconfirmed direction."] = "흐림: 추정된 경로 또는 확인되지 않은 방향.",
+    ["Beyond the next target: preview, not checked."] = "다음 목표 이후: 미리보기, 확인되지 않음.",
+    ["Shared ways that are let in are used too."] = "허용된 공유 경로도 사용합니다.",
+    ["Your way to the current target in %s is mostly estimated. Ride there with Gathercraft and donate your ways (Options > Sharing) to improve routes for everyone."] = "%s에서 현재 목표까지의 길은 대부분 추정입니다. Gathercraft를 켜고 그곳을 다니며 경로를 기부하면(설정 > 공유) 모두의 경로가 좋아집니다.",
+    ["Your way to the current target in %s is mostly estimated. Ride there with Gathercraft to improve your routes."] = "%s에서 현재 목표까지의 길은 대부분 추정입니다. Gathercraft를 켜고 그곳을 다니면 내 경로가 좋아집니다.",
+    ["Shared pieces in the network: %d (left out: %d, covered by your own: %d)."] = "경로망의 공유 조각: %d (제외: %d, 내 경로와 겹침: %d).",
+    ["mapdiag A1, the fields (they stay English): registered map = the map whose node pins are on the world map; maps below = its micro maps and floors; ours = our node pins on the map, grey = of them grey reports; generation = counts every change of the map and every rebuild; free frames = pins kept for reuse; dirty maps = maps with work left; waiting to go = pins without a spot, hidden, still on the map; complete = nothing left to do."] = "mapdiag A1, 항목 (영어로 남음): registered map = 채집물 아이콘이 세계 지도에 올라간 지도; maps below = 그 하위 지도와 층; ours = 지도 위 우리 채집물 아이콘, grey = 그중 회색 보고; generation = 지도 변경과 재구성마다 셈; free frames = 재사용을 위해 보관한 아이콘; dirty maps = 남은 작업이 있는 지도; waiting to go = 자리 없이 숨겨졌지만 아직 지도에 있는 아이콘; complete = 남은 작업 없음.",
+    ["Gathercraft perf, the world map pins' fields (they stay English): ours = our node pins on the world map now; A1 work = what Gathercraft did for the world map pins, largest frame = the most of it in one frame, frames over = frames with more than 2 ms of it (by what work) - both without the opening's window; pins built = registrations; the last build complete after = from the change until all pins were there; the opening's window = the frames of the 0.5 s after the map opened or showed another map, when the work may take up to 6 ms of a frame; the pins made = what a pin of a build costs, by part: a frame (new ones made), its look (kept: the same look, nothing set), colour and alpha, the library's registration (with our show hook in it); HereBeDragons' refresh = the library's own pass over all its pins when the map opens or changes; frame time = the time between two frames, all of the game's work and the drawing."] = "Gathercraft perf, 세계 지도 아이콘 항목 (영어로 남음): ours = 지금 세계 지도에 있는 우리 채집물 아이콘; A1 work = Gathercraft가 세계 지도 아이콘을 위해 한 작업, largest frame = 한 프레임에서 가장 많은 양, frames over = 이 작업이 2 ms를 넘은 프레임 (작업별) - 둘 다 열기 구간 제외; pins built = 등록 수; the last build complete after = 변경부터 모든 아이콘이 나타날 때까지; the opening's window = 지도를 열거나 다른 지도를 보인 뒤 0.5초 동안의 프레임, 이때 작업은 프레임당 최대 6 ms까지 쓸 수 있음; the pins made = 구성 시 아이콘 하나의 비용, 부분별: frame (new = 새로 만든 것), 모양 (kept = 같은 모양, 설정 안 함), 색과 알파, 라이브러리 등록 (우리 표시 훅 포함); HereBeDragons' refresh = 지도를 열거나 바꿀 때 라이브러리가 모든 아이콘을 도는 자체 처리; frame time = 두 프레임 사이의 시간, 게임의 모든 작업과 그리기 포함.",
 }

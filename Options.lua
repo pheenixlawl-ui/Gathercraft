@@ -1250,6 +1250,8 @@ local function Build()
         function(on)
             ns.db.routeWaysOff = not on or nil
             if ns.WaysOptionChanged then ns.WaysOptionChanged() end
+            -- (0.2.6-terrain2) the terrain's loader follows this switch too (Terrain.lua)
+            if ns.TerrainOptionChanged then ns.TerrainOptionChanged() end
         end,
         { "Uses the ways you have ridden yourself. Gaps between them are guessed.",
           "Shared ways that are let in are used too.",
@@ -1345,16 +1347,19 @@ local function Build()
             ns.db.searchRing = on or nil
             if ns.SearchRangeCheck then ns.SearchRangeCheck() end
         end)
-    -- (0.2.6 T1, Gelände) On unless turned off; saved as routeTerrainOff = true when off. (T2) The stretches of the
-    -- way that are only estimated go round steep slopes and deep water with it (Ways.lua): switched, what the
-    -- terrain shows comes or goes at once. Here under Farm runs, as the search range: the run pages are full (Farm
-    -- runs 436, Sharing 432 of 440 px) - (T2, Nachtrag 1) also for the row under "Route line and arrow follow your
-    -- ridden paths", where it belongs: a row is 26 px, that page has 8 left, in every language. So it stays here
-    -- and is dimmed and cannot be clicked while that switch is off - without it nothing is searched.
+    -- (0.2.6 T1, Gelände) On unless turned off; saved as routeTerrainOff = true when off. Since 0.2.6-terrain2 the
+    -- terrain's loader follows it (off: nothing unpacked, Terrain.lua). (T2) The stretches of the way that are only
+    -- estimated go round steep slopes and deep water with it (Ways.lua): switched, what the terrain shows comes or
+    -- goes at once. Here under Farm runs, as the search range: the run pages are full (Farm runs 436, Sharing 432 of
+    -- 440 px) - (T2, Nachtrag 1) also for the row under "Route line and arrow follow your ridden paths", where it
+    -- belongs: a row is 26 px, that page has 8 left, in every language. So it stays here and is dimmed and cannot
+    -- be clicked while that switch is off - without it nothing is searched.
     AddCheck("Route around terrain (estimated)",
         function() return not ns.db.routeTerrainOff end,
         function(on)
             ns.db.routeTerrainOff = not on or nil
+            -- (the loader first: off, the squares go; on, the zone is asked for - then what S1 shows)
+            if ns.TerrainOptionChanged then ns.TerrainOptionChanged() end
             if ns.WaysTerrainChanged then ns.WaysTerrainChanged() end
         end).dim = function() return ns.db.routeWaysOff == true end
 

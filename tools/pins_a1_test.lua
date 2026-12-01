@@ -174,9 +174,11 @@ return function(part, H)
             end
             if order == "after" then Refresh() end
         end
+        -- (0.2.6-m1c, R4-M1) seen: acquired, shown, the map open - and its look in sight (a world map pin's textures are
+        -- in a frame of its own under its kind's holder: Pins.lua's face)
         function c.Seen(n)
             for icon, pin in pairs(c.acq) do
-                if icon.node == n and pin.icon == icon and icon.__shown and c.open then return true end
+                if icon.node == n and pin.icon == icon and icon.__shown and c.open and (not icon.face or icon.face:IsVisible()) then return true end
             end
             return false
         end
@@ -623,12 +625,22 @@ return function(part, H)
             assert(all:find("waiting to go 0", 1, true), "mapdiag status: the pins waiting to go: " .. all)
             local german = all:find("die Felder (sie bleiben englisch)", 1, true)
             local perf = ns.PinsPerfExplain and ns.PinsPerfExplain()
-            if GetLocale() == "deDE" then
+            -- (0.2.6-m1b) every language but English has the two lines now (translated, the fields English): each says
+            -- its own; English none (its fields need no line)
+            local loc = ({ enGB = "enUS", esMX = "esES" })[GetLocale()] or GetLocale()
+            local KEYM = "mapdiag A1, the fields (they stay English): registered map = the map whose node pins are on the world map; maps below = its micro maps and floors; ours = our node pins on the map, grey = of them grey reports; generation = counts every change of the map and every rebuild; free frames = pins kept for reuse; dirty maps = maps with work left; waiting to go = pins without a spot, hidden, still on the map; complete = nothing left to do."
+            if loc == "deDE" then
                 assert(german, "deDE: no German line that explains the mapdiag fields: " .. all)
                 assert(perf and perf:find("die Felder der Weltkarten-Pins (sie bleiben englisch)", 1, true), "deDE: the perf piece's fields not explained")
-            else
+            elseif loc == "enUS" then
                 assert(not german and not all:find("the fields (they stay English)", 1, true), "a line explaining the mapdiag fields in " .. GetLocale())
                 assert(not perf, "the perf piece's fields explained in " .. GetLocale())
+            else
+                local own = ns.Locales[loc] and ns.Locales[loc][KEYM]
+                assert(own and own ~= KEYM and all:find(own, 1, true), loc .. ": no line in the language that explains the mapdiag fields: " .. all)
+                assert(not german and not all:find(KEYM, 1, true), loc .. ": the German or the English line instead of the language's")
+                assert(perf and not perf:find("Gathercraft perf, the world map pins' fields", 1, true) and perf:find("A1 work =", 1, true),
+                    loc .. ": the perf piece's fields not explained in the language")
             end
 
         elseif part == "booking" then
@@ -1378,6 +1390,39 @@ return function(part, H)
                 assert(box.__parent.__shown and box:GetChecked() == true, "right-click: not the options on the map's page")
                 -- no map frame to put it on: no button, no error
                 assert(ns.PinsWorldButton({}) == false, "a button on a frame that is no map frame")
+                -- (0.2.6-m1c, Codex' M1) only on the game's own world map: a working map frame of another addon in its
+                -- place (OtherAddonMap: a frame, a canvas, a map ID, data providers) gets none, without an error
+                local function MapLike(name)
+                    local f = CreateFrame("Frame", nil, UIParent)
+                    f.ScrollContainer = CreateFrame("Frame", nil, f)
+                    f.GetMapID = function() return C end
+                    f.AddDataProvider = function() end
+                    f.GetName = function() return name end
+                    return f
+                end
+                local other = MapLike("OtherAddonMap")
+                other:Show()
+                local okOther, made = pcall(ns.PinsWorldButton, other)
+                assert(okOther and made == false, "a button on another addon's map frame (OtherAddonMap): " .. tostring(made))
+                -- one that calls itself WorldMapFrame but is not the map the map library put its pins on: none either
+                local keepProv = P.worldmapProvider
+                P.worldmapProvider = { GetMap = function() return WorldMapFrame end }
+                local twin = MapLike("WorldMapFrame")
+                local okTwin, madeTwin = pcall(ns.PinsWorldButton, twin)
+                P.worldmapProvider = keepProv
+                assert(okTwin and madeTwin == false, "a button on a frame named WorldMapFrame that is not the library's map: " .. tostring(madeTwin))
+                -- the game's map hidden, another addon's own window shown: no button on that window
+                Close()
+                local window = MapLike("OpenMapLikeWindow")
+                window:Show()
+                assert(GathercraftWorldPinsButton == b and b.__parent == WorldMapFrame, "the button is not the one on the game's world map")
+                for _, f in ipairs(H.allFrames or {}) do
+                    assert(not (f.__kind == "Button" and f.__parent == window), "a button on another addon's own window")
+                end
+                -- the game's own map (as the tests' map: its name, a map canvas): a button as before
+                local mine = ns.PinsWorldButton(WorldMapFrame)
+                assert(mine and mine.__parent == WorldMapFrame, "no button on the game's own world map")
+                Show(C) Done()
             end)
             cost.add = 0
             ns.db.worldPinsHidden = nil
@@ -1467,6 +1512,7 @@ return function(part, H)
             -- clock (Sven's 890 pins live: 116.8 ms of work), 60 frames a second; /gcr perf counts the window apart.
             local fps = C_Timer.NewTicker(1 / 60, function() end)
             local madd, mcalls = P.AddMinimapIconMap, {}
+            local wadd0 = P.AddWorldMapIconMap
             local ok, err = pcall(function()
                 local function Frames(limit)
                     for _ = 1, limit or 600 do
@@ -1532,6 +1578,38 @@ return function(part, H)
                 assert(Count(D) == 600 and st.doneIn and st.doneIn <= 0.5 + 1e-9 and st.win.frames >= 2 and st.win.peak <= 6.0 + 1e-9 and st.win.over == 0,
                     ("another map on the open one: %d of 600 pins, complete after %s s, window %d frames, largest %.2f ms, %d over"):format(
                         Count(D), tostring(st.doneIn), st.win.frames, st.win.peak, st.win.over))
+                -- (0.2.6-m1c, Codex R4-M2 of round 5) a control clock of the test's own: the registrations of each frame, by
+                -- the test's 0.13 ms each - the ones of the import apart; Gathercraft's own count is checked beside it
+                local wadd = P.AddWorldMapIconMap
+                local reg = {}
+                local lateNodes = {}
+                P.AddWorldMapIconMap = function(self, ref, icon, ...)
+                    if ref == REF then
+                        local at = GetTime()
+                        local r = reg[at]
+                        if not r then r = { all = 0, late = 0 } reg[at] = r end
+                        r.all = r.all + 1
+                        if icon and icon.node and lateNodes[icon.node] then r.late = r.late + 1 end
+                    end
+                    return wadd(self, ref, icon, ...)
+                end
+                -- every frame with a registration of the import: at most 2 ms by the control clock; returns the frames
+                -- with work of the opening and the frames with the import's
+                local function Control(what)
+                    local open, late, lateMs = 0, 0, 0
+                    for _, r in pairs(reg) do
+                        local ms = r.all * 0.13
+                        if r.late > 0 then
+                            late = late + 1
+                            if ms > lateMs then lateMs = ms end
+                            assert(ms <= 2.0 + 1e-9, ("%s: a frame with the import's pins takes %.2f ms by the control clock (%d pins, %d of the import)"):format(what, ms, r.all, r.late))
+                        else
+                            open = open + 1
+                            assert(ms <= 6.0 + 1e-9, ("%s: a frame of the opening takes %.2f ms by the control clock"):format(what, ms))
+                        end
+                    end
+                    return open, late, lateMs
+                end
                 -- 4b. Codex R4-M2: an import that comes within the window, the map's own build done - its work at 2 ms, not
                 -- counted as the window's
                 Close()
@@ -1543,7 +1621,9 @@ return function(part, H)
                 assert(Count(D) == 600 and State().complete, ("R4-M2, test setup: %d of 600 pins of D"):format(Count(D)))
                 advance(1 / 60)
                 assert(GetTime() - openAt < 0.5, ("R4-M2, test setup: the build of D took %.2f s, the window is over"):format(GetTime() - openAt))
-                for _, n in ipairs(Field(200, 0.025, 0.025)) do table.insert(ns.db.nodes[D], n) end
+                local late200 = Field(200, 0.025, 0.025)
+                for _, n in ipairs(late200) do table.insert(ns.db.nodes[D], n) lateNodes[n] = true end
+                wipe(reg)
                 ns.PinsPerf(true)
                 ns.PinsZoneReady(D) Frames()
                 st = ns.PinsPerfStats()
@@ -1551,6 +1631,37 @@ return function(part, H)
                     ("R4-M2, an import within the window: %d of 800 pins, %d frames counted as the window's (largest %.2f ms), largest frame %.2f ms, %d over 2 ms"):format(
                         Count(D), st.win.frames, st.win.peak, st.peak, st.over))
                 assert(st.builds >= 200 and st.frames >= 10, ("R4-M2, an import within the window: %d pins built in %d frames - not in portions of 2 ms"):format(st.builds, st.frames))
+                local o4b, l4b = Control("R4-M2, an import after the build, within the window")
+                assert(o4b == 0 and l4b >= 13, ("R4-M2, an import after the build: %d frames of the opening, %d of the import by the control clock"):format(o4b, l4b))
+                -- 4c. (0.2.6-m1c, Codex R4-M2 of round 5) the import comes WHILE the opening builds: D with 600 pins, at 505
+                -- seen 200 more come and the zone's word - the opening's work stays bound to the 600 it found; the 200 are
+                -- built at 2 ms by the control clock and by Gathercraft's count, not counted as the window's
+                Close()
+                ns.db.nodes[D] = Field(600, 0.02, 0.02)
+                Show(A) Frames() Close() -- (another map first: D opened cold)
+                wipe(reg) wipe(lateNodes)
+                ns.PinsPerf(true)
+                openAt = GetTime()
+                Show(D)
+                for _ = 1, 600 do
+                    if Count(D) >= 505 then break end
+                    advance(1 / 60)
+                end
+                local seen = Count(D)
+                assert(seen >= 505 and seen < 600 and GetTime() - openAt < 0.5,
+                    ("R4-M2 4c, test setup: %d of 600 seen after %.2f s - want 505 or more, not all, within the window"):format(seen, GetTime() - openAt))
+                late200 = Field(200, 0.025, 0.025)
+                for _, n in ipairs(late200) do table.insert(ns.db.nodes[D], n) lateNodes[n] = true end
+                ns.PinsZoneReady(D) Frames()
+                st = ns.PinsPerfStats()
+                assert(Count(D) == 800 and State().complete, ("R4-M2 4c, an import while the opening builds: %d of 800 pins"):format(Count(D)))
+                local o4c, l4c, lms = Control("R4-M2 4c, an import while the opening builds")
+                assert(l4c >= 13, ("R4-M2 4c: the import's 200 pins in %d frames - not in portions of 2 ms"):format(l4c))
+                assert(st.peak <= 2.0 + 1e-9 and st.over == 0 and st.win.peak <= 6.0 + 1e-9 and st.win.over == 0,
+                    ("R4-M2 4c: normal frames largest %.2f ms (%d over 2), the window's largest %.2f ms (%d over 6)"):format(st.peak, st.over, st.win.peak, st.win.over))
+                assert(st.win.frames <= o4c + 1, ("R4-M2 4c: %d frames counted as the window's, the opening had work in %d - the import's frames counted as the window's"):format(
+                    st.win.frames, o4c))
+                P.AddWorldMapIconMap = wadd
                 -- 5. an import in the background, the map open, after the window: at 2 ms
                 ns.db.nodes[D] = Field(600, 0.02, 0.02)
                 ns.NotifyNodesChanged() advance(0.3) Frames()
@@ -1597,6 +1708,7 @@ return function(part, H)
                 assert(most * 0.08 <= 2.0 + 0.08 + 1e-9, ("the zone you are in, in the opening's window: %d minimap pins in one frame (%.2f ms) - not at 2 ms"):format(most, most * 0.08))
             end)
             P.AddMinimapIconMap = madd
+            P.AddWorldMapIconMap = wadd0
             fps:Cancel()
             cost.add = 0
             ns.db.chestsHidden = keep.chests
@@ -1802,6 +1914,33 @@ return function(part, H)
                     Done() advance(2)
                     local st6 = ns.PinsPerfStats()
                     assert(st6.over == 0 and st6.peak <= 2.0 + 1e-9, ("R4-M1, 20 chests off: largest frame %.2f ms, %d over 2 ms"):format(st6.peak, st6.over))
+                    -- 7. (0.2.6-m1c, Codex R4-M1 of round 5) 160 chests seen, both costs on (each Hide 0.02 ms, each call
+                    -- of the filter 0.01 ms): the chest box off - in the frame of the rebuild every herb seen, no chest
+                    -- seen, no frame over 2 ms (the Hide calls alone of 160 pins are 3.2 ms: the kind goes in one change,
+                    -- its pins one by one in the frames after); on again - the 160 back, no frame over 2 ms
+                    local ch7 = {}
+                    for i = 1, 160 do ch7[i] = N("o2843", "Battered Chest", "chest", 0.015 + (i % 20) * 0.045, 0.05 + math.floor(i / 20) * 0.06) end
+                    for _, n in ipairs(ch6) do for k = #l6, 1, -1 do if l6[k] == n then table.remove(l6, k) end end end
+                    for _, n in ipairs(ch7) do l6[#l6 + 1] = n end
+                    ns.db.chestsHidden = nil
+                    ns.NotifyNodesChanged() advance(1) Done()
+                    assert(c.Count(ch7) == 160 and c.Count(h6) == 300, ("R4-M1 160, test setup: %d of 160 chests, %d of 300 herbs seen"):format(c.Count(ch7), c.Count(h6)))
+                    for _, off in ipairs({ true, false }) do
+                        local what = off and "160 chests, the chest box off" or "160 chests, the chest box on again"
+                        Costly()
+                        wipe(hid)
+                        ns.PinsPerf(true)
+                        ns.db.chestsHidden = off or nil
+                        ns.NotifyNodesChanged() advance(0.3)
+                        if off then
+                            assert(c.Count(ch7) == 0 and c.Count(h6) == 300 and HidOf(h6) == 0,
+                                ("R4-M1, %s: in the frame of the rebuild %d chests seen, %d of 300 herbs, %d herbs hidden"):format(what, c.Count(ch7), c.Count(h6), HidOf(h6)))
+                        end
+                        Done() advance(2)
+                        local st7 = ns.PinsPerfStats()
+                        assert(st7.over == 0 and st7.peak <= 2.0 + 1e-9, ("R4-M1, %s: largest frame %.2f ms, %d over 2 ms (%d Hide calls)"):format(what, st7.peak, st7.over, HidOf(ch7)))
+                        assert(c.Count(h6) == 300 and c.Count(ch7) == (off and 0 or 160), ("R4-M1, %s, at the end: %d of 300 herbs, %d chests seen"):format(what, c.Count(h6), c.Count(ch7)))
+                    end
                 end)
                 ns.HiddenByProfession = filter6
                 ns.db.chestsHidden = nil

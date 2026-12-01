@@ -103,9 +103,20 @@ local function UnpackZone(job)
         end
         return v
     end
+    -- (R1 M3; T2 Nachtrag 2 B) the portion ends at job.deadline, an absolute time on the loader's clock that is set
+    -- before each resume: the loader's own frame sets its start + BUDGET, an outside driver its own (ns.TerrainStep).
+    -- The header and its tables give way as the squares do.
+    local function GiveWay()
+        if Clock() >= job.deadline then coroutine.yield() end
+    end
+    job.inHeader = true
+    GiveWay()
     local D = Get(8)
     local dic = {}
-    for i = 0, D - 1 do dic[i] = Get(24) end
+    for i = 0, D - 1 do
+        dic[i] = Get(24)
+        if i % CHECK == CHECK - 1 then GiveWay() end
+    end
     local nsym = D + 1 + 2 * NLEN
     local count, lens, offs, sym = {}, {}, {}, {}
     for l = 0, MAXBITS do count[l] = 0 end
@@ -113,6 +124,7 @@ local function UnpackZone(job)
         local l = Get(4)
         lens[s] = l
         count[l] = count[l] + 1
+        if s % CHECK == CHECK - 1 then GiveWay() end
     end
     offs[1] = 0
     for l = 1, MAXBITS - 1 do offs[l + 1] = offs[l] + count[l] end
@@ -120,9 +132,11 @@ local function UnpackZone(job)
         local l = lens[s]
         if l > 0 then sym[offs[l]] = s offs[l] = offs[l] + 1 end
     end
+    GiveWay()
+    job.inHeader = false
     local up0 = D + 1 + NLEN
     local tPrev, vPrev, tCur, vCur, buf, rows = {}, {}, {}, {}, {}, {}
-    local since, start = 0, Clock()
+    local since = 0
     for y = 1, h do
         local x, last = 1, nil
         while x <= w do
@@ -183,10 +197,7 @@ local function UnpackZone(job)
                 since = since + 1
                 if since >= CHECK then
                     since = 0
-                    if Clock() - start >= BUDGET then
-                        coroutine.yield()
-                        start = Clock()
-                    end
+                    GiveWay()
                 end
             end
             if isUp then last = tCur[x - 1] end
@@ -211,10 +222,9 @@ local function UnpackZone(job)
         job.row = y
         tPrev, tCur = tCur, tPrev
         vPrev, vCur = vCur, vPrev
-        if y < h and Clock() - start >= BUDGET then
+        if y < h then
             since = 0
-            coroutine.yield()
-            start = Clock()
+            GiveWay()
         end
     end
     if pos - 1 ~= #data then error("terrain data: the stream does not end with the zone", 0) end
@@ -224,6 +234,7 @@ end
 ---------------------------------------------------------------------------
 -- The loader: one zone unpacked (ready), one being unpacked (job)
 local ready, job, lastRefused, lastFailed
+local driver = false -- (T2 Nachtrag 2 B) an outside driver (ns.TerrainSetDriver): the own frame does nothing
 local listeners = {}
 local frame = CreateFrame("Frame")
 frame:Hide()
@@ -235,37 +246,67 @@ local function Tell(what, mapID)
     end
 end
 
--- whether the client's zone is the one the squares were cut from (its size in yards)
-local function Fits(mapID, z)
-    if not (ns.PathsGrid and ns.PathsZoneSize and ns.PathsGrid(mapID)) then return false end
+-- (R1 M1) Whether the client's map mapID is the one the squares were cut from (its size in yards, within
+-- SIZE_SLACK), and then the squares both have: the client's grid (Paths.lua's) and the block's - a size a hair
+-- smaller in the client has a column or row less, and that one gives nil. Checked at each request of the map, for
+-- that map alone (an alias may differ from its block's own map); ns.TerrainClass reads what was found.
+local allowed = {} -- mapID -> { w = columns, h = rows } or false (refused)
+local function Limits(mapID, z)
+    if not (ns.PathsGrid and ns.PathsZoneSize) then return end
+    local gw, gh = ns.PathsGrid(mapID)
+    if not gw then return end
     local w, h = ns.PathsZoneSize(mapID)
-    return w ~= nil and type(z.yw) == "number" and type(z.yh) == "number"
-        and abs(w - z.yw) <= SIZE_SLACK and abs(h - z.yh) <= SIZE_SLACK
+    if not (w and type(z.yw) == "number" and type(z.yh) == "number" and abs(w - z.yw) <= SIZE_SLACK and abs(h - z.yh) <= SIZE_SLACK) then
+        return
+    end
+    return { w = min(gw, z.w), h = min(gh, z.h) }
 end
 
 -- The zone needed (the player's, or a route target's in T2): unpacked unless it is or is being. A city or a zone
 -- without data: false, and what is unpacked stays. true: it is ready or on its way (fn("ready", mapID) then).
-function ns.TerrainRequest(mapID)
+-- (R1 M2) player: asked for by the player's zone change; such a job ends when the player goes on to a city or a
+-- refused map - a job a request (T2's target zone) also wants is no longer the player's alone and goes on.
+local function Request(mapID, player)
+    if not ns.TerrainEnabled() then return false end
     local z, id = Block(mapID)
     if not z then return false end
-    if ready and ready.id == id then return true end
-    if job and job.id == id then return true end
-    if not Fits(mapID, z) then
+    local lim = Limits(mapID, z)
+    allowed[mapID] = lim or false
+    if not lim then
         lastRefused = mapID
         return false
+    end
+    if ready and ready.id == id then return true end
+    if job and job.id == id then
+        if not player then job.player = false end
+        -- (R1 N1) every map asked for that this block makes readable is told when it is ready
+        if not job.asked[mapID] then
+            job.asked[mapID] = true
+            job.order[#job.order + 1] = mapID
+        end
+        return true
     end
     -- the zone unpacked before goes now, also one half unpacked: one zone at a time
     ready = nil
     job = { id = id, map = mapID, z = z, co = coroutine.create(UnpackZone), row = 0, work = 0, frames = 0, longest = 0,
-        startedAt = GetTime() }
-    frame:Show()
+        startedAt = GetTime(), player = player or false, asked = { [mapID] = true }, order = { mapID } }
+    if not driver then frame:Show() end
     return true
 end
+function ns.TerrainRequest(mapID) return Request(mapID, false) end
 
-local function Tick(self)
+-- One portion of unpacking up to deadline (absolute, on the loader's clock). true while work is left. A deadline
+-- already past does nothing; the switches off end the job.
+local function Work(deadline)
     local j = job
-    if not j then self:Hide() return end
+    if not j or not ns.TerrainEnabled() then
+        job = nil
+        frame:Hide()
+        return false
+    end
     local t0 = Clock()
+    if t0 >= deadline then return true end
+    j.deadline = deadline
     local ok, rows = coroutine.resume(j.co, j)
     local spent = Clock() - t0
     j.frames, j.work = j.frames + 1, j.work + spent
@@ -273,41 +314,83 @@ local function Tick(self)
     if not ok then
         lastFailed = { map = j.map, err = tostring(rows) }
         job = nil
-        self:Hide()
-        return
+        frame:Hide()
+        return false
     end
     if coroutine.status(j.co) == "dead" then
         job = nil
-        self:Hide()
+        frame:Hide()
         ready = { id = j.id, map = j.map, w = j.z.w, h = j.z.h, rows = rows, bytes = j.z.w * j.z.h * 3, work = j.work,
             frames = j.frames, longest = j.longest, seconds = GetTime() - j.startedAt }
-        Tell("ready", j.map)
+        -- (R1 N1) each map asked for, in the order asked, that still fits (a later request may have refused it)
+        for _, m in ipairs(j.order) do
+            if allowed[m] then Tell("ready", m) end
+        end
+        return false
+    end
+    return true
+end
+-- The loader's own frame: a portion of BUDGET from the frame's start (R1 M3) - nothing while a driver is set.
+local function Tick(self)
+    if driver then
+        self:Hide()
+        return
+    end
+    Work(Clock() + BUDGET)
+end
+-- (0.2.6-terrain2) measured by /gcr perf on as the part "Terrain" (Perf.lua; off, the wrapper only passes it on)
+local Wrap = ns.PerfWrap or function(_, fn) return fn end
+frame:SetScript("OnUpdate", Wrap("Terrain", Tick))
+-- for the tests and the measurement: one frame's unpacking, as the game calls it
+function ns.TerrainTick() frame:GetScript("OnUpdate")(frame) end
+
+-- (T2 Nachtrag 2, part B) The interface for the S1 frame control (Ways.lua, T2): it alone drives the loader in a
+-- frame where it works, and hands it an absolute deadline on the same clock (ns.TerrainClock or debugprofilestop).
+--   ns.TerrainStep(deadline): unpack up to deadline - the header and its tables too (R1 M3) - and say whether work is
+--   left (true) or not (false: nothing asked for, ready, failed or switched off).
+--   ns.TerrainSetDriver(on): on - the loader's own frame does nothing (it is hidden); off - the loader drives itself
+--   again (its own portion of BUDGET, a frame at most 2 ms). A job goes on where it was when the driver changes.
+-- One call a frame is the driver's to keep: Terrain.lua does not count frames.
+ns.TerrainStep = Wrap("Terrain", function(deadline)
+    if type(deadline) ~= "number" then return job ~= nil end
+    return Work(deadline)
+end)
+function ns.TerrainSetDriver(on)
+    driver = on and true or false
+    if driver then
+        frame:Hide()
+    elseif job then
+        frame:Show()
     end
 end
-frame:SetScript("OnUpdate", Tick)
--- for the tests and the measurement: one frame's unpacking
-function ns.TerrainTick() Tick(frame) end
 
--- the player's zone
-frame:SetScript("OnEvent", function()
+-- the player's zone; (R1 M2) on to a city or a refused map, the player's job ends here - no work and no "ready"
+-- after it (a zone already unpacked stays: back from a short city visit it is there)
+frame:SetScript("OnEvent", Wrap("Terrain", function(self)
     local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
-    if map then ns.TerrainRequest(map) end
-end)
+    if not map then return end
+    if not Request(map, true) and job and job.player then
+        job = nil
+        self:Hide()
+    end
+end))
 frame:RegisterEvent("PLAYER_ENTERING_WORLD")
 frame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 
 ---------------------------------------------------------------------------
 -- The class of the step from square (tx, ty) of the zone mapID in the direction dir (Paths.lua's), or nil: the
--- zone not unpacked (yet), a city or a zone without data, a square outside the zone's grid, dir 4 or none.
+-- zone not unpacked (yet), a city or a zone without data, a map not asked for or refused, a square outside the
+-- grid the client and the data share, dir 4 or none.
 function ns.TerrainClass(mapID, tx, ty, dir)
     local r = ready
-    if not r or type(tx) ~= "number" or type(ty) ~= "number" then return end
+    local lim = allowed[mapID]
+    if not r or not lim or type(tx) ~= "number" or type(ty) ~= "number" then return end
     if mapID ~= r.map and mapID ~= r.id then
         local _, id = Block(mapID)
         if id ~= r.id then return end
     end
     local d = SLOT[dir]
-    if not d or tx < 0 or ty < 0 or tx >= r.w or ty >= r.h or tx % 1 ~= 0 or ty % 1 ~= 0 then return end
+    if not d or tx < 0 or ty < 0 or tx >= lim.w or ty >= lim.h or tx % 1 ~= 0 or ty % 1 ~= 0 then return end
     local i = tx * 3 + 1
     local b1, b2, b3 = byte(r.rows[ty + 1], i, i + 2)
     return floor((b1 + b2 * 256 + b3 * 65536) / d) % 8
@@ -315,21 +398,40 @@ end
 -- whether ns.TerrainClass answers for the zone mapID now
 function ns.TerrainReady(mapID)
     local r = ready
-    if not r then return false end
+    if not r or not allowed[mapID] then return false end
     if mapID == r.map or mapID == r.id then return true end
     local _, id = Block(mapID)
     return id ~= nil and id == r.id
 end
 -- who is told: fn("ready", mapID) when a zone is unpacked
 function ns.TerrainListen(fn) listeners[#listeners + 1] = fn end
--- (T1) "Route around terrain (estimated)": on unless turned off; only saved, no effect yet
+-- (T1) "Route around terrain (estimated)": on unless turned off
 function ns.TerrainOptionOn() return not (ns.db and ns.db.routeTerrainOff) end
+-- (R1, for T2) The terrain is used - and unpacked - only while "Route around terrain (estimated)" and the S1 switch
+-- "Route line and arrow follow your ridden paths" are both on (Ways.lua reads routeWaysOff the same way).
+function ns.TerrainEnabled()
+    local db = ns.db
+    return db ~= nil and not db.routeTerrainOff and not db.routeWaysOff
+end
+-- (R1, for T2) one of the two switches changed (Options.lua): off - the job ends and the unpacked zone goes; on
+-- again - the player's zone is asked for
+function ns.TerrainOptionChanged()
+    if ns.TerrainEnabled() then
+        local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+        if map then Request(map, true) end
+    else
+        job, ready = nil, nil
+        frame:Hide()
+    end
+end
 -- for the tests: what is unpacked and what is being
 function ns.TerrainState()
     return {
         ready = ready and { map = ready.map, id = ready.id, bytes = ready.bytes, work = ready.work, frames = ready.frames,
             longest = ready.longest, seconds = ready.seconds },
-        job = job and { map = job.map, id = job.id, row = job.row, frames = job.frames, work = job.work, longest = job.longest },
+        job = job and { map = job.map, id = job.id, row = job.row, frames = job.frames, work = job.work, longest = job.longest,
+            inHeader = job.inHeader == true, player = job.player },
+        driver = driver, own = frame:IsShown() and true or false,
         refused = lastRefused, failed = lastFailed,
     }
 end
@@ -352,7 +454,9 @@ function ns.TerrainDiag()
     local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
     if map then
         local z = Block(map)
-        print(("  your zone %s (%d): mask %s"):format(Name(map), map, z and (Fits(map, z) and "yes" or "yes, but the zone's size differs - not used") or "no"))
+        local lim = z and Limits(map, z)
+        print(("  your zone %s (%d): mask %s"):format(Name(map), map, z and (lim and ("yes, %d x %d squares shared with the client"):format(lim.w, lim.h)
+            or "yes, but the zone's size differs - not used") or "no"))
     end
     if ready then
         print(("  unpacked: %s (%d), %d bytes, %.1f ms of work in %d frames (longest %.2f ms), %.2f s from the start"):format(
@@ -364,5 +468,7 @@ function ns.TerrainDiag()
         print(("  unpacking: %s (%d), row %d of %d, %d frames so far"):format(Name(job.map), job.map, job.row, job.z.h, job.frames))
     end
     if lastFailed then print(("  failed: %s (%d) - %s"):format(Name(lastFailed.map), lastFailed.map, lastFailed.err)) end
-    print(("  option \"Route around terrain (estimated)\": %s - no effect yet"):format(ns.TerrainOptionOn() and "on" or "off"))
+    print(("  option \"Route around terrain (estimated)\": %s - the loader follows it, the route does not use the terrain yet%s"):format(
+        ns.TerrainOptionOn() and "on" or "off",
+        (ns.db and ns.db.routeWaysOff) and " (\"Route line and arrow follow your ridden paths\" is off: nothing is unpacked)" or ""))
 end

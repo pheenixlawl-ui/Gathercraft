@@ -232,6 +232,9 @@ end
 local function ShowTooltip(pin)
     local n = pin.node
     if not n then return end
+    -- (0.2.6-m1c, R4-M1) a world map pin of a kind switched off (its look out of sight with its kind's holder, its own
+    -- frame not yet hidden) tells nothing
+    if pin.face and pin.face:GetParent() and not pin.face:GetParent():IsShown() then return end
     if n.pendingReport and ns.SyncDisplayName then
         -- the item name may have loaded since the pin was made
         n.name = ns.SyncDisplayName(n.id, n.pendingReport.item, n.type)
@@ -261,7 +264,11 @@ end
 local function KeepLayer(pin)
     local parent = pin:GetParent()
     local level = parent and parent.GetFrameLevel and parent:GetFrameLevel()
-    if level and not pin.isTarget then pin:SetFrameLevel(level + (pin.layer or 1) + (pin.isMini and 1 or 0)) end
+    if level and not pin.isTarget then
+        pin:SetFrameLevel(level + (pin.layer or 1) + (pin.isMini and 1 or 0))
+        -- (0.2.6-m1c, R4-M1) a world map pin's look is drawn by its face: at the pin's level
+        if pin.face then pin.face:SetFrameLevel(level + (pin.layer or 1)) end
+    end
 end
 
 -- World map pins: their tooltip always (the default, as before), or only
@@ -330,6 +337,7 @@ local function WorldPinShown(pin)
         return
     end
     worldShown[pin] = true
+    if pin.face then pin.face:Show() end -- (0.2.6-m1c, R4-M1: the look with the pin)
     pin:EnableMouse(WorldMouse())
     if diag.nomouse then DiagMouse(pin) end
     -- (R3) a pin its build gives its colour and alpha now (world.Attach) is not coloured a second time
@@ -338,6 +346,7 @@ local function WorldPinShown(pin)
 end
 local function WorldPinHidden(pin)
     worldShown[pin] = nil
+    if pin.face then pin.face:Hide() end -- (0.2.6-m1c, R4-M1: the look with the pin)
     if not pin.selfHide then pin.held = nil end -- (the library let go of it, or the map closed)
 end
 
@@ -378,20 +387,35 @@ end
 -- ring = texture of a ring around a round icon, or nil for the plain square
 -- icon. Pins are reused, so this always sets every part. Call after SetSize.
 local function Decorate(pin, ring)
+    -- (0.2.6-m1c, R4-M1) a world map pin's textures are in its face (a frame under its kind's holder, on the pin's place):
+    -- made there, and the icon inside the ring measured on a frame of the pin itself (its units, also when the map zooms)
+    local host = pin.face or pin
     if ring then
         if not pin.ring then
-            pin.ring = pin:CreateTexture(nil, "OVERLAY", nil, 2)
-            pin.ring:SetAllPoints()
+            pin.ring = host:CreateTexture(nil, "OVERLAY", nil, 2)
+            pin.ring:SetAllPoints(pin)
         end
         pin.ring:SetTexture(ring)
         pin.ring:Show()
         local inset = math.max(1, math.floor((pin:GetWidth() or 12) * 0.17 + 0.5))
         pin.icon:ClearAllPoints()
-        pin.icon:SetPoint("TOPLEFT", inset, -inset)
-        pin.icon:SetPoint("BOTTOMRIGHT", -inset, inset)
+        if pin.face then
+            local inner = pin.inner
+            if not inner then
+                inner = CreateFrame("Frame", nil, pin)
+                pin.inner = inner
+            end
+            inner:ClearAllPoints()
+            inner:SetPoint("TOPLEFT", pin, "TOPLEFT", inset, -inset)
+            inner:SetPoint("BOTTOMRIGHT", pin, "BOTTOMRIGHT", -inset, inset)
+            pin.icon:SetAllPoints(inner)
+        else
+            pin.icon:SetPoint("TOPLEFT", inset, -inset)
+            pin.icon:SetPoint("BOTTOMRIGHT", -inset, inset)
+        end
         -- round icon inside the ring (clients without mask textures keep it square)
         if pin.mask == nil then
-            pin.mask = pin.CreateMaskTexture and pin:CreateMaskTexture() or false
+            pin.mask = host.CreateMaskTexture and host:CreateMaskTexture() or false
             if pin.mask then
                 pin.mask:SetTexture(ROUND_MASK, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
                 pin.mask:SetAllPoints(pin.icon)
@@ -404,7 +428,7 @@ local function Decorate(pin, ring)
     else
         if pin.ring then pin.ring:Hide() end
         pin.icon:ClearAllPoints()
-        pin.icon:SetAllPoints()
+        pin.icon:SetAllPoints(pin)
         if pin.masked then
             pin.icon:RemoveMaskTexture(pin.mask)
             pin.masked = nil
@@ -510,12 +534,14 @@ local function Fade(pin, alpha)
     local glow = PlanGlow(pin)
     if glow == 0 then alpha = alpha * PLAN_DIM_ALPHA elseif glow == 2 then alpha = alpha * PLAN_SEEN_ALPHA end
     pin:SetAlpha(alpha * (pin.isMini and (ns.db.miniPinAlpha or 1) or 1))
+    if pin.face then pin.face:SetAlpha(pin:GetAlpha()) end -- (0.2.6-m1c, R4-M1: the look takes the pin's alpha)
 end
 local function SetAlpha(pin)
     local n = pin.node
     if not n then return end
     if n == target.node or (pin.isMini and questLit[n]) then
         pin:SetAlpha(0) -- the bigger gold-ringed target pin stands here
+        if pin.face then pin.face:SetAlpha(0) end
         return
     end
     if n.pendingReport then
@@ -952,11 +978,19 @@ function a1.OverOpen()
     return a1.Spent() + a1.unit >= a1.openMs - 0.5
 end
 world.openWork, world.openSweep = {}, false
+-- (0.2.6-m1c, Codex R4-M2 of round 5) the opening's work is the stock the map has when the window begins: its nodes and
+-- its reports then (counted), and the spots made from them. What comes later - an import also while the opening still
+-- builds - is built at 2 ms: the nodes and reports behind the counted ones, the spots made from them (late), every unit
+-- once the map's first pass is done (done: what is left then is the later work's)
+function world.Stock(map)
+    local pending = ns.db.sync and ns.db.sync.pending and ns.db.sync.pending[map]
+    return { n = #(ns.db.nodes[map] or {}), p = pending and #pending or 0, late = setmetatable({}, { __mode = "k" }) }
+end
 -- the window begins (the opening, another map on the open one); the work it finds is its own: the maps with work left,
 -- what waits to be taken down, the sweep (a change of the map adds its own maps, SetRoot)
 function a1.OpenWindow()
     a1.openUntil = GetTime() + a1.openFor
-    for map in pairs(world.dirty) do world.openWork[map] = true end
+    for map in pairs(world.dirty) do world.openWork[map] = world.openWork[map] or world.Stock(map) end
     for _, d in ipairs(world.down) do
         if d.held then d.open = true end
     end
@@ -1163,6 +1197,54 @@ function world.LookKey(icon, size, grey, ring)
     end
     return key
 end
+-- (0.2.6-m1c, Codex R4-M1 of round 5) A kind (herb, ore, chest) switched off as a whole goes off the world map in ONE
+-- change, in the frame of the switch: the pins of a kind can not have a frame of their own as parent - HereBeDragons
+-- parents each pin to a pin of the map's canvas when it shows it, and back to UIParent when it lets go -, so a world map
+-- pin's look (its icon, ring and mask) is in a frame of its own, its face: a child of its kind's holder on the map's
+-- canvas, on the pin's place and size (SetAllPoints), shown and hidden with the pin, at the pin's level, its alpha the
+-- pin's (the pin keeps its place on the library, its mouse and its tooltip). The holder of a kind the filters leave none
+-- of is hidden at the rebuild, before the frame is drawn; its pins are taken off one by one in the frames after, in the
+-- frame's 2 ms (the rebuild's portions). Minimap pins and the run target's pin keep their look in themselves.
+world.holders = {}
+function world.Holder(kind)
+    local h = world.holders[kind]
+    if not h then
+        local canvas = WorldMapFrame and WorldMapFrame.GetCanvas and WorldMapFrame:GetCanvas() or WorldMapFrame or UIParent
+        h = CreateFrame("Frame", nil, canvas)
+        h:SetAllPoints(canvas)
+        world.holders[kind] = h
+    end
+    return h
+end
+-- the kinds the filters leave none of now (the profession filter, the chest box): kind -> true. Read from the strings of
+-- world.KindsNow (its first two fields are these two filters): no filter asked once more
+function world.KindsOff(now)
+    local off = {}
+    for t, s in pairs(now or {}) do
+        local prof, chest = s:match("^(%a+)|(%a+)|")
+        if prof == "true" or chest == "true" then off[t] = true end
+    end
+    return off
+end
+-- a world map pin's face under the holder of its kind (made once; a pin of the pool may come with another kind); its
+-- alpha is set with the pin's (Fade, SetAlpha)
+function world.Face(w, kind)
+    local h = world.Holder(kind or "other")
+    local f = w.face
+    if not f then
+        f = CreateFrame("Frame", nil, h)
+        f:SetAllPoints(w)
+        w.face = f
+        for _, r in ipairs({ w.icon, w.ring or false, w.mask or false }) do
+            if r then r:SetParent(f) end
+        end
+        f:SetAlpha(w:GetAlpha() or 1)
+        if w:IsShown() then f:Show() else f:Hide() end
+    elseif f:GetParent() ~= h then
+        f:SetParent(h)
+    end
+    return f
+end
 function world.Attach(spot)
     local cost = world.cost
     local c0 = cost and Clock()
@@ -1183,6 +1265,7 @@ function world.Attach(spot)
     w.sgen, w.okgen = world.rgen, nil -- (the rebuild its spot is of: a pin of an older one waits - R2-M2)
     local worldSize = Sizes(n)
     w.node, w.mapID, w.isMini, w.layer, w.isWorld, w.spot = n, mapID, nil, Layer(n), true, spot
+    world.Face(w, n.type) -- (0.2.6-m1c, R4-M1: its look under its kind's holder)
     spot.world = w
     w:EnableMouse(WorldMouse()) -- (see WorldMouse: always, or with Shift)
     -- (R3, cost per pin) size, icon, grey and ring only when the pin has another look: a pin taken again or from the pool
@@ -1902,15 +1985,25 @@ local loginHold = true
 -- the world map (job.world) a world map pin for every spot - the one it has where it is to be, its node's pin taken
 -- again where that waits on the map, else a pin from the pool - and what the map has counted against the library
 -- (Codex M1); for the zone you are in a minimap pin for every spot without one. Every unit's time goes into the plan.
-local function WorkMap(job, Over)
+-- (0.2.6-m1c, Codex R4-M2 of round 5) OverW and open (world.Stock) for the world map's maps in the opening's window: a
+-- unit of the stock the map had then plans with OverW, every other unit - the later nodes and reports, the spots made
+-- from them, all of it once the map's first pass is done - with Over (2 ms)
+local function WorkMap(job, Over, OverW, open)
     local map = job.map
     if job.phase == 1 then
         local list = ns.db.nodes[map] or {}
         while job.i <= #list do
-            if Over() then return false end
+            local stock = open and not open.done and job.i <= open.n
+            if ((stock and OverW) or Over)() then return false end
             local n = list[job.i]
             job.i = job.i + 1
-            if not pinsByNode[n] then a1.Unit(AddNodePins, map, n, true) end
+            if not pinsByNode[n] then
+                a1.Unit(AddNodePins, map, n, true)
+                if open and not stock then
+                    local s = pinsByNode[n]
+                    if s and s.node == n then open.late[s] = true end
+                end
+            end
         end
         job.phase, job.i = 2, 1
     end
@@ -1920,10 +2013,16 @@ local function WorkMap(job, Over)
         if job.i == 1 then job.plist, job.plen = pending, pending and #pending or 0 end
         if pending and PendingEligible(map) then
             while job.i <= #pending do
-                if Over() then return false end
+                local stock = open and not open.done and job.i <= open.p
+                if ((stock and OverW) or Over)() then return false end
                 local p = pending[job.i]
                 job.i = job.i + 1
                 a1.Unit(AddPendingPin, map, p, true)
+                if open and not stock then
+                    local pr = proxies[p]
+                    local s = pr and pinsByNode[pr]
+                    if s and s.node == pr then open.late[s] = true end
+                end
             end
         end
         job.phase, job.i, job.n = 3, 1, 0
@@ -1931,8 +2030,9 @@ local function WorkMap(job, Over)
     local h = held[map]
     local list = h and h.list or {}
     while job.i <= #list do
-        if Over() then return false end
         local spot = list[job.i]
+        local stock = open and not open.done and not open.late[spot]
+        if ((stock and OverW) or Over)() then return false end
         job.i = job.i + 1
         if spot.dead then
             -- (gone meanwhile: nothing to do)
@@ -1996,8 +2096,10 @@ local function WorldWork()
                     job = { map = map, gen = world.gen, phase = 1, i = 1, world = true }
                     world.job = job
                 end
-                if not WorkMap(job, world.openWork[map] and OverW or Over) then return end -- (R4-M2)
+                local open = world.openWork[map]
+                if not WorkMap(job, Over, OverW, open) then return end -- (R4-M2; m1c: bound to the stock of the opening)
                 world.job = nil
+                if open then open.done = true end -- (the first pass is done: what is left is the later work's)
                 -- (a change came while it was worked on: it stays dirty, the next frame looks at it again)
                 if not job.again then world.dirty[map], world.openWork[map] = nil, nil end
             end
@@ -2078,7 +2180,7 @@ local function SetRoot(m)
         -- (R4, Codex R4-M2) within the window (a change of the map, an opening): its maps and what it lets go are its work
         local inWindow = GetTime() < a1.openUntil
         if inWindow then
-            for map in pairs(world.dirty) do world.openWork[map] = true end
+            for map in pairs(world.dirty) do world.openWork[map] = world.openWork[map] or world.Stock(map) end
             world.openSweep = true
         end
         if next(gone) then world.down[#world.down + 1] = { held = gone, forget = true, open = inWindow } end
@@ -2256,11 +2358,24 @@ local function Rebuild()
         local was = world.kindWas
         local now = world.KindsNow()
         world.kindWas = now
+        -- (0.2.6-m1c, Codex R4-M1 of round 5) a kind the filters leave none of: its holder hidden now - one change, before
+        -- the frame is drawn, every pin of the kind out of sight; a kind wanted again: its holder shown. The pins of a kind
+        -- that is off are not checked and not hidden here: the rebuild's portions take them off (world.Down, 2 ms a frame)
+        local off = world.KindsOff(now)
+        for kind, h in pairs(world.holders) do
+            if off[kind] then
+                if h:IsShown() then h:Hide() end
+            elseif not h:IsShown() then
+                h:Show()
+            end
+        end
         if WorldOpen() then
             local ng = world.rgen + 1
             local over = false
             for pin in pairs(worldShown) do
-                if pin.node and not pin.isTarget then
+                if pin.node and not pin.isTarget and pin.face and off[pin.node.type] then
+                    pin.okgen = nil -- (out of sight with its kind; off the map in the portions)
+                elseif pin.node and not pin.isTarget then
                     local t = pin.node.type
                     local keep = world.Placed(pin)
                     if keep and not (was and now[t] and was[t] == now[t]) then
@@ -2505,12 +2620,29 @@ function world.ButtonLook()
     b:SetAlpha(shown and 1 or 0.6)
     if GameTooltip:GetOwner() == b and b.ShowTip then b:ShowTip() end
 end
+-- (0.2.6-m1c, Codex' M1) the game's own world map, not the global's name alone: the frame calls itself WorldMapFrame (a
+-- map addon putting a working frame of its own into the global gives it its own name), it is a map canvas (a map ID,
+-- data providers), and - where the map library says which - it is the map HereBeDragons put its pins on. Anything else
+-- (OtherAddonMap, the window of a map addon, a frame that only calls itself so): no button.
+function world.IsGameMap(f)
+    if type(f) ~= "table" or type(f.GetFrameLevel) ~= "function" or type(f.GetName) ~= "function" then return false end
+    local okName, name = pcall(f.GetName, f)
+    if not okName or name ~= "WorldMapFrame" then return false end
+    if type(f.GetMapID) ~= "function" or type(f.AddDataProvider) ~= "function" then return false end
+    local prov = HBDPins and HBDPins.worldmapProvider
+    if type(prov) == "table" and type(prov.GetMap) == "function" then
+        local okMap, m = pcall(prov.GetMap, prov)
+        if okMap and m ~= nil and m ~= f then return false end
+    end
+    return true
+end
 function world.MakeButton(wm)
     if wm == nil and world.button ~= nil then return world.button end
     local on = wm or WorldMapFrame
     local made = false
     local ok = pcall(function()
         if type(on) ~= "table" or type(on.GetFrameLevel) ~= "function" then return end
+        if not world.IsGameMap(on) then return end
         local b = CreateFrame("Button", wm and nil or "GathercraftWorldPinsButton", on)
         local anchor = (type(on.ScrollContainer) == "table" and on.ScrollContainer) or on
         b:SetSize(22, 22)

@@ -215,6 +215,7 @@ UIParent = newObject("Frame", "UIParent")
 Minimap = newObject("Frame", "Minimap")
 WorldMapFrame = newObject("Frame", "WorldMapFrame")
 WorldMapFrame.OnMapChanged = function() end
+WorldMapFrame.GetName = function() return "WorldMapFrame" end -- (0.2.6-m1c: the game's map has its name - Pins.lua asks it)
 GameTooltip = newObject("GameTooltip", "GameTooltip")
 GameTooltip.AddLine = function(self, t) note("TT", t) end
 GameTooltip.AddDoubleLine = function(self, a, b) note("TT2", a, "=", b) end
@@ -1889,7 +1890,13 @@ step("Slash commands", function()
         slash(c) advance(0.5)
     end
 end)
-step("Sync 0.2.6: a message of a guild member with 10 new nodes builds the names we know once at most - the same names as a full build, also after a node of ours or one harvested (Sven's 6.4 ms)", function()
+-- (0.2.6-m1c, Codex' N1 of the switch's round 1: what "the same" means here) Every check below compares with a full
+-- build of the names at that moment (Full): after the message, after a node of ours, after one harvested, after a node
+-- of ours with another name. Against the state before the names cache (751f0e0) the names are the same after a full
+-- build and after an import; right after a single change of ours they are NOT the same in time: the cache knows our
+-- new name at once, the state before only after its next build (Claude's decision of 30.11.: it stays so - it is the
+-- name a full build gives).
+step("Sync 0.2.6: a message of a guild member with 10 new nodes builds the names we know once at most - the same names as a full build at every check (the state before: the same after a full build and after an import, not at once after a single change)", function()
     slash("sync on")
     local M = 1412
     local keepList = ns.db.nodes[M]
@@ -1951,6 +1958,126 @@ step("Sync 0.2.6: a message of a guild member with 10 new nodes builds the names
         Same("after a node of ours with another name")
     end)
     ns.db.nodes[M] = keepList
+    ns.NotifyNodesChanged()
+    assert(ok, err)
+end)
+-- (0.2.6-m1b, part B) Sven's guild message of 10 new nodes, measured: its own work 0.2-0.35 ms; the rest the garbage
+-- collector over Sven's 30 MB, driven by what the message makes. A new spot from guild or friends no longer goes the
+-- way through the waiting list (a report made, kept, put in the list, taken out again, its "remove" told to the pins,
+-- then imported): it is imported at once - every field of the node as before, the waiting list and its limit as before
+step("Sync 0.2.6-m1b: guild and friends - a new spot is imported at once, every field as before; the waiting list and its limit as before; no 'remove' for a report that never waited; the debug line only with debug on", function()
+    slash("sync on")
+    local M = 1412
+    local sdb = ns.db.sync
+    local keep = { nodes = ns.db.nodes[M], pending = sdb.pending[M], debug = ns.db.debug, onp = ns.OnPendingChanged, dbg = ns.Debug }
+    local told, lines = {}, {}
+    ns.OnPendingChanged = function(mapID, p, what)
+        told[#told + 1] = { mapID = mapID, p = p, what = what }
+        return keep.onp(mapID, p, what)
+    end
+    ns.Debug = function(text)
+        if text:find("imported o99", 1, true) then lines[#lines + 1] = text end
+        return keep.dbg(text)
+    end
+    local ok, err = pcall(function()
+        ns.db.debug = nil
+        ns.db.nodes[M] = {}
+        -- two strangers' reports waiting; a guild member names one of them and three new spots
+        local s1 = { id = "o99201", type = "herb", x = 0.4100, y = 0.4200, item = 0, reporters = { ["Stranger One"] = true }, rc = 1, first = 1, by = "Stranger One" }
+        local s2 = { id = "o99202", type = "herb", x = 0.5100, y = 0.5200, item = 0, reporters = { ["Stranger Two"] = true }, rc = 1, first = 2, by = "Stranger Two" }
+        sdb.pending[M] = { s1, s2 }
+        local list = sdb.pending[M]
+        ns.NotifyNodesChanged() -- (a bigger change: the pins and the indexes anew)
+        local now = time()
+        fire("CHAT_MSG_ADDON", "Gathercraft", "N:" .. M .. ";o99101,h,1000,2000,0;o99102,h,1300,2250,0;o99103,h,1600,2500,0;o99201,h,4100,4200,0",
+            "GUILD", "Guildie Fast")
+        -- the three new spots: imported, every field as the way through the waiting list made them
+        local got = {}
+        for _, n in ipairs(ns.db.nodes[M]) do got[n.id] = n end
+        for i, id in ipairs({ "o99101", "o99102", "o99103" }) do
+            local n = assert(got[id], id .. " not imported")
+            local want = { id = id, name = ns.L["Unknown Herb"], type = "herb", x = (1000 + (i - 1) * 300) / 10000, y = (2000 + (i - 1) * 250) / 10000,
+                count = 1, source = "sync", heard = 1, itemName = true }
+            for k, v in pairs(want) do assert(n[k] == v, ("%s: %s is %s, want %s"):format(id, k, tostring(n[k]), tostring(v))) end
+            assert(n.last >= now and n.last <= time(), id .. ": last " .. tostring(n.last))
+            assert(n.item == nil, id .. ": item " .. tostring(n.item))
+            local who, k = next(n.heardBy)
+            assert(who == "Guildie Fast" and k == true and next(n.heardBy, who) == nil, id .. ": heardBy is not the guild member alone")
+            local fields = 0
+            for _ in pairs(n) do fields = fields + 1 end
+            assert(fields == 11, ("%s: %d fields, want the 11 of before"):format(id, fields))
+        end
+        -- the report a stranger had and the guild member named: imported from the waiting list as before, both reporters
+        local n = assert(got["o99201"], "the waiting report named by the guild member is not imported")
+        assert(n.heard == 2 and n.count == 2 and n.heardBy["Stranger One"] and n.heardBy["Guildie Fast"], "the named report: heard " .. tostring(n.heard))
+        assert(#list == 1 and list[1] == s2 and sdb.pending[M] == list, "the waiting list: only the other stranger's report is left, the same table")
+        -- told: only the remove of the report that waited; none for the three that never waited
+        local removes = {}
+        for _, t in ipairs(told) do if t.what == "remove" then removes[#removes + 1] = t.p end end
+        assert(#removes == 1 and removes[1] == s1, ("the pins were told %d removes, want only the one of the report that waited"):format(#removes))
+        -- the debug line of an import: not made with debug off
+        assert(#lines == 0, "debug off, and the import's debug line was made: " .. tostring(lines[1]))
+        -- the same message again: known now, nothing new, nothing waits
+        local count = #ns.db.nodes[M]
+        fire("CHAT_MSG_ADDON", "Gathercraft", "N:" .. M .. ";o99101,h,1000,2000,0;o99102,h,1300,2250,0", "GUILD", "Guildie Fast")
+        assert(#ns.db.nodes[M] == count and #list == 1, "the same message again changed the nodes or the list")
+        -- the waiting list full (300 reports): the oldest goes for the new spot, told once, as before; the list 299 long
+        for i = #list + 1, 300 do
+            list[i] = { id = "o98" .. i, type = "ore", x = 0.001 * i, y = 0.9, item = 0, reporters = { ["Someone " .. i] = true }, rc = 1, first = 10 + i, by = "Someone " .. i }
+        end
+        local oldest = list[1]
+        told = {}
+        ns.db.debug = true
+        fire("CHAT_MSG_ADDON", "Gathercraft", "N:" .. M .. ";o99104,h,7000,7000,0", "GUILD", "Guildie Fast")
+        assert(#ns.db.nodes[M] == count + 1 and ns.db.nodes[M][count + 1].id == "o99104", "the new spot at the full list is not imported")
+        assert(#list == 299 and list[1] ~= oldest, ("the full list: %d reports, the oldest %s"):format(#list, list[1] == oldest and "kept" or "gone"))
+        assert(#told == 1 and told[1].what == "remove" and told[1].p == oldest, ("at the full list told %d times, want the oldest's remove once"):format(#told))
+        -- with debug on the line is there, the text of before
+        assert(#lines == 1 and lines[1] == "|cff66ccffsync|r imported o99104 in " .. M .. " (trusted)", "debug on: " .. tostring(lines[1]))
+    end)
+    ns.OnPendingChanged, ns.Debug, ns.db.debug = keep.onp, keep.dbg, keep.debug
+    ns.db.nodes[M], sdb.pending[M] = keep.nodes, keep.pending
+    ns.NotifyNodesChanged()
+    assert(ok, err)
+end)
+-- (0.2.6-m1b, Codex' M2: the parts one by one) cold, after the caches were let go, the names cost 2.26 of 2.73 ms of
+-- a guild message (the build over all nodes). A zone's known spawn points coming in (Starter.lua: "zone") let go of
+-- them, and of the index of every zone - at every zone first entered in a session. The spawn points are no names of
+-- ours (KnownName counts no node with a source) and only that zone's list changed: the names stay, the other zones'
+-- index stays; the zone's own index is made anew when it is asked for.
+step("Sync 0.2.6-m1b: a zone's known spawn points coming in keep the names we know and the other zones' index - the same names and the same nodes found as after a full build", function()
+    local A, Z = 1412, 1413
+    local keep = { a = ns.db.nodes[A], z = ns.db.nodes[Z] }
+    local reads = 0
+    -- a node of ours in A whose id counts its reads (the names' build and A's index read every node's id)
+    local own = setmetatable({ name = "Peacebloom", type = "herb", x = 0.30, y = 0.30, count = 1, last = 1 },
+        { __index = function(_, k) if k == "id" then reads = reads + 1 return "o1618" end end })
+    local ok, err = pcall(function()
+        ns.db.nodes[A] = { own }
+        ns.db.nodes[Z] = { { id = "o1731", name = "Copper Vein", type = "ore", x = 0.50, y = 0.50, count = 1, last = 1 } }
+        ns.NotifyNodesChanged() -- (a bigger change: everything anew)
+        assert(ns.KnownName("o1618") == "Peacebloom" and ns.FindNode(A, "o1618", 0.30, 0.30, 10) == own, "test setup: the name and the node")
+        assert(ns.FindNode(Z, "o1731", 0.50, 0.50, 10), "test setup: Z's index")
+        -- Z's known spawn points come in: a node of the Questie data, appended to Z's list (as Starter.lua does)
+        local q = { id = "o1732", type = "ore", name = "Tin Vein", x = 0.70, y = 0.70, count = 0, source = "questie", last = 0, sk = "o1732:7000:7000" }
+        table.insert(ns.db.nodes[Z], q)
+        local r0 = reads
+        ns.NotifyNodesChanged("zone", Z)
+        -- Z's index knows the new node at once
+        assert(ns.FindNode(Z, "o1732", 0.70, 0.70, 10) == q, "Z's new spawn point is not found")
+        assert(ns.FindNode(Z, "o1731", 0.50, 0.50, 10), "Z's node of before is not found")
+        -- A's index is the one of before: nothing read anew
+        assert(ns.FindNode(A, "o1618", 0.30, 0.30, 10) == own, "A's node is not found")
+        assert(reads == r0, ("A's index made anew after Z's spawn points came in (%d reads)"):format(reads - r0))
+        -- the names: the same, nothing built anew; the spawn point names nothing
+        assert(ns.KnownName("o1618") == "Peacebloom" and ns.KnownName("o1732") == nil and ns.KnownName("o1731") == "Copper Vein", "the names after the zone came in")
+        assert(reads == r0, ("the names built anew after Z's spawn points came in (%d reads)"):format(reads - r0))
+        -- a full build gives the same
+        ns.NotifyNodesChanged()
+        assert(ns.KnownName("o1618") == "Peacebloom" and ns.KnownName("o1732") == nil and ns.KnownName("o1731") == "Copper Vein", "the names of a full build")
+        assert(reads > r0, "test setup: a full build reads the ids")
+    end)
+    ns.db.nodes[A], ns.db.nodes[Z] = keep.a, keep.z
     ns.NotifyNodesChanged()
     assert(ok, err)
 end)
@@ -5901,7 +6028,7 @@ step("Skill plan 2.0: texts in every language, the release 0.2.0 - its what's ne
     -- which stays for players who skip a version. The changelog holds the
     -- current version only: the 0.2.0 section is in the history (tag v0.2.0).
     -- the changelog is 0.2.4's (0.2.3's is in the history, tag v0.2.3); the TOC says the build's version
-    assert(version == "0.2.6-t2a", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-m2", "TOC version: " .. tostring(version))
     version = "0.2.0"
     -- the two files of building block 2 load last: they read the data files only after login
     assert(toc:gsub("\r", ""):match("\nStarter%.lua\nSpawnCounts%.lua\nItemTooltip%.lua\n?$"), "the TOC does not end with Starter.lua, SpawnCounts.lua, ItemTooltip.lua")
@@ -19729,7 +19856,7 @@ end)
 step("What's new: 0.2.4 after an update, in this language and all translations; the README and the changelog of 0.2.4", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- the release 0.2.4 (Sven, 28.11.2026); a 0.2.5 test build: the TOC says its mark, the window checked is 0.2.4's
-    assert(version == "0.2.6-t2a", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-m2", "TOC version: " .. tostring(version))
     version = "0.2.4"
     assert(toc:match("## Interface: (%d+)") == "16001", "TOC interface changed")
     local f = assert(io.open(ROOT .. "/Welcome.lua"))
@@ -28202,7 +28329,7 @@ step("Farm for plan: every text in nine languages with the same placeholders, th
     -- The order's part 6; concept test 10 (long names in all 11 language
     -- codes). Since the release 0.2.0 the changelog and "What's new" name it.
     local toc = assert(io.open(ROOT .. "/Gathercraft.toc")):read("*a")
-    assert(toc:match("## Version: ([%w%.%-]+)") == "0.2.6-t2a", "TOC version: " .. tostring(toc:match("## Version: ([%w%.%-]+)"))) -- (0.2.2, 0.2.3, 0.2.4)
+    assert(toc:match("## Version: ([%w%.%-]+)") == "0.2.6-m2", "TOC version: " .. tostring(toc:match("## Version: ([%w%.%-]+)"))) -- (0.2.2, 0.2.3, 0.2.4)
     local function Read(name) return assert(io.open(ROOT .. "/" .. name)):read("*a") end
     local farm = Read("PlanFarm.lua")
     -- ---- the texts: every L["..."] of PlanFarm.lua, the reasons it looks up, and the three in Route.lua and UI.lua
@@ -31103,7 +31230,7 @@ end)
 step("Version 0.2.1: the TOC says it, /gcr shows it, the What's new window of 0.2.1 once after 0.2.0, 0.2.1-a1 or 0.1.23 (0.2.1)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- the TOC says the build's version (own step); the window checked is 0.2.1's
-    assert(version == "0.2.6-t2a", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-m2", "TOC version: " .. tostring(version))
     version = "0.2.1"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.1, none for the test build
@@ -32471,7 +32598,7 @@ end)
 step("Version 0.2.2: the TOC says it, /gcr shows it, the What's new window of 0.2.2 once after 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.2)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.5 test build: the TOC says its mark (own step); the window checked is 0.2.2's
-    assert(version == "0.2.6-t2a", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-m2", "TOC version: " .. tostring(version))
     version = "0.2.2"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.2, none for a test build
@@ -32513,7 +32640,7 @@ end)
 step("Version 0.2.3: the TOC says it, /gcr shows it, the What's new window of 0.2.3 once after 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.3)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.5 test build: the TOC says its mark (own step); the window checked is 0.2.3's
-    assert(version == "0.2.6-t2a", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-m2", "TOC version: " .. tostring(version))
     version = "0.2.3"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.3, none for a test build; 0.2.2's stays
@@ -32582,7 +32709,7 @@ end)
 step("Version 0.2.4: the TOC says it, /gcr shows it, the What's new window of 0.2.4 once after 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.4)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.5 test build: the TOC says its mark (own step); the window checked is 0.2.4's
-    assert(version == "0.2.6-t2a", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-m2", "TOC version: " .. tostring(version))
     version = "0.2.4"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.4, none for a test build; 0.2.3's and 0.2.2's stay
@@ -32655,18 +32782,19 @@ end)
 -- 0.2.6-terrain1 for the terrain T1 on its own branch (the terrain data and its loader; S1 untouched).
 -- 0.2.6-m1 for the first stage of putting 0.2.6 together: S4a-4 with Luftlinie, the A1 pins (pins6) and the
 -- terrain T1 in one branch (dev-0.2.6).
--- 0.2.6-luft2 for S1's base build in portions (merged in from dev-0.2.6-s4a4).
--- 0.2.6-t2a for the terrain T2 on its own branch (dev-0.2.6-t2): the estimated stretches of the way to the target go
--- around terrain, the arrow's end is the last straight piece, the 50 yd of "near" count at once.
+-- 0.2.6-m1b for the texts new since 0.2.4 in every language and the guild message's receive (Sync, Core).
+-- 0.2.6-m1c for A1 round 6 (R4-M1, R4-M2) and the world map switch's fixes (M1, N1).
+-- 0.2.6-terrain2 for the fixes after Codex' check of the T1 build (round 1) and the loader's switches for T2.
+-- 0.2.6-m2 for the terrain T1 fixes (0.2.6-terrain2) merged into dev-0.2.6 on 0.2.6-m1c.
 -- No What's new window for them - not after the release 0.2.4 either (its window is not shown again), and not after
 -- 0.2.3 (a test build has no What's new of its own): 0.2.5, its changelog and its What's new come with its release commit.
-step("Version 0.2.6-t2a: the TOC says it, /gcr shows it, no What's new window after 0.2.6-m1, 0.2.6-luft2, 0.2.6-luft1, 0.2.6-terrain1, 0.2.6-pins6, 0.2.6-pins5, 0.2.6-pins4, 0.2.6-pins3, 0.2.6-pins2, 0.2.6-pins1, 0.2.6-s4a4-4, 0.2.6-s4a4-3, 0.2.6-s4a4-2, 0.2.6-a1, 0.2.5-a10, 0.2.5-a9, 0.2.5-a8, 0.2.5-a7, 0.2.5-a6, 0.2.5-a5, 0.2.5-a4, 0.2.5-a3, 0.2.5-a2, 0.2.5-a1, 0.2.4, 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0, 0.1.23", function()
+step("Version 0.2.6-m2: the TOC says it, /gcr shows it, no What's new window after 0.2.6-m1c, 0.2.6-terrain2, 0.2.6-m1b, 0.2.6-m1, 0.2.6-luft1, 0.2.6-terrain1, 0.2.6-pins6, 0.2.6-pins5, 0.2.6-pins4, 0.2.6-pins3, 0.2.6-pins2, 0.2.6-pins1, 0.2.6-s4a4-4, 0.2.6-s4a4-3, 0.2.6-s4a4-2, 0.2.6-a1, 0.2.5-a10, 0.2.5-a9, 0.2.5-a8, 0.2.5-a7, 0.2.5-a6, 0.2.5-a5, 0.2.5-a4, 0.2.5-a3, 0.2.5-a2, 0.2.5-a1, 0.2.4, 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0, 0.1.23", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
-    assert(version == "0.2.6-t2a", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-m2", "TOC version: " .. tostring(version))
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has no entry for it, nor for 0.2.5 yet: the build is not a release; 0.2.4's, 0.2.3's and 0.2.2's stay
     local welcome = Read("Welcome.lua")
-    for _, mark in ipairs({ "0.2.3-a1", "0.2.3-a2", "0.2.3-a3", "0.2.3-a4", "0.2.3-a5", "0.2.3-a6", "0.2.3-a7", "0.2.3-a8", "0.2.3-a9", "0.2.3-a10", "0.2.3-a11", "0.2.3-a12", "0.2.3-a13", "0.2.3-a14", "0.2.4-a1", "0.2.4-a2", "0.2.4-a3", "0.2.4-a4", "0.2.4-a5", "0.2.4-a6", "0.2.4-a7", "0.2.4-a8", "0.2.4-a9", "0.2.4-a10", "0.2.4-a11", "0.2.4-a12", "0.2.4-a13", "0.2.4-a14", "0.2.4-a15", "0.2.4-a16", "0.2.4-a17", "0.2.4-a18", "0.2.4-a19", "0.2.4-a20", "0.2.4-a21", "0.2.5-a1", "0.2.5-a2", "0.2.5-a3", "0.2.5-a4", "0.2.5-a5", "0.2.5-a6", "0.2.5-a7", "0.2.5-a8", "0.2.5-a9", "0.2.5-a10", "0.2.5", "0.2.6-a1", "0.2.6-s4a4-2", "0.2.6-s4a4-3", "0.2.6-s4a4-4", "0.2.6-luft1", "0.2.6", "0.2.6-pins1", "0.2.6-pins2", "0.2.6-pins3", "0.2.6-pins4", "0.2.6-pins5", "0.2.6-pins6", "0.2.6-terrain1" }) do
+    for _, mark in ipairs({ "0.2.3-a1", "0.2.3-a2", "0.2.3-a3", "0.2.3-a4", "0.2.3-a5", "0.2.3-a6", "0.2.3-a7", "0.2.3-a8", "0.2.3-a9", "0.2.3-a10", "0.2.3-a11", "0.2.3-a12", "0.2.3-a13", "0.2.3-a14", "0.2.4-a1", "0.2.4-a2", "0.2.4-a3", "0.2.4-a4", "0.2.4-a5", "0.2.4-a6", "0.2.4-a7", "0.2.4-a8", "0.2.4-a9", "0.2.4-a10", "0.2.4-a11", "0.2.4-a12", "0.2.4-a13", "0.2.4-a14", "0.2.4-a15", "0.2.4-a16", "0.2.4-a17", "0.2.4-a18", "0.2.4-a19", "0.2.4-a20", "0.2.4-a21", "0.2.5-a1", "0.2.5-a2", "0.2.5-a3", "0.2.5-a4", "0.2.5-a5", "0.2.5-a6", "0.2.5-a7", "0.2.5-a8", "0.2.5-a9", "0.2.5-a10", "0.2.5", "0.2.6-a1", "0.2.6-s4a4-2", "0.2.6-s4a4-3", "0.2.6-s4a4-4", "0.2.6-luft1", "0.2.6", "0.2.6-pins1", "0.2.6-pins2", "0.2.6-pins3", "0.2.6-pins4", "0.2.6-pins5", "0.2.6-pins6", "0.2.6-terrain1", "0.2.6-terrain2" }) do
         assert(not welcome:find('["' .. mark .. '"]', 1, true), "Welcome.lua has a What's new entry for " .. mark)
     end
     assert(welcome:find('["0.2.4"]', 1, true) and welcome:find('["0.2.3"]', 1, true) and welcome:find('["0.2.2"]', 1, true),
@@ -32683,14 +32811,14 @@ step("Version 0.2.6-t2a: the TOC says it, /gcr shows it, no What's new window af
     local ok, err = pcall(function()
         C_AddOns.GetAddOnMetadata = function(_, field) if field == "Version" then return version end end
         ns.freshInstall = false
-        for _, before in ipairs({ "0.2.6-m1", "0.2.6-luft2", "0.2.6-luft1", "0.2.6-terrain1", "0.2.6-pins6", "0.2.6-pins5", "0.2.6-pins4", "0.2.6-pins3", "0.2.6-pins2", "0.2.6-pins1", "0.2.6-s4a4-4", "0.2.6-s4a4-3", "0.2.6-s4a4-2", "0.2.6-a1", "0.2.5-a10", "0.2.5-a9", "0.2.5-a8", "0.2.5-a7", "0.2.5-a6", "0.2.5-a5", "0.2.5-a4", "0.2.5-a3", "0.2.5-a2", "0.2.5-a1", "0.2.4", "0.2.4-a21", "0.2.4-a20", "0.2.4-a19", "0.2.4-a18", "0.2.4-a17", "0.2.4-a16", "0.2.4-a15", "0.2.4-a14", "0.2.4-a13", "0.2.4-a12", "0.2.4-a11", "0.2.4-a10", "0.2.4-a9", "0.2.4-a8", "0.2.4-a7", "0.2.4-a6", "0.2.4-a5", "0.2.4-a4", "0.2.4-a3", "0.2.4-a2", "0.2.4-a1", "0.2.3", "0.2.3-a14", "0.2.3-a13", "0.2.3-a12", "0.2.3-a11", "0.2.3-a10", "0.2.3-a9", "0.2.3-a8", "0.2.3-a7", "0.2.3-a6", "0.2.3-a5", "0.2.3-a4", "0.2.3-a3", "0.2.3-a2", "0.2.3-a1", "0.2.2", "0.2.2-a8", "0.2.2-a7", "0.2.2-a6", "0.2.2-a5", "0.2.2-a4", "0.2.2-a3", "0.2.2-a2", "0.2.2-a1", "0.2.1", "0.2.1-a1", "0.2.0", "0.1.23" }) do
+        for _, before in ipairs({ "0.2.6-m1c", "0.2.6-terrain2", "0.2.6-m1b", "0.2.6-m1", "0.2.6-luft1", "0.2.6-terrain1", "0.2.6-pins6", "0.2.6-pins5", "0.2.6-pins4", "0.2.6-pins3", "0.2.6-pins2", "0.2.6-pins1", "0.2.6-s4a4-4", "0.2.6-s4a4-3", "0.2.6-s4a4-2", "0.2.6-a1", "0.2.5-a10", "0.2.5-a9", "0.2.5-a8", "0.2.5-a7", "0.2.5-a6", "0.2.5-a5", "0.2.5-a4", "0.2.5-a3", "0.2.5-a2", "0.2.5-a1", "0.2.4", "0.2.4-a21", "0.2.4-a20", "0.2.4-a19", "0.2.4-a18", "0.2.4-a17", "0.2.4-a16", "0.2.4-a15", "0.2.4-a14", "0.2.4-a13", "0.2.4-a12", "0.2.4-a11", "0.2.4-a10", "0.2.4-a9", "0.2.4-a8", "0.2.4-a7", "0.2.4-a6", "0.2.4-a5", "0.2.4-a4", "0.2.4-a3", "0.2.4-a2", "0.2.4-a1", "0.2.3", "0.2.3-a14", "0.2.3-a13", "0.2.3-a12", "0.2.3-a11", "0.2.3-a10", "0.2.3-a9", "0.2.3-a8", "0.2.3-a7", "0.2.3-a6", "0.2.3-a5", "0.2.3-a4", "0.2.3-a3", "0.2.3-a2", "0.2.3-a1", "0.2.2", "0.2.2-a8", "0.2.2-a7", "0.2.2-a6", "0.2.2-a5", "0.2.2-a4", "0.2.2-a3", "0.2.2-a2", "0.2.2-a1", "0.2.1", "0.2.1-a1", "0.2.0", "0.1.23" }) do
             local win = _G.GathercraftWhatsNew
             if win then win:Hide() end
             ns.db.lastVersion = before
             ns.WelcomeOnLogin()
             win = _G.GathercraftWhatsNew
             assert(not (win and win:IsShown()), "a What's new window after " .. before)
-            assert(ns.db.lastVersion == "0.2.6-t2a", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
+            assert(ns.db.lastVersion == "0.2.6-m2", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
         end
     end)
     local win = _G.GathercraftWhatsNew
@@ -41696,6 +41824,105 @@ step("Ways donation 0.2.4: each part into its own field - the status line names 
     if not ok then error(err, 0) end
 end)
 
+-- (0.2.6-m1b, part A) The texts new since 0.2.4 that only English and German had: the world map's switch (its key,
+-- its button, /gcr worldpins), the run window's two lines, the line switches' tooltips, the donation's chat line, the
+-- shared ways' count and the two explanations of the diagnosis' English fields - in every language now. Names of the
+-- game (zones) come in through %s as the client has them. Nothing cut: the run window's lines (320 px: the window is
+-- 340 wide, the lines 10 px in from each side) and every switch's label on Map, Farm runs and Alerts (to the page's
+-- 510 px) in every language - French, Russian and German the longest. Mock text layout: 6 px a Latin or Cyrillic
+-- letter, 11 px a CJK sign (as the steps before).
+step("Translations 0.2.6-m1b: the texts new since 0.2.4 in every language with the same placeholders; the run window's lines and the switches on Map, Farm runs and Alerts fit in every language", function()
+    local KEYS = {
+        "  /gcr worldpins [on|off] - show/hide the nodes on the world map",
+        "Show / hide nodes on the world map",
+        "Nodes on the world map: shown",
+        "Nodes on the world map: hidden",
+        "Click: show / hide. Right-click: options.",
+        "no key set (Key Bindings > AddOns > Gathercraft)",
+        "Some shared ways left out.",
+        "Way to the current target is mostly estimated.",
+        "Faint: estimated course or unconfirmed direction.",
+        "Beyond the next target: preview, not checked.",
+        "Shared ways that are let in are used too.",
+        "Your way to the current target in %s is mostly estimated. Ride there with Gathercraft and donate your ways (Options > Sharing) to improve routes for everyone.",
+        "Your way to the current target in %s is mostly estimated. Ride there with Gathercraft to improve your routes.",
+        "Shared pieces in the network: %d (left out: %d, covered by your own: %d).",
+        "mapdiag A1, the fields (they stay English): registered map = the map whose node pins are on the world map; maps below = its micro maps and floors; ours = our node pins on the map, grey = of them grey reports; generation = counts every change of the map and every rebuild; free frames = pins kept for reuse; dirty maps = maps with work left; waiting to go = pins without a spot, hidden, still on the map; complete = nothing left to do.",
+        "Gathercraft perf, the world map pins' fields (they stay English): ours = our node pins on the world map now; A1 work = what Gathercraft did for the world map pins, largest frame = the most of it in one frame, frames over = frames with more than 2 ms of it (by what work) - both without the opening's window; pins built = registrations; the last build complete after = from the change until all pins were there; the opening's window = the frames of the 0.5 s after the map opened or showed another map, when the work may take up to 6 ms of a frame; the pins made = what a pin of a build costs, by part: a frame (new ones made), its look (kept: the same look, nothing set), colour and alpha, the library's registration (with our show hook in it); HereBeDragons' refresh = the library's own pass over all its pins when the map opens or changes; frame time = the time between two frames, all of the game's work and the drawing.",
+    }
+    -- the fields of the two explanations stay English in every language (a copied line is read with them)
+    local FIELDS = {
+        [15] = { "registered map =", "maps below =", "ours =", "grey =", "generation =", "free frames =", "dirty maps =", "waiting to go =", "complete =" },
+        [16] = { "ours =", "A1 work =", "largest frame =", "frames over =", "pins built =", "the last build complete after =", "the opening's window =",
+            "the pins made =", "HereBeDragons' refresh =", "frame time =" },
+    }
+    local function Px(text)
+        local px = 0
+        for ch in (text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gmatch("[%z\1-\127\194-\244][\128-\191]*") do px = px + (#ch >= 3 and 11 or 6) end
+        return px
+    end
+    local function Specs(s)
+        local t = {}
+        for x in s:gmatch("%%[%-%d%.]*[sdf]") do t[#t + 1] = x end
+        return table.concat(t, " ")
+    end
+    local langs = 0
+    for lang, d in pairs(ns.Locales) do
+        langs = langs + 1
+        for i, k in ipairs(KEYS) do
+            local v = d[k]
+            assert(type(v) == "string" and v ~= "" and v ~= k, ("%s: not translated: %s"):format(lang, k:sub(1, 70)))
+            assert(Specs(v) == Specs(k), ("%s: the placeholders of '%s': %s"):format(lang, k:sub(1, 50), Specs(v)))
+            for _, f in ipairs(FIELDS[i] or {}) do assert(v:find(f, 1, true), ("%s: the field '%s' is not kept English"):format(lang, f)) end
+        end
+        assert(d[KEYS[1]]:sub(1, 28) == "  /gcr worldpins [on|off] - ", lang .. ": the help line's command is not as typed")
+    end
+    assert(langs >= 9, "test setup: the translations (" .. langs .. ")")
+    -- the run window's two lines and the switches' labels, language by language
+    local keepLang = ns.db.language
+    local shownBefore = GathercraftOptions and GathercraftOptions:IsShown()
+    local ok, err = pcall(function()
+        if not ns.OptionsUsedHeight or not next(ns.OptionsUsedHeight()) then ns.ToggleOptions() ns.ToggleOptions() end
+        local used = ns.OptionsUsedHeight()
+        local pages = {}
+        for _, f in ipairs(allFrames) do
+            if type(f.key) == "string" and used[f.key] then pages[f.key] = f end
+        end
+        assert(pages.map and pages.runs and pages.alerts, "test setup: the option pages")
+        local checked, langsDone = 0, 0
+        for _, lang in ipairs(ns.LANGUAGES) do
+            if lang.code ~= "auto" then
+                langsDone = langsDone + 1
+                ns.db.language = lang.code
+                ns.ApplyLanguage()
+                local panel = GathercraftPanel
+                for _, pair in ipairs({ { panel.estText, "Way to the current target is mostly estimated." }, { panel.sharedText, "Some shared ways left out." } }) do
+                    local fs, key = pair[1], pair[2]
+                    assert(fs:GetText() == ns.L[key], ("%s: the run window's line is not in the language: %s"):format(lang.code, tostring(fs:GetText())))
+                    assert(Px(fs:GetText()) <= 340 - 20, ("%s: '%s' is %d px wide, the run window's line has 320"):format(lang.code, fs:GetText(), Px(fs:GetText())))
+                end
+                for _, key in ipairs({ "map", "runs", "alerts" }) do
+                    for _, f in ipairs(allFrames) do
+                        local anchor = f.__parent == pages[key] and f.__kind == "FontString" and f.__pts and f.__pts.LEFT
+                        local box = anchor and anchor[1]
+                        if type(box) == "table" and box.__kind == "CheckButton" and box.__pts and box.__pts.TOPLEFT then
+                            local x = box.__pts.TOPLEFT[1]
+                            local right = x + 24 + 4 + Px(f:GetText())
+                            assert(right <= 510, ("%s, page %s: the switch '%s' ends at %d px, the page at 510"):format(lang.code, key, tostring(f:GetText()), right))
+                            checked = checked + 1
+                        end
+                    end
+                end
+            end
+        end
+        -- (the three pages have 21 switches; the same count in every language)
+        assert(langsDone >= 10 and checked % langsDone == 0 and checked / langsDone >= 15, ("test setup: %d languages, %d labels"):format(langsDone, checked))
+    end)
+    ns.db.language = keepLang
+    ns.ApplyLanguage()
+    if GathercraftOptions and not shownBefore and GathercraftOptions:IsShown() then GathercraftOptions:Hide() end
+    assert(ok, err)
+end)
 step("S4a-1: translated layout fits every page; the ways' two switches stand beside the donation on Sharing", function()
     assert(loadfile(ROOT .. "/tools/ways_sync_layout_test.lua"))()(ns, allFrames)
 end)
@@ -41807,6 +42034,14 @@ for _, part in ipairs({
     { "loader", "portions of at most 2 ms, the zone before let go, ready once, a zone change while unpacking, a city keeps the zone, another size refused, the player's zone" },
     { "option", "Route around terrain (estimated): on, saved, in every language, on Alerts under Farm runs, read by Ways.lua alone (T2)" },
     { "diag", "/gcr mapdiag terrain: data, mask, unpacked, bytes, load time" },
+    -- (0.2.6-terrain2) Codex' check of the T1 build, round 1, and what T2 needs of the loader
+    { "guard", "R1 M1: the size check bound to the map asked for - a 2665 of another size before, while and after 2521 unpacks; 1445 0.5 yd narrower: column 210 nil" },
+    { "citychange", "R1 M2: the player's job ends on a city or a refused map, no work and no late ready after it; an unpacked zone stays; a target zone's job goes on" },
+    { "budget", "R1 M3: the frame's start counts for the whole portion - a first portion 0.90 ms late stays within 1.25 ms; the header gives way" },
+    { "alias2", "R1 N1: ready for 2521 and 2665 when both were asked for" },
+    { "enabled", "for T2: ns.TerrainEnabled and the loader follow the terrain switch and the S1 switch - off: no unpacking, the job ends, the zone goes; on: the player's zone" },
+    { "perf", "for T2: /gcr perf on has a part Terrain with the loader's frames" },
+    { "driver", "T2 Nachtrag 2 B: ns.TerrainStep keeps its absolute deadline, also with the first look late; with a driver the own frame does nothing; the driver switched while unpacking - nothing lost, nothing twice" },
 }) do
     step("Terrain T1: " .. part[1] .. " - " .. part[2], function()
         assert(loadfile(ROOT .. "/tools/terrain_test.lua"))()(part[1], { ns = ns, fire = fire, slash = slash, advance = advance, player = player,
