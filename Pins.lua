@@ -2169,6 +2169,14 @@ end
 -- the world map open, its dirty maps and the pins that wait to go; all of it within BUDGET_MS of the frame's A1 work
 local function WorldWork()
     local open = WorldOpen()
+    -- (0.2.6-karte2, Codex' check of karte1, M1) the frame of an opening, or of another map on the open one: the library
+    -- refreshes the map in it - before our hook or after it, the client decides. A pin we register in that frame is one
+    -- more for that refresh (after our hook, karte1's first portion of 42 pins and the refresh: 7.98 ms in the test). So
+    -- the frame does no A1 work: the window's first portion comes in the next frame, the frame's 6 ms are the library's
+    if open and world.openFrame == GetTime() then
+        ShowDriver()
+        return
+    end
     if not (world.down[1] or world.zjob or (open and (next(world.dirty) or #world.orphans > 0))) then
         if driver then driver:Hide() end
         return
@@ -2694,6 +2702,7 @@ if WorldMapFrame then
             world.RebuildDue()
             world.Reopen() -- (0.2.6-karte1: the pins the closing took off come again - the window's work)
             a1.OpenWindow() -- (R3, variant B: after the rebuild asked for, which keeps its 2 ms)
+            world.openFrame = GetTime() -- (0.2.6-karte2, Codex M1: its first portion in the next frame - WorldWork)
             Reconcile()
         end)
     end))
@@ -2707,7 +2716,10 @@ if WorldMapFrame then
         hooksecurefunc(WorldMapFrame, "OnMapChanged", Wrap("Pins", function()
             -- (R3, variant B: another map on the open one; R4-M2: only when it is another one - the work of the map shown
             -- keeps its plan)
-            if WorldOpen() and WantedRoot() ~= world.root then a1.OpenWindow() end
+            if WorldOpen() and WantedRoot() ~= world.root then
+                a1.OpenWindow()
+                world.openFrame = GetTime() -- (0.2.6-karte2, Codex M1: the library refreshes in this frame too)
+            end
             Timed("change", Reconcile)
         end))
     end

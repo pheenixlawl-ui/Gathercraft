@@ -34572,6 +34572,8 @@ step("/gcr mapdiag: switches for a measurement - masks, rings, mouse, one source
             shownMap = m
             WorldMapFrame.GetMapID = function() return m or Z end
             if m then WORLDMAP.On(m) else WorldMapFrame:Hide() end -- (0.2.6 A1: our pins on the world map are the ones of the map it shows)
+            -- (0.2.6-karte2, Codex' check of karte1, M1: the opening's first portion comes in the frame after it)
+            if m then C_Timer.After(0.001, function() end) advance(0.001) end
             for icon in pairs(onMap) do icon:Hide() end
             for icon, e in pairs(onMap) do if e.m == m then icon:Show() end end
         end

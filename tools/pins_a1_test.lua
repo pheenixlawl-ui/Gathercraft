@@ -87,6 +87,12 @@ return function(part, H)
         end
         error("the world map's pins never got complete: " .. tostring(State().dirty) .. " maps dirty")
     end
+    -- (0.2.6-karte2, Codex' check of karte1, M1) the frame after the opening: the opening's first portion comes in it
+    -- (a timer of one frame, so that the clock goes on and the frames' OnUpdate runs)
+    local function NextFrame()
+        C_Timer.After(0.001, function() end)
+        advance(0.001)
+    end
     local function Stand(m, x, y)
         player.map, player.x, player.y = m, x or 0.5, y or 0.5
         fire("ZONE_CHANGED_NEW_AREA") advance(1)
@@ -124,8 +130,14 @@ return function(part, H)
         local function Handle(icon) if c.map and c.reg[icon] == c.map then Acquire(icon) end end
         local function Refresh()
             for icon in pairs(c.acq) do Release(icon) end
-            for icon in pairs(c.reg) do Handle(icon) end
+            for icon in pairs(c.reg) do
+                -- (0.2.6-karte2, Codex' check of karte1 M1: the library's work for a pin it acquires in its refresh)
+                if c.acquireCost and c.map and c.reg[icon] == c.map then c.acquireCost(icon) end
+                Handle(icon)
+            end
         end
+        -- (0.2.6-karte2) the refresh of an opening: the provider's (timed by /gcr perf's hook) when the test gives one
+        local function DoRefresh() if c.viaProvider then c.viaProvider:RefreshAllData(true) else Refresh() end end
         P.AddWorldMapIconMap = function(self, ref, icon, m, ...)
             local r = add(self, ref, icon, m, ...)
             if ref == REF and r ~= false then
@@ -174,13 +186,13 @@ return function(part, H)
             for icon in pairs(c.acq) do
                 if icon.__shown and icon.__scripts.OnShow then icon.__scripts.OnShow(icon) end -- (in sight again)
             end
-            if order == "before" then Refresh() end
+            if order == "before" then DoRefresh() end
             if WorldMapFrame:IsShown() then
                 if WorldMapFrame.OnMapChanged then WorldMapFrame:OnMapChanged() end
             else
                 WorldMapFrame:Show()
             end
-            if order == "after" then Refresh() end
+            if order == "after" then DoRefresh() end
         end
         -- (0.2.6-m1c, R4-M1) seen: acquired, shown, the map open - and its look in sight (a world map pin's textures are
         -- in a frame of its own under its kind's holder: Pins.lua's face)
@@ -407,14 +419,16 @@ return function(part, H)
             -- F2.1 §2 (Codex R2-M2): a build closed when part of it is done stays dirty; opened again, it is finished -
             -- 100 different pins; nothing is registered while closed. (0.2.6-karte1: the closing takes ours off the library in
             -- one call - also the part built -, so each opening registers the map's pins again, with the frames of before)
-            cost.add = 1 / 16 -- (32 pins a frame in the 2 ms)
+            cost.add = 1 / 8 -- (16 pins a frame in the 2 ms, 44 in the opening's window)
             local list = {}
             for i = 1, 100 do list[i] = N("o1618", "Peacebloom", "herb", 0.05 + (i % 10) * 0.09, 0.05 + math.floor(i / 10) * 0.09) end
             ns.db.nodes[C] = list
             local adds = Adds()
             Show(C)
+            assert(Count(C) == 0, ("the frame of the opening registered %d, want none (Codex M1: its first portion in the next frame)"):format(Count(C)))
+            NextFrame()
             local first = Count(C)
-            assert(first > 0 and first < 100, ("the first frame registered %d of 100"):format(first))
+            assert(first > 0 and first < 100, ("the first frame after the opening registered %d of 100"):format(first))
             Close()
             local closedAt = Count(C)
             assert(closedAt == 0, ("closed during the build: %d of the %d built still registered"):format(closedAt, first))
@@ -879,6 +893,7 @@ return function(part, H)
                     ("%s: %d pins, %d grey, %d counted, complete %s - want 99"):format(what, n, State().grey, State().reg, tostring(State().complete)))
             end
             local function First(what)
+                NextFrame() -- (karte2, Codex M1: the opening's first portion in the frame after it)
                 local first = Count(E1)
                 assert(first >= 10 and first < 100, ("%s: the first portion registered %d of 100"):format(what, first))
                 local p = table.remove(ns.db.sync.pending[E1], 1)
@@ -943,7 +958,7 @@ return function(part, H)
                 local ok, err = pcall(function()
                     Rebuild()
                     searches = 0
-                    Show(E)
+                    Show(E) NextFrame() -- (karte2, Codex M1: the opening's first portion in the frame after it)
                     assert(searches >= 3 and searches < 100, ("%s: the first portion read %d of the 100 reports"):format(what, searches))
                     local p = table.remove(ns.db.sync.pending[E1], 1)
                     ns.OnPendingChanged(E1, p, "remove")
@@ -1490,7 +1505,7 @@ return function(part, H)
                     return nil
                 end
                 ns.PinsPerf(true)
-                cv.Open(C) -- (50 pins, no time on the test's clock: all of them in the opening's first portion)
+                cv.Open(C) NextFrame() -- (50 pins, no time on the test's clock: all of them in the opening's first portion, the frame after it)
                 assert(Count(C) == 50, ("test setup: %d of 50 pins in the opening's first portion"):format(Count(C)))
                 -- the colour passes of a pin: its ring's colour (Tint, when it has a ring) and its alpha (SetAlpha) ask the
                 -- plan run once each
@@ -1868,7 +1883,7 @@ return function(part, H)
                 c.Close()
                 ns.db.chestsHidden = nil
                 ns.NotifyNodesChanged() advance(1)
-                c.Open(C)
+                c.Open(C) NextFrame() -- (karte2, Codex M1: the opening's first portion in the frame after it)
                 assert(c.Count(others) == 298 and c.Seen(moved),
                     ("chests on with the map closed, the first opening before any work: %d of 299 herbs seen"):format(c.Count(others) + (c.Seen(moved) and 1 or 0)))
                 Done()
@@ -1876,7 +1891,7 @@ return function(part, H)
                 c.Close()
                 ns.db.chestsHidden = true
                 ns.NotifyNodesChanged() advance(1)
-                c.Open(C)
+                c.Open(C) NextFrame() -- (karte2, Codex M1: the opening's first portion in the frame after it)
                 assert(c.Count(others) == 298 and c.Count(chests) == 0,
                     ("chests off with the map closed, the first opening before any work: %d of 298 herbs, %d chests seen"):format(c.Count(others), c.Count(chests)))
                 Done()
@@ -2119,6 +2134,39 @@ return function(part, H)
                     assert(st.doneIn and st.doneIn <= 0.5 + 1e-9 and st.win and st.win.peak <= 6.0 + 1e-9 and st.win.over == 0,
                         ("opening %d: 600 pins complete after %s s, the window's largest frame %.2f ms (%d over 6 ms); want 0.5 s, 6 ms"):format(round,
                             tostring(st.doneIn and ("%.3f"):format(st.doneIn)), st.win and st.win.peak or -1, st.win and st.win.over or -1))
+                end
+                -- 1b. (0.2.6-karte2, Codex' check of karte1, M1) the library's refresh at the opening BEFORE our hook and AFTER
+                -- it, booked for real: the provider's refresh, timed by /gcr perf's hook, 0.06 ms for each pin of ours it
+                -- acquires. Every frame of the opening's window - the library's work in it - has at most 6 ms, none over 2 ms
+                -- after it; all 600 within 0.5 s. (After our hook, karte1's first portion of 42 pins met the refresh: 7.98 ms.)
+                for _, order in ipairs({ "before", "after" }) do
+                    if ns.PinsPerfStop then ns.PinsPerfStop() end -- (the hook off the provider before another one comes)
+                    c.Close() advance(1)
+                    c.Restore()
+                    c = Canvas(order)
+                    local prov = { GetMap = function() return WorldMapFrame end }
+                    local co = c
+                    function prov.RefreshAllData() co.Refresh() end
+                    P.worldmapProvider = prov
+                    c.viaProvider = prov
+                    c.acquireCost = function() fake = fake + 0.06 end
+                    c.Open(HERE) Frames()
+                    for round = 1, 3 do
+                        c.Close() advance(1)
+                        ns.PinsPerf(true)
+                        c.Open(HERE)
+                        Frames()
+                        local st = ns.PinsPerfStats()
+                        assert(c.Count(list) == 600 and State().complete, ("refresh %s, opening %d: %d of 600 pins seen"):format(order, round, c.Count(list)))
+                        assert(st.win and st.win.peak <= 6.0 + 1e-9 and st.win.over == 0 and st.over == 0,
+                            ("refresh %s, opening %d: the window's largest frame %.2f ms (%d over 6 ms), %d frames over 2 ms after it, the library's work %.2f ms; want at most 6 ms")
+                                :format(order, round, st.win and st.win.peak or -1, st.win and st.win.over or -1, st.over or -1, st.library and st.library.ms or -1))
+                        assert(st.doneIn and st.doneIn <= 0.5 + 1e-9, ("refresh %s, opening %d: complete after %s s, want 0.5"):format(order, round,
+                            tostring(st.doneIn and ("%.3f"):format(st.doneIn))))
+                    end
+                    c.viaProvider, c.acquireCost = nil, nil
+                    if ns.PinsPerfStop then ns.PinsPerfStop() end
+                    P.worldmapProvider = keepProv
                 end
                 -- 2. the closing: all of ours off the library in ONE call (one by one the library goes over every pin of the map
                 -- for each), the frames kept for the next opening; closed, nothing more goes to the library
