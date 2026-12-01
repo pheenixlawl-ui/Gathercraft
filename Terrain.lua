@@ -481,7 +481,7 @@ function ns.TerrainDiag()
         print(("  unpacking: %s (%d), row %d of %d, %d frames so far"):format(Name(job.map), job.map, job.row, job.z.h, job.frames))
     end
     if lastFailed then print(("  failed: %s (%d) - %s"):format(Name(lastFailed.map), lastFailed.map, lastFailed.err)) end
-    print(("  option \"Route around terrain (estimated)\": %s - the loader follows it, the route does not use the terrain yet%s"):format(
+    print(("  option \"Route around terrain (estimated)\": %s - the loader follows it, and the route line and the arrow lead around what it marks as impassable (estimated)%s"):format(
         ns.TerrainOptionOn() and "on" or "off",
         (ns.db and ns.db.routeWaysOff) and " (\"Route line and arrow follow your ridden paths\" is off: nothing is unpacked)" or ""))
 end

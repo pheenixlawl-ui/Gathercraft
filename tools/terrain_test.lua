@@ -383,7 +383,7 @@ return function(part, H)
             for _, want in ipairs({ "terrain: data of client build " .. BUILD, "44 zones", ("%d bytes packed"):format((function()
                 local c = 0 for _, z in pairs(D.zones) do c = c + #z.data end return c end)()), "(1411): mask yes",
                 "unpacked: ", "(1411), " .. (212 * 141 * 3) .. " bytes", "ms of work in", "frames (longest", "s from the start",
-                "\"Route around terrain (estimated)\": on - the loader follows it, the route does not use the terrain yet" }) do
+                "\"Route around terrain (estimated)\": on - the loader follows it, and the route line and the arrow lead around what it marks as impassable (estimated)" }) do
                 assert(out:find(want, 1, true), "/gcr mapdiag terrain does not say '" .. want .. "':\n" .. out)
             end
             H.player.map = 1454
