@@ -383,7 +383,7 @@ return function(part, H)
             for _, want in ipairs({ "terrain: data of client build " .. BUILD, "44 zones", ("%d bytes packed"):format((function()
                 local c = 0 for _, z in pairs(D.zones) do c = c + #z.data end return c end)()), "(1411): mask yes",
                 "unpacked: ", "(1411), " .. (212 * 141 * 3) .. " bytes", "ms of work in", "frames (longest", "s from the start",
-                "\"Route around terrain (estimated)\": on - the loader follows it, the route does not use the terrain yet" }) do
+                "\"Route around terrain (estimated)\": on - the loader follows it, and the route line and the arrow lead around what it marks as impassable (estimated)" }) do
                 assert(out:find(want, 1, true), "/gcr mapdiag terrain does not say '" .. want .. "':\n" .. out)
             end
             H.player.map = 1454
@@ -458,6 +458,140 @@ return function(part, H)
             assert(ns.TerrainState().job and ns.TerrainState().job.map == 1411, "a target zone's job ends in a city")
             Finish(1411)
             H.player.map = keepMap
+
+        elseif part == "follow" then
+            -- (Sven's live test of 0.2.6-m3, 01.12.) Ashenvale unpacked, ridden into the Barrens without a run: the
+            -- Barrens were unpacked minutes later. The zone event comes at the border of the areas; the client's map
+            -- of the player's place may still be the old one then, and changes later without any event.
+            assert(type(ns.TerrainWatch) == "function", "no ns.TerrainWatch: the loader's look at the player's map, as the game calls it each frame")
+            local keepMap = H.player.map
+            local told = Told()
+            -- a frame of the game, s seconds later: the clock of the frames alone goes on (no timer of the mock runs,
+            -- so no frame script of another step's leftovers works on the loader's job meanwhile)
+            local time, at = GetTime, GetTime()
+            GetTime = function() return at end
+            local function Later(s)
+                at = at + s
+                ns.TerrainWatch()
+            end
+            local ok, err = pcall(function()
+                H.player.map = 1411
+                Unpack(1411)
+                Later(3)
+                ns.TerrainClock = Fake
+                -- 1. the event at the border while the client's map is still Durotar: nothing to do; then the map is
+                -- the Barrens, without an event, no run - asked for within a few seconds, the loader's own frame works
+                H.fire("ZONE_CHANGED_NEW_AREA")
+                local st = ns.TerrainState()
+                assert(st.ready and st.ready.map == 1411 and not st.job, "test setup: Durotar unpacked, the event changes nothing")
+                local mark = #told
+                H.player.map = 1413
+                Later(0.5)
+                Later(2.5)
+                st = ns.TerrainState()
+                assert(st.job and st.job.map == 1413, "3 s after the player's map changed without an event: the Barrens are not asked for")
+                assert(st.driver == false and st.own == true, "no run: the loader's own frame works")
+                Finish(1413)
+                assert(#told == mark + 1 and told[#told] == "ready 1413" and ns.TerrainReady(1413), "the Barrens ready once: " .. table.concat(told, ", ", mark + 1))
+                -- ... standing there: nothing asked for again
+                mark = #told
+                for _ = 1, 5 do Later(2) end
+                st = ns.TerrainState()
+                assert(not st.job and st.ready.map == 1413 and #told == mark, "the zone is asked for again while the player stays")
+                -- 2. into a city without an event: the unpacked zone stays; a job of the player's ends there
+                H.player.map = 1454
+                Later(3)
+                assert(ns.TerrainReady(1413) and not ns.TerrainState().job, "the unpacked Barrens are let go in a city")
+                H.player.map = 1411
+                Later(3)
+                ns.TerrainTick()
+                st = ns.TerrainState()
+                assert(st.job and st.job.map == 1411 and st.job.row > 0, "test setup: Durotar is being unpacked")
+                mark = #told
+                H.player.map = 1454
+                Later(3)
+                assert(ns.TerrainState().job == nil, "Durotar's job goes on in Orgrimmar")
+                for _ = 1, 40 do ns.TerrainTick() end
+                assert(#told == mark and not ns.TerrainReady(1411), "a late ready in Orgrimmar")
+                -- 3. the switch off: the look asks for nothing; on again, the option's change asks at once
+                ns.db.routeTerrainOff = true
+                ns.TerrainOptionChanged()
+                H.player.map = 1413
+                Later(3)
+                st = ns.TerrainState()
+                assert(not st.job and not st.ready, "unpacking with the switch off")
+                ns.db.routeTerrainOff = nil
+                ns.TerrainOptionChanged()
+                assert(ns.TerrainState().job and ns.TerrainState().job.map == 1413, "the switch on again: the player's zone")
+                Finish(1413)
+                -- 3b. (Codex' check of 0.2.6-t2d, R2-M1) the switch off and on again while the client gives no map for
+                -- a moment: no job at the switch - and the look catches up as soon as the same map is there again
+                -- (it was passed over as "seen": no job and nothing unpacked for the rest of the stay)
+                assert(ns.TerrainReady(1413), "test setup: the Barrens unpacked")
+                ns.db.routeTerrainOff = true
+                ns.TerrainOptionChanged()
+                ns.db.routeTerrainOff = nil
+                H.player.map = nil
+                ns.TerrainOptionChanged()
+                st = ns.TerrainState()
+                assert(not st.job and not st.ready, "test setup: on again without a map - nothing asked for")
+                H.player.map = 1413
+                mark = #told
+                Later(1)
+                Later(1)
+                st = ns.TerrainState()
+                assert(st.job and st.job.map == 1413, "on again, the map back after a moment: the Barrens are not asked for (2 s)")
+                Finish(1413)
+                for _ = 1, 5 do Later(2) end
+                assert(#told == mark + 1 and told[#told] == "ready 1413" and not ns.TerrainState().job, "ready once: " .. table.concat(told, ", ", mark + 1))
+                -- ... the same at a zone event that finds no map: the look catches up
+                H.player.map = nil
+                H.fire("ZONE_CHANGED_NEW_AREA")
+                H.player.map = 1411
+                Later(2)
+                assert(ns.TerrainState().job and ns.TerrainState().job.map == 1411, "a zone event without a map, then Durotar: not asked for")
+                Finish(1411)
+                -- 3c. (R2-N1) a look that finds another map asks the client once, not twice
+                do
+                    local asks, best = 0, C_Map.GetBestMapForUnit
+                    C_Map.GetBestMapForUnit = function(...)
+                        asks = asks + 1
+                        return best(...)
+                    end
+                    H.player.map = 1413
+                    Later(2)
+                    C_Map.GetBestMapForUnit = best
+                    assert(ns.TerrainState().job and ns.TerrainState().job.map == 1413, "test setup: the look found the Barrens")
+                    assert(asks == 1, "the look that found another map asked the client " .. asks .. " times")
+                    Finish(1413)
+                end
+                -- 4. the look is cheap: within a second of the last one it does not ask the client for the map
+                local asks, best = 0, C_Map.GetBestMapForUnit
+                C_Map.GetBestMapForUnit = function(...)
+                    asks = asks + 1
+                    return best(...)
+                end
+                Later(3)
+                asks = 0
+                for _ = 1, 50 do ns.TerrainWatch() end
+                Later(1.5)
+                C_Map.GetBestMapForUnit = best
+                assert(asks == 1, "50 looks within a second and one after it asked the client " .. asks .. " times (1)")
+                -- (as it was for the parts after this one)
+                H.player.map = keepMap
+                Later(3)
+                ns.TerrainClock = function() return 0 end
+                local n = 0
+                while ns.TerrainState().job do
+                    n = n + 1
+                    assert(n < 100000)
+                    ns.TerrainTick()
+                end
+            end)
+            ns.db.routeTerrainOff = nil
+            H.player.map = keepMap
+            GetTime = time
+            assert(ok, err)
 
         elseif part == "budget" then
             Unpack(1411)
@@ -620,6 +754,12 @@ return function(part, H)
             ns.TerrainSetDriver(true)
             assert(ns.TerrainState().own == false and ns.TerrainState().driver == true, "the loader's own frame runs with a driver")
             local f0 = ns.TerrainState().job.frames
+            -- (T2 build check M2) the driver came in a frame a portion was done in: its call in that frame does nothing
+            -- and says that work is left; the frames after are its own
+            local time, at = GetTime, GetTime()
+            assert(ns.TerrainStep(now + 1.0) == true and ns.TerrainState().job.frames == f0, "a second portion in the frame the driver came in")
+            at = at + 1 / 60
+            GetTime = function() return at end
             for _ = 1, 5 do ns.TerrainTick() end
             assert(ns.TerrainState().job.frames == f0, "the loader's own frame worked with a driver")
             -- the driver goes on, then gives the loader its own frames back: nothing lost, nothing twice, ready once
@@ -629,8 +769,14 @@ return function(part, H)
             ns.TerrainSetDriver(false)
             -- (in the game a hidden frame gets no OnUpdate: the loader's own frame must run again)
             assert(ns.TerrainState().own == true and ns.TerrainState().driver == false, "the loader's own frame does not run again without a driver")
+            -- (T2 build check M2) ... from the next frame on: in the frame of the driver's last portion it does nothing
+            local f1 = ns.TerrainState().job.frames
+            ns.TerrainTick()
+            assert(ns.TerrainState().job.frames == f1, "a second portion in the frame the driver worked in")
             local mark = #told
+            at = at + 1 / 60
             Finish(1413)
+            GetTime = time
             assert(Count(told, "ready 1413", mark + 1) == 1 and #told == mark + 1, "ready not once: " .. table.concat(told, ", ", mark + 1))
             assert(ns.TerrainStep(now + 1) == false, "work left after the zone is ready")
             assert(Hash(1413) == expect.hash, "the Barrens differ from the generator's after the driver changed")

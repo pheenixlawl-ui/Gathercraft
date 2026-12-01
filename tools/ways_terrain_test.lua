@@ -831,6 +831,40 @@ return function(part, env)
                 assert(d.searches == 3, "standing: not tried again")
             end)
         end
+        -- 4b. (Codex' build check M1) nine gaps on one way of 700 yd: no upper bound to the stretches of a way - all
+        -- nine are searched one after the other, two open at the most, and all nine are shown
+        do
+            local e = pieces(line(10, 11, 10))
+            for x = 12, 36, 3 do
+                WAYS.Ride(e, { { x, 10 }, { x, 11 } })
+                WAYS.Ride(e, line(x + 1, x + 2, 10))
+            end
+            run(e, function(W)
+                local most, order = 0, {}
+                local step = T.Step
+                T.Step = function(S, budget)
+                    local open = TR.Count()
+                    if open > most then most = open end
+                    if order[#order] ~= TR.cur then order[#order + 1] = TR.cur end
+                    return step(S, budget)
+                end
+                W.At(10, 10)
+                local ok, err = pcall(function()
+                    W.Run({ W.Node(38, 10) }, 8)
+                end)
+                T.Step = step
+                assert(ok, err)
+                local r = W.Read()
+                assert(r.state == "net" and Near(r.yards, 700) and disp.kind == "ter", "test setup: the way over nine gaps: " .. said(W))
+                assert(TR.nsec == 9 and d.searches == 9 and d.found == 9 and d.shown == 9, ("nine stretches, each searched once and shown: %d %d %d %d"):format(TR.nsec, d.searches, d.found, d.shown))
+                assert(most == 2 and #order == 9, ("two open at the most, searched one after the other: %d open, %d searches in a row"):format(most, #order))
+                for i = 1, 9 do
+                    assert(order[i] == TR.secs[i] and TR.secs[i].state == "found", "searched in their order, each found: " .. i)
+                    assert(i == 1 or TR.secs[i - 1].job < TR.secs[i].job, "each with its own running number")
+                end
+                assert(Near(r.points.len, 700), "free ground: the one list is as long as the way: " .. r.points.len)
+            end)
+        end
         -- 5. the squares still being unpacked when the thread is shown: the thread stays, no failure; ready: searched
         run(halfway(), function(W)
             fake.class = cliff(13)
@@ -938,6 +972,12 @@ return function(part, env)
                 for k in pairs(d) do d[k] = 0 end
                 W.At(14, 10)
                 W.Run({ W.Node(10, 10) }, 3)
+                -- ((0.2.6-t2) a kind of step starts at 8 pieces now and grows from there: the search to its limit takes
+                -- some frames more of the mock's)
+                for _ = 1, 40 do
+                    if d.limit > 0 then break end
+                    advance(0.5)
+                end
                 -- (the east side has more than 8,000 squares: the search ends at its limit)
                 assert(W.Read().state == "net" and d.searches == 1 and d.limit == 1 and d.found == 0 and disp.kind == "thread", ("westwards the falls free nothing: %d searches, %d at the limit, %s"):format(d.searches, d.limit, disp.kind))
             end)
@@ -1491,8 +1531,10 @@ return function(part, env)
             B.now = now
             B.keepClock = ns.TerrainClock
             ns.WaysClock = now
+            -- (B.tick: what a look at the clock costs - larger, and a zone takes more portions)
+            B.tick = 0.01
             ns.TerrainClock = function()
-                B.extra = B.extra + 0.01
+                B.extra = B.extra + B.tick
                 return now()
             end
             -- the portions the loader has done so far, by its own count
@@ -1545,7 +1587,7 @@ return function(part, env)
                 B.frames = B.frames + 1
                 if spent > B.mostFrame then B.mostFrame = spent end
             end
-            B.count = count
+            B.count, B.workFn = count, workFn
             function B.done() ns.TerrainClock = B.keepClock end
             return B
         end
@@ -1659,14 +1701,65 @@ return function(part, env)
             calm(function()
                 W.At(10, 10)
                 W.Run({ W.Node(30, 10) }, 1)
+                -- (a look at the clock costs five times as much here: Hyjal takes some twenty portions, enough for
+                -- the handovers below and the loader's own frames after them)
+                B.tick = 0.05
                 assert(ns.TerrainRequest(2482))
-                while B.count() < 2 do B.frame(1) end
+                -- (Codex' build check N1) one portion under S1's work frame, by one call of it at this very time: no
+                -- time goes by, so no timer an earlier step left behind has a say in how far the job is
+                local at = GetTime()
+                assert(B.count() == 0 and work:IsShown(), "test setup: nothing unpacked yet, S1's work frame runs")
+                -- (S1's call of this frame came before the request and found nothing to do: its turn of this frame is
+                -- given back, and the calls of the run's start are not counted)
+                TR.loadAt = nil
+                for i = #B.calls, 1, -1 do B.calls[i] = nil end
+                B.workFn(work, 1 / 60)
                 local st = ns.TerrainState()
-                assert(st.job and st.own == false and B.own == 0, "test setup: two portions done under S1's work frame")
+                assert(B.count() == 1 and #B.calls == 1 and st.job and st.own == false and GetTime() == at, ("test setup: one portion done under S1's work frame, the job goes on: %d portions, %d calls"):format(B.count(), #B.calls))
                 local row, calls, under = st.job.row, #B.calls, B.count()
                 ns.StopRun(true)
                 st = ns.TerrainState()
                 assert(not TR.driver and st.driver == false and st.own == true and st.job and st.job.row == row, "the run's end: the loader's own frame runs, the job where it was")
+                -- (Codex' build check M2) the stop between the two calls of one frame: S1's work frame gave the loader
+                -- its portion of this frame, the run ended, and the loader's own frame call follows at the same
+                -- GetTime - no second portion in that frame
+                ns.TerrainTick()
+                st = ns.TerrainState()
+                assert(GetTime() == at and B.count() == under and st.job and st.job.row == row, ("the frame of the handover: one portion, not two (%d after the loader's own call in the same frame)"):format(B.count()))
+                -- (the frames from here on: GetTime alone goes on - no timer of the mock runs, every portion is one
+                -- this test asks for)
+                local time, shift = GetTime, 0
+                GetTime = function() return time() + shift end
+                local ok, err = pcall(function()
+                    -- ... the next frame is its own again
+                    shift = shift + 1 / 60
+                    ns.TerrainTick()
+                    assert(B.count() == under + 1, "the frame after the handover: the loader's own portion")
+                    -- ... and the other way round: the loader did its own portion of a frame, a driver comes and
+                    -- calls it with the same frame stamp - nothing; in the next frame the driver's call works
+                    shift = shift + 1 / 60
+                    ns.TerrainTick()
+                    local own = B.count()
+                    assert(own == under + 2 and ns.TerrainState().job, "test setup: the loader's own portion of this frame, the job goes on")
+                    local stamp = GetTime()
+                    TR.Drive(true)
+                    assert(ns.TerrainState().driver == true and ns.TerrainState().own == false, "test setup: driven again")
+                    B.workFn(work, 1 / 60)
+                    assert(GetTime() == stamp and B.count() == own, ("the driver comes in a frame the loader has worked in: no second portion (%d, was %d)"):format(B.count(), own))
+                    assert(ns.TerrainStep(B.now() + 1.25) == true and B.count() == own, "... nor through a call of ns.TerrainStep itself in that frame; it says that work is left")
+                    shift = shift + 1 / 60
+                    B.workFn(work, 1 / 60)
+                    assert(B.count() == own + 1 and ns.TerrainState().job, "the next frame: the driver's portion")
+                    -- ... and back once more in that frame: the stop between the two calls, again
+                    TR.Drive(false)
+                    ns.TerrainTick()
+                    assert(B.count() == own + 1, "the second handover: no second portion in its frame")
+                end)
+                GetTime = time
+                assert(ok, err)
+                st = ns.TerrainState()
+                assert(st.job and st.own == true and st.driver == false, "test setup: the job goes on under the loader's own frame")
+                row, calls, under = st.job.row, #B.calls, B.count()
                 local guard = 0
                 while #B.ready == 0 do
                     guard = guard + 1

@@ -235,6 +235,11 @@ end
 -- The loader: one zone unpacked (ready), one being unpacked (job)
 local ready, job, lastRefused, lastFailed
 local driver = false -- (T2 Nachtrag 2 B) an outside driver (ns.TerrainSetDriver): the own frame does nothing
+-- (T2 build check M2) The frame lock both ways of driving share: workedAt is the frame (one value of GetTime) the
+-- last portion was done in, whoever called. Where the driving changes hands in that very frame (ns.TerrainSetDriver),
+-- the frame is locked (handAt): the side that takes over does nothing more in it - one portion a frame also across
+-- the handover, in both directions.
+local workedAt, handAt = nil, nil
 local listeners = {}
 local frame = CreateFrame("Frame")
 frame:Hide()
@@ -306,6 +311,7 @@ local function Work(deadline)
     end
     local t0 = Clock()
     if t0 >= deadline then return true end
+    workedAt = GetTime()
     j.deadline = deadline
     local ok, rows = coroutine.resume(j.co, j)
     local spent = Clock() - t0
@@ -336,6 +342,8 @@ local function Tick(self)
         self:Hide()
         return
     end
+    -- (M2) the driver did this frame's portion before it went: the own frames begin with the next one
+    if handAt == GetTime() then return end
     Work(Clock() + BUDGET)
 end
 -- (0.2.6-terrain2) measured by /gcr perf on as the part "Terrain" (Perf.lua; off, the wrapper only passes it on)
@@ -350,13 +358,18 @@ function ns.TerrainTick() frame:GetScript("OnUpdate")(frame) end
 --   left (true) or not (false: nothing asked for, ready, failed or switched off).
 --   ns.TerrainSetDriver(on): on - the loader's own frame does nothing (it is hidden); off - the loader drives itself
 --   again (its own portion of BUDGET, a frame at most 2 ms). A job goes on where it was when the driver changes.
--- One call a frame is the driver's to keep: Terrain.lua does not count frames.
+-- One call a frame is the driver's to keep: Terrain.lua does not count the driver's calls. Only the frame of a
+-- handover is locked here (M2): where the loader's own frame has done its portion, the driver's call in that same
+-- frame does nothing and says that work is left - and the other way round (Tick).
 ns.TerrainStep = Wrap("Terrain", function(deadline)
     if type(deadline) ~= "number" then return job ~= nil end
+    if handAt == GetTime() then return job ~= nil end
     return Work(deadline)
 end)
 function ns.TerrainSetDriver(on)
-    driver = on and true or false
+    on = on and true or false
+    if on ~= driver and workedAt == GetTime() then handAt = workedAt end
+    driver = on
     if driver then
         frame:Hide()
     elseif job then
@@ -366,16 +379,44 @@ end
 
 -- the player's zone; (R1 M2) on to a city or a refused map, the player's job ends here - no work and no "ready"
 -- after it (a zone already unpacked stays: back from a short city visit it is there)
-frame:SetScript("OnEvent", Wrap("Terrain", function(self)
-    local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
-    if not map then return end
+-- (0.2.6-t2, Sven's live test of m3) The zone events alone are not enough: ZONE_CHANGED_NEW_AREA comes at the border
+-- of the areas, and the client's map of the player's place may still be the old one then (or none) - it changes
+-- later without any event, and the new zone was unpacked only with the next such event, minutes later. So the
+-- player's map is also looked at once a second (watch, below); seenMap is the map last acted on.
+-- ((t2d R2-M1) seenMap is nil whenever the player's zone is not looked after: the client gave no map, or the
+-- switches went off and took the job and the unpacked zone with them - so the look takes the same map again.
+-- (R2-N1) A look that found another map hands it on: the client is asked once.)
+local seenMap
+local function PlayerMap(self, _, map)
+    if type(map) ~= "number" then map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player") end
+    if not map then
+        seenMap = nil
+        return
+    end
+    seenMap = map
     if not Request(map, true) and job and job.player then
         job = nil
-        self:Hide()
+        frame:Hide()
     end
-end))
+end
+frame:SetScript("OnEvent", Wrap("Terrain", PlayerMap))
 frame:RegisterEvent("PLAYER_ENTERING_WORLD")
 frame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+-- The look, each frame: at most once a second the client is asked for the player's map; another one than the last
+-- acted on is taken as the events are. Nothing while the switches are off (their change asks for itself).
+local WATCH_SECONDS = 1
+local watch, watchedAt = CreateFrame("Frame"), nil
+local function Watch()
+    local now = GetTime()
+    if watchedAt and now >= watchedAt and now - watchedAt < WATCH_SECONDS then return end
+    watchedAt = now
+    if not ns.TerrainEnabled() then return end
+    local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+    if map and map ~= seenMap then PlayerMap(nil, nil, map) end
+end
+watch:SetScript("OnUpdate", Watch)
+-- for the tests: one frame's look, as the game calls it
+function ns.TerrainWatch() Watch() end
 
 ---------------------------------------------------------------------------
 -- The class of the step from square (tx, ty) of the zone mapID in the direction dir (Paths.lua's), or nil: the
@@ -418,9 +459,10 @@ end
 function ns.TerrainOptionChanged()
     if ns.TerrainEnabled() then
         local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+        seenMap = map or nil
         if map then Request(map, true) end
     else
-        job, ready = nil, nil
+        job, ready, seenMap = nil, nil, nil
         frame:Hide()
     end
 end
@@ -468,7 +510,7 @@ function ns.TerrainDiag()
         print(("  unpacking: %s (%d), row %d of %d, %d frames so far"):format(Name(job.map), job.map, job.row, job.z.h, job.frames))
     end
     if lastFailed then print(("  failed: %s (%d) - %s"):format(Name(lastFailed.map), lastFailed.map, lastFailed.err)) end
-    print(("  option \"Route around terrain (estimated)\": %s - the loader follows it, the route does not use the terrain yet%s"):format(
+    print(("  option \"Route around terrain (estimated)\": %s - the loader follows it, and the route line and the arrow lead around what it marks as impassable (estimated)%s"):format(
         ns.TerrainOptionOn() and "on" or "off",
         (ns.db and ns.db.routeWaysOff) and " (\"Route line and arrow follow your ridden paths\" is off: nothing is unpacked)" or ""))
 end

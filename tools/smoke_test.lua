@@ -32935,6 +32935,9 @@ end)
 -- 0.2.6-t2b for T2 with 0.2.6-m2 merged in and the integration test with the loader.
 -- 0.2.6-m3 for the terrain T2 (0.2.6-t2b) merged into dev-0.2.6 on 0.2.6-m2.
 -- 0.2.6-karte1 for the world map's opening (our pins off the library at the closing) and the options' space, on 0.2.6-m3.
+-- 0.2.6-t2c for the fixes of Codex' build check of T2 (M1, M2, N1, N2) on 0.2.6-m3.
+-- 0.2.6-t2d for the loader following the player's map (Sven's live test of 0.2.6-m3).
+-- 0.2.6-t2e for the fixes of Codex' check of 0.2.6-t2d (R2-M1, R2-M2, R2-M3, R2-N1).
 -- No What's new window for them - not after the release 0.2.4 either (its window is not shown again), and not after
 -- 0.2.3 (a test build has no What's new of its own): 0.2.5, its changelog and its What's new come with its release commit.
 step("Version 0.2.6-karte1: the TOC says it, /gcr shows it, no What's new window after 0.2.6-m3, 0.2.6-t2b, 0.2.6-m2, 0.2.6-t2a, 0.2.6-luft2, 0.2.6-m1c, 0.2.6-terrain2, 0.2.6-m1b, 0.2.6-m1, 0.2.6-luft1, 0.2.6-terrain1, 0.2.6-pins6, 0.2.6-pins5, 0.2.6-pins4, 0.2.6-pins3, 0.2.6-pins2, 0.2.6-pins1, 0.2.6-s4a4-4, 0.2.6-s4a4-3, 0.2.6-s4a4-2, 0.2.6-a1, 0.2.5-a10, 0.2.5-a9, 0.2.5-a8, 0.2.5-a7, 0.2.5-a6, 0.2.5-a5, 0.2.5-a4, 0.2.5-a3, 0.2.5-a2, 0.2.5-a1, 0.2.4, 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0, 0.1.23", function()
@@ -37711,6 +37714,149 @@ step("Ways 0.2.4: the run window says what the line follows - your ridden ways, 
     if not ok then error(err, 0) end
 end)
 
+-- (0.2.6-t2, Sven's live test of 0.2.6-m3) In the game /gcr perf showed "longest step 1.03 ms", with the world map
+-- open 2.10 ms: the game's Lua is several times slower than this one, and a dot put on a map is HereBeDragons' work
+-- and the frames' there, not a table entry as in the mock. Here the test's clock is that game: a piece of work
+-- 0.0005 ms (the "build" clock - what LuaJIT without its compiler, five times slowed, takes for a piece of the
+-- search or the build: tools/ways_shared_sim.lua slow=5), a dot put on a map 0.065 ms (Sven's numbers: steps of 16
+-- dots took 1.03 ms on the minimap alone and 2.10 ms on both maps), one taken off 0.002 ms (the library's table
+-- work; not measured in the game), a point put into world yards 0.004 ms. The limits hold all the same - no step above 0.25 ms, no frame above 1.0 ms - for
+-- the build, the search, the way's points, its thread, its dots on both maps, a change of node and the dots taken off.
+step("Ways 0.2.6-t2: a clock five times as slow, the maps' work dear - no step above 0.25 ms, no frame above 1.0 ms: build, search, points, thread, dots on both maps, another node, dots off", function()
+    local Core = ns.WaysCore
+    local HBD = LibStub("HereBeDragons-2.0")
+    local P = LibStub("HereBeDragons-Pins-2.0")
+    local e = {}
+    -- a square wave: 3 east, 2 north, 3 east, 2 south, ... - a long way with a bend at every turn
+    local wave = { 1, 1, 1, "n", "n", 1, 1, 1, "s", "s" }
+    local sq, x, y = { { 10, 20 } }, 10, 20
+    for i = 1, 300 do
+        local m = wave[(i - 1) % 10 + 1]
+        if m == "n" then y = y + 1 elseif m == "s" then y = y - 1 else x = x + 1 end
+        sq[#sq + 1] = { x, y }
+    end
+    WAYS.Ride(e, sq)
+    local W = WAYS.World(e)
+    local keep = { conv = HBD.GetWorldCoordinatesFromZone, mark = Core.mark, create = CreateFrame }
+    local names = { "AddMinimapIconWorld", "AddWorldMapIconWorld", "RemoveMinimapIcon", "RemoveWorldMapIcon", "RemoveAllWorldMapIcons", "RemoveAllMinimapIcons" }
+    for _, name in ipairs(names) do keep[name] = P[name] end
+    local ok, err = pcall(function()
+        W.Clock("build")
+        local d = ns.WaysDiag()
+        local base = d.ops
+        ns.WaysClock = function() return (d.ops - base) * 0.0005 + W.extra end
+        local on, off = 0, 0
+        for _, name in ipairs(names) do
+            local fn, add = keep[name], name:find("^Add") ~= nil
+            P[name] = function(...)
+                if add then
+                    on = on + 1
+                    W.extra = W.extra + 0.065
+                else
+                    off = off + 1
+                    W.extra = W.extra + 0.002
+                end
+                return fn(...)
+            end
+        end
+        HBD.GetWorldCoordinatesFromZone = function(...)
+            W.extra = W.extra + 0.004
+            return keep.conv(...)
+        end
+        -- (a dot made anew: its two frames cost as much as putting it on the two maps)
+        CreateFrame = function(...)
+            W.extra = W.extra + 0.065
+            return keep.create(...)
+        end
+        -- every step: its kind counted, the dots it put on the maps, the longest of each kind
+        local kinds, longest, worst, dotsIn, onAt, offAt, other = {}, {}, nil, 0, 0, 0, {}
+        Core.mark = function(kind, used, ms)
+            if kind and kind >= 0 then
+                local k = kind % 1000
+                k = k >= 200 and k or (k >= 100 and 100 or 0)
+                kinds[k] = (kinds[k] or 0) + 1
+                if ms > (longest[k] or 0) then longest[k] = ms end
+                if ms > 0.25 + 1e-9 and not worst then worst = ("kind %d, %d pieces of work, %.3f ms"):format(kind, used, ms) end
+                if k == 202 then dotsIn = dotsIn + (on - onAt) end
+            end
+            -- (what is not a step: a way in from outside (nil), the end of the work frame (-1), the loader (-5))
+            if (kind == nil or kind == -1 or kind == -5) and ms and ms > (other.ms or 0) then
+                other.ms, other.what = ms, ("%s: %.3f ms with %d dots put on and %d calls taking off"):format(tostring(kind), ms, on - onAt, off - offAt)
+            end
+            onAt, offAt = on, off
+        end
+        ns.WaysPerf(true)
+        -- (the world map closed at first: the dots beyond the minimap's reach are on no map and cost next to nothing -
+        -- a row of them must not let the step's setting grow; then the map opens and every dot is put on it)
+        WorldMapFrame:Hide()
+        local work = select(7, ns.WaysState())
+        local workFn = work:GetScript("OnUpdate")
+        local frames = 0
+        -- frames of a sixtieth of a second, the work frame called in each as the game does, until `done` says so
+        local function Frames(most, done)
+            for _ = 1, most do
+                advance(1 / 60)
+                if work:IsShown() then workFn(work, 1 / 60) end
+                frames = frames + 1
+                assert(not worst, "a step above 0.25 ms: " .. tostring(worst))
+                assert(d.peak <= 1.0 + 1e-9, ("a frame of %.3f ms after %d frames; the longest piece that is not a step - %s"):format(d.peak, frames, tostring(other.what)))
+                if done() then return true end
+            end
+            return false
+        end
+        local function Drawn()
+            local head = select(3, ns.RouteWaysHead())
+            return W.Read().state == "net" and ns.WaysDisplay().kind == "thread" and not head.job and head.n > 0
+        end
+        W.At(sq[1][1], sq[1][2])
+        W.Run({ W.Node(sq[#sq][1], sq[#sq][2]) }, 0)
+        assert(Frames(3000, Drawn), ("the way to the far node is never drawn: %s, shown as %s (%d late, %d given up, %d builds, %d over, %d requests, net ready %s, fin %s; steps: %s)"):format(W.Read().state, tostring(ns.WaysDisplay().kind), d.late, d.cancelled, d.builds, d.over, d.requests, tostring(select(2, ns.WaysState()).ready), tostring(ns.WaysState() and ns.WaysState().fin), (function() local s = {} for k, v in pairs(kinds) do s[#s + 1] = k .. "=" .. v end return table.concat(s, " ") end)()))
+        local closed = { on = on, dots = dotsIn, steps = kinds[202] or 0 }
+        assert(closed.steps >= 5 and closed.dots >= 5, ("the map closed: the way's dots on the minimap came in steps of their own: %d dots in %d steps"):format(closed.dots, closed.steps))
+        WorldMapFrame:Show()
+        local since = frames
+        assert(Frames(3000, function() return frames - since >= 20 and Drawn() end), "the way is never drawn on the world map opened")
+        local first = on
+        assert(dotsIn - closed.dots >= 40 and (kinds[202] or 0) - closed.steps >= 10, ("the map opened: the way's dots came in steps of their own: %d dots in %d steps"):format(dotsIn - closed.dots, (kinds[202] or 0) - closed.steps))
+        assert((kinds[0] or 0) > 0 and (kinds[100] or 0) > 0 and (kinds[200] or 0) > 0 and (kinds[204] or 0) > 0, "test setup: steps of the build, the search, the points and the thread")
+        -- another node, nearer: the way before goes at once, the new one comes; its dots, and the old ones off the maps
+        ns.StopRun(true)
+        W.Run({ W.Node(sq[120][1], sq[120][2]) }, 0)
+        assert(Frames(3000, Drawn), "the way to the nearer node is never drawn")
+        assert(on > first, "test setup: dots of the second way")
+        ns.StopRun(true)
+        Frames(600, function() return not work:IsShown() end)
+        assert(off > 0, "test setup: dots were taken off the maps")
+        assert(d.step <= 0.25 + 1e-9 and d.peak <= 1.0 + 1e-9, ("the longest step %.3f ms, the largest frame %.3f ms"):format(d.step, d.peak))
+        -- /gcr paths diag says which kind of step was the longest (/gcr perf only how long), and what part of the
+        -- largest frame its steps were
+        local said, keepPrint = {}, print
+        print = function(s) said[#said + 1] = tostring(s) end
+        local okDiag, errDiag = pcall(ns.WaysTerrainDiag)
+        print = keepPrint
+        assert(okDiag, errDiag)
+        local line = said[#said] or ""
+        local ms, kind, name, pieces = line:match("steps %(since /gcr perf on or its reset%): the longest step ([%d%.]+) ms %- kind (%d+) %(([%a ]+)%), (%d+) pieces of work; the longest of each kind: ")
+        assert(ms and math.abs(tonumber(ms) - d.step) < 0.006 and tonumber(pieces) > 0, "/gcr paths diag, the steps' line: " .. line)
+        assert(({ build = true, search = true, points = true, thread = true, terrain = true, ["dots on"] = true, ["dots off"] = true, ["rest check"] = true })[name], "the kind's name: " .. tostring(name))
+        local fr, st = line:match("the largest frame ([%d%.]+) ms, ([%d%.]+) ms of it steps")
+        assert(fr and math.abs(tonumber(fr) - d.peak) < 0.006 and tonumber(st) <= tonumber(fr) + 1e-9, "the largest frame and its steps' part: " .. line)
+        assert(line:find("202 (dots on) ", 1, true), "the dots' steps among the five longest kinds: " .. line)
+        local t = {}
+        for _, k in ipairs({ 0, 100, 200, 201, 202, 203, 204 }) do
+            if kinds[k] then t[#t + 1] = ("%d: %d steps, the longest %.3f ms"):format(k, kinds[k], longest[k]) end
+        end
+        note("MEASURE S1 slow clock", ("%d frames; %d dots put on the maps, %d of them in steps of kind 202, %d calls taking dots off; step %.3f ms, frame %.3f ms; by kind - %s"):format(
+            frames, on, dotsIn, off, d.step, d.peak, table.concat(t, "; ")))
+    end)
+    Core.mark = keep.mark
+    HBD.GetWorldCoordinatesFromZone, CreateFrame = keep.conv, keep.create
+    for _, name in ipairs(names) do P[name] = keep[name] end
+    WorldMapFrame:Hide()
+    W.Done()
+    if not ok then error(err, 0) end
+end)
+
 step("Ways 0.2.4: /gcr perf on has a part 'Ways' and, at the end of its line, the largest sum of all S1 work in one frame, the longest step, and how often a way was asked for, given up, late or dropped, a net built or over its limits, a way taken back at once - counted from the start of the minute (S1 W7)", function()
     local W = WAYS.World(WAYS.U())
     local ok, err = pcall(function()
@@ -38351,7 +38497,78 @@ step("Ways 0.2.4 S1.1 B1: the maps and the arrow show the centre line of the way
                 advance(0.1)
                 assert(wh.job and wh.pub == r.pub, "test setup: a drawing under way")
                 keepStep(3) -- (the first step takes the world map's dots off in one call)
-                keepStep(3)
+                -- (Codex' check of 0.2.6-t2d, R2-M2) At the border of the dots there are: one pair is made, the next
+                -- one is not. A step of three pieces of work never does more than three - calls to the maps and
+                -- frames made together: the pair that is there goes on both maps (two), and the next pair is made in
+                -- the step after, not in the room that is left (it was two calls and two frames: 0.260 ms).
+                do
+                    local pool, poolMini = ns.RouteWaysHead()
+                    if not pool[1] then keepStep(1) end
+                    assert(pool[1] and wh.job and wh.top == 0, "test setup: one pair of dots made, none placed yet")
+                    local saved, savedMini = {}, {}
+                    for k = 2, #pool do
+                        saved[k], savedMini[k] = pool[k], poolMini[k]
+                        pool[k], poolMini[k] = nil, nil
+                    end
+                    local made, create = 0, CreateFrame
+                    CreateFrame = function(...)
+                        made = made + 1
+                        return create(...)
+                    end
+                    local most, both, grown, seq = 0, false, 0, {}
+                    local okP, errP = pcall(function()
+                        for _ = 1, 8 do
+                            local adds0, made0 = T.adds.world + T.adds.mini, made
+                            keepStep(3)
+                            local adds, new = T.adds.world + T.adds.mini - adds0, made - made0
+                            seq[#seq + 1] = adds .. "+" .. new
+                            if adds + new > most then most = adds + new end
+                            if adds == 2 then both = true end
+                            grown = grown + new
+                        end
+                    end)
+                    CreateFrame = create
+                    for k, f in pairs(saved) do
+                        if not pool[k] then pool[k], poolMini[k] = f, savedMini[k] end
+                    end
+                    assert(okP, errP)
+                    assert(both and grown >= 4, "test setup: dots on both maps, and pairs made anew (calls+frames a step: " .. table.concat(seq, " ") .. ")")
+                    assert(most <= 3, ("a step of three pieces of work did %d (calls to the maps + frames made, step by step: %s)"):format(most, table.concat(seq, " ")))
+                    -- ((0.2.6-t2e) ... and a step of ONE piece of work does one: a dot goes on the world map in one
+                    -- step and on the minimap in the next, a pair of dots is made frame by frame - where the clock
+                    -- says that one call is all a step has room for, a step is one call, not two)
+                    saved, savedMini = {}, {}
+                    for k = wh.top + 2, #pool do
+                        saved[k], savedMini[k] = pool[k], poolMini[k]
+                        pool[k], poolMini[k] = nil, nil
+                    end
+                    made, most, grown, seq = 0, 0, 0, {}
+                    local placed, world0, mini0 = 0, T.adds.world, T.adds.mini
+                    CreateFrame = function(...)
+                        made = made + 1
+                        return create(...)
+                    end
+                    okP, errP = pcall(function()
+                        for _ = 1, 12 do
+                            local adds0, made0 = T.adds.world + T.adds.mini, made
+                            keepStep(1)
+                            local adds, new = T.adds.world + T.adds.mini - adds0, made - made0
+                            seq[#seq + 1] = adds .. "+" .. new
+                            if adds + new > most then most = adds + new end
+                            placed, grown = placed + adds, grown + new
+                        end
+                    end)
+                    CreateFrame = create
+                    for k, f in pairs(saved) do
+                        if not pool[k] then pool[k], poolMini[k] = f, savedMini[k] end
+                    end
+                    assert(okP, errP)
+                    assert(T.adds.world - world0 >= 2 and T.adds.mini - mini0 >= 2 and grown >= 2, "test setup: dots on both maps and frames made, one piece a step (" .. table.concat(seq, " ") .. ")")
+                    assert(most <= 1, ("a step of one piece of work did %d (calls to the maps + frames made, step by step: %s)"):format(most, table.concat(seq, " ")))
+                    assert(math.abs((T.adds.world - world0) - (T.adds.mini - mini0)) <= 1, "every dot put on the world map came on the minimap in the step after")
+                end
+                -- ((0.2.6-t2) a step's work is counted in calls to the maps: a dot made anew and put on both maps is four)
+                for _ = 1, 4 do keepStep(8) end
                 assert(wh.job and wh.top >= 3 and #T.Seen("world") >= 3, "test setup: a drawing half done")
                 local core = Nav().core
                 local pub, gen = r.pub, core.gen
@@ -40955,7 +41172,8 @@ step("Ways 0.2.4 a13: the first step of a stage in a new build or search does ha
     local function Check(before, job, what)
         for _, kind in ipairs(job.order) do
             local l, b = job.by[kind], before and before.by[kind]
-            if b and b[#b] >= 32 then
+            -- ((0.2.6-t2) a kind starts at 8 pieces now, not at 32: the stages that came to 8 or more are looked at)
+            if b and b[#b] >= 8 then
                 checked = checked + 1
                 -- (the setting it ended with: its last step's budget or one more where it had come to its mark - the clock's
                 -- rounding -, else a quarter more at the most)
@@ -42214,6 +42432,8 @@ for _, part in ipairs({
     { "enabled", "for T2: ns.TerrainEnabled and the loader follow the terrain switch and the S1 switch - off: no unpacking, the job ends, the zone goes; on: the player's zone" },
     { "perf", "for T2: /gcr perf on has a part Terrain with the loader's frames" },
     { "driver", "T2 Nachtrag 2 B: ns.TerrainStep keeps its absolute deadline, also with the first look late; with a driver the own frame does nothing; the driver switched while unpacking - nothing lost, nothing twice" },
+    -- (0.2.6-t2, Sven's live test of m3) the player's zone is followed without waiting for the next zone event
+    { "follow", "the player's map changes without a zone event (the event came while the client still gave the old map), no run: asked for within seconds and unpacked by the loader's own frame; a city; the switch off; one look a second" },
 }) do
     step("Terrain T1: " .. part[1] .. " - " .. part[2], function()
         assert(loadfile(ROOT .. "/tools/terrain_test.lua"))()(part[1], { ns = ns, fire = fire, slash = slash, advance = advance, player = player,

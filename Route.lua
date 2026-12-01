@@ -1356,7 +1356,7 @@ local function WaysHideRaw()
         waysWorld[i].tex:Hide()
         waysMini[i].tex:Hide()
     end
-    wh.top, wh.n, wh.first, wh.job, wh.pub = 0, 0, 1, false, -1
+    wh.top, wh.n, wh.first, wh.job, wh.pub, wh.half = 0, 0, 1, false, -1, nil
     -- (the straight head is drawn at the next head tick, as it was)
     local run = ns.run
     if run then run.headX = nil end
@@ -1382,7 +1382,7 @@ local function WaysStep(ops)
         local run = ns.run
         local way = run and ns.WaysRead(run)
         if not (way and way.state == "net" and not way.straight and way.pub == wh.pub) then
-            wh.job = false
+            wh.job, wh.half = false, nil
             return 1
         end
         if wh.i == 0 and wh.world and wh.worldReg then
@@ -1402,7 +1402,16 @@ local function WaysStep(ops)
         -- ((luft1) the faint stretches, gone through by an index as the dots go forwards)
         local st = way.style
         local sa, sb, sn, si = st and st.a, st and st.b, st and st.n or 0, wh.si
-        local used = 0
+        local used, free = 0, 0
+        -- ((0.2.6-t2e) the dot the step before put on the world map alone: on the minimap now, its second call)
+        if wh.half then
+            local m = waysMini[wh.half]
+            HBDPins:AddMinimapIconWorld(WAYS_REF, m, wh.instance, wh.hx, wh.hy, false)
+            if wh.half > wh.reg then wh.reg = wh.half end
+            m.tex:Show()
+            wh.half = nil
+            used = 1
+        end
         while used < ops do
             -- (0.2.4 a7, S1.1 B1) no more points put into world yards in this step than Ways.lua allows (16)
             if ns.WaysMapFull and ns.WaysMapFull() then break end
@@ -1425,12 +1434,43 @@ local function WaysStep(ops)
             local len = cum[s + 1] - cum[s]
             local t = len > 0 and (arc - cum[s]) / len or 0
             local x, y = wx[s] + (wx[s + 1] - wx[s]) * t, wy[s] + (wy[s + 1] - wy[s]) * t
+            -- ((0.2.6-t2, Sven's live test of m3) A step's work is counted in calls to the maps, not in dots: a
+            -- dot on both maps is two pieces of work, one on a single map one. A dot that no longer fits into the
+            -- step waits for the next one - but a step always places one dot. A dot that does not exist yet is
+            -- made first, two pieces of work of its own: made in one step, put on the maps in the next if need be.
+            -- A dot on no map (the world map closed, beyond the minimap's reach) is no piece of work - it cost
+            -- next to nothing, and counted, a row of them made the step's setting grow until 16 and more dots
+            -- were put on the maps in one step; eight of them at the most in a step.)
+            -- ((t2d R2-M2) ... and only where the step has room: after a dot put on both maps in a step of three
+            -- pieces, the next dot's frames are made in the step after, not in the one piece left. (t2e) Frame by
+            -- frame: each of the two is one piece of work, so a step of one piece makes one.)
+            if not waysWorld[i + 1] then
+                if used > 0 and used + 1 > ops then break end
+                waysWorld[i + 1] = MakeDot()
+                used = used + 1
+                if used >= ops then break end
+            end
+            if not waysMini[i + 1] then
+                if used > 0 and used + 1 > ops then break end
+                waysMini[i + 1] = MakeDot(true)
+                used = used + 1
+                if used >= ops then break end
+            end
+            local onMini = wh.mini and arc <= wh.miniArc and (not clear or clear(x, y))
+            local cost = (wh.world and 1 or 0) + (onMini and 1 or 0)
+            -- ((t2e) a step of one piece of work and a dot for both maps: the world map now, the minimap in the
+            -- next step (wh.half) - one call a step where the clock leaves room for no more)
+            local later = false
+            if cost == 0 then
+                if free >= 8 then break end
+                free = free + 1
+            elseif used > 0 and used + cost > ops then
+                break
+            elseif cost == 2 and ops < 2 then
+                later = true
+            end
             i = i + 1
             local w, m = waysWorld[i], waysMini[i]
-            if not w then
-                w, m = MakeDot(), MakeDot(true)
-                waysWorld[i], waysMini[i] = w, m
-            end
             w:SetSize(style.map, style.map)
             m:SetSize(style.mini, style.mini)
             local alpha = pale and PALE_ALPHA or DOT_ALPHA
@@ -1444,16 +1484,18 @@ local function WaysStep(ops)
             else
                 w.tex:Hide()
             end
-            if wh.mini and arc <= wh.miniArc and (not clear or clear(x, y)) then
+            if onMini and not later then
                 HBDPins:AddMinimapIconWorld(WAYS_REF, m, wh.instance, x, y, false)
                 if i > wh.reg then wh.reg = i end
                 m.tex:Show()
             else
                 m.tex:Hide()
+                if later then wh.half, wh.hx, wh.hy = i, x, y end
             end
             if i > wh.top then wh.top = i end
             arc = arc + spacing
-            used = used + 1
+            used = used + (later and 1 or cost)
+            if later then break end
             end
         end
         wh.i, wh.arc, wh.s, wh.si = i, arc, s, si
@@ -1493,7 +1535,7 @@ local function WaysStart(way, instance)
     -- (the node's own pin stays clear, as with the straight head)
     wh.endArc, wh.miniArc = math.min(b.cum[last], b.len - 6), b.cum[lastMini]
     wh.arc = (math.floor((way.pos + 4) / wh.spacing) + 1) * wh.spacing
-    wh.i, wh.s, wh.job = 0, way.seg, true
+    wh.i, wh.s, wh.job, wh.half = 0, way.seg, true, nil
     wh.si, wh.srev = 1, way.srev
     wh.seg, wh.at = way.seg, way.pos
     if ns.WaysWork then ns.WaysWork() end
