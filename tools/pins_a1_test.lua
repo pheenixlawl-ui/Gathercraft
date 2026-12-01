@@ -4,8 +4,8 @@
 --
 -- The rule (Pins.lua): with the world map open on a zone or below, exactly the node pins of that map and of the maps
 -- whose parent chain in HereBeDragons' own map table leads to it are registered (with the grey reports of them); on a
--- continent, the world, no map: none; the map closed: what was registered stays; before the first opening after the
--- login: none. The minimap as before: the zone you are in. A dirty map (an import done, a grey report, a change while
+-- continent, the world, no map: none; the map closed: none (0.2.6-karte1: the closing takes all of ours off in one
+-- call); before the first opening after the login: none. The minimap as before: the zone you are in. A dirty map (an import done, a grey report, a change while
 -- closed, a build broken off) is finished in portions of at most 2 ms of A1 work a frame.
 --
 -- The world of these tests: maps 9100 (a zone) with 9101 (a micro map below it) and 9102 (a floor: known to

@@ -867,8 +867,9 @@ end
 --       library would show on it; whether one really shows is still the
 --       library's to say;
 --     a continent, the world, the cosmic map, no map: none (one call);
---     the world map closed: what was registered stays (one zone with its
---       maps): the same map opened again builds nothing;
+--     the world map closed: none - the closing takes all of ours off in
+--       one call (0.2.6-karte1: the library shows every pin it holds at an
+--       opening, at once); opened again, the window builds them anew;
 --     before the first opening after the login: none.
 --   One place does it, Reconcile: it compares what is wanted (the map) with
 --   what is registered and does what is missing. The maps with work to do
@@ -2249,9 +2250,9 @@ local function SetRoot(m)
 end
 
 -- The one place that decides what the world map has: while it is open, the wanted map against the registered one,
--- then the work that is left (its first portion now). Closed: nothing - what is registered stays, the marks wait
--- (0.2.6 A1 R1, Codex M4: no call to the library while it is closed; the pins of the old state are hidden before
--- anything is drawn - WorldPinShown -, the ones still wanted taken again where they are, the rest taken off).
+-- then the work that is left (its first portion now). Closed: nothing - the marks wait (0.2.6 A1 R1, Codex M4: no
+-- call to the library while it is closed - since 0.2.6-karte1 the closing has taken all of ours off in one call,
+-- world.CloseOff; the pins of the old state are hidden before anything is drawn - WorldPinShown -, the rest goes).
 local function Reconcile()
     if not (ns.db and HBDPins) or loginHold then return end
     if not WorldOpen() then return end
