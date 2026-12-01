@@ -14,8 +14,9 @@ local floor = math.floor
 --   the buffer together, see there). Nothing is decoded in the event: the
 --   work frame (WaysSend.lua's S.Frame, within WaysSync's 0.5 ms a frame) decodes a message in bites, all
 --   or nothing, reserves its steps on the sender's account and takes its pieces in, in bites.
---   Accounts, by the sender's code (24 bits, WaysIdentity.lua), per session of the receiver: 300 steps in
---   a sliding 60 s (by the time the message came) and 3,000 a day. At most 200 accounts a session; with
+--   Accounts, by the sender's code (24 bits, WaysIdentity.lua), per session of the receiver: 480 steps in
+--   a sliding 60 s (by the time the message came) and 6,000 a day (0.2.6-grenzen1; were 300 and 3,000 - 480: a
+--   sender's two full messages of 240 at the window's edge go through). At most 200 accounts a session; with
 --   all 200 taken every new code stays out until the session ends (midnight frees none: it only empties
 --   the days' counters; the 60 s go on over it). Counted are the steps as they were sent - a piece sent
 --   twice in one message counts twice and is stored once. The steps are reserved when the message is
@@ -51,8 +52,8 @@ ns.WaysReceive = R
 
 local LIMITS = {
     window = 10,                     -- W in a second window
-    minute = 60, minuteSteps = 300,  -- steps per sender in a sliding 60 s
-    daySteps = 3000,                 -- steps per sender a day
+    minute = 60, minuteSteps = 480,  -- steps per sender in a sliding 60 s
+    daySteps = 6000,                 -- steps per sender a day
     accounts = 200,                  -- senders a session
     buffer = 20, age = 30,           -- messages waiting, and for how long (s)
     burst = 60,                      -- (0.2.5 a8, R2-M1) P/W told apart in one frame; the ones after: dropped as a burst

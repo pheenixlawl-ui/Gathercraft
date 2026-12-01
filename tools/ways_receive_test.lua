@@ -526,7 +526,8 @@ return function(part, env)
             assert(#fails == 0, #fails .. " case(s) wrong:\n" .. table.concat(fails, "\n"))
         end)
     elseif part == "quota" then
-        -- (F3 §5.2, F4 §D, F4.2 Nr. 3) The senders' accounts: 300 steps in a sliding 60 s, 3,000 a day, 200 accounts a
+        -- (F3 §5.2, F4 §D, F4.2 Nr. 3) The senders' accounts: 480 steps in a sliding 60 s, 6,000 a day (0.2.6-grenzen1;
+        -- were 300 and 3,000 - the same scenarios, the mock's clock moved as before), 200 accounts a
         -- session; reserved at the check, booked at the take-over, given back at an abort; the steps as they were sent
         run(function()
             local X = "Quota-Forever"
@@ -544,60 +545,61 @@ return function(part, env)
                 settle()
                 return dropped(zero)
             end
-            assert(R.LIMITS.minuteSteps == 300 and R.LIMITS.daySteps == 3000 and R.LIMITS.accounts == 200 and R.LIMITS.minute == 60
+            assert(R.LIMITS.minuteSteps == 480 and R.LIMITS.daySteps == 6000 and R.LIMITS.accounts == 200 and R.LIMITS.minute == 60
                 and R.LIMITS.window == 10 and R.LIMITS.buffer == 20 and R.LIMITS.age == 30, "the limits are not the concept's")
-            -- 1. 300 in a sliding 60 s: 240, a second later 60 - full; the next step is dropped without a look at it,
-            -- until the 240 are 60 s old; then 240 more do not fit beside the 60 and the 1 (301)
+            -- 1. 480 in a sliding 60 s: 240, a second later 240 - full; the next step is dropped without a look at it,
+            -- until the first 240 are 60 s old; then 240 more do not fit beside the second 240 and the 1 (481)
             advance(1.5)
             assert(send(row(1434, 0, 1, 240)) == "" and minute() == 240, "240 steps")
             advance(1)
-            assert(send(row(1434, 0, 2, 60)) == "" and minute() == 300 and day() == 300, "60 more: " .. minute())
+            assert(send(row(1434, 0, 2, 240)) == "" and minute() == 480 and day() == 480, "240 more: " .. minute())
             advance(1)
             local decodes, begin = 0, W.DecodeBegin
             W.DecodeBegin = function(...) decodes = decodes + 1 return begin(...) end
             local said = send(row(1434, 0, 3, 1))
             W.DecodeBegin = begin
-            assert(said == "quota 1" and decodes == 0, ("the 301st step: %s, %d looks at the message"):format(said, decodes))
+            assert(said == "quota 1" and decodes == 0, ("the 481st step: %s, %d looks at the message"):format(said, decodes))
             advance(57.9) -- (59.9 s after the 240)
             assert(send(row(1434, 0, 3, 1)) == "quota 1", "59.9 s after the 240: not dropped")
             advance(0.2)
-            assert(send(row(1434, 0, 3, 1)) == "" and minute() == 61, "60.1 s after the 240: " .. minute())
-            assert(send(row(1434, 0, 4, 240)) == "quota 1" and minute() == 61, "240 beside 61: taken")
+            assert(send(row(1434, 0, 3, 1)) == "" and minute() == 241, "60.1 s after the 240: " .. minute())
+            assert(send(row(1434, 0, 4, 240)) == "quota 1" and minute() == 241, "240 beside 241: taken")
             assert(not R.Read(1434, key(0, 4, 5)), "a piece of the message over the limit was stored")
-            advance(1.2) -- (the 60 are 60 s old now)
+            advance(1.2) -- (the second 240 are 60 s old now)
             assert(send(row(1434, 0, 4, 240)) == "" and minute() == 241, "240 beside 1: " .. minute())
-            assert(day() == 541, "the day's steps: " .. day())
+            assert(day() == 721, "the day's steps: " .. day())
 
-            -- 2. 3,000 a day: 240 every 61 s up to 2,880, then 120 (3,000) - the next step is dropped, 61 s later too; the
-            -- next day it is taken
+            -- 2. 6,000 a day: 240 + 240 every 61 s up to 5,760, then 239 and 1 (6,000) - the next step is dropped, 61 s
+            -- later too; the next day it is taken
             fresh()
             advance(61)
             for i = 1, 12 do
-                assert(send(row(1435, 0, i, 240)) == "", "a message of the day " .. i)
+                assert(send(row(1435, 0, 2 * i - 1, 240)) == "" and send(row(1435, 0, 2 * i, 240)) == "", "the messages of the day " .. i)
                 advance(61)
             end
-            -- (2,880 used: 240 more are looked at and do not fit into the day; 120 do)
-            assert(send(row(1435, 0, 13, 240)) == "quota 1" and day() == 2880 and minute() == 0, "240 steps beside 2,880 of the day")
-            assert(send(row(1435, 0, 13, 120)) == "" and day() == 3000, "3,000 steps a day: " .. day())
+            -- (5,760 used: 241 more are looked at and do not fit into the day - as 239 and 2; 239 and then 1 do)
+            assert(send(row(1435, 0, 25, 239)) == "" and day() == 5999 and minute() == 239, "239 steps beside 5,760 of the day")
+            assert(send(row(1435, 0, 26, 2)) == "quota 1" and day() == 5999, "2 steps beside 5,999 of the day")
+            assert(send(row(1435, 0, 26, 1)) == "" and day() == 6000, "6,000 steps a day: " .. day())
             advance(61)
             decodes = 0
             W.DecodeBegin = function(...) decodes = decodes + 1 return begin(...) end
-            said = send(row(1435, 0, 14, 1))
+            said = send(row(1435, 0, 27, 1))
             W.DecodeBegin = begin
-            assert(said == "quota 1" and minute() == 0 and decodes == 0, ("the 3,001st step of the day: %s, %d looks at the message"):format(said, decodes))
-            assert(send(row(1435, 0, 14, 1), "Other-Forever") == "", "another sender on the same day")
+            assert(said == "quota 1" and minute() == 0 and decodes == 0, ("the 6,001st step of the day: %s, %d looks at the message"):format(said, decodes))
+            assert(send(row(1435, 0, 27, 1), "Other-Forever") == "", "another sender on the same day")
             today = today + 1
-            assert(send(row(1435, 0, 14, 1)) == "" and day() == 1, "the next day: " .. day())
+            assert(send(row(1435, 0, 27, 1)) == "" and day() == 1, "the next day: " .. day())
 
             -- 3. (F4 §H) midnight with a 60 s window running: the day's counter is empty, the 60 s go on
             fresh()
             advance(61)
-            assert(send(row(1436, 0, 1, 240)) == "" and send(row(1436, 0, 2, 60)) == "", "300 steps before midnight")
+            assert(send(row(1436, 0, 1, 240)) == "" and send(row(1436, 0, 2, 240)) == "", "480 steps before midnight")
             today = today + 1
             advance(5)
-            assert(send(row(1436, 0, 3, 1)) == "quota 1" and day() == 0, "a step 5 s after midnight, 300 in the last 60 s")
+            assert(send(row(1436, 0, 3, 1)) == "quota 1" and day() == 0, "a step 5 s after midnight, 480 in the last 60 s")
             advance(56)
-            assert(send(row(1436, 0, 3, 1)) == "" and day() == 1 and minute() == 1, "61 s after the 300")
+            assert(send(row(1436, 0, 3, 1)) == "" and day() == 1 and minute() == 1, "61 s after the 480")
 
             -- 4. (F4.2 Nr. 3) 200 accounts: the 201st sender is dropped without a look at its message - over midnight
             -- too, which only empties the days' counters; after the session's end (a login) it may come
@@ -619,7 +621,7 @@ return function(part, env)
             -- (a sender with an account still may; one of them at the day's limit may not)
             assert(send(row(1437, 7, 2, 1), "Account7-Forever") == "", "a sender with an account")
             local a9 = R.Account(id("Account9-Forever"))
-            a9.used = 3000
+            a9.used = R.LIMITS.daySteps
             assert(send(row(1437, 9, 2, 1), "Account9-Forever") == "quota 1", "test setup: an account at the day's limit")
             today = today + 1
             advance(1.01)
@@ -690,35 +692,35 @@ return function(part, env)
             assert(a.reserved == 0 and minute() == 0 and day() == 0 and dump() == "" and db.waysForeign == nil and dropped(zero) == "aborted 1",
                 ("the abort: %d reserved, %d booked, dropped %s"):format(a.reserved, minute(), dropped(zero)))
 
-            -- 6. 298 steps used in the minute, the vector's two reserved and not yet booked: the next W with one step is
-            -- turned away already; after the take-over the account is full (300)
+            -- 6. 478 steps used in the minute, the vector's two reserved and not yet booked: the next W with one step is
+            -- turned away already; after the take-over the account is full (480; 0.2.6-grenzen1, was 298 and 300)
             fresh()
             advance(61)
-            assert(send(row(1434, 0, 1, 240)) == "" and send(row(1434, 0, 2, 58)) == "" and minute() == 298, "298 steps")
+            assert(send(row(1434, 0, 1, 240)) == "" and send(row(1434, 0, 2, 238)) == "" and minute() == 478, "478 steps")
             event(VECTOR2, X)
             untilTaking()
             a = R.Account(x)
-            assert(a.reserved == 2 and minute() == 298, "the two reserved beside 298")
+            assert(a.reserved == 2 and minute() == 478, "the two reserved beside 478")
             zero = drops()
             event(row(1434, 0, 3, 1), X)
             assert(dropped(zero) == "quota 1" and R.Waiting() == 0, "a step while the two are reserved: " .. dropped(zero))
             settle()
-            assert(minute() == 300 and a.reserved == 0 and not R.Read(1434, key(0, 3, 5)), "after the take-over: " .. minute())
+            assert(minute() == 480 and a.reserved == 0 and not R.Read(1434, key(0, 3, 5)), "after the take-over: " .. minute())
             -- (the same with the two given back: then the step fits)
             fresh()
             advance(61)
-            assert(send(row(1434, 0, 1, 240)) == "" and send(row(1434, 0, 2, 58)) == "", "298 steps again")
+            assert(send(row(1434, 0, 1, 240)) == "" and send(row(1434, 0, 2, 238)) == "", "478 steps again")
             event(VECTOR2, X)
             untilTaking()
             slash("ways clear")
             assert(R.Account(x).reserved == 0, "the two not given back")
             local said = send(row(1434, 0, 3, 1))
-            assert(said == "" and minute() == 299, ("a step after the two were given back: %d, dropped %s"):format(minute(), said))
-            -- (299 used and a message of two: it is looked at, and does not fit)
+            assert(said == "" and minute() == 479, ("a step after the two were given back: %d, dropped %s"):format(minute(), said))
+            -- (479 used and a message of two: it is looked at, and does not fit)
             fresh()
             advance(61)
-            assert(send(row(1434, 0, 1, 240)) == "" and send(row(1434, 0, 2, 59)) == "" and send(VECTOR2) == "quota 1" and minute() == 299,
-                "two steps beside 299")
+            assert(send(row(1434, 0, 1, 240)) == "" and send(row(1434, 0, 2, 239)) == "" and send(VECTOR2) == "quota 1" and minute() == 479,
+                "two steps beside 479")
         end)
     elseif part == "origin" then
         -- (order nr. 1, 5; R2-M1) Only a W from the public Sync channel as it is now is taken in; the guild, other
@@ -1947,7 +1949,7 @@ return function(part, env)
             UnitFullName = function(u) if u == "player" then return "Test Player", "Forever" end end
             -- over a sender's limit
             event(row(1435, 0, 1, 240), "Limit-Forever")
-            event(row(1435, 0, 2, 60), "Limit-Forever")
+            event(row(1435, 0, 2, 240), "Limit-Forever") -- (0.2.6-grenzen1: 480 full; was 240 + 60)
             settle()
             event(row(1435, 0, 3, 1), "Limit-Forever")
             -- no account free
@@ -2372,11 +2374,12 @@ return function(part, env)
             settle()
             assert(R.stats.taken == 1 and dropped(zero) == "old 1" and R.Read(1434, key(0, 2, 5)) and not R.Read(1434, key(0, 1, 5)),
                 ("the 30 s from when a message came: %d taken in, dropped %s"):format(R.stats.taken, dropped(zero)))
-            -- c. the sender's minute: 240 steps taken in; 240 more that came 59 s after them do not fit, though
-            -- they are looked at 61 s after them; 240 that came 61 s after them do
+            -- c. the sender's minute: 480 steps taken in (0.2.6-grenzen1; was 240); 240 more that came 59 s after them
+            -- do not fit, though they are looked at 61 s after them; 240 that came 61 s after them do
             begin()
             zero = drops()
             comes(row(1434, 0, 1, 240), "Minute-Forever")
+            comes(row(1434, 0, 4, 240), "Minute-Forever")
             look()
             settle()
             later(59)
@@ -2384,11 +2387,11 @@ return function(part, env)
             later(2)
             look()
             settle()
-            assert(R.stats.taken == 1 and dropped(zero) == "quota 1", ("the minute from when a message came: %d taken in, dropped %s"):format(R.stats.taken, dropped(zero)))
+            assert(R.stats.taken == 2 and dropped(zero) == "quota 1", ("the minute from when a message came: %d taken in, dropped %s"):format(R.stats.taken, dropped(zero)))
             comes(row(1434, 0, 3, 240), "Minute-Forever")
             look()
             settle()
-            assert(R.stats.taken == 2 and dropped(zero) == "quota 1", ("61 s after the first: %d taken in, dropped %s"):format(R.stats.taken, dropped(zero)))
+            assert(R.stats.taken == 3 and dropped(zero) == "quota 1", ("61 s after the first: %d taken in, dropped %s"):format(R.stats.taken, dropped(zero)))
 
             -- 3. a change between a message's coming and the look at it: it never writes
             local function changed(name, change, want, undo)
