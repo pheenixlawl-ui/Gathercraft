@@ -152,6 +152,13 @@ return function(part, H)
             return all(self, ref, ...)
         end
         c.Refresh = Refresh -- (0.2.6-karte1: the library's refresh on its own events, the map open)
+        -- (0.2.6-m1c) a pin's look in sight: its face (m1c), or (0.2.6-karte2) its kind's holder and its icon shown
+        function c.LookSeen(icon)
+            local face, holder = rawget(icon, "face"), rawget(icon, "lookHolder")
+            if face then return face:IsVisible() end
+            if holder then return holder:IsVisible() and rawget(icon.icon, "__shown") ~= false end
+            return true
+        end
         function c.Close()
             if not WorldMapFrame:IsShown() then return end
             c.open = false
@@ -179,7 +186,7 @@ return function(part, H)
         -- in a frame of its own under its kind's holder: Pins.lua's face)
         function c.Seen(n)
             for icon, pin in pairs(c.acq) do
-                if icon.node == n and pin.icon == icon and icon.__shown and c.open and (not icon.face or icon.face:IsVisible()) then return true end
+                if icon.node == n and pin.icon == icon and icon.__shown and c.open and c.LookSeen(icon) then return true end
             end
             return false
         end
@@ -2171,6 +2178,59 @@ return function(part, H)
             fps:Cancel()
             if c then c.Close() c.Restore() end
             cost.add = 0
+            assert(ok, err)
+
+        elseif part == "oneframe" then
+            -- (0.2.6-karte2; Sven's live test of m3 in The Barrens: since m1c a world map pin had three frames of its own - the
+            -- pin, its face under its kind's holder, a frame inside it for the ring's inset - pins3 one.) Wanted: one frame of
+            -- its own a pin; its look (icon, ring, mask) is drawn by its kind's holder; a whole kind off still in the frame of
+            -- the switch (Codex R4-M1 of round 5); a pin of the pool that comes with another kind shows under that kind.
+            local Canvas = H.Canvas
+            local c
+            local ok, err = pcall(function()
+                local herbs, chests, list = {}, {}, {}
+                for i = 1, 200 do herbs[i] = N("o1618", "Peacebloom", "herb", 0.05 + (i % 20) * 0.045, 0.05 + math.floor(i / 20) * 0.08) list[#list + 1] = herbs[i] end
+                for i = 1, 100 do chests[i] = N("o2843", "Battered Chest", "chest", 0.07 + (i % 20) * 0.045, 0.09 + math.floor(i / 20) * 0.08) list[#list + 1] = chests[i] end
+                ns.db.nodes[HERE] = list
+                ns.db.chestsHidden, ns.db.worldPinStyle = nil, nil -- (the pins with their ring: the look of the most)
+                Show(CONTINENT) Done() Close()
+                c = Canvas("before")
+                Stand(HERE, 0.5, 0.5) Rebuild()
+                local frames0 = 0
+                for _, f in ipairs(H.allFrames) do if f.__kind == "Frame" then frames0 = frames0 + 1 end end
+                c.Open(HERE) Done()
+                assert(c.Count(herbs) == 200 and c.Count(chests) == 100, ("test setup: %d herbs, %d chests seen"):format(c.Count(herbs), c.Count(chests)))
+                local pins, extra, parents = 0, 0, {}
+                local frames1 = 0
+                for _, f in ipairs(H.allFrames) do if f.__kind == "Frame" then frames1 = frames1 + 1 end end
+                for icon in pairs(Reg()) do
+                    pins = pins + 1
+                    if rawget(icon, "face") then extra = extra + 1 end
+                    if rawget(icon, "inner") then extra = extra + 1 end
+                    parents[icon.icon.__parent] = true
+                end
+                local np = 0
+                for _ in pairs(parents) do np = np + 1 end
+                assert(extra == 0, ("%d frames of their own besides the pins (faces, inner frames) for %d pins, want 0"):format(extra, pins))
+                assert(frames1 - frames0 <= pins + 12, ("the build made %d frames for %d pins, want one a pin (and the holders)"):format(frames1 - frames0, pins))
+                assert(np <= 6, ("the looks of %d pins are drawn by %d frames, want the kinds' holders"):format(pins, np))
+                -- a whole kind off with the map open: no chest in sight in the frame of the switch, the herbs stay
+                ns.db.chestsHidden = true
+                ns.NotifyNodesChanged() advance(0.3)
+                assert(c.Count(chests) == 0 and c.Count(herbs) == 200, ("chests off: %d chests, %d herbs in sight"):format(c.Count(chests), c.Count(herbs)))
+                Done()
+                -- back on: pins of the pool come with the chests' kind and show under it
+                ns.db.chestsHidden = nil
+                ns.NotifyNodesChanged() advance(0.3) Done()
+                assert(c.Count(chests) == 100 and c.Count(herbs) == 200, ("chests on again: %d chests, %d herbs in sight"):format(c.Count(chests), c.Count(herbs)))
+                for icon in pairs(Reg()) do
+                    local holder = rawget(icon, "lookHolder")
+                    if holder and icon.node then
+                        assert(holder.gcKind == icon.node.type, ("a %s pin drawn by the holder of %s"):format(icon.node.type, tostring(holder.gcKind)))
+                    end
+                end
+            end)
+            if c then c.Close() c.Restore() end
             assert(ok, err)
 
         elseif part == "alpha" then

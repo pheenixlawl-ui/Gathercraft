@@ -10831,9 +10831,11 @@ step("World map pins in a ring (default), normal by option", function()
     ns.db.worldPinStyle = nil
     ns.NotifyNodesChanged() advance(2)
     local ringed, plain = 0, 0
+    -- (0.2.6-karte2: a world map pin's ring is drawn by its kind's holder and shown with the pin - its look is ringOn)
+    local function Ringed(f) if rawget(f, "lookHolder") then return f.ringOn == true end return f.ring:IsShown() end
     for _, f in ipairs(allFrames) do
         if f.node and f.isMini == nil and not f.isTarget and f.icon then
-            if f.ring and f.ring:IsShown() then ringed = ringed + 1 else plain = plain + 1 end
+            if f.ring and Ringed(f) then ringed = ringed + 1 else plain = plain + 1 end
         end
     end
     assert(ringed > 0, "no world map pin in a ring")
@@ -10841,7 +10843,7 @@ step("World map pins in a ring (default), normal by option", function()
     ns.NotifyNodesChanged() advance(2)
     local ringedAfter = 0
     for _, f in ipairs(allFrames) do
-        if f.node and f.isMini == nil and not f.isTarget and f.icon and f.ring and f.ring:IsShown() then ringedAfter = ringedAfter + 1 end
+        if f.node and f.isMini == nil and not f.isTarget and f.icon and f.ring and Ringed(f) then ringedAfter = ringedAfter + 1 end
     end
     assert(ringedAfter == 0, "world map pins still in rings with the normal style")
     ns.db.worldPinStyle = nil
@@ -19340,7 +19342,10 @@ step("Minimap style: ring only is the default, a choice stays (v0.1.17)", functi
     assert(rings > 0, "test setup: no minimap pins")
     -- world map pins are not touched (the run target has its own step)
     for _, f in ipairs(allFrames) do
-        if f.node and not f.isMini and not f.isTarget and f.icon then assert(not f.ringOnly and f.icon:IsShown(), "a world map pin went ring-only") end
+        -- (0.2.6-karte2: a world map pin's icon is shown with the pin - one not shown now has it hidden with it)
+        if f.node and not f.isMini and not f.isTarget and f.icon then
+            assert(not f.ringOnly and (f.icon:IsShown() or (rawget(f, "lookHolder") and not f:IsShown())), "a world map pin went ring-only")
+        end
     end
     -- your choice stays: normal and subtle, saved by name, with the icon back
     for _, style in ipairs({ "normal", "subtle" }) do
@@ -34606,12 +34611,14 @@ step("/gcr mapdiag: switches for a measurement - masks, rings, mouse, one source
             local ic, rg = f.icon, f.ring
             local pts = ic.__pts and ic.__pts.TOPLEFT
             -- (the colour of a ring that is there: shown, or hidden by noring - a pin from the pool keeps an old one hidden)
-            local look = rg and (rg.__shown or f.diagRing)
+            -- (0.2.6-karte2: a world map pin's ring is shown with the pin - its look is ringOn)
+            local look = rg and ((rawget(f, "lookHolder") and f.ringOn) or rg.__shown or f.diagRing)
             return { reg = tostring(reg and true or false), shown = tostring(f.__shown), mouse = tostring(f:IsMouseEnabled()),
                 masks = tostring(ic.__masks or 0), ring = tostring(rg and rg.__shown or false), ringTex = look and tostring(rg.__tex) or "-",
                 ringColor = look and rg.__color and table.concat(rg.__color, ",") or "-", tex = tostring(ic.__tex), iconShown = tostring(ic.__shown),
                 iconAlpha = ("%.3f"):format(ic:GetAlpha()), alpha = ("%.3f"):format(f:GetAlpha()), size = tostring(f.__w),
-                inset = pts and (tostring(pts[1]) .. "," .. tostring(pts[2])) or "-" }
+                -- (0.2.6-karte2: the icon's inset by its offsets - from the pin's corner, or from its parent's as before)
+                inset = pts and (type(pts[1]) == "number" and (tostring(pts[1]) .. "," .. tostring(pts[2])) or (tostring(pts[3]) .. "," .. tostring(pts[4]))) or "-" }
         end
         local function Snap()
             local rows, W, M = {}, HBD_WORLD.reg[REF] or {}, HBD_MINI.reg[REF] or {}
@@ -34787,7 +34794,8 @@ step("/gcr mapdiag: switches for a measurement - masks, rings, mouse, one source
         Same(S0, "nomouse, then off")
 
         -- 6. one source off: its world map pins leave the map (HereBeDragons) - their minimap pins stay
-        local function Gone(keys) return Worlds({ reg = "false", shown = "false" }, keys) end
+        -- (0.2.6-karte2: a world map pin's icon and ring are drawn by its kind's holder and shown with the pin - hidden with it)
+        local function Gone(keys) return Worlds({ reg = "false", shown = "false", ring = "false", iconShown = "false" }, keys) end
         local W = HBD_WORLD
         local function Registered()
             local c = 0
@@ -34815,8 +34823,9 @@ step("/gcr mapdiag: switches for a measurement - masks, rings, mouse, one source
         -- 7. all at once, in one command; then off
         slash("mapdiag nomask noring nomouse noquestie nosync noown")
         -- (the mouse of a pin off the map is not looked at: it is set again when it shows)
-        local all = Worlds({ reg = "false", shown = "false", masks = "0", ring = "false", mouse = ANY }, { "own1", "own2", "far", "sync1", "q1", "q3" })
-        all["report.world"] = { reg = "false", shown = "false", mouse = ANY }
+        -- (0.2.6-karte2: a pin off the map has its icon hidden with it - drawn by its kind's holder)
+        local all = Worlds({ reg = "false", shown = "false", masks = "0", ring = "false", iconShown = "false", mouse = ANY }, { "own1", "own2", "far", "sync1", "q1", "q3" })
+        all["report.world"] = { reg = "false", shown = "false", iconShown = "false", mouse = ANY }
         all["st.world"] = { masks = "0", ring = "false", mouse = "false" }
         all["other.world"] = { reg = "false", masks = "0", ring = "false" } -- (your own too, in another zone; never shown while nomouse was on)
         Same(S0, "all switches", all)
@@ -42091,6 +42100,7 @@ for _, part in ipairs({
     { "unchanged", "the run target's pin with its own ref: the world map's changes leave it (F2 §2)" },
     { "diag", "/gcr mapdiag status and the perf piece: the map registered, its maps below, ours and the grey ones, the generation, the pool, dirty, complete; closed: none on the library (0.2.6-karte1); the fields English, in German a line that explains them (F2 §6, F2.1 §5; R1, Codex' deviation 5)" },
     { "onleave", "one OnLeave function for all node pins (F2 §5)" },
+    { "oneframe", "300 pins with their ring: one frame of its own each, the looks drawn by the kinds' holders; chests off with the map open: none in sight in the frame of the switch, the herbs stay; back on: each under its own kind (0.2.6-karte2)" },
     { "alpha", "the pass every 3 s with 300 pins shown and nothing changed sets no alpha and no colour; a node on cooldown changes its own pin only, once (0.2.6-karte2, V1; Sven's live test of m3 in The Barrens)" },
     { "karte", "closed and opened again three times with 600 pins: the opening's frame has at most 6 ms of the world map's work, the library's for our pins in it, all 600 within 0.5 s; the closing takes ours off in one call, closed nothing more; the library's refresh and our pins' scripts it runs are in the A1 measurement (0.2.6-karte1, Sven's live test of m3)" },
     { "switch", "the nodes on the world map on / off - the key, the button on the world map, /gcr worldpins and the option one switch: open map off in the frame, on in portions of 2 ms; closed no call to the library; the continent none; the minimap as it is; the option shows it; right-click the map's options page (0.2.6, a player's wish)" },

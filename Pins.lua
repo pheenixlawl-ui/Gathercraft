@@ -237,7 +237,7 @@ local function ShowTooltip(pin)
     if not n then return end
     -- (0.2.6-m1c, R4-M1) a world map pin of a kind switched off (its look out of sight with its kind's holder, its own
     -- frame not yet hidden) tells nothing
-    if pin.face and pin.face:GetParent() and not pin.face:GetParent():IsShown() then return end
+    if pin.lookHolder and not pin.lookHolder:IsShown() then return end
     if n.pendingReport and ns.SyncDisplayName then
         -- the item name may have loaded since the pin was made
         n.name = ns.SyncDisplayName(n.id, n.pendingReport.item, n.type)
@@ -271,8 +271,16 @@ local function KeepLayer(pin)
     local level = parent and parent.GetFrameLevel and parent:GetFrameLevel()
     if level and not pin.isTarget then
         pin:SetFrameLevel(level + (pin.layer or 1) + (pin.isMini and 1 or 0))
-        -- (0.2.6-m1c, R4-M1) a world map pin's look is drawn by its face: at the pin's level
-        if pin.face then pin.face:SetFrameLevel(level + (pin.layer or 1)) end
+        -- (0.2.6-m1c, R4-M1; 0.2.6-karte2) a world map pin's look is drawn by its kind's holder for its layer: at the
+        -- pins' level and the layer (the layers of all kinds in their order, as the pins' own levels were)
+        local lh = pin.lookHolder
+        if lh then
+            local want = level + (pin.layer or 1)
+            if lh.gcLevel ~= want then
+                lh.gcLevel = want
+                lh:SetFrameLevel(want)
+            end
+        end
     end
     if t0 then LibBook(t0) end
 end
@@ -342,7 +350,7 @@ local function WorldPinShownNow(pin)
         return
     end
     worldShown[pin] = true
-    if pin.face then pin.face:Show() end -- (0.2.6-m1c, R4-M1: the look with the pin)
+    if pin.lookHolder then world.LookShown(pin, true) end -- (0.2.6-m1c, R4-M1; karte2: the look with the pin)
     pin:EnableMouse(WorldMouse())
     if diag.nomouse then DiagMouse(pin) end
     -- (R3) a pin its build gives its colour and alpha now (world.Attach) is not coloured a second time
@@ -361,7 +369,7 @@ end
 local function WorldPinHidden(pin)
     local t0 = pin.isWorld and LibStart and LibStart()
     worldShown[pin] = nil
-    if pin.face then pin.face:Hide() end -- (0.2.6-m1c, R4-M1: the look with the pin)
+    if pin.lookHolder then world.LookShown(pin, false) end -- (0.2.6-m1c, R4-M1; karte2: the look with the pin)
     if not pin.selfHide then pin.held = nil end -- (the library let go of it, or the map closed)
     if t0 then LibBook(t0) end
 end
@@ -389,7 +397,7 @@ end
 -- /gcr mapdiag noring, nomask: a node's world map pin without its ring (it
 -- is there all the same: Tint colours it, off shows it) or its round mask
 local function DiagLook(pin)
-    if diag.noring and pin.ring and pin.ring:IsShown() then
+    if diag.noring and pin.ring and pin.ringOn and not pin.diagRing then
         pin.ring:Hide()
         pin.diagRing = true
     end
@@ -403,9 +411,10 @@ end
 -- ring = texture of a ring around a round icon, or nil for the plain square
 -- icon. Pins are reused, so this always sets every part. Call after SetSize.
 local function Decorate(pin, ring)
-    -- (0.2.6-m1c, R4-M1) a world map pin's textures are in its face (a frame under its kind's holder, on the pin's place):
-    -- made there, and the icon inside the ring measured on a frame of the pin itself (its units, also when the map zooms)
-    local host = pin.face or pin
+    -- (0.2.6-m1c, R4-M1; 0.2.6-karte2) a world map pin's textures are drawn by its kind's holder (made there, anchored to
+    -- the pin): the pin is the one frame of its own. The icon inside the ring by offsets from the pin's corners - in the
+    -- holder's units, which differ from the pin's by the library's pin scale (1 to 1.2): at most a fifth of the inset
+    local host = pin.lookHolder or pin
     if ring then
         if not pin.ring then
             pin.ring = host:CreateTexture(nil, "OVERLAY", nil, 2)
@@ -413,23 +422,12 @@ local function Decorate(pin, ring)
         end
         pin.ring:SetTexture(ring)
         pin.ring.gcTex = ring -- (0.2.6-karte2, V1: the ring's look as Tint keeps it - PutRing)
-        pin.ring:Show()
+        pin.ringOn = true
+        if pin.lookHolder then pin.ring:SetShown(pin:IsVisible() and true or false) else pin.ring:Show() end
         local inset = math.max(1, math.floor((pin:GetWidth() or 12) * 0.17 + 0.5))
         pin.icon:ClearAllPoints()
-        if pin.face then
-            local inner = pin.inner
-            if not inner then
-                inner = CreateFrame("Frame", nil, pin)
-                pin.inner = inner
-            end
-            inner:ClearAllPoints()
-            inner:SetPoint("TOPLEFT", pin, "TOPLEFT", inset, -inset)
-            inner:SetPoint("BOTTOMRIGHT", pin, "BOTTOMRIGHT", -inset, inset)
-            pin.icon:SetAllPoints(inner)
-        else
-            pin.icon:SetPoint("TOPLEFT", inset, -inset)
-            pin.icon:SetPoint("BOTTOMRIGHT", -inset, inset)
-        end
+        pin.icon:SetPoint("TOPLEFT", pin, "TOPLEFT", inset, -inset)
+        pin.icon:SetPoint("BOTTOMRIGHT", pin, "BOTTOMRIGHT", -inset, inset)
         -- round icon inside the ring (clients without mask textures keep it square)
         if pin.mask == nil then
             pin.mask = host.CreateMaskTexture and host:CreateMaskTexture() or false
@@ -444,6 +442,7 @@ local function Decorate(pin, ring)
         end
     else
         if pin.ring then pin.ring:Hide() end
+        pin.ringOn = false
         pin.icon:ClearAllPoints()
         pin.icon:SetAllPoints(pin)
         if pin.masked then
@@ -527,7 +526,8 @@ ns.PinsPutAlpha = PutAlpha -- (the tests)
 local function Tint(pin)
     if not pin or pin.isTarget then return end
     pin.level = nil
-    if not (pin.ring and (pin.ring:IsShown() or pin.diagRing)) then return end -- (diagRing: hidden by /gcr mapdiag noring)
+    -- (diagRing: hidden by /gcr mapdiag noring; karte2: ringOn - a world map pin's ring is hidden while the pin is)
+    if not (pin.ring and (pin.ringOn or pin.diagRing)) then return end
     local level = PinLevel(pin)
     pin.level = level
     if PlanGlow(pin) == 1 then
@@ -571,30 +571,38 @@ local function Fade(pin, alpha)
     if glow == 0 then alpha = alpha * PLAN_DIM_ALPHA elseif glow == 2 then alpha = alpha * PLAN_SEEN_ALPHA end
     local a = alpha * (pin.isMini and (ns.db.miniPinAlpha or 1) or 1)
     PutAlpha(pin, a)
-    if pin.face then PutAlpha(pin.face, a) end -- (0.2.6-m1c, R4-M1: the look takes the pin's alpha)
+    -- (0.2.6-m1c, R4-M1; karte2) a world map pin's look is not its child: its ring takes the pin's alpha, its icon below
+    if pin.lookHolder and pin.ring then PutAlpha(pin.ring, a) end
+end
+-- the icon's own alpha; a world map pin's icon is drawn by its kind's holder: the pin's alpha with it
+local function IconAlpha(pin, f)
+    PutAlpha(pin.icon, pin.lookHolder and f * (pin.gcAlpha or 1) or f)
 end
 local function SetAlpha(pin)
     local n = pin.node
     if not n then return end
     if n == target.node or (pin.isMini and questLit[n]) then
         PutAlpha(pin, 0) -- the bigger gold-ringed target pin stands here
-        if pin.face then PutAlpha(pin.face, 0) end
+        if pin.lookHolder then
+            PutAlpha(pin.icon, 0)
+            if pin.ring then PutAlpha(pin.ring, 0) end
+        end
         return
     end
     if n.pendingReport then
         Fade(pin, PENDING_ALPHA)
-        PutAlpha(pin.icon, 1)
+        IconAlpha(pin, 1)
         return
     end
     if ns.IsParked and ns.IsParked(n) then
         Fade(pin, PARKED_ALPHA)
-        PutAlpha(pin.icon, 1)
+        IconAlpha(pin, 1)
         return
     end
     local alpha = ns.IsOnCooldown(n) and DIM_ALPHA or (n.source and KNOWN_ALPHA or 1)
     if pin.level == "grey" then alpha = alpha * GREY_ALPHA end
     Fade(pin, alpha)
-    PutAlpha(pin.icon, pin.subtle and SUBTLE_ICON_ALPHA or 1)
+    IconAlpha(pin, pin.subtle and SUBTLE_ICON_ALPHA or 1)
 end
 RefreshPin = function(pin)
     Tint(pin)
@@ -1287,14 +1295,23 @@ end
 -- pin's (the pin keeps its place on the library, its mouse and its tooltip). The holder of a kind the filters leave none
 -- of is hidden at the rebuild, before the frame is drawn; its pins are taken off one by one in the frames after, in the
 -- frame's 2 ms (the rebuild's portions). Minimap pins and the run target's pin keep their look in themselves.
+-- (0.2.6-karte2; Sven's live test of m3 in The Barrens: since m1c three frames of its own a pin - the pin, its face, a
+-- frame inside it for the ring's inset - and pins3 one) The pin is the one frame of its own: its textures are drawn by
+-- the holder of its kind and layer (one frame for all of them), anchored to the pin. A kind off is still one Hide a
+-- holder (its layers: one call each, in the same frame). The holders of the layers stand at the pins' level and the
+-- layer (KeepLayer): own finds above shared ones above known spawn points, of every kind, as the pins' levels were.
 world.holders = {}
-function world.Holder(kind)
-    local h = world.holders[kind]
+function world.Holder(kind, layer)
+    local key = kind .. "|" .. (layer or 1)
+    local h = world.holders[key]
     if not h then
         local canvas = WorldMapFrame and WorldMapFrame.GetCanvas and WorldMapFrame:GetCanvas() or WorldMapFrame or UIParent
         h = CreateFrame("Frame", nil, canvas)
         h:SetAllPoints(canvas)
-        world.holders[kind] = h
+        h.gcKind, h.gcLayer = kind, layer or 1
+        world.holders[key] = h
+        -- (a holder made for a kind that is off now: hidden at once, as the rebuild hides the others)
+        if world.kindOff and world.kindOff[kind] then h:Hide() end
     end
     return h
 end
@@ -1308,24 +1325,30 @@ function world.KindsOff(now)
     end
     return off
 end
--- a world map pin's face under the holder of its kind (made once; a pin of the pool may come with another kind); its
--- alpha is set with the pin's (Fade, SetAlpha)
-function world.Face(w, kind)
-    local h = world.Holder(kind or "other")
-    local f = w.face
-    if not f then
-        f = CreateFrame("Frame", nil, h)
-        f:SetAllPoints(w)
-        w.face = f
-        for _, r in ipairs({ w.icon, w.ring or false, w.mask or false }) do
-            if r then r:SetParent(f) end
-        end
-        PutAlpha(f, w:GetAlpha() or 1)
-        if w:IsShown() then f:Show() else f:Hide() end
-    elseif f:GetParent() ~= h then
-        f:SetParent(h)
+-- a world map pin's look (icon, ring, mask) to the holder of its kind and layer - the first time, or when a pin of the
+-- pool comes with another kind or layer: moved together (the mask taken off and put on again around the move); the icon
+-- anchored to the pin (Decorate sets its inset); shown as the pin is
+function world.Look(w, kind)
+    local h = world.Holder(kind or "other", w.layer or 1)
+    if w.lookHolder == h then return h end
+    local masked = w.masked and w.mask
+    if masked then w.icon:RemoveMaskTexture(w.mask) end
+    for _, r in ipairs({ w.icon, w.ring or false, w.mask or false }) do
+        if r then r:SetParent(h) end
     end
-    return f
+    if masked then w.icon:AddMaskTexture(w.mask) end
+    if not w.lookHolder then
+        w.icon:ClearAllPoints()
+        w.icon:SetAllPoints(w)
+    end
+    w.lookHolder = h
+    world.LookShown(w, w:IsVisible() and true or false)
+    return h
+end
+-- the look in sight with the pin, or not (its ring only with a ring look, not while /gcr mapdiag noring hides it)
+function world.LookShown(w, on)
+    w.icon:SetShown(on)
+    if w.ring then w.ring:SetShown(on and w.ringOn and not w.diagRing or false) end
 end
 function world.Attach(spot)
     local cost = world.cost
@@ -1347,7 +1370,7 @@ function world.Attach(spot)
     w.sgen, w.okgen = world.rgen, nil -- (the rebuild its spot is of: a pin of an older one waits - R2-M2)
     local worldSize = Sizes(n)
     w.node, w.mapID, w.isMini, w.layer, w.isWorld, w.spot = n, mapID, nil, Layer(n), true, spot
-    world.Face(w, n.type) -- (0.2.6-m1c, R4-M1: its look under its kind's holder)
+    world.Look(w, n.type) -- (0.2.6-m1c, R4-M1; karte2: its look drawn by its kind's holder)
     spot.world = w
     w:EnableMouse(WorldMouse()) -- (see WorldMouse: always, or with Shift)
     -- (R3, cost per pin) size, icon, grey and ring only when the pin has another look: a pin taken again or from the pool
@@ -2456,8 +2479,9 @@ local function Rebuild()
         -- the frame is drawn, every pin of the kind out of sight; a kind wanted again: its holder shown. The pins of a kind
         -- that is off are not checked and not hidden here: the rebuild's portions take them off (world.Down, 2 ms a frame)
         local off = world.KindsOff(now)
-        for kind, h in pairs(world.holders) do
-            if off[kind] then
+        world.kindOff = off
+        for _, h in pairs(world.holders) do
+            if off[h.gcKind] then
                 if h:IsShown() then h:Hide() end
             elseif not h:IsShown() then
                 h:Show()
@@ -2467,7 +2491,7 @@ local function Rebuild()
             local ng = world.rgen + 1
             local over = false
             for pin in pairs(worldShown) do
-                if pin.node and not pin.isTarget and pin.face and off[pin.node.type] then
+                if pin.node and not pin.isTarget and pin.lookHolder and off[pin.node.type] then
                     pin.okgen = nil -- (out of sight with its kind; off the map in the portions)
                 elseif pin.node and not pin.isTarget then
                     local t = pin.node.type
@@ -3012,8 +3036,8 @@ local function DiagOff()
     diagOn = false
     local function Back(w)
         if w.diagRing then
-            w.ring:Show()
             w.diagRing = nil
+            if w.lookHolder then w.ring:SetShown(w:IsVisible() and true or false) else w.ring:Show() end
         end
         if w.diagMask then
             w.icon:AddMaskTexture(w.mask)
