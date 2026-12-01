@@ -42336,6 +42336,12 @@ for _, part in ipairs({ "merge", "window", "quota", "origin", "validate", "store
         assert(loadfile(ROOT .. "/tools/ways_receive_test.lua"))()(part, { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note, timers = timers, eventFrames = eventFrames })
     end)
 end
+-- (0.2.6-teilen1) "Schlaues Teilen": confirmed pieces are sent after the others; the day's limits 4,800 / 6,000
+for _, part in ipairs({ "tiers", "phases", "restart", "limits", "order", "reader", "day", "upgrade", "status", "frame", "roundtrip" }) do
+    step("Smart sharing: " .. part, function()
+        assert(loadfile(ROOT .. "/tools/ways_smart_test.lua"))()(part, { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note, timers = timers })
+    end)
+end
 -- (0.2.6, S4a-4) the shared ways in the route's net
 for _, part in ipairs({ "net", "priority", "limits", "booked", "switches", "stamps", "spacing", "timeout", "alone", "changes", "route", "off", "status", "paths", "lengths", "lengths2" }) do
     step("S4a-4: " .. part, function()
