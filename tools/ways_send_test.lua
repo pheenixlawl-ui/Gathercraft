@@ -543,12 +543,12 @@ return function(part, env)
                     if d % 2 == 0 then S.Reset() end
                     advance(900) -- (15 minutes: the day's 2,400 steps go in 10)
                     if not firstBig and ways(1437) > 0 then firstBig = d end
+                    -- (0.2.6-kanal1, Codex' check of m4b) the day's limit every day, not only on the last
+                    assert(db.waysDay and db.waysDay.steps <= 2400, ("day %d: %s steps, over 2,400"):format(d, tostring(db.waysDay and db.waysDay.steps)))
                     day = day + 1
                 end
                 assert(firstBig and firstBig <= 3, ("zone 1437 (old pieces) not sent within 3 days - first on day %s; zone 1434 %d messages, 1437 %d"):format(
                     tostring(firstBig), ways(1434), ways(1437)))
-                -- the day's limit unchanged: no day over 2,400 steps
-                assert(db.waysDay and db.waysDay.steps <= 2400, "a day over 2,400 steps")
             end)
             db.paths, db.waysPass, db.waysShared, db.waysDay = keepPaths, keepPass, keepShared, keepDay
             S.Reset()
