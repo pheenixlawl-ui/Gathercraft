@@ -1424,6 +1424,173 @@ step("Route 0.2.6-karte2 V2: a loop run's round on the open world map - a node r
     WORLDMAP.Back()
     if not ok then error(err, 0) end
 end)
+-- (0.2.6-karte3, Codex' M1 of m4) "Whole route" on the open world map shows the path the run planned - not the kept
+-- round of V2 where the path leaves it. Codex' case: the shorter round all harvested a moment ago, the run rides to
+-- points of the whole round meanwhile (stand-ins, not in the shorter round): m3 drew 936 dots between them, m4 none.
+-- The same check in every case: the dots seen on the world map lie on the path drawn (none further than 5 yd from it),
+-- and every part of it longer than 100 yd has dots. A loop run in The Barrens' size: a dense patch, a ring round it.
+step("Route 0.2.6-karte3: the world map line is the planned path - a loop's round as it is, shortened, grown back, all of the shorter round harvested (the whole round's stand-ins), a target skipped, Next 10 <-> Whole route", function()
+    local Z = 1467
+    local P = LibStub("HereBeDragons-Pins-2.0")
+    local keep = { nodes = ns.db.nodes[Z], mode = ns.db.routeMode, len = ns.db.routeLineLength, style = ns.db.routeLineStyle,
+        short = ns.db.loopShort, add = P.AddWorldMapIconWorld, all = P.RemoveAllWorldMapIcons, x = player.x, y = player.y, map = player.map }
+    local REF = "GathercraftRoute"
+    local adds, live = 0, {}
+    P.AddWorldMapIconWorld = function(self, ref, icon, inst, x, y, ...)
+        if ref == REF then adds = adds + 1 live[icon] = { x, y } end
+        return keep.add(self, ref, icon, inst, x, y, ...)
+    end
+    P.RemoveAllWorldMapIcons = function(self, ref, ...)
+        if ref == REF then live = {} end
+        return keep.all(self, ref, ...)
+    end
+    local cooled = {}
+    local ok, err = pcall(function()
+        local function vein(x, y) return { id = "o1731", name = "Copper Vein", type = "ore", x = x, y = y, count = 3, last = 1 } end
+        ns.db.nodes[Z] = {}
+        for i = 0, 23 do table.insert(ns.db.nodes[Z], vein(0.42 + (i % 6) * 0.03, 0.42 + math.floor(i / 6) * 0.03)) end
+        for i = 1, 12 do
+            local a = i * math.pi / 6
+            table.insert(ns.db.nodes[Z], vein(0.5 + 0.4 * math.cos(a), 0.5 + 0.4 * math.sin(a)))
+        end
+        ns.db.loopShort = nil
+        ns.db.routeMode, ns.db.routeLineLength, ns.db.routeLineStyle = "loop", "all", nil
+        player.map, player.x, player.y = Z, 0.45, 0.45
+        WORLDMAP.On(Z)
+        ns.StartRun("ore", Z) advance(1)
+        local run = ns.run
+        assert(run and run.loopMode and run.loopN0 == 36 and run.loopSize == 36, "test setup: the loop of 36")
+        -- the dots seen against the path drawn (Whole route: all of it; Next 10: its first 10 points)
+        local function Check(what)
+            local path = assert(run.path, what .. ": no path")
+            local m = ns.RouteLineLength() == "next10" and math.min(#path, 10) or #path
+            assert(m >= 2, ("%s: test setup: a path of %d points"):format(what, m))
+            local seen = {}
+            for icon, at in pairs(live) do
+                if rawget(icon, "tex") and icon.tex.__shown ~= false then seen[#seen + 1] = at end
+            end
+            local function Near(x, y, a, b)
+                local dx, dy = b.wx - a.wx, b.wy - a.wy
+                local l2 = dx * dx + dy * dy
+                local u = l2 > 0 and math.max(0, math.min(1, ((x - a.wx) * dx + (y - a.wy) * dy) / l2)) or 0
+                local ex, ey = a.wx + u * dx - x, a.wy + u * dy - y
+                return math.sqrt(ex * ex + ey * ey), u
+            end
+            -- a round kept: every dot with the library is one of the round's (none of an earlier drawing left there)
+            local registered = 0
+            for _ in pairs(live) do registered = registered + 1 end
+            local rd = #ns.RouteRound.dots
+            assert(rd == 0 or registered == rd, ("%s: %d dots with the library, %d of them the round's - the rest of an earlier drawing"):format(what, registered, rd))
+            local stray, gaps, longest, gapAt = 0, 0, 0, {}
+            for _, at in ipairs(seen) do
+                local best = math.huge
+                for k = 1, m - 1 do best = math.min(best, (Near(at[1], at[2], path[k], path[k + 1]))) end
+                if best > 5 then stray = stray + 1 end
+                if best > longest and best < math.huge then longest = best end
+            end
+            for k = 1, m - 1 do
+                local a, b = path[k], path[k + 1]
+                if math.sqrt((b.wx - a.wx) ^ 2 + (b.wy - a.wy) ^ 2) > 100 then
+                    local has = false
+                    for _, at in ipairs(seen) do
+                        local d, u = Near(at[1], at[2], a, b)
+                        if d <= 5 and u > 0 and u < 1 then has = true break end
+                    end
+                    if not has then
+                        gaps = gaps + 1
+                        if #gapAt < 4 then
+                            gapAt[#gapAt + 1] = ("%d: %.0f yd, round %s -> %s"):format(k, math.sqrt((b.wx - a.wx) ^ 2 + (b.wy - a.wy) ^ 2),
+                                tostring(run.loopIndex and run.loopIndex[a.node]), tostring(run.loopIndex and run.loopIndex[b.node]))
+                        end
+                    end
+                end
+            end
+            assert(#seen > 0 and stray == 0 and gaps == 0, ("%s: %d dots seen for a path of %d points, %d of them off the path (up to %.0f yd), %d parts over 100 yd without dots (%s)")
+                :format(what, #seen, m, stray, longest, gaps, table.concat(gapAt, "; ")))
+            return #seen
+        end
+        local function Redraw() ns.RedrawRouteLine() advance(1) end
+        Check("the whole round")
+        -- shortened: a busy zone (the passes of "Loop gets shorter")
+        local rev = {}
+        for i = 1, 60 do rev[i] = { t = (i % 2 == 0) and 180 or 1800, hit = i % 5 == 0 } end
+        run.loopStats.rev = rev
+        run.adaptAt = 0
+        advance(1)
+        run.loopStats.rev = {}
+        assert(run.loopSize < 36, "test setup: the round did not get shorter: " .. run.loopSize)
+        Redraw()
+        Check("the round shortened to " .. run.loopSize)
+        -- grown back: farming alone
+        rev = {}
+        for i = 1, 60 do
+            local long = i % 2 == 0
+            rev[i] = { t = long and 3600 or 180, hit = long and i % 4 == 0 }
+        end
+        run.loopStats.rev = rev
+        run.adaptAt = 0
+        advance(1)
+        run.loopStats.rev = {}
+        assert(run.loopSize == 36, "test setup: the round did not grow back: " .. run.loopSize)
+        Redraw()
+        Check("the round grown back to 36")
+        -- Codex' case: shorter again, then all of the shorter round harvested a moment ago - the stand-ins of the whole round
+        rev = {}
+        for i = 1, 60 do rev[i] = { t = (i % 2 == 0) and 180 or 1800, hit = i % 5 == 0 } end
+        run.loopStats.rev = rev
+        run.adaptAt = 0
+        advance(1)
+        run.loopStats.rev = {}
+        assert(run.loopSize < 36, "test setup: the round did not get shorter again: " .. run.loopSize)
+        local short = {}
+        for _, node in ipairs(run.loop) do
+            node.emptyUntil = time() + 900
+            short[node] = true
+            cooled[#cooled + 1] = node
+        end
+        run.target, run.targetPoint = nil, nil
+        advance(6)
+        local stand = 0
+        for _, p in ipairs(run.path or {}) do if not short[p.node] then stand = stand + 1 end end
+        assert(run.target and not short[run.target] and stand >= 2, ("test setup: %d stand-ins of the whole round in a path of %d"):format(stand, #(run.path or {})))
+        Redraw()
+        Check(("Codex' case, %d stand-ins of the whole round, Whole route"):format(stand))
+        ns.db.routeLineLength = "next10"
+        Redraw()
+        Check("Codex' case, Next 10")
+        ns.db.routeLineLength = "all"
+        Redraw()
+        Check("Codex' case, back to Whole route")
+        for _, node in ipairs(cooled) do node.emptyUntil = nil end
+        cooled = {}
+        -- the shorter round open again; a target skipped (Skip leaves it out with its spot): the path goes past it
+        run.target, run.targetPoint = nil, nil
+        advance(6)
+        assert(run.target and run.loopIndex[run.target], "test setup: the shorter round's target")
+        Redraw()
+        Check("the shorter round open again")
+        local skipped = run.target
+        slash("skip") advance(1)
+        assert(run.target and run.target ~= skipped, "test setup: the target was not skipped")
+        Redraw()
+        Check("a target skipped")
+        -- Next 10 <-> Whole route on the open map
+        ns.db.routeLineLength = "next10"
+        Redraw()
+        Check("Next 10")
+        ns.db.routeLineLength = "all"
+        Redraw()
+        Check("Whole route again")
+        ns.StopRun(true)
+    end)
+    for _, node in ipairs(cooled) do node.emptyUntil = nil end
+    P.AddWorldMapIconWorld, P.RemoveAllWorldMapIcons = keep.add, keep.all
+    if ns.run then ns.StopRun(true) end
+    ns.db.nodes[Z], ns.db.routeMode, ns.db.routeLineLength, ns.db.routeLineStyle, ns.db.loopShort = keep.nodes, keep.mode, keep.len, keep.style, keep.short
+    player.x, player.y, player.map = keep.x, keep.y, keep.map
+    WORLDMAP.Back()
+    if not ok then error(err, 0) end
+end)
 step("Farm run: Loop gets shorter where spots come back fast, longer where not (v0.1.13)", function()
     local Z = 1467
     local keep = ns.db.nodes[Z]
@@ -6099,7 +6266,7 @@ step("Skill plan 2.0: texts in every language, the release 0.2.0 - its what's ne
     -- which stays for players who skip a version. The changelog holds the
     -- current version only: the 0.2.0 section is in the history (tag v0.2.0).
     -- the changelog is 0.2.4's (0.2.3's is in the history, tag v0.2.3); the TOC says the build's version
-    assert(version == "0.2.6-m4b", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-m4c", "TOC version: " .. tostring(version))
     version = "0.2.0"
     -- the two files of building block 2 load last: they read the data files only after login
     assert(toc:gsub("\r", ""):match("\nStarter%.lua\nSpawnCounts%.lua\nItemTooltip%.lua\n?$"), "the TOC does not end with Starter.lua, SpawnCounts.lua, ItemTooltip.lua")
@@ -20004,7 +20171,7 @@ end)
 step("What's new: 0.2.4 after an update, in this language and all translations; the README and the changelog of 0.2.4", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- the release 0.2.4 (Sven, 28.11.2026); a 0.2.5 test build: the TOC says its mark, the window checked is 0.2.4's
-    assert(version == "0.2.6-m4b", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-m4c", "TOC version: " .. tostring(version))
     version = "0.2.4"
     assert(toc:match("## Interface: (%d+)") == "16001", "TOC interface changed")
     local f = assert(io.open(ROOT .. "/Welcome.lua"))
@@ -28592,7 +28759,7 @@ step("Farm for plan: every text in nine languages with the same placeholders, th
     -- The order's part 6; concept test 10 (long names in all 11 language
     -- codes). Since the release 0.2.0 the changelog and "What's new" name it.
     local toc = assert(io.open(ROOT .. "/Gathercraft.toc")):read("*a")
-    assert(toc:match("## Version: ([%w%.%-]+)") == "0.2.6-m4b", "TOC version: " .. tostring(toc:match("## Version: ([%w%.%-]+)"))) -- (0.2.2, 0.2.3, 0.2.4)
+    assert(toc:match("## Version: ([%w%.%-]+)") == "0.2.6-m4c", "TOC version: " .. tostring(toc:match("## Version: ([%w%.%-]+)"))) -- (0.2.2, 0.2.3, 0.2.4)
     local function Read(name) return assert(io.open(ROOT .. "/" .. name)):read("*a") end
     local farm = Read("PlanFarm.lua")
     -- ---- the texts: every L["..."] of PlanFarm.lua, the reasons it looks up, and the three in Route.lua and UI.lua
@@ -31493,7 +31660,7 @@ end)
 step("Version 0.2.1: the TOC says it, /gcr shows it, the What's new window of 0.2.1 once after 0.2.0, 0.2.1-a1 or 0.1.23 (0.2.1)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- the TOC says the build's version (own step); the window checked is 0.2.1's
-    assert(version == "0.2.6-m4b", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-m4c", "TOC version: " .. tostring(version))
     version = "0.2.1"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.1, none for the test build
@@ -32861,7 +33028,7 @@ end)
 step("Version 0.2.2: the TOC says it, /gcr shows it, the What's new window of 0.2.2 once after 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.2)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.5 test build: the TOC says its mark (own step); the window checked is 0.2.2's
-    assert(version == "0.2.6-m4b", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-m4c", "TOC version: " .. tostring(version))
     version = "0.2.2"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.2, none for a test build
@@ -32903,7 +33070,7 @@ end)
 step("Version 0.2.3: the TOC says it, /gcr shows it, the What's new window of 0.2.3 once after 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.3)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.5 test build: the TOC says its mark (own step); the window checked is 0.2.3's
-    assert(version == "0.2.6-m4b", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-m4c", "TOC version: " .. tostring(version))
     version = "0.2.3"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.3, none for a test build; 0.2.2's stays
@@ -32972,7 +33139,7 @@ end)
 step("Version 0.2.4: the TOC says it, /gcr shows it, the What's new window of 0.2.4 once after 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.4)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.5 test build: the TOC says its mark (own step); the window checked is 0.2.4's
-    assert(version == "0.2.6-m4b", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-m4c", "TOC version: " .. tostring(version))
     version = "0.2.4"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.4, none for a test build; 0.2.3's and 0.2.2's stay
@@ -33060,11 +33227,12 @@ end)
 -- 0.2.6-syncfix1 for the fix of the ways sync after the live test of 0.2.6-m3 (a pass left open from yesterday, a sender without a realm).
 -- 0.2.6-m4 for dev-0.2.6-karte (0.2.6-karte1 and its follow-ups), dev-0.2.6-t2 (0.2.6-t2e) and dev-0.2.6-syncfix (0.2.6-syncfix1) merged into dev-0.2.6 on 0.2.6-m3; the route line's default is the next 10 points for loops too.
 -- 0.2.6-m4b for the release: GathercraftSync's number taken when it comes after the login join, the passes in turn by how long they waited.
+-- 0.2.6-m4c for 0.2.6-m4b and dev-0.2.6-karte3 (Codex' M1 of m4: the world map line is the planned path) merged on dev-0.2.6-karte3.
 -- No What's new window for them - not after the release 0.2.4 either (its window is not shown again), and not after
 -- 0.2.3 (a test build has no What's new of its own): 0.2.5, its changelog and its What's new come with its release commit.
-step("Version 0.2.6-m4b: the TOC says it, /gcr shows it, no What's new window after 0.2.6-m4, 0.2.6-syncfix1, 0.2.6-syncdiag, 0.2.6-t2e, 0.2.6-t2d, 0.2.6-t2c, 0.2.6-karte1, 0.2.6-m3, 0.2.6-t2b, 0.2.6-m2, 0.2.6-t2a, 0.2.6-luft2, 0.2.6-m1c, 0.2.6-terrain2, 0.2.6-m1b, 0.2.6-m1, 0.2.6-luft1, 0.2.6-terrain1, 0.2.6-pins6, 0.2.6-pins5, 0.2.6-pins4, 0.2.6-pins3, 0.2.6-pins2, 0.2.6-pins1, 0.2.6-s4a4-4, 0.2.6-s4a4-3, 0.2.6-s4a4-2, 0.2.6-a1, 0.2.5-a10, 0.2.5-a9, 0.2.5-a8, 0.2.5-a7, 0.2.5-a6, 0.2.5-a5, 0.2.5-a4, 0.2.5-a3, 0.2.5-a2, 0.2.5-a1, 0.2.4, 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0, 0.1.23", function()
+step("Version 0.2.6-m4c: the TOC says it, /gcr shows it, no What's new window after 0.2.6-m4b, 0.2.6-m4, 0.2.6-syncfix1, 0.2.6-syncdiag, 0.2.6-t2e, 0.2.6-t2d, 0.2.6-t2c, 0.2.6-karte1, 0.2.6-m3, 0.2.6-t2b, 0.2.6-m2, 0.2.6-t2a, 0.2.6-luft2, 0.2.6-m1c, 0.2.6-terrain2, 0.2.6-m1b, 0.2.6-m1, 0.2.6-luft1, 0.2.6-terrain1, 0.2.6-pins6, 0.2.6-pins5, 0.2.6-pins4, 0.2.6-pins3, 0.2.6-pins2, 0.2.6-pins1, 0.2.6-s4a4-4, 0.2.6-s4a4-3, 0.2.6-s4a4-2, 0.2.6-a1, 0.2.5-a10, 0.2.5-a9, 0.2.5-a8, 0.2.5-a7, 0.2.5-a6, 0.2.5-a5, 0.2.5-a4, 0.2.5-a3, 0.2.5-a2, 0.2.5-a1, 0.2.4, 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0, 0.1.23", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
-    assert(version == "0.2.6-m4b", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6-m4c", "TOC version: " .. tostring(version))
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has no entry for it, nor for 0.2.5 yet: the build is not a release; 0.2.4's, 0.2.3's and 0.2.2's stay
     local welcome = Read("Welcome.lua")
@@ -33085,14 +33253,14 @@ step("Version 0.2.6-m4b: the TOC says it, /gcr shows it, no What's new window af
     local ok, err = pcall(function()
         C_AddOns.GetAddOnMetadata = function(_, field) if field == "Version" then return version end end
         ns.freshInstall = false
-        for _, before in ipairs({ "0.2.6-m4", "0.2.6-syncfix1", "0.2.6-syncdiag", "0.2.6-t2e", "0.2.6-t2d", "0.2.6-t2c", "0.2.6-karte1", "0.2.6-m3", "0.2.6-t2b", "0.2.6-m2", "0.2.6-t2a", "0.2.6-luft2", "0.2.6-m1c", "0.2.6-terrain2", "0.2.6-m1b", "0.2.6-m1", "0.2.6-luft1", "0.2.6-terrain1", "0.2.6-pins6", "0.2.6-pins5", "0.2.6-pins4", "0.2.6-pins3", "0.2.6-pins2", "0.2.6-pins1", "0.2.6-s4a4-4", "0.2.6-s4a4-3", "0.2.6-s4a4-2", "0.2.6-a1", "0.2.5-a10", "0.2.5-a9", "0.2.5-a8", "0.2.5-a7", "0.2.5-a6", "0.2.5-a5", "0.2.5-a4", "0.2.5-a3", "0.2.5-a2", "0.2.5-a1", "0.2.4", "0.2.4-a21", "0.2.4-a20", "0.2.4-a19", "0.2.4-a18", "0.2.4-a17", "0.2.4-a16", "0.2.4-a15", "0.2.4-a14", "0.2.4-a13", "0.2.4-a12", "0.2.4-a11", "0.2.4-a10", "0.2.4-a9", "0.2.4-a8", "0.2.4-a7", "0.2.4-a6", "0.2.4-a5", "0.2.4-a4", "0.2.4-a3", "0.2.4-a2", "0.2.4-a1", "0.2.3", "0.2.3-a14", "0.2.3-a13", "0.2.3-a12", "0.2.3-a11", "0.2.3-a10", "0.2.3-a9", "0.2.3-a8", "0.2.3-a7", "0.2.3-a6", "0.2.3-a5", "0.2.3-a4", "0.2.3-a3", "0.2.3-a2", "0.2.3-a1", "0.2.2", "0.2.2-a8", "0.2.2-a7", "0.2.2-a6", "0.2.2-a5", "0.2.2-a4", "0.2.2-a3", "0.2.2-a2", "0.2.2-a1", "0.2.1", "0.2.1-a1", "0.2.0", "0.1.23" }) do
+        for _, before in ipairs({ "0.2.6-m4b", "0.2.6-m4", "0.2.6-syncfix1", "0.2.6-syncdiag", "0.2.6-t2e", "0.2.6-t2d", "0.2.6-t2c", "0.2.6-karte1", "0.2.6-m3", "0.2.6-t2b", "0.2.6-m2", "0.2.6-t2a", "0.2.6-luft2", "0.2.6-m1c", "0.2.6-terrain2", "0.2.6-m1b", "0.2.6-m1", "0.2.6-luft1", "0.2.6-terrain1", "0.2.6-pins6", "0.2.6-pins5", "0.2.6-pins4", "0.2.6-pins3", "0.2.6-pins2", "0.2.6-pins1", "0.2.6-s4a4-4", "0.2.6-s4a4-3", "0.2.6-s4a4-2", "0.2.6-a1", "0.2.5-a10", "0.2.5-a9", "0.2.5-a8", "0.2.5-a7", "0.2.5-a6", "0.2.5-a5", "0.2.5-a4", "0.2.5-a3", "0.2.5-a2", "0.2.5-a1", "0.2.4", "0.2.4-a21", "0.2.4-a20", "0.2.4-a19", "0.2.4-a18", "0.2.4-a17", "0.2.4-a16", "0.2.4-a15", "0.2.4-a14", "0.2.4-a13", "0.2.4-a12", "0.2.4-a11", "0.2.4-a10", "0.2.4-a9", "0.2.4-a8", "0.2.4-a7", "0.2.4-a6", "0.2.4-a5", "0.2.4-a4", "0.2.4-a3", "0.2.4-a2", "0.2.4-a1", "0.2.3", "0.2.3-a14", "0.2.3-a13", "0.2.3-a12", "0.2.3-a11", "0.2.3-a10", "0.2.3-a9", "0.2.3-a8", "0.2.3-a7", "0.2.3-a6", "0.2.3-a5", "0.2.3-a4", "0.2.3-a3", "0.2.3-a2", "0.2.3-a1", "0.2.2", "0.2.2-a8", "0.2.2-a7", "0.2.2-a6", "0.2.2-a5", "0.2.2-a4", "0.2.2-a3", "0.2.2-a2", "0.2.2-a1", "0.2.1", "0.2.1-a1", "0.2.0", "0.1.23" }) do
             local win = _G.GathercraftWhatsNew
             if win then win:Hide() end
             ns.db.lastVersion = before
             ns.WelcomeOnLogin()
             win = _G.GathercraftWhatsNew
             assert(not (win and win:IsShown()), "a What's new window after " .. before)
-            assert(ns.db.lastVersion == "0.2.6-m4b", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
+            assert(ns.db.lastVersion == "0.2.6-m4c", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
         end
     end)
     local win = _G.GathercraftWhatsNew
@@ -33986,12 +34154,23 @@ step("World map pins 0.2.2 W-B1: the route line on the world map only while the 
         Ride(5)
         assert((W.dup[HEAD] or 0) == d0.head and (W.dup[LINE] or 0) == d0.line,
             ("with the map open %d head and %d line dots were added again while still on the map"):format((W.dup[HEAD] or 0) - d0.head, (W.dup[LINE] or 0) - d0.line))
-        -- the same line every time it is drawn on the open map
+        -- the same line every time it is drawn on the open map ((0.2.6-karte3 (2b)) its world map dots come in portions
+        -- of at most 2 ms a frame: the rest of them put on here, frame after frame, without moving the mock's clock - the
+        -- Terrain T2 steps later in the run cut their frames by the tickers' phase)
+        local function Drain()
+            local RR = ns.RouteRound
+            for _ = 1, 1000 do
+                if RR.qi > #RR.q then break end
+                RR.workFrame = nil
+                RR.Work()
+            end
+            assert(RR.qi > #RR.q, "the line's portions did not end")
+        end
         LINE_PTS = {}
-        ns.RedrawRouteLine()
+        ns.RedrawRouteLine() Drain()
         local first = LINE_PTS
         LINE_PTS = {}
-        ns.RedrawRouteLine()
+        ns.RedrawRouteLine() Drain()
         assert(#first > 0 and #first == #LINE_PTS, ("the line on the open map: %d dots, then %d"):format(#first, #LINE_PTS))
         for i, p in ipairs(first) do assert(p[1] == LINE_PTS[i][1] and p[2] == LINE_PTS[i][2], "the line on the open map moved at dot " .. i) end
         -- closed again: off the world map
@@ -42589,6 +42768,157 @@ note("MEASURE T2 arrow's end:", ns.WaysCore.ter.tails, "drawings shown,", ns.Way
 -- (0.2.4 a2) how many collects of farm runs were compared with a full collect (see step)
 note("MEASURE collect check:", ns.RouteCollectCheck.checks, "collects compared with a full collect,", ns.RouteCollectCheck.partial,
     "of them by zones,", #ns.RouteCollectCheck.bad, "differed")
+-- (0.2.6-karte3 (2)) near the end of the run, before the last step: its rides and redraws move the mock's clock by
+-- about 20 s - the steps before it (Terrain T2 withdraw and budget cut their frames by the tickers' phase) see it as before
+-- (0.2.6-karte3 (2), Sven's measurement on m4 in Winterspring: a loop of 575 nodes, the world map open, "Whole route" -
+-- 1,605 world map pins, ~1,030 of them the line's, 256 of 8,347 frames over 33 ms, Route longest 41.6 ms; "Next 10
+-- points": 617 pins, 4 of 13,066 frames over 33 ms) (a) the line's world map dots by the zoom: zoomed out at most half
+-- of them, all on the path, no part without dots; the zoom changed: drawn anew by itself; (b) put on the map in portions
+-- of at most 2 ms a frame (the test's clock: 0.02 ms a call), all of them in the end, none after the map closed; (c) the
+-- head's world map dots set anew only for a real change - riding 10 s, the minimap's head goes on as before
+step("Route 0.2.6-karte3 (2): Whole route on the open world map - dots by the zoom (at most half zoomed out, on the path, drawn anew when the zoom changes), put on the map in portions of at most 2 ms a frame, the head's world map dots only for a real change", function()
+    local Z = 1452
+    local P = LibStub("HereBeDragons-Pins-2.0")
+    local keep = { nodes = ns.db.nodes[Z], mode = ns.db.routeMode, len = ns.db.routeLineLength, style = ns.db.routeLineStyle,
+        add = P.AddWorldMapIconWorld, all = P.RemoveAllWorldMapIcons, addM = P.AddMinimapIconWorld, x = player.x, y = player.y,
+        map = player.map, gcs = WorldMapFrame.GetCanvasScale, gc = WorldMapFrame.GetCanvas, dps = debugprofilestop }
+    local LINE, HEAD = "GathercraftRoute", "GathercraftRouteHead"
+    local live, adds, alls, miniHead = {}, { [LINE] = 0, [HEAD] = 0 }, { [LINE] = 0, [HEAD] = 0 }, 0
+    local fake, cost, byFrame = nil, 0.02, {}
+    P.AddWorldMapIconWorld = function(self, ref, icon, inst, x, y, ...)
+        if ref == LINE then
+            live[icon] = { x, y }
+            if fake then
+                fake = fake + cost
+                local f = GetTime()
+                byFrame[f] = (byFrame[f] or 0) + cost
+            end
+        end
+        if adds[ref] then adds[ref] = adds[ref] + 1 end
+        return keep.add(self, ref, icon, inst, x, y, ...)
+    end
+    P.RemoveAllWorldMapIcons = function(self, ref, ...)
+        if ref == LINE then live = {} end
+        if alls[ref] then alls[ref] = alls[ref] + 1 end
+        return keep.all(self, ref, ...)
+    end
+    P.AddMinimapIconWorld = function(self, ref, ...)
+        if ref == HEAD then miniHead = miniHead + 1 end
+        return keep.addM(self, ref, ...)
+    end
+    local SCALE = 4
+    local canvas = { GetWidth = function() return 1002 end, GetHeight = function() return 668 end }
+    WorldMapFrame.GetCanvasScale = function() return SCALE end
+    WorldMapFrame.GetCanvas = function() return canvas end
+    local ok, err = pcall(function()
+        local function vein(x, y) return { id = "o1731", name = "Copper Vein", type = "ore", x = x, y = y, count = 3, last = 1 } end
+        ns.db.nodes[Z] = {}
+        local seed = 7
+        local function rnd() seed = (seed * 1103515245 + 12345) % 2147483648 return seed / 2147483648 end
+        for _ = 1, 300 do table.insert(ns.db.nodes[Z], vein(0.1 + 0.8 * rnd(), 0.1 + 0.8 * rnd())) end
+        ns.db.routeMode, ns.db.routeLineLength, ns.db.routeLineStyle = "loop", "all", nil
+        player.map, player.x, player.y = Z, 0.5, 0.5
+        WORLDMAP.On(Z)
+        ns.StartRun("ore", Z) advance(1)
+        local run = ns.run
+        assert(run and run.loopMode and #run.loop >= 250, "test setup: the loop")
+        local function Registered() local n = 0 for _ in pairs(live) do n = n + 1 end return n end
+        -- the dots on the path (within 5 yd of a part of it) and no part over 4 spacings without one
+        local function OnPath(what, spacing)
+            local path = run.path
+            local pts = {}
+            for icon, at in pairs(live) do if rawget(icon, "tex") and icon.tex.__shown ~= false then pts[#pts + 1] = at end end -- (the dots seen)
+            local function Near(x, y, a, b)
+                local dx, dy = b.wx - a.wx, b.wy - a.wy
+                local l2 = dx * dx + dy * dy
+                local u = l2 > 0 and math.max(0, math.min(1, ((x - a.wx) * dx + (y - a.wy) * dy) / l2)) or 0
+                return math.sqrt((a.wx + u * dx - x) ^ 2 + (a.wy + u * dy - y) ^ 2), u
+            end
+            local stray, gaps = 0, 0
+            for _, at in ipairs(pts) do
+                local best = math.huge
+                for k = 1, #path - 1 do best = math.min(best, (Near(at[1], at[2], path[k], path[k + 1]))) end
+                if best > 5 then stray = stray + 1 end
+            end
+            for k = 1, #path - 1 do
+                local a, b = path[k], path[k + 1]
+                if math.sqrt((b.wx - a.wx) ^ 2 + (b.wy - a.wy) ^ 2) > 4 * spacing then
+                    local has = false
+                    for _, at in ipairs(pts) do
+                        local d, u = Near(at[1], at[2], a, b)
+                        if d <= 5 and u > 0 and u < 1 then has = true break end
+                    end
+                    if not has then gaps = gaps + 1 end
+                end
+            end
+            assert(stray == 0 and gaps == 0, ("%s: %d dots, %d off the path, %d parts over %.0f yd without dots"):format(what, #pts, stray, gaps, 4 * spacing))
+        end
+        -- (a) zoomed in (scale 4: about 1.2 yd a pixel) against zoomed out (0.554: about 9 yd a pixel)
+        ns.RedrawRouteLine() advance(1)
+        local zoomedIn = Registered()
+        OnPath("zoomed in", 25)
+        SCALE = 0.554
+        local a0 = alls[LINE]
+        advance(0.5) -- (the head's tick sees the zoom)
+        local zoomedOut = Registered()
+        assert(alls[LINE] > a0, "the zoom changed: the line was not drawn anew")
+        assert(zoomedOut > 20 and zoomedOut * 2 <= zoomedIn, ("zoomed out %d dots, zoomed in %d - want at most half"):format(zoomedOut, zoomedIn))
+        OnPath("zoomed out", 4 * 4 * 9)
+        -- (b) a whole drawing anew (another look), zoomed in: in portions of at most 2 ms a frame of the test's clock
+        SCALE = 4
+        ns.RedrawRouteLine() advance(1)
+        local want = Registered()
+        fake, byFrame = 0, {}
+        debugprofilestop = function() return fake end
+        ns.db.routeLineStyle = "dots"
+        ns.RedrawRouteLine()
+        local first = Registered()
+        for _ = 1, 120 do advance(1 / 30) end
+        debugprofilestop = keep.dps
+        local most, frames = 0, 0
+        for _, ms in pairs(byFrame) do frames = frames + 1 if ms > most then most = ms end end
+        local all = Registered()
+        assert(all > 200 and first < all, ("test setup: %d dots in the first frame of %d"):format(first, all))
+        assert(most <= 2 + cost + 1e-9 and frames >= 2, ("the drawing: %d frames, the most line work in one %.2f ms - want at most 2"):format(frames, most))
+        -- ... and the map closed half-way: nothing more after it
+        fake = 0
+        debugprofilestop = function() return fake end
+        ns.db.routeLineStyle = nil
+        ns.RedrawRouteLine()
+        assert(Registered() < all, "test setup: the drawing done at once")
+        WorldMapFrame:Hide()
+        local after = adds[LINE]
+        for _ = 1, 30 do advance(1 / 30) end
+        debugprofilestop = keep.dps
+        assert(adds[LINE] == after and Registered() == 0, ("the map closed: %d dots put on it after"):format(adds[LINE] - after))
+        WORLDMAP.On(Z)
+        ns.RedrawRouteLine() advance(1)
+        -- (c) riding 10 s at 7 yd/s, zoomed out: the head's world map dots set anew only every 2 pixels (18 yd) or so
+        SCALE = 0.554
+        advance(1)
+        local tp = assert(run.targetPoint, "no target")
+        local h0, m0 = alls[HEAD], miniHead
+        local W, H = 5000, 3333
+        for _ = 1, 100 do
+            local dx, dy = (tp.node.x - player.x) * W, (tp.node.y - player.y) * H
+            local d = math.sqrt(dx * dx + dy * dy)
+            if d > 30 then player.x, player.y = player.x + dx / d * 0.7 / W, player.y + dy / d * 0.7 / H end
+            advance(0.1)
+        end
+        assert(run.targetPoint == tp, "test setup: the target changed while riding")
+        assert(alls[HEAD] - h0 <= 10, ("riding 10 s: the head's world map dots taken off %d times - want at most 10 (a real change)"):format(alls[HEAD] - h0))
+        assert(miniHead - m0 >= 20, ("riding 10 s: the minimap's head dots put on %d times - it goes on as before"):format(miniHead - m0))
+        ns.StopRun(true)
+    end)
+    debugprofilestop = keep.dps
+    P.AddWorldMapIconWorld, P.RemoveAllWorldMapIcons, P.AddMinimapIconWorld = keep.add, keep.all, keep.addM
+    WorldMapFrame.GetCanvasScale, WorldMapFrame.GetCanvas = keep.gcs, keep.gc
+    if ns.run then ns.StopRun(true) end
+    ns.db.nodes[Z], ns.db.routeMode, ns.db.routeLineLength, ns.db.routeLineStyle = keep.nodes, keep.mode, keep.len, keep.style
+    player.x, player.y, player.map = keep.x, keep.y, keep.map
+    WORLDMAP.Back()
+    if not ok then error(err, 0) end
+end)
 -- (0.2.6 m4b) S4a-2: the passes in turn (tools/ways_send_test.lua "fair"). The last step: its five days through the
 -- real send tick take 75 minutes of the mock's clock - the steps before it see the clock as they did without it (some of
 -- their rides compare frames whose cut depends on the tickers' phase at the start)
