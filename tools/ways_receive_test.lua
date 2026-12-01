@@ -1835,6 +1835,9 @@ return function(part, env)
                 heard = "Heard: %d ways, %d pings seen, %d own echoes, %d misaddressed W.",
                 deleted = "Shared ways deleted: %d.",
                 help = "  /gcr ways clear   - delete the shared ways taken in from others",
+                -- (0.2.6 syncdiag) "invalid" by its cause; the text's length and first characters in /gcr ways heard
+                invalidWhy = "Ways invalid: %d no sender code (id), %d protected text (secret), %d no map grid (grid), %d not decodable (decode).",
+                heardText = "     text: %d characters, begins %s",
             }
             local A, B = "Dis-Forever", "Play-Forever"
             local h = S.heard
@@ -1952,13 +1955,15 @@ return function(part, env)
             lines = show("ways heard")
             local line = L["  %d. %s, %s, channel %s / %s, GathercraftSync now %s: %s; fields 5-9: %s"]
             local types = "nil, nil, number, string, nil"
+            -- (0.2.6 syncdiag) under each message its text's length and its first 5 characters
+            local function txt(t) return L[KEYS.heardText]:format(#t, t:sub(1, 5)) end
             local want = {
                 (L["Ways heard: the last %d P/W messages looked at, the newest first (kept in memory only). Messages turned away for a full window, full places or a burst are only counted (see /gcr ways):"]):format(5),
-                line:format(1, "W", "CHANNEL", "7", "GathercraftSync", "7", "foreign, waiting", types),
-                line:format(2, "W", "CHANNEL", "7", "GathercraftSync", "7", "foreign, taken in", types),
-                line:format(3, "W", "CHANNEL", "7", "GathercraftSync", "7", "foreign, dropped (invalid)", types),
-                line:format(4, "W", "CHANNEL", "5", "Trade", "7", "other, dropped (other)", types),
-                line:format(5, "P", "CHANNEL", "7", "GathercraftSync", "7", "foreign", types),
+                line:format(1, "W", "CHANNEL", "7", "GathercraftSync", "7", "foreign, waiting", types), txt(row(1434, 1, 2, 2)),
+                line:format(2, "W", "CHANNEL", "7", "GathercraftSync", "7", "foreign, taken in", types), txt(row(1434, 1, 1, 2)),
+                line:format(3, "W", "CHANNEL", "7", "GathercraftSync", "7", "foreign, dropped (invalid: decode)", types), txt("WAAWaAoFA!"),
+                line:format(4, "W", "CHANNEL", "5", "Trade", "7", "other, dropped (other)", types), txt(row(1434, 1, 1, 2)),
+                line:format(5, "P", "CHANNEL", "7", "GathercraftSync", "7", "foreign", types), txt("P"),
             }
             assert(#lines == #want, ("/gcr ways heard said %d lines: %s"):format(#lines, table.concat(lines, " | ")))
             for i = 1, #want do assert(lines[i] == want[i], ("/gcr ways heard, line %d: %s (wanted %s)"):format(i, tostring(lines[i]), want[i])) end
@@ -2068,6 +2073,85 @@ return function(part, env)
                 end
             end
             assert(files > 50 and toc:find("WaysSharing.lua\nWaysReceive.lua\nWaysSend.lua", 1, true), "the files' order")
+        end)
+    elseif part == "invalid" then
+        -- (0.2.6 syncdiag; the live test of 01.12.2026: 24 of 24 W heard dropped as "invalid") "invalid" by its cause,
+        -- each through the real handler (the event, the line, the look, the buffer, the work): "id" - no sender code
+        -- (a sender without a realm while the game gives no realm of its own), "secret" - the text protected at the
+        -- decoding, "grid" - a zone without a map grid, "decode" - a text that is no W. /gcr ways counts each cause;
+        -- /gcr ways heard shows it with the text's length and its first 5 characters - no name, no more of the text
+        run(function()
+            local function show(cmd)
+                printed = {}
+                slash(cmd)
+                return printed
+            end
+            local function has(lines, text, what)
+                for _, l in ipairs(lines) do if l == text then return end end
+                error(("%s: no line %q in %s"):format(what, text, table.concat(lines, " / ")), 2)
+            end
+            advance(1.01)
+            local a = drops()
+            -- id: the game gives the sender without a realm, and no realm of its own (the own code was worked out
+            -- before, from the player's full name)
+            assert(W.SelfID(), "test setup: the own code")
+            local realm = GetNormalizedRealmName
+            GetNormalizedRealmName = function() return nil end
+            local tId = row(1434, 1, 1, 2)
+            event(tId, "Lonely")
+            settle()
+            GetNormalizedRealmName = realm
+            -- secret: the text is protected when the decoding asks (only there)
+            local any = ns.AnySecret
+            ns.AnySecret = function(where, ...)
+                if where == "ways decode" then return true end
+                return any(where, ...)
+            end
+            local tSecret = row(1435, 1, 2, 2)
+            event(tSecret, "Secret-Forever")
+            settle()
+            ns.AnySecret = any
+            -- grid: a zone the client knows no map grid of (here: only 1434-1439)
+            local tGrid = row(1500, 1, 3, 2)
+            event(tGrid, "Grid-Forever")
+            settle()
+            -- decode: a text that is no W
+            local tDecode = "WAAWaAoFA!"
+            event(tDecode, "Decode-Forever")
+            settle()
+            assert(dropped(a) == "invalid 4", "dropped: " .. dropped(a))
+            local w = R.invalidWhy
+            assert(type(w) == "table" and w.id == 1 and w.secret == 1 and w.grid == 1 and w.decode == 1,
+                ("invalid by cause (id, secret, grid, decode): %s, %s, %s, %s"):format(tostring(w and w.id), tostring(w and w.secret),
+                tostring(w and w.grid), tostring(w and w.decode)))
+            local KEY = "Ways invalid: %d no sender code (id), %d protected text (secret), %d no map grid (grid), %d not decodable (decode)."
+            has(show("ways"), L[KEY]:format(1, 1, 1, 1), "/gcr ways: invalid by cause")
+            local lines = show("ways heard")
+            local line = L["  %d. %s, %s, channel %s / %s, GathercraftSync now %s: %s; fields 5-9: %s"]
+            local text = L["     text: %d characters, begins %s"]
+            local types = "nil, nil, number, string, nil"
+            local want = {
+                (L["Ways heard: the last %d P/W messages looked at, the newest first (kept in memory only). Messages turned away for a full window, full places or a burst are only counted (see /gcr ways):"]):format(4),
+                line:format(1, "W", "CHANNEL", "7", "GathercraftSync", "7", "foreign, dropped (invalid: decode)", types), text:format(#tDecode, "WAAWa"),
+                line:format(2, "W", "CHANNEL", "7", "GathercraftSync", "7", "foreign, dropped (invalid: grid)", types), text:format(#tGrid, tGrid:sub(1, 5)),
+                line:format(3, "W", "CHANNEL", "7", "GathercraftSync", "7", "foreign, dropped (invalid: secret)", types), text:format(#tSecret, tSecret:sub(1, 5)),
+                line:format(4, "W", "CHANNEL", "7", "GathercraftSync", "7", "foreign, dropped (invalid: id)", types), text:format(#tId, tId:sub(1, 5)),
+            }
+            assert(#lines == #want, ("/gcr ways heard said %d lines: %s"):format(#lines, table.concat(lines, " | ")))
+            for i = 1, #want do assert(lines[i] == want[i], ("/gcr ways heard, line %d: %s (wanted %s)"):format(i, tostring(lines[i]), want[i])) end
+            for _, l in ipairs(lines) do
+                assert(not l:find("Lonely", 1, true) and not l:find("Forever", 1, true), "a name in /gcr ways heard: " .. l)
+            end
+            -- a "|" in the text's first characters is shown doubled (no chat code)
+            fresh()
+            advance(1.01)
+            event("W|cff", "Pipe-Forever")
+            settle()
+            lines = show("ways heard")
+            has(lines, text:format(5, "W||cff"), "a | in the text's first characters")
+            -- the causes go with the reset of the counts, as the reasons do
+            R.Reset()
+            assert(R.invalidWhy.id == 0 and R.invalidWhy.decode == 0, "the causes after a reset")
         end)
     elseif part == "arrival" then
         -- (0.2.5 a6, after the S4a-3 report: "a flood"; a7, R1-M1) A message under the ways' prefix is not worked on
