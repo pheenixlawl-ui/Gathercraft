@@ -532,6 +532,62 @@ return function(part, env)
             assert(R.LIMITS.minuteSteps == 400 and R.LIMITS.minute == 60 and R.LIMITS.daySteps == 6000 and R.LIMITS.accounts == 200,
                 "the receiver's limits: 400 steps a sender in 60 s; 6,000 a day and 200 senders as they were")
         end)
+    elseif part == "edge" then
+        -- (0.2.6-teilen3, Nachtrag 1b) The largest case of the same: a message may have 240 steps - the sender's whole
+        -- window. Two of them go 60 s apart by the sender's clock; the second comes a little early: 480 steps in the
+        -- receiver's 60 s. It must be taken in - exactly 480 still is; the 481st step is not. A flood is still held.
+        run(function()
+            local X = "Edge-Forever"
+            local x = id(X)
+            local function minute()
+                local a, sum = R.Account(x), 0
+                if not a then return 0 end
+                for i = 1, #a.t do if GetTime() - a.t[i] < 60 then sum = sum + a.n[i] end end
+                return sum
+            end
+            local function send(text, who)
+                local zero = drops()
+                event(text, who or X)
+                settle()
+                return dropped(zero)
+            end
+            assert(S.MSG_STEPS == 240 and S.LIMITS.windowSteps == 240, "test setup: a message and the sender's window hold 240 steps")
+            -- 1. 240 steps, and 59.9 s later 240 more
+            advance(1.5)
+            assert(send(row(1434, 0, 1, 240)) == "" and minute() == 240, "the first message of 240 steps")
+            advance(59.9)
+            local said = send(row(1434, 0, 2, 240))
+            assert(said == "" and minute() == 480, ("the second message of 240 steps, 59.9 s after the first: %s (%d steps in the receiver's 60 s)"):format(said == "" and "taken in" or "dropped - " .. said, minute()))
+            assert(R.Read(1434, key(0, 2, 5)) and R.Read(1434, key(239, 2, 5)), "its pieces are stored")
+            -- exactly 480 is taken, the 481st step is not - without a look at its message
+            local decodes, begin = 0, W.DecodeBegin
+            W.DecodeBegin = function(...) decodes = decodes + 1 return begin(...) end
+            said = send(row(1434, 0, 3, 1))
+            W.DecodeBegin = begin
+            assert(said == "quota 1" and decodes == 0 and minute() == 480, ("the 481st step in 60 s: %s, %d looks at the message"):format(said == "" and "taken in" or "dropped", decodes))
+            -- (479 and a message of two: looked at, and it does not fit; 479 and one: it does - 480)
+            fresh()
+            advance(61)
+            assert(send(row(1435, 0, 1, 240)) == "" and send(row(1435, 0, 2, 239)) == "" and minute() == 479, "test setup: 479 steps")
+            assert(send(row(1435, 0, 3, 2)) == "quota 1" and minute() == 479, "two steps beside 479: over")
+            assert(send(row(1435, 0, 3, 1)) == "" and minute() == 480, "one step beside 479: exactly 480 is taken in")
+            -- 2. a sender that floods: 600 steps in 30 s - 240, 15 s later 240 (480), another 15 s later 120: dropped,
+            -- and held until the first 240 are 60 s old
+            fresh()
+            advance(61)
+            assert(send(row(1436, 0, 1, 240)) == "", "the flood: 240")
+            advance(15)
+            assert(send(row(1436, 0, 2, 240)) == "" and minute() == 480, "the flood: 480 after 15 s")
+            advance(15)
+            said = send(row(1436, 0, 3, 120))
+            assert(said == "quota 1" and minute() == 480 and not R.Read(1436, key(0, 3, 5)), "600 steps in 30 s: the last 120 are " .. (said == "" and "taken in" or "dropped"))
+            advance(29.9)
+            assert(send(row(1436, 0, 3, 120)) == "quota 1", "59.9 s after the first 240: still held")
+            advance(0.2)
+            assert(send(row(1436, 0, 3, 120)) == "" and minute() == 360, "60.1 s after the first 240: " .. minute())
+            assert(R.LIMITS.minuteSteps == 480 and R.LIMITS.minute == 60 and R.LIMITS.daySteps == 6000 and R.LIMITS.accounts == 200,
+                "the receiver's limits: 480 steps a sender in 60 s; 6,000 a day and 200 senders as they were")
+        end)
     elseif part == "quota" then
         -- (F3 §5.2, F4 §D, F4.2 Nr. 3) The senders' accounts: 400 steps in a sliding 60 s ((0.2.6-teilen2) 300 before),
         -- 6,000 a day ((0.2.6-teilen1) 3,000 before), 200 accounts a
