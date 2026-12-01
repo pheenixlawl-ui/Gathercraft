@@ -2433,13 +2433,17 @@ return function(part, env)
                 note("MEASURE S4a-2 budget: garbage in 1,000 frames and takes, " .. why .. " (KB)", ("%.2f"):format(made))
                 assert(made < 1, ("%s: %.2f KB garbage in 1,000 frames"):format(why, made))
             end
-            -- (at rest: the second pass looked through to its end and closed, the zone done for this batch; the
-            -- next pass, begun at once, waits for the next day's batch)
+            -- (at rest: the second pass looked through to its end and closed; (0.2.6 syncfix) a pass opened anew at
+            -- once - pieces of a day before still due - is worked in the same batch and closes for the day: no pass
+            -- left, or the zone done for this batch)
+            local function atRest()
+                return #S.queue == 0 and db.waysShared[1435] and (S.run.seen[1435] or not (db.waysPass and db.waysPass[1435]))
+            end
             for _ = 1, 120 do
-                if S.run.seen[1435] and #S.queue == 0 and db.waysShared[1435] then break end
+                if atRest() then break end
                 advance(1)
             end
-            assert(S.run.seen[1435] and #S.queue == 0, "test setup: not at rest")
+            assert(atRest(), "test setup: not at rest")
             garbage("at rest")
             -- (waiting: pieces the open pass covers - after its zone's mark, before its cut)
             local p3, m3 = db.waysPass and db.waysPass[1435], db.waysShared[1435]

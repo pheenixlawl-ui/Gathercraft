@@ -20,13 +20,26 @@ for a = 0, 15 do
     end
 end
 
+-- (0.2.6 syncfix, the live test of 0.2.6-m3: every W heard "invalid", no sender code) The own realm, for a sender whose
+-- name has none (the game leaves it out for the own realm): the realm of the player's full name, as W.SelfID takes it
+-- for the own code, else the client's normalized realm. The client of the live test gave none by
+-- GetNormalizedRealmName, while the player's full name had it - so every sender without a realm had no code.
+local function OwnRealm()
+    if UnitFullName then
+        local _, realm = UnitFullName("player")
+        if not ns.AnySecret("ways player realm", realm) and type(realm) == "string" and realm ~= "" then return realm end
+    end
+    local realm = GetNormalizedRealmName and GetNormalizedRealmName()
+    if not ns.AnySecret("ways realm", realm) and type(realm) == "string" and realm ~= "" then return realm end
+end
 function W.SenderID(sender, localRealm)
     if ns.AnySecret("ways identity", sender, localRealm) or type(sender) ~= "string" then return end
     local name, realm = sender:match("^([^-]*)%-(.*)$")
-    if not name then
-        name = sender
+    if not name then name = sender end
+    -- (no realm in the name, or an empty one: the realm given, else the own)
+    if realm == nil or realm == "" then
         realm = localRealm
-        if realm == nil and GetNormalizedRealmName then realm = GetNormalizedRealmName() end
+        if realm == nil then realm = OwnRealm() end
     end
     if ns.AnySecret("ways realm", realm) or type(realm) ~= "string" then return end
     name, realm = clean(name), clean(realm)

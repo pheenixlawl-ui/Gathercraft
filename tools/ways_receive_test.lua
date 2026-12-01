@@ -2094,15 +2094,12 @@ return function(part, env)
             -- (the log of /gcr ways heard lives as long as the sender's file: what the parts before left goes)
             for i = #S.heardLog, 1, -1 do S.heardLog[i] = nil end
             local a = drops()
-            -- id: the game gives the sender without a realm, and no realm of its own (the own code was worked out
-            -- before, from the player's full name)
+            -- id: a sender no code can be worked out of (an empty name; (0.2.6 syncfix) a name without a realm has the
+            -- own realm since the fix - see the part "realm")
             assert(W.SelfID(), "test setup: the own code")
-            local realm = GetNormalizedRealmName
-            GetNormalizedRealmName = function() return nil end
             local tId = row(1434, 1, 1, 2)
-            event(tId, "Lonely")
+            event(tId, "-Forever")
             settle()
-            GetNormalizedRealmName = realm
             -- secret: the text is protected when the decoding asks (only there)
             local any = ns.AnySecret
             ns.AnySecret = function(where, ...)

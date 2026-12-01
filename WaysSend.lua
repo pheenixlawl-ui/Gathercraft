@@ -1295,7 +1295,11 @@ local function Work(budget)
     if why == "done" then
         S.Close(zone)
         -- (a place is free: another zone may begin in this batch)
-        run.seen[zone] = true
+        -- (0.2.6 syncfix, the live test of 0.2.6-m3: "Ways sent today: 0", three open passes) The zone is not done for
+        -- the day here: a pass left open from an earlier day closes with pieces of a later day still due, S.Begin opens
+        -- it anew at once, and it is worked in this batch. A pass of today closes for the day - its mark is yesterday,
+        -- S.Begin does not open it again. Before, the zone was marked done: the pass opened anew took one of the three
+        -- places and nobody worked it - with three of them no zone got a pass until the next day.
         run.list = nil
         return 1
     end
