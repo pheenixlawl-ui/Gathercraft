@@ -705,9 +705,10 @@ return function(part, env)
             ns.db.waysDay = { day = TODAY, steps = 2400 }
             m = pump()
             assert(m and m.steps == 20, "2,400 sent: more goes (the limit was 2,400)")
-            -- (the receiver's limits: its own test, part "account" of the receiving - 6,000 a day per sender, 300 in 60 s)
-            assert(R.LIMITS.daySteps == 6000 and R.LIMITS.minuteSteps == 300 and R.LIMITS.accounts == 200 and R.LIMITS.zone == 8000 and R.LIMITS.total == 30000,
-                "the receiver's limits: 6,000 a day per sender; 300 a minute, 200 senders, 8,000 a zone and 30,000 in all as they were")
+            -- (the receiver's limits: its own tests, parts "quota" and "jitter" of the receiving - 6,000 a day per sender,
+            -- 400 in 60 s since 0.2.6-teilen2)
+            assert(R.LIMITS.daySteps == 6000 and R.LIMITS.minuteSteps == 400 and R.LIMITS.accounts == 200 and R.LIMITS.zone == 8000 and R.LIMITS.total == 30000,
+                "the receiver's limits: 6,000 a day and 400 in 60 s per sender; 200 senders, 8,000 a zone and 30,000 in all as they were")
         end)
 
     elseif part == "upgrade" then

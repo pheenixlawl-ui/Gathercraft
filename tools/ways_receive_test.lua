@@ -533,7 +533,8 @@ return function(part, env)
                 "the receiver's limits: 400 steps a sender in 60 s; 6,000 a day and 200 senders as they were")
         end)
     elseif part == "quota" then
-        -- (F3 §5.2, F4 §D, F4.2 Nr. 3) The senders' accounts: 300 steps in a sliding 60 s, 3,000 a day, 200 accounts a
+        -- (F3 §5.2, F4 §D, F4.2 Nr. 3) The senders' accounts: 400 steps in a sliding 60 s ((0.2.6-teilen2) 300 before),
+        -- 6,000 a day ((0.2.6-teilen1) 3,000 before), 200 accounts a
         -- session; reserved at the check, booked at the take-over, given back at an abort; the steps as they were sent
         run(function()
             local X = "Quota-Forever"
@@ -551,29 +552,29 @@ return function(part, env)
                 settle()
                 return dropped(zero)
             end
-            assert(R.LIMITS.minuteSteps == 300 and R.LIMITS.daySteps == 6000 and R.LIMITS.accounts == 200 and R.LIMITS.minute == 60
+            assert(R.LIMITS.minuteSteps == 400 and R.LIMITS.daySteps == 6000 and R.LIMITS.accounts == 200 and R.LIMITS.minute == 60
                 and R.LIMITS.window == 10 and R.LIMITS.buffer == 20 and R.LIMITS.age == 30, "the limits are not the concept's")
-            -- 1. 300 in a sliding 60 s: 240, a second later 60 - full; the next step is dropped without a look at it,
-            -- until the 240 are 60 s old; then 240 more do not fit beside the 60 and the 1 (301)
+            -- 1. 400 in a sliding 60 s: 240, a second later 160 - full; the next step is dropped without a look at it,
+            -- until the 240 are 60 s old; then 240 more do not fit beside the 160 and the 1 (401)
             advance(1.5)
             assert(send(row(1434, 0, 1, 240)) == "" and minute() == 240, "240 steps")
             advance(1)
-            assert(send(row(1434, 0, 2, 60)) == "" and minute() == 300 and day() == 300, "60 more: " .. minute())
+            assert(send(row(1434, 0, 2, 160)) == "" and minute() == 400 and day() == 400, "160 more: " .. minute())
             advance(1)
             local decodes, begin = 0, W.DecodeBegin
             W.DecodeBegin = function(...) decodes = decodes + 1 return begin(...) end
             local said = send(row(1434, 0, 3, 1))
             W.DecodeBegin = begin
-            assert(said == "quota 1" and decodes == 0, ("the 301st step: %s, %d looks at the message"):format(said, decodes))
+            assert(said == "quota 1" and decodes == 0, ("the 401st step: %s, %d looks at the message"):format(said, decodes))
             advance(57.9) -- (59.9 s after the 240)
             assert(send(row(1434, 0, 3, 1)) == "quota 1", "59.9 s after the 240: not dropped")
             advance(0.2)
-            assert(send(row(1434, 0, 3, 1)) == "" and minute() == 61, "60.1 s after the 240: " .. minute())
-            assert(send(row(1434, 0, 4, 240)) == "quota 1" and minute() == 61, "240 beside 61: taken")
+            assert(send(row(1434, 0, 3, 1)) == "" and minute() == 161, "60.1 s after the 240: " .. minute())
+            assert(send(row(1434, 0, 4, 240)) == "quota 1" and minute() == 161, "240 beside 161: taken")
             assert(not R.Read(1434, key(0, 4, 5)), "a piece of the message over the limit was stored")
-            advance(1.2) -- (the 60 are 60 s old now)
+            advance(1.2) -- (the 160 are 60 s old now)
             assert(send(row(1434, 0, 4, 240)) == "" and minute() == 241, "240 beside 1: " .. minute())
-            assert(day() == 541, "the day's steps: " .. day())
+            assert(day() == 641, "the day's steps: " .. day())
 
             -- 2. 6,000 a day ((0.2.6-teilen1) 3,000 before: a sender sends up to 4,800 a day now): 240 every 61 s up to
             -- 5,760, then 120 (5,880); 240 more do not fit, 120 do (6,000) - the next step is dropped, 61 s later too; the
@@ -602,12 +603,12 @@ return function(part, env)
             -- 3. (F4 §H) midnight with a 60 s window running: the day's counter is empty, the 60 s go on
             fresh()
             advance(61)
-            assert(send(row(1436, 0, 1, 240)) == "" and send(row(1436, 0, 2, 60)) == "", "300 steps before midnight")
+            assert(send(row(1436, 0, 1, 240)) == "" and send(row(1436, 0, 2, 160)) == "", "400 steps before midnight")
             today = today + 1
             advance(5)
-            assert(send(row(1436, 0, 3, 1)) == "quota 1" and day() == 0, "a step 5 s after midnight, 300 in the last 60 s")
+            assert(send(row(1436, 0, 3, 1)) == "quota 1" and day() == 0, "a step 5 s after midnight, 400 in the last 60 s")
             advance(56)
-            assert(send(row(1436, 0, 3, 1)) == "" and day() == 1 and minute() == 1, "61 s after the 300")
+            assert(send(row(1436, 0, 3, 1)) == "" and day() == 1 and minute() == 1, "61 s after the 400")
 
             -- 4. (F4.2 Nr. 3) 200 accounts: the 201st sender is dropped without a look at its message - over midnight
             -- too, which only empties the days' counters; after the session's end (a login) it may come
@@ -700,35 +701,35 @@ return function(part, env)
             assert(a.reserved == 0 and minute() == 0 and day() == 0 and dump() == "" and db.waysForeign == nil and dropped(zero) == "aborted 1",
                 ("the abort: %d reserved, %d booked, dropped %s"):format(a.reserved, minute(), dropped(zero)))
 
-            -- 6. 298 steps used in the minute, the vector's two reserved and not yet booked: the next W with one step is
-            -- turned away already; after the take-over the account is full (300)
+            -- 6. 398 steps used in the minute, the vector's two reserved and not yet booked: the next W with one step is
+            -- turned away already; after the take-over the account is full (400)
             fresh()
             advance(61)
-            assert(send(row(1434, 0, 1, 240)) == "" and send(row(1434, 0, 2, 58)) == "" and minute() == 298, "298 steps")
+            assert(send(row(1434, 0, 1, 240)) == "" and send(row(1434, 0, 2, 158)) == "" and minute() == 398, "398 steps")
             event(VECTOR2, X)
             untilTaking()
             a = R.Account(x)
-            assert(a.reserved == 2 and minute() == 298, "the two reserved beside 298")
+            assert(a.reserved == 2 and minute() == 398, "the two reserved beside 398")
             zero = drops()
             event(row(1434, 0, 3, 1), X)
             assert(dropped(zero) == "quota 1" and R.Waiting() == 0, "a step while the two are reserved: " .. dropped(zero))
             settle()
-            assert(minute() == 300 and a.reserved == 0 and not R.Read(1434, key(0, 3, 5)), "after the take-over: " .. minute())
+            assert(minute() == 400 and a.reserved == 0 and not R.Read(1434, key(0, 3, 5)), "after the take-over: " .. minute())
             -- (the same with the two given back: then the step fits)
             fresh()
             advance(61)
-            assert(send(row(1434, 0, 1, 240)) == "" and send(row(1434, 0, 2, 58)) == "", "298 steps again")
+            assert(send(row(1434, 0, 1, 240)) == "" and send(row(1434, 0, 2, 158)) == "", "398 steps again")
             event(VECTOR2, X)
             untilTaking()
             slash("ways clear")
             assert(R.Account(x).reserved == 0, "the two not given back")
             local said = send(row(1434, 0, 3, 1))
-            assert(said == "" and minute() == 299, ("a step after the two were given back: %d, dropped %s"):format(minute(), said))
-            -- (299 used and a message of two: it is looked at, and does not fit)
+            assert(said == "" and minute() == 399, ("a step after the two were given back: %d, dropped %s"):format(minute(), said))
+            -- (399 used and a message of two: it is looked at, and does not fit)
             fresh()
             advance(61)
-            assert(send(row(1434, 0, 1, 240)) == "" and send(row(1434, 0, 2, 59)) == "" and send(VECTOR2) == "quota 1" and minute() == 299,
-                "two steps beside 299")
+            assert(send(row(1434, 0, 1, 240)) == "" and send(row(1434, 0, 2, 159)) == "" and send(VECTOR2) == "quota 1" and minute() == 399,
+                "two steps beside 399")
         end)
     elseif part == "origin" then
         -- (order nr. 1, 5; R2-M1) Only a W from the public Sync channel as it is now is taken in; the guild, other
@@ -1956,7 +1957,7 @@ return function(part, env)
             UnitFullName = function(u) if u == "player" then return "Test Player", "Forever" end end
             -- over a sender's limit
             event(row(1435, 0, 1, 240), "Limit-Forever")
-            event(row(1435, 0, 2, 60), "Limit-Forever")
+            event(row(1435, 0, 2, 160), "Limit-Forever")
             settle()
             event(row(1435, 0, 3, 1), "Limit-Forever")
             -- no account free
