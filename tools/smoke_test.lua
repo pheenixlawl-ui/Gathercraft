@@ -38368,6 +38368,38 @@ step("Ways 0.2.4 S1.1 B1: the maps and the arrow show the centre line of the way
                     assert(okP, errP)
                     assert(both and grown >= 4, "test setup: dots on both maps, and pairs made anew (calls+frames a step: " .. table.concat(seq, " ") .. ")")
                     assert(most <= 3, ("a step of three pieces of work did %d (calls to the maps + frames made, step by step: %s)"):format(most, table.concat(seq, " ")))
+                    -- ((0.2.6-t2e) ... and a step of ONE piece of work does one: a dot goes on the world map in one
+                    -- step and on the minimap in the next, a pair of dots is made frame by frame - where the clock
+                    -- says that one call is all a step has room for, a step is one call, not two)
+                    saved, savedMini = {}, {}
+                    for k = wh.top + 2, #pool do
+                        saved[k], savedMini[k] = pool[k], poolMini[k]
+                        pool[k], poolMini[k] = nil, nil
+                    end
+                    made, most, grown, seq = 0, 0, 0, {}
+                    local placed, world0, mini0 = 0, T.adds.world, T.adds.mini
+                    CreateFrame = function(...)
+                        made = made + 1
+                        return create(...)
+                    end
+                    okP, errP = pcall(function()
+                        for _ = 1, 12 do
+                            local adds0, made0 = T.adds.world + T.adds.mini, made
+                            keepStep(1)
+                            local adds, new = T.adds.world + T.adds.mini - adds0, made - made0
+                            seq[#seq + 1] = adds .. "+" .. new
+                            if adds + new > most then most = adds + new end
+                            placed, grown = placed + adds, grown + new
+                        end
+                    end)
+                    CreateFrame = create
+                    for k, f in pairs(saved) do
+                        if not pool[k] then pool[k], poolMini[k] = f, savedMini[k] end
+                    end
+                    assert(okP, errP)
+                    assert(T.adds.world - world0 >= 2 and T.adds.mini - mini0 >= 2 and grown >= 2, "test setup: dots on both maps and frames made, one piece a step (" .. table.concat(seq, " ") .. ")")
+                    assert(most <= 1, ("a step of one piece of work did %d (calls to the maps + frames made, step by step: %s)"):format(most, table.concat(seq, " ")))
+                    assert(math.abs((T.adds.world - world0) - (T.adds.mini - mini0)) <= 1, "every dot put on the world map came on the minimap in the step after")
                 end
                 -- ((0.2.6-t2) a step's work is counted in calls to the maps: a dot made anew and put on both maps is four)
                 for _ = 1, 4 do keepStep(8) end
