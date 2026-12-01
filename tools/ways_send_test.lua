@@ -411,6 +411,82 @@ return function(part, env)
         ns.db.sync.enabled, ns.db.sync.public = keepEnabled, keepPublic
         restore()
         assert(ok, err)
+    elseif part == "batch" then
+        -- (0.2.6 syncfix; the live test of 0.2.6-m3, 01.12.2026: "Ways sent today: 0 of 2400", "Sending ways: on", three
+        -- open passes) A pass left open from an earlier day closes with nothing due and is opened anew at once - its
+        -- pieces of yesterday are due now; it is worked in the same batch, and the zones without a pass get theirs.
+        -- Before: a zone whose pass closed was done for the day - the pass opened anew took one of the three places
+        -- and was never worked; with three such passes nothing went until the next day (and then the same again).
+        -- Through Sync.lua's own send tick and the work frame, as the game runs them.
+        local fire, advance = env.fire, env.advance
+        local out = {}
+        local keepSend, keepState, keepEnabled, keepPublic = C_ChatInfo.SendAddonMessage, W.State, ns.db.sync.enabled, ns.db.sync.public
+        local state = { send = true, generation = 1 }
+        local ok, err = pcall(function()
+            advance(80)
+            C_ChatInfo.SendAddonMessage = function(prefix, msg, chan, target)
+                out[#out + 1] = { prefix = prefix, msg = msg, chan = chan, target = target, t = GetTime() }
+                return 0
+            end
+            local db = ns.db
+            local sync = db.sync
+            local keepPaths, keepPass, keepShared, keepDay = db.paths, db.waysPass, db.waysShared, db.waysDay
+            local today = ns.PathsToday()
+            ns.PathsGrid = function(id) if id >= 1434 and id <= 1437 then return 512, 32 end end
+            W.State = function() return state end
+            W.WasTouched = function(_, k) return touched[k] == true end
+            sync.enabled, sync.public = true, true
+            local inner, innerErr = pcall(function()
+                -- three zones with pieces of yesterday, each with a pass left open from yesterday (its cut: yesterday;
+                -- the zone sent up to the day before yesterday's day before); a fourth zone, never sent, pieces of five
+                -- days ago - as the saved data of the live test
+                local zones = {}
+                for zone = 1434, 1436 do
+                    local e = {}
+                    for x = 0, 9 do e[key(x, 2, 5)] = pack(100, 0, today - 1) end
+                    zones[zone] = { n = 10, e = e }
+                end
+                local e = {}
+                for x = 0, 9 do e[key(x, 3, 5)] = pack(100, 0, today - 5) end
+                zones[1437] = { n = 10, e = e }
+                db.paths = { zones = zones }
+                db.waysPass, db.waysShared, db.waysDay = {}, {}, nil
+                for zone = 1434, 1436 do
+                    db.waysPass[zone] = { cut = today - 1, cursor = -1, rest = {} }
+                    db.waysShared[zone] = today - 3
+                end
+                S.Reset()
+                local function ways(zone)
+                    local n = 0
+                    for _, o in ipairs(out) do
+                        if o.prefix == S.PREFIX and (not zone or W.Decode(o.msg) == zone) then n = n + 1 end
+                    end
+                    return n
+                end
+                advance(120)
+                local list = {}
+                for zone in pairs(db.waysPass) do list[#list + 1] = zone end
+                table.sort(list)
+                assert(ways() == 4, ("four ways messages - the three zones of yesterday and the one never sent - not %d (open passes: %s; %s)"):format(
+                    ways(), table.concat(list, ", "), table.concat({ ways(1434), ways(1435), ways(1436), ways(1437) }, "/")))
+                for zone = 1434, 1437 do
+                    assert(ways(zone) == 1 and db.waysShared[zone] == today - 1, ("zone %d: %d messages, sent up to %s"):format(zone, ways(zone),
+                        tostring(db.waysShared[zone])))
+                end
+                assert(next(db.waysPass) == nil, "passes left open: " .. table.concat(list, ", "))
+                assert(db.waysDay and db.waysDay.steps == 40, "the day's steps: " .. tostring(db.waysDay and db.waysDay.steps))
+                -- a pass opened today closes for the day: no pass again, nothing more goes
+                advance(120)
+                assert(ways() == 4 and next(db.waysPass) == nil, "a zone sent today was opened again")
+            end)
+            db.paths, db.waysPass, db.waysShared, db.waysDay = keepPaths, keepPass, keepShared, keepDay
+            S.Reset()
+            if not inner then error(innerErr, 0) end
+        end)
+        C_ChatInfo.SendAddonMessage, W.State = keepSend, keepState
+        ns.db.sync.enabled, ns.db.sync.public = keepEnabled, keepPublic
+        restore()
+        assert(ok, err)
     elseif part == "transitions" then
         -- Every line of F4 §F's column "Senden" (with F4.1 Nr. 3), with the real W.State(): the switches, the
         -- channel, a login; also while a zone is being sorted. Whatever happens, no key goes twice and at the

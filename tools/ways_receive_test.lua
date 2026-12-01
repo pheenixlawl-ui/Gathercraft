@@ -2155,6 +2155,46 @@ return function(part, env)
             R.Reset()
             assert(R.invalidWhy.id == 0 and R.invalidWhy.decode == 0, "the causes after a reset")
         end)
+    elseif part == "realm" then
+        -- (0.2.6 syncfix; the live test of 0.2.6-m3, 01.12.2026: 24 of 24 W heard "invalid") A sender's name comes
+        -- without a realm when it is on the own realm, and the client may give no realm of its own by
+        -- GetNormalizedRealmName (nil or ""), while the player's full name has it: the realm of the player's full
+        -- name is the sender's then - the code is the one the sender works out for itself, the W is taken in, and the
+        -- own echo without a realm is the own one. Through the real handler, a W from the sender's own encoder.
+        run(function()
+            advance(1.01)
+            local realm = GetNormalizedRealmName
+            local ok, err = pcall(function()
+                for _, mode in ipairs({ "nil", "empty" }) do
+                    fresh()
+                    advance(1.01)
+                    GetNormalizedRealmName = function() if mode == "empty" then return "" end return nil end
+                    local a = drops()
+                    -- the sender works out its own code from its full name (as W.SelfID does: name and realm)
+                    local own = W.SenderID("Lonely", "Forever")
+                    assert(own and W.SenderID("Lonely") == own, mode .. ": a sender without a realm has another code than it works out itself: "
+                        .. tostring((W.SenderID("Lonely"))) .. " / " .. tostring(own))
+                    event(row(1434, 1, 1, 2), "Lonely")
+                    settle()
+                    assert(dropped(a) == "", mode .. ": dropped " .. dropped(a))
+                    assert(R.stats.taken == 1, mode .. ": not taken in")
+                    local p = R.Read(1434, key(1, 1, 5))
+                    assert(p and #p.ids == 1 and p.ids[1] == own, mode .. ": the piece's code")
+                    -- the own echo: the own name without a realm is the own code
+                    assert(W.SenderID("Test Player") == W.SelfID(), mode .. ": the own name without a realm is not the own code")
+                end
+                -- a name with an empty realm part ("Name-") takes the own realm as well
+                GetNormalizedRealmName = function() return nil end
+                assert(W.SenderID("Lonely-") == W.SenderID("Lonely", "Forever"), "a name with an empty realm part")
+                -- no realm anywhere (neither the name, nor the client's realm, nor the player's full name): no code, invalid
+                local full = UnitFullName
+                UnitFullName = function(u) if u == "player" then return "Test Player", nil end end
+                assert(W.SenderID("Lonely") == nil, "a code without any realm")
+                UnitFullName = full
+            end)
+            GetNormalizedRealmName = realm
+            if not ok then error(err, 0) end
+        end)
     elseif part == "arrival" then
         -- (0.2.5 a6, after the S4a-3 report: "a flood"; a7, R1-M1) A message under the ways' prefix is not worked on
         -- when it comes. When it comes it is told apart by what can be seen at once - its kind, the blocked list,
