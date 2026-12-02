@@ -1310,14 +1310,22 @@ function ns.RouteRound.Work()
     local q, a = RR.q, RR.qArgs
     -- (the budget is the frame's: called again in the same frame - by the drawing and the driver - it goes on from what
     -- was spent; the first dot of a frame always comes)
+    -- ((Codex' release check of m7, M3) whether a dot of this frame was begun is held per frame: the first waiting dot
+    -- of a frame comes whatever the guess - after one dear call (over the 1.5 ms planned) no dot of a new frame came
+    -- and the drawing stood, its driver shown. The guess of the next call halves with each new frame, so one dear call
+    -- does not leave the rest of the job at a dot a frame; a dearer one raises it again at once)
     local frame = GetTime()
-    if RR.workFrame ~= frame then RR.workFrame, RR.workSpent = frame, 0 end
+    if RR.workFrame ~= frame then
+        RR.workFrame, RR.workSpent, RR.workBegun = frame, 0, false
+        RR.costMax = (RR.costMax or 0) / 2
+    end
     -- ((Codex' M3 of m4c) the next call guessed as the dearest of this drawing so far, also when called again in the
     -- frame; at most BUDGET - RESERVE planned)
     local t0, limit = debugprofilestop(), RR.BUDGET - RR.RESERVE
     while a and RR.qi <= #q do
         local now = debugprofilestop()
-        if RR.workSpent + (now - t0) + (RR.costMax or 0) > limit and (now > t0 or RR.workSpent > 0) then break end
+        if RR.workBegun and RR.workSpent + (now - t0) + (RR.costMax or 0) > limit then break end
+        RR.workBegun = true
         local i = RR.qi
         RR.qi = i + 3
         local dot = GetDot(a.size, a.rgb)

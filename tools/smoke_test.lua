@@ -43282,20 +43282,34 @@ step("Route 0.2.6-karte3 (3): Codex' M1-M3 of m4c - the zoom looked at with a wa
         SCALE = 4
         ns.StartRun("ore", Z) advance(1)
         while RR.qi <= #RR.q do RR.workFrame = nil RR.Work() end
-        for _, case in ipairs({ { "even 0.02 ms", function() return 0.02 end },
-                                { "0.02 ms, each 53rd 0.25 ms", function(i) return i % 53 == 0 and 0.25 or 0.02 end },
-                                { "0.02 ms, each 100th 0.25 ms", function(i) return i % 100 == 0 and 0.25 or 0.02 end } }) do
+        -- (Codex' release check of m7, M3) and the outlier: the profiler moves 0.001 ms at every reading, only the 4th
+        -- call costs 1.55 ms - after it the drawing stood (the dearest call of the job, 1.551 ms, over the 1.5 ms planned:
+        -- no dot of a new frame came; after 120 and after 1,200 frames 4 of 1,118 dots, the driver still shown)
+        for _, case in ipairs({ { "even 0.02 ms", function() return 0.02 end, 0, { 120 } },
+                                { "0.02 ms, each 53rd 0.25 ms", function(i) return i % 53 == 0 and 0.25 or 0.02 end, 0, { 120 } },
+                                { "0.02 ms, each 100th 0.25 ms", function(i) return i % 100 == 0 and 0.25 or 0.02 end, 0, { 120 } },
+                                { "the 4th call 1.55 ms, else 0.02 ms, the profiler 0.001 ms a reading", function(i) return i == 4 and 1.55 or 0.02 end, 0.001, { 120, 1080 } } }) do
+            local tick = case[3]
             fake, costOf, n, byFrame = 0, case[2], 0, {}
-            debugprofilestop = function() return fake end
+            debugprofilestop = function() fake = fake + tick return fake end
             ns.db.routeLineStyle = (ns.db.routeLineStyle == "dots") and "line" or "dots"
             ns.RedrawRouteLine()
             RR.Work() -- (called again in the same frame: the budget is the frame's)
-            for _ = 1, 120 do advance(1 / 30) end
+            local done = 0
+            for _, frames in ipairs(case[4]) do
+                for _ = 1, frames do advance(1 / 30) end
+                done = done + frames
+                local all = Registered()
+                assert(RR.qi > #RR.q and not (RR.driver and RR.driver:IsShown()),
+                    ("M3, %s: after %d frames %d dots on the map, %d waiting, the driver %s - want all, the driver hidden"):format(case[1], done, all,
+                    math.max(0, (#RR.q - RR.qi + 1) / 3), tostring(RR.driver and RR.driver:IsShown())))
+            end
             debugprofilestop = keep.dps
             fake = nil
             local most, frames = 0, 0
             for _, ms in pairs(byFrame) do frames = frames + 1 if ms > most then most = ms end end
-            assert(RR.qi > #RR.q and frames >= 2 and most <= 2 + 1e-9, ("M3, %s: %d frames, the most line work in one %.2f ms - want at most 2"):format(case[1], frames, most))
+            assert(frames >= 2 and most <= 2 + 1e-9, ("M3, %s: %d frames, the most line work in one %.2f ms - want at most 2"):format(case[1], frames, most))
+            note("MEASURE karte3 M3", case[1], Registered(), "dots,", frames, "frames, the most", ("%.2f"):format(most), "ms")
         end
         ns.StopRun(true)
     end)
