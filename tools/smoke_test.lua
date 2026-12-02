@@ -35627,6 +35627,192 @@ step("/gcr mapdiag: switches for a measurement - masks, rings, mouse, one source
     ns.NotifyNodesChanged() advance(2)
     if not ok then error(err, 0) end
 end)
+-- 0.2.7 order 2 (Sven, 02.12.2026; the m4c report's sketch 3): before the world map line becomes one overlay of its own
+-- (pieces of line on a frame in the map's canvas instead of a HereBeDragons pin a dot), a probe in the game says
+-- whether it can be done: /gcr mapdiag line draws a test line over three points of the map the world map shows - with
+-- CreateLine where the client has it, else with a turned texture (tex: always so) - and says what it cost, the frame
+-- level of its frame against the map's pins (top: over them), what a change of the map and a zoom do; many: 575
+-- pieces, as many as the real line has, placed twice. A probe only: the route line, the pins, the saved data stay.
+step("/gcr mapdiag line: a test line over three points on a frame in the world map's canvas - CreateLine or a turned texture, its time, below or over the pins, drawn anew at a change of the map, its width at a zoom, 575 pieces, off; nothing saved (0.2.7 line probe)", function()
+    local keep = { shown = WorldMapFrame:IsShown(), getMap = rawget(WorldMapFrame, "GetMapID"), canvas = rawget(WorldMapFrame, "GetCanvas"),
+        scale = rawget(WorldMapFrame, "GetCanvasScale"), enum = rawget(WorldMapFrame, "EnumeratePinsByTemplate"),
+        zoom = rawget(WorldMapFrame, "OnCanvasScaleChanged"), line = methods.CreateLine, color = methods.SetColorTexture,
+        all = methods.SetAllPoints, tex = methods.CreateTexture }
+    local ok, err = pcall(function()
+        -- the game's canvas (1,000 x 600 at zoom 2), two pins of HereBeDragons at levels 20 and 31, the map 1412
+        local canvas = CreateFrame("Frame", nil, WorldMapFrame)
+        canvas:SetSize(1000, 600) canvas:SetFrameLevel(10) canvas:Show()
+        local zoom = 2
+        local pinA, pinB = CreateFrame("Frame", nil, canvas), CreateFrame("Frame", nil, canvas)
+        pinA:SetFrameLevel(20) pinB:SetFrameLevel(31)
+        local mapID = 1412
+        WorldMapFrame.GetCanvas = function() return canvas end
+        WorldMapFrame.GetCanvasScale = function() return zoom end
+        WorldMapFrame.GetMapID = function() return mapID end
+        WorldMapFrame.EnumeratePinsByTemplate = function(_, template)
+            assert(template == "HereBeDragonsPinsTemplate", "pins asked of the template " .. tostring(template))
+            return next, { [pinA] = true, [pinB] = true }
+        end
+        local lines, texs = {}, {}
+        methods.CreateTexture = (function(orig) return function(self, ...) local o = orig(self, ...) texs[#texs + 1] = o return o end end)(methods.CreateTexture)
+        methods.SetColorTexture = function(s, r, g, b, a) s.__rgba = { r, g, b, a or 1 } end
+        methods.SetAllPoints = function(s, rel) s.__all = rel end
+        local function Said(mark, ...)
+            local out = {}
+            for i = mark + 1, #log do out[#out + 1] = log[i] end
+            out = table.concat(out, "\n")
+            for _, w in ipairs({ ... }) do assert(out:find(w, 1, true), "mapdiag line: no '" .. w .. "' in: " .. out) end
+            return out
+        end
+        -- the probe's pieces shown (its colour, gold: the map's own pins make textures too while it opens)
+        local function Shown(list)
+            local n = {}
+            for _, o in ipairs(list) do
+                local c = o.__rgba
+                if c and c[1] == 1 and c[2] == 0.82 and c[3] == 0 and o:IsShown() and o:IsVisible() then n[#n + 1] = o end
+            end
+            return n
+        end
+        local function Near(a, b) return math.abs(a - b) < 1e-6 end
+        -- (the map on 1413 once before: its known spawn points load with it, and opened once: its button is made - the
+        -- map's doing, not the probe's)
+        WorldMapFrame:Hide() WorldMapFrame:Show() advance(1)
+        mapID = 1413 WorldMapFrame:OnMapChanged() advance(1)
+        mapID = 1412 WorldMapFrame:OnMapChanged() advance(1)
+        local db0, g0 = DetestCopy(ns.db), {}
+        for k, v in pairs(_G) do g0[k] = type(v) end
+
+        -- 1. the help names it; with the world map closed it says so and draws nothing
+        local mark = #log
+        slash("mapdiag")
+        Said(mark, "/gcr mapdiag line")
+        WorldMapFrame:Hide()
+        mark = #log
+        slash("mapdiag line")
+        Said(mark, "world map is closed")
+        local gold = 0
+        for _, o in ipairs(texs) do local c = o.__rgba if c and c[1] == 1 and c[2] == 0.82 and c[3] == 0 then gold = gold + 1 end end
+        assert(#lines == 0 and gold == 0, "mapdiag line drew with the world map closed")
+        WorldMapFrame:Show()
+
+        -- 1b. no CreateLine in the client (here the mock's: it gives nothing): the turned texture, and it says so
+        mark = #log
+        slash("mapdiag line")
+        Said(mark, "CreateLine: no", "turned texture", "2 pieces")
+        assert(#Shown(texs) == 2 and #lines == 0, "without CreateLine: not two textures")
+        slash("mapdiag line off")
+
+        -- the client with CreateLine
+        methods.CreateLine = function(self, _, layer)
+            local o = newObject("Line", nil, self)
+            o.SetStartPoint = function(s, at, rel, x, y) s.__start = { at = at, rel = rel, x = x, y = y } end
+            o.SetEndPoint = function(s, at, rel, x, y) s.__stop = { at = at, rel = rel, x = x, y = y } end
+            o.SetThickness = function(s, w) s.__thick = w end
+            lines[#lines + 1] = o
+            return o
+        end
+
+        -- 2. CreateLine there: two pieces of line over (0.25, 0.25), (0.5, 0.6), (0.75, 0.35) of the canvas, from its top
+        -- left, 4 px wide on the screen (2 in the canvas at zoom 2), the second one faint; its frame in the canvas,
+        -- below the map's pins
+        mark = #log
+        slash("mapdiag line")
+        local out = Said(mark, "CreateLine: yes", "2 pieces", "3 points", " ms", "below the pins", "map 1412", "1000 x 600")
+        local on = Shown(lines)
+        assert(#on == 2, "mapdiag line: " .. #on .. " pieces of line shown, want 2")
+        local holder = on[1]:GetParent()
+        assert(holder:GetParent() == canvas and holder.__all == canvas, "the line's frame is not a child of the canvas the size of it")
+        assert(holder:GetFrameLevel() < 20, "the line's frame at level " .. holder:GetFrameLevel() .. ": not below the pins (20, 31)")
+        local want = { { 250, -150, 500, -360 }, { 500, -360, 750, -210 } }
+        for i, o in ipairs(on) do
+            local w = want[i]
+            assert(o.__start.rel == holder and o.__start.at == "TOPLEFT" and Near(o.__start.x, w[1]) and Near(o.__start.y, w[2])
+                and Near(o.__stop.x, w[3]) and Near(o.__stop.y, w[4]), "piece " .. i .. " not from the map's points")
+            assert(Near(o.__thick, 2), "piece " .. i .. ": width " .. tostring(o.__thick) .. " in the canvas, want 2 (4 px at zoom 2)")
+        end
+        assert(on[1].__rgba[4] == 1 and on[2].__rgba[4] < 1, "the second piece is not faint")
+        assert(#Shown(texs) == 0 and not out:find("turned texture", 1, true), "a texture drawn with CreateLine there")
+
+        -- 3. top: the frame over the pins
+        mark = #log
+        slash("mapdiag line top")
+        Said(mark, "over the pins")
+        assert(holder:GetFrameLevel() > 31, "top: the frame at level " .. holder:GetFrameLevel() .. ", not over the pins (31)")
+        slash("mapdiag line")
+        assert(holder:GetFrameLevel() < 20, "again without top: not below the pins")
+
+        -- 4. a change of the map: said once, the frame still in the canvas, drawn anew for the map now shown (its canvas
+        -- 800 x 500 here)
+        mark = #log
+        mapID = 1413
+        canvas:SetSize(800, 500)
+        WorldMapFrame:OnMapChanged()
+        Said(mark, "map 1412 -> 1413", "still in the canvas", "drawn anew")
+        on = Shown(lines)
+        assert(#on == 2 and Near(on[1].__start.x, 200) and Near(on[1].__start.y, -125) and Near(on[2].__stop.x, 600)
+            and Near(on[2].__stop.y, -175), "after the change of the map: not drawn anew on its canvas")
+
+        -- 5. a zoom: the width follows (4 px at zoom 4 is 1 in the canvas), the places stay; status counts it
+        zoom = 4
+        WorldMapFrame:OnCanvasScaleChanged()
+        for i, o in ipairs(Shown(lines)) do assert(Near(o.__thick, 1), "after a zoom piece " .. i .. " is " .. tostring(o.__thick) .. " wide") end
+        mark = #log
+        slash("mapdiag line status")
+        Said(mark, "zooms 1", "map 1413")
+        zoom = 2
+
+        -- 6. tex: turned textures in their place - as long as the piece, 2 wide, its middle at the middle of the piece,
+        -- turned by its angle; the pieces of line hidden
+        mark = #log
+        local made = #texs
+        slash("mapdiag line tex")
+        Said(mark, "turned texture", "2 pieces")
+        assert(#Shown(lines) == 0, "tex: the pieces of line still shown")
+        local ton = Shown(texs)
+        assert(#ton == 2, "tex: " .. #ton .. " textures shown, want 2")
+        local a = { 200, -125 }
+        local b = { 400, -300 }
+        local dx, dy = b[1] - a[1], b[2] - a[2]
+        local c = ton[1].__pts and ton[1].__pts.CENTER
+        assert(c and c[1] == holder and c[2] == "TOPLEFT" and Near(c[3], 300) and Near(c[4], -212.5), "tex: piece 1 not in the middle of its points")
+        assert(Near(ton[1].__w, math.sqrt(dx * dx + dy * dy)) and Near(ton[1].__h, 2), "tex: piece 1 not as long as its points are apart, 2 wide")
+        assert(Near(ton[1].__rot, math.atan2(dy, dx)), "tex: piece 1 not turned by its angle: " .. tostring(ton[1].__rot))
+
+        assert(#Shown(texs) == 2 and #texs == made, "tex: new textures for the same two pieces")
+
+        -- 8. many: 575 pieces of line, placed twice (the second time the same ones), with its times; CreateLine still yes
+        mark = #log
+        made = #lines
+        slash("mapdiag line many")
+        Said(mark, "575 pieces", "placed again", " ms", "CreateLine: yes")
+        assert(#Shown(lines) == 575 and #Shown(texs) == 0, "many: " .. #Shown(lines) .. " pieces of line shown, want 575")
+        assert(#lines - made <= 575, "many: placed again with new pieces")
+
+        -- 9. off: nothing of it shown; a change of the map says nothing then and draws nothing
+        slash("mapdiag line off")
+        assert(not holder:IsShown() and #Shown(lines) == 0, "off: the test line still shown")
+        mark = #log
+        mapID = 1412
+        WorldMapFrame:OnMapChanged()
+        assert(not Said(mark):find("mapdiag line", 1, true) and not holder:IsShown(), "off: a change of the map drew the line again")
+        -- /gcr mapdiag off takes it away too
+        slash("mapdiag line")
+        slash("mapdiag off")
+        assert(not holder:IsShown(), "/gcr mapdiag off left the test line")
+
+        -- nothing saved, no global made
+        local d = DetestDiff(db0, ns.db, "db")
+        assert(not d, "/gcr mapdiag line changed the saved data: " .. tostring(d))
+        for k, v in pairs(_G) do assert(g0[k] == type(v), "/gcr mapdiag line made or changed a global: " .. tostring(k)) end
+    end)
+    if ns.MapLineProbe then pcall(ns.MapLineProbe, { "line", "off" }, true) end
+    methods.CreateLine, methods.SetColorTexture, methods.SetAllPoints = keep.line, keep.color, keep.all
+    methods.CreateTexture = keep.tex
+    WorldMapFrame.GetMapID, WorldMapFrame.GetCanvas, WorldMapFrame.GetCanvasScale = keep.getMap, keep.canvas, keep.scale
+    WorldMapFrame.EnumeratePinsByTemplate, WorldMapFrame.OnCanvasScaleChanged = keep.enum, keep.zoom
+    if keep.shown then WorldMapFrame:Show() else WorldMapFrame:Hide() end
+    if not ok then error(err, 0) end
+end)
 step("Long run (10 min) for leaks", function() slash("run herb") advance(600) slash("stop") end)
 step("Test mock: OnUpdate runs for the same frames in the same order as going over every frame (tools only)", function()
     -- The mock's advance() goes over the frames that have an OnUpdate only
