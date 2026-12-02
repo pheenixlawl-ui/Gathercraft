@@ -1185,6 +1185,37 @@ return function(part, env)
                 m = pump()
                 assert(m and not m.later and has(m.keys, k1) and laterN(1434) == 0, ("the own code not known, the codes %d and %d stored: step 1"):format(case[1], case[2]))
             end
+            -- 4. (0.2.6-teilen5) the same for a pass that RESTS: four passes in their second phase, three hold the
+            -- places, the fourth rests - and has a piece in rest that may go again and is not confirmed. That piece
+            -- is first work too: it goes before any second phase's message, though its pass has no place. The pass
+            -- keeps resting: its pieces put back wait for a place as before.
+            z = {}
+            for zone = 1434, 1437 do
+                z[zone] = {}
+                for x = 0, 4 do z[zone][key(x, 2, 5)] = pack(100, 0, TODAY - 5) end
+            end
+            z[1437][kR] = pack(100, 0, TODAY - 5)
+            setup(z, TODAY)
+            look()
+            ns.db.waysPass = {}
+            for zone = 1434, 1437 do
+                local later = {}
+                for x = 0, 4 do later[#later + 1] = key(x, 2, 5) end
+                ns.db.waysPass[zone] = { cut = TODAY, cursor = 1024 * 1024 * 9, rest = {}, phase = 2, later = later }
+            end
+            ns.db.waysPass[1437].rest = { kR }
+            ns.db.waysPass[1437].resting = true
+            m = pump()
+            assert(m and m.zone == 1437 and m.fromRest and not m.later and m.keys[1] == kR,
+                ("the piece in the rest of a resting pass goes first (the first message: zone %s, from rest %s, later %s)"):format(tostring(m and m.zone), tostring(m and m.fromRest), tostring(m and m.later)))
+            assert(passOf(1437) and passOf(1437).resting and laterN(1437) == 5 and #passOf(1437).rest == 0, "the resting pass rests on: its pieces put back wait, its rest is empty")
+            all = drain()
+            n = 0
+            for _, o in ipairs(all) do
+                assert(o.later, "after the rest's piece only second phases")
+                n = n + o.steps
+            end
+            assert(n == 20 and not passOf(1437) and mark(1437) == TODAY - 1, ("the four zones' pieces put back go, the resting pass takes a free place and closes (%d of 20 steps)"):format(n))
         end)
 
     elseif part == "reride" then
