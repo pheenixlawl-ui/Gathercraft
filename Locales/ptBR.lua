@@ -805,6 +805,9 @@ ns.Locales.ptBR = {
     ["Share ridden ways is off"] = "\"Compartilhar caminhos\" está desligado",
     ["less than 10 minutes since the first notice"] = "menos de 10 minutos desde o primeiro aviso",
     ["less than 5 minutes since the login"] = "menos de 5 minutos desde o login",
+    -- (0.2.7 wege1) no ways sent in an instance; the game's answer to a failed send
+    ["you are in an instance or a battleground"] = "você está em uma instância ou campo de batalha",
+    ["Failed sends this session: %d, the game's last answer: %s."] = "Envios com falha nesta sessão: %d; última resposta do jogo: %s.",
     -- (0.2.5 S4a-2) /gcr ways ping (F4.4 §3)
     ["Ways ping sent. Another character with this build in the public Sync channel sees it in /gcr ways (pings seen)."] = "Ping de caminhos enviado. Outro personagem com esta versão no canal público do Sync o vê em /gcr ways (pings vistos).",
     ["Ways ping not sent: the game refused it (%s)."] = "Ping de caminhos não enviado: o jogo recusou (%s).",

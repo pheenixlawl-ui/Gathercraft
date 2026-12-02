@@ -805,6 +805,9 @@ ns.Locales.zhCN = {
     ["Share ridden ways is off"] = "“分享走过的路径”已关闭",
     ["less than 10 minutes since the first notice"] = "距首次提示不到 10 分钟",
     ["less than 5 minutes since the login"] = "距登录不到 5 分钟",
+    -- (0.2.7 wege1) no ways sent in an instance; the game's answer to a failed send
+    ["you are in an instance or a battleground"] = "你在副本或战场中",
+    ["Failed sends this session: %d, the game's last answer: %s."] = "本次会话发送失败：%d 次，游戏最后的回应：%s。",
     -- (0.2.5 S4a-2) /gcr ways ping (F4.4 §3)
     ["Ways ping sent. Another character with this build in the public Sync channel sees it in /gcr ways (pings seen)."] = "路径 ping 已发送。公共 Sync 频道中使用此版本的其他角色可在 /gcr ways（收到的 ping）中看到。",
     ["Ways ping not sent: the game refused it (%s)."] = "路径 ping 未发送：游戏拒绝了它（%s）。",

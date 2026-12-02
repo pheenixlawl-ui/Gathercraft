@@ -805,6 +805,9 @@ ns.Locales.ruRU = {
     ["Share ridden ways is off"] = "«Делиться путями» выключено",
     ["less than 10 minutes since the first notice"] = "менее 10 минут после первого уведомления",
     ["less than 5 minutes since the login"] = "менее 5 минут после входа",
+    -- (0.2.7 wege1) no ways sent in an instance; the game's answer to a failed send
+    ["you are in an instance or a battleground"] = "вы в подземелье или на поле боя",
+    ["Failed sends this session: %d, the game's last answer: %s."] = "Неудачных отправок за сеанс: %d, последний ответ игры: %s.",
     -- (0.2.5 S4a-2) /gcr ways ping (F4.4 §3)
     ["Ways ping sent. Another character with this build in the public Sync channel sees it in /gcr ways (pings seen)."] = "Пинг путей отправлен. Другой персонаж с этой версией в публичном канале Sync увидит его в /gcr ways (полученные пинги).",
     ["Ways ping not sent: the game refused it (%s)."] = "Пинг путей не отправлен: игра отклонила его (%s).",

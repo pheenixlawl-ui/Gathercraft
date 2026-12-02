@@ -805,6 +805,9 @@ ns.Locales.koKR = {
     ["Share ridden ways is off"] = "'이동 경로 공유'가 꺼져 있음",
     ["less than 10 minutes since the first notice"] = "첫 안내 후 10분이 지나지 않음",
     ["less than 5 minutes since the login"] = "접속 후 5분이 지나지 않음",
+    -- (0.2.7 wege1) no ways sent in an instance; the game's answer to a failed send
+    ["you are in an instance or a battleground"] = "인스턴스 또는 전장에 있음",
+    ["Failed sends this session: %d, the game's last answer: %s."] = "이번 세션의 전송 실패: %d회, 게임의 마지막 응답: %s.",
     -- (0.2.5 S4a-2) /gcr ways ping (F4.4 §3)
     ["Ways ping sent. Another character with this build in the public Sync channel sees it in /gcr ways (pings seen)."] = "경로 핑을 보냈습니다. 공개 Sync 채널에 있는 이 버전의 다른 캐릭터는 /gcr ways(받은 핑)에서 볼 수 있습니다.",
     ["Ways ping not sent: the game refused it (%s)."] = "경로 핑을 보내지 않았습니다: 게임이 거부했습니다(%s).",

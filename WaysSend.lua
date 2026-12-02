@@ -650,6 +650,32 @@ local run = { gen = nil, list = nil, zi = 1, day = nil, seen = {} }
 local stats = { sent = 0, steps = 0, failed = 0, lastResult = nil, rebuilt = 0, dropped = 0 }
 S.stats, S.run = stats, run
 
+-- the name of the game's answer to a send: the key of Enum.SendAddonMessageResult ("AddonMessageThrottle"), "error"
+-- (no answer: an error caught in Send), "?" (an answer that cannot be read)
+local function ResultName(result)
+    if result == nil or result == false then return "error" end
+    if ns.AnySecret("ways send result", result) then return "?" end
+    local e = Enum and Enum.SendAddonMessageResult
+    if type(e) == "table" then
+        for name, v in pairs(e) do
+            if v == result then return tostring(name) end
+        end
+    end
+    return tostring(result)
+end
+
+-- (0.2.7 wege1, Sven 02.12.2026) In an instance or a battleground no ways message is handed to the game: there the
+-- channel is not there (the live test of m7: three failed sends, then ten minutes' pause - after the instance as
+-- well). Nothing is taken then; it sends again as soon as you are out. An answer that cannot be read: as outside
+-- (a failure there is a failed send as before).
+local function InInstance()
+    if not IsInInstance then return false end
+    local ok, inside = pcall(IsInInstance)
+    if not ok or ns.AnySecret("ways instance", inside) then return false end
+    return inside == true
+end
+S.InInstance = InInstance
+
 -- the day's account: steps sent today (another day: none)
 local function DaySteps(today)
     local d = ns.db and ns.db.waysDay
@@ -815,6 +841,7 @@ S.JobStep = JobStep -- (the tests)
 -- For the coordinator: the text of the next ways message to send now, or nil (S.Take: timed, below)
 local function Take(now)
     if pending or now < pauseUntil or now < retryAt then return end
+    if InInstance() then return end
     local st = W.State()
     if not st.send then return end
     if st.generation ~= run.gen then
@@ -852,8 +879,9 @@ local function Take(now)
     end
 end
 
--- What the coordinator's send said: success (true) or not (S.Result: timed, below)
-local function Result(ok, now)
+-- What the coordinator's send said: success (true) or not (S.Result: timed, below); result: the game's answer
+-- (0.2.7 wege1: its name kept for /gcr ways when it was no success)
+local function Result(ok, now, result)
     local msg = pending
     pending = nil
     if not msg then return end
@@ -874,6 +902,7 @@ local function Result(ok, now)
     else
         fails = fails + 1
         stats.failed = stats.failed + 1
+        stats.lastResult = ResultName(result)
         retryAt = now + RETRY_WAIT
         if fails >= FAIL_MAX then
             fails = 0
@@ -1193,17 +1222,6 @@ S.PING_LOCK = PING_LOCK
 -- (0.2.5 a4, R1 M5) the sliding minute holds over a /reload too, without saved data: a client freshly loaded
 -- counts its load as the last attempt - its first ping not before 60 s after it
 local pingTried, pingOpen = GetTime and GetTime() or -math.huge, nil
-local function ResultName(result)
-    if result == nil or result == false then return "error" end
-    if ns.AnySecret("ways ping result", result) then return "?" end
-    local e = Enum and Enum.SendAddonMessageResult
-    if type(e) == "table" then
-        for name, v in pairs(e) do
-            if v == result then return tostring(name) end
-        end
-    end
-    return tostring(result)
-end
 -- what happened: "sent"; "refused" and the reason; "busy"; "wait" and the seconds; "sync", "public",
 -- "channel", "switches" (Share and Use off)
 function S.Ping()
@@ -1378,9 +1396,9 @@ S.Take = function(now)
     takenAt = text and t1 or nil -- (the transport runs between the take and its result)
     return text
 end
-S.Result = function(ok, now)
+S.Result = function(ok, now, result)
     local t0 = clock()
-    Result(ok, now)
+    Result(ok, now, result)
     Spent(now, clock() - (takenAt or t0))
     takenAt = nil
 end
@@ -1431,6 +1449,7 @@ local WAITS = {
     share = "Share ridden ways is off",
     notice = "less than 10 minutes since the first notice",
     login = "less than 5 minutes since the login",
+    instance = "you are in an instance or a battleground", -- (0.2.7 wege1)
 }
 S.WAITS = WAITS
 -- why it does not send now: nil (it sends), or a key of WAITS, "pause"/"retry" and the seconds, or "day"
@@ -1440,6 +1459,7 @@ function S.Why(now)
     if not st.public then return "public" end
     if not st.joined then return "channel" end
     if not st.share then return "share" end
+    if InInstance() then return "instance" end
     local what, left = S.Pause(now)
     if what then return what, math.ceil(left) end
     if not st.send then
@@ -1473,6 +1493,10 @@ function S.Status()
         ns.Print(L["Sending ways: the day's limit is reached."])
     else
         ns.Print((L["Sending ways: waits - %s."]):format(L[WAITS[why]]))
+    end
+    -- (0.2.7 wege1) the failed sends of this session and the game's last answer to one, by its name
+    if stats.failed > 0 then
+        ns.Print((L["Failed sends this session: %d, the game's last answer: %s."]):format(stats.failed, stats.lastResult or "?"))
     end
     -- (0.2.5 a6, S4a-3) the foreign pieces, the senders' accounts, what was taken in and what was dropped, by reason
     R.Status()
