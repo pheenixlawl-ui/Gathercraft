@@ -6257,7 +6257,7 @@ step("Places: your faction cannot be read - only a trainer or vendor friendly to
     fire("ZONE_CHANGED_NEW_AREA")
     if not ok then error(err, 0) end
 end)
-step("Skill plan 2.0: texts in every language, the release 0.2.0 - its what's new stays, the TOC and the changelog are 0.2.4's (v0.2 A7)", function()
+step("Skill plan 2.0: texts in every language, the release 0.2.0 - its what's new stays, the TOC and the changelog are 0.2.6's (v0.2 A7)", function()
     -- 0.2 was built block by block under internal marks (b1 ... b3) and was
     -- published as one release: the TOC said 0.2.0, "What's new" has its
     -- entry and the changelog had its section with the date.
@@ -6265,8 +6265,8 @@ step("Skill plan 2.0: texts in every language, the release 0.2.0 - its what's ne
     -- 0.2.1: the TOC says 0.2.1; what follows checks the What's new of 0.2.0,
     -- which stays for players who skip a version. The changelog holds the
     -- current version only: the 0.2.0 section is in the history (tag v0.2.0).
-    -- the changelog is 0.2.4's (0.2.3's is in the history, tag v0.2.3); the TOC says the build's version
-    assert(version == "0.2.6-m7", "TOC version: " .. tostring(version))
+    -- the changelog is 0.2.6's (0.2.4's is in the history, tag v0.2.4); the TOC says the release's version
+    assert(version == "0.2.6", "TOC version: " .. tostring(version))
     version = "0.2.0"
     -- the two files of building block 2 load last: they read the data files only after login
     assert(toc:gsub("\r", ""):match("\nStarter%.lua\nSpawnCounts%.lua\nItemTooltip%.lua\n?$"), "the TOC does not end with Starter.lua, SpawnCounts.lua, ItemTooltip.lua")
@@ -6282,12 +6282,12 @@ step("Skill plan 2.0: texts in every language, the release 0.2.0 - its what's ne
     assert(not welcome:find('%["0%.2%.0%-'), "What's new has an entry for an internal build")
     -- "Coming next" names what comes after 0.2.0 (Sven, 20.11.2026), not what 0.2.0 ships; since the
     -- release 0.2.3 the three points of the README's "Next up" that lead it (the roadmap of 24.11.2026; 0.2.4:
-    -- the roadmap of 28.11.2026)
-    assert(welcome:find('local COMING_NEXT = "Ways shared between players automatically · Skip a whole group of nearby spots at once · Lower memory use"', 1, true),
+    -- the roadmap of 28.11.2026; 0.2.6: the release order of 01.12.2026 with its Nachtrag 1)
+    assert(welcome:find('local COMING_NEXT = "Whole route around terrain · Bridges and buildings · Planning around water"', 1, true),
         "Coming next is not the three points of Next up")
     assert(not welcome:find("Shopping list on the map", 1, true), "Coming next still names what 0.2.0 ships")
     local heading = changelog:match("^(## v[^\r\n]*)")
-    assert(heading == "## v0.2.4 – 2026-11-28", "CHANGELOG heading: " .. tostring(heading))
+    assert(heading == "## v0.2.6 – 2026-12-02", "CHANGELOG heading: " .. tostring(heading))
     -- the release shows "what's new" at the first login after 0.1.23, with the text of 0.2.0
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
     C_AddOns.GetAddOnMetadata = function() return version end
@@ -9845,10 +9845,11 @@ step("README says what the addon does, no more (v0.1.18 S8)", function()
     local nextUp = text:match("Next up.-\n\n(.-)\n\n")
     -- (0.2.0: the rebuilt skill plan is published - it stands under "Live now", see the release step;
     -- 0.2.3: the roadmap of 24.11.2026 - routes that follow your ways lead "Next up"; 0.2.4, 28.11.2026: they are
-    -- live, the ways shared, the group skip and less memory lead it)
+    -- live, the ways shared, the group skip and less memory lead it; 0.2.6: the whole route around the terrain, bridges
+    -- and buildings, planning around water - the release order with its Nachtrag 1)
     assert(nextUp and not nextUp:find("Skill plan rebuilt", 1, true) and not nextUp:find("Routes that follow the ways you ride", 1, true)
-        and nextUp:find("Ways shared between players automatically", 1, true) and nextUp:find("Skip a whole group of nearby spots at once", 1, true)
-        and nextUp:find("Lower memory use", 1, true)
+        and nextUp:find("Whole route around terrain", 1, true) and nextUp:find("Bridges and buildings", 1, true)
+        and nextUp:find("Planning around water", 1, true)
         and nextUp:find("Disenchant values", 1, true) and nextUp:find("new Forever zones", 1, true), "README: Next up")
 end)
 step("README: the price text says what Prices.lua does (v0.1.18 F3)", function()
@@ -20168,148 +20169,140 @@ step("Welcome, what's new and the run summary (v0.1.13)", function()
     ns.db.summaryOff = nil
     SendChatMessage = nil
 end)
-step("What's new: 0.2.4 after an update, in this language and all translations; the README and the changelog of 0.2.4", function()
+step("What's new: 0.2.6 after an update, in this language and all translations; the README and the changelog of 0.2.6", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
-    -- the release 0.2.4 (Sven, 28.11.2026); a 0.2.5 test build: the TOC says its mark, the window checked is 0.2.4's
-    assert(version == "0.2.6-m7", "TOC version: " .. tostring(version))
-    version = "0.2.4"
+    -- the release 0.2.6 (Sven, 02.12.2026; 0.2.5 was never released: its points are in 0.2.6's changelog)
+    assert(version == "0.2.6", "TOC version: " .. tostring(version))
     assert(toc:match("## Interface: (%d+)") == "16001", "TOC interface changed")
-    local f = assert(io.open(ROOT .. "/Welcome.lua"))
-    local src = f:read("*a") f:close()
-    local key = src:match('%["0%.2%.4"%] = "([^"]+)"')
-    assert(key, "no entry for 0.2.4 in Welcome.lua")
-    -- in this order: the route line along your ways, smooth, with its switch; the fishing key; the sync channel -
-    -- no place promised for it (Codex' check of a21, N1)
-    local a = key:find("The route line and the arrow of a farm run follow the ways you have ridden, as a smooth line (switch: Options, Sharing, Paths).", 1, true)
-    local b = key:find("The fishing key no longer gets stuck on a lure you can't use yet.", 1, true)
-    local c = key:find("After login, the sync channel waits for General or another zone channel before it joins.", 1, true)
-    assert(a and b and c and a < b and b < c, "what's new 0.2.4: not the three points in their order: " .. key)
-    -- (Codex' release check of 0.2.4, N1 of a21) no place promised for the channel: the code waits, it keeps no number
-    -- free - with General late or not there GathercraftSync may get /1
-    for _, said in ipairs({ "/1", "behind General", "before General", "grabs", "takes /", "its usual place", "no longer takes", "no longer grabs" }) do
-        assert(not key:find(said, 1, true), "what's new 0.2.4 promises the channel a place: \"" .. said .. "\"")
+    local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
+    local src = Read("Welcome.lua")
+    local key = src:match('%["0%.2%.6"%] = "([^"]+)"')
+    assert(key, "no entry for 0.2.6 in Welcome.lua")
+    -- (the release order, f) in this order: the shared ways, the routes around the terrain, the world map's opening
+    -- and its key
+    local a = key:find("Shared ways guide your route: ways two other characters reported fill the gaps between your own.", 1, true)
+    local b = key:find("Routes around steep slopes and deep water where no ridden way is known (estimated, drawn faint).", 1, true)
+    local c = key:find("The world map opens without freezing, and one key switches its nodes.", 1, true)
+    assert(a and b and c and a < b and b < c, "what's new 0.2.6: not the three points in their order: " .. key)
+    assert(not src:find('%["0%.2%.5"%]') and not src:find('%["0%.2%.6%-'), "What's new has an entry for 0.2.5 or an internal build")
+    -- no word the release order forbids, no place for the channel, no promise
+    for _, said in ipairs({ "anonymous", "safe", "/1", "behind General", "before General", "up to four", "Ready-made", "smart sharing",
+        "cheapest", "fastest", "guarantee", "fps", "no lag", "lag-free", "%", "every node", "correct", "forever", "for ever", "always", "automatic" }) do
+        assert(not key:lower():find(said:lower(), 1, true), "what's new 0.2.6 says \"" .. said .. "\"")
     end
-    assert(not src:find('%["0%.2%.4%-'), "What's new has an entry for an internal build")
-    -- said as it is: no promise - no frame rates, no "no lag"
-    for _, word in ipairs({ "cheapest", "fastest", "guarantee", "fps", "no lag", "lag-free", "%", "every node", "correct", "forever", "for ever", "park", "always", "automatic" }) do
-        assert(not key:lower():find(word, 1, true), "what's new 0.2.4 says \"" .. word .. "\"")
-    end
-    -- no longer than the longest entry before (0.1.22, 404 characters; the height of the window in this language is a
-    -- step of its own)
-    assert(#key <= 404, "what's new 0.2.4 is long: " .. #key .. " characters")
+    -- no longer than the longest entry before (0.1.22, 404 characters; the window's height is a step of its own)
+    assert(#key <= 404, "what's new 0.2.6 is long: " .. #key .. " characters")
     -- the entries before stay for players who skip a version
-    assert(src:match('%["0%.2%.2"%] = "([^"]+)"') and src:match('%["0%.2%.3"%] = "([^"]+)"'), "the 0.2.2 or 0.2.3 entry is gone")
-    -- every translation: no channel number, the switch's place by the names the addon shows in that language (the
-    -- first tab is "Options" in every language), no sign that does not belong into the text
+    for _, v in ipairs({ "0.2.2", "0.2.3", "0.2.4" }) do
+        assert(src:match('%["' .. v:gsub("%.", "%%.") .. '"%] = "([^"]+)"'), "the " .. v .. " entry is gone")
+    end
+    -- every translation: there, no channel number, no sign that does not belong into the text
     for _, code in ipairs({ "deDE", "esES", "frFR", "itIT", "koKR", "ptBR", "ruRU", "zhCN", "zhTW" }) do
         local loc = ns.Locales[code]
         local tr = loc and loc[key]
         assert(type(tr) == "string" and tr ~= "" and tr ~= key, "no translation in " .. code)
-        assert(not tr:find("/1", 1, true) and not tr:find("/%d") , code .. ": a channel's number: " .. tr)
-        assert(tr:find("Options", 1, true) and tr:find(loc["Sharing"], 1, true) and tr:find(loc["Paths"], 1, true),
-            code .. ": the switch's place not by the names the addon shows: " .. tr)
+        assert(not tr:find("/%d"), code .. ": a channel's number: " .. tr)
         assert(not tr:find('"', 1, true) and not tr:find("\\", 1, true) and not tr:find("%", 1, true), code .. ": a sign that does not belong into the text")
     end
-    -- README (the roadmap of 28.11.2026): the line on top, Live now, Next up, Codex' notes of the 0.2.3 release check,
-    -- the FAQ on the ways you ride, no roadmap picture
-    local rf = assert(io.open(ROOT .. "/README.md"))
-    local readme = rf:read("*a") rf:close()
-    assert(readme:find("\n**New in 0.2.4:** the route line follows the ways you ride · fishing key fix · sync channel waits for General after login. Coming soon: ways shared between players.\n", 1, true),
-        "README: no line New in 0.2.4 under the banner")
-    for _, said in ipairs({ "grabs /1", "takes /1", "not on /1", "no longer grabs", "no longer takes", "behind General", "before General" }) do
-        assert(not readme:find(said, 1, true), "README promises the channel a place: \"" .. said .. "\"")
+    -- README (the release order, Nachtrag 1): the line on top, the new sections, Live now, Next up, the FAQ
+    local readme = Read("README.md"):gsub("\r", "")
+    assert(readme:find("\n**New in 0.2.6:** shared ways guide your route · routes around steep slopes and deep water · the world map opens without freezing · one key for its nodes.\n", 1, true),
+        "README: no line New in 0.2.6 under the banner")
+    for _, said in ipairs({ "anonymous", "safe", "/1", "behind General", "before General", "up to four", "Ready-made", "grabs /1", "takes /1",
+        "no longer grabs", "no longer takes", "2,400", "mart sharing" }) do
+        assert(not readme:find(said, 1, true), "README says \"" .. said .. "\"")
     end
-    assert(readme:find("Questing mode – gather along the way", 1, true) and readme:find("`/gcr quest`", 1, true), "README: no questing mode")
-    assert(readme:find("Gathercraft is **actively developed** – expect **updates every week**.", 1, true) and not readme:find("almost every day", 1, true),
-        "README: not \"updates every week\"")
+    for _, said in ipairs({
+        "\n**⏭️ Skip the whole spot**\n", "leaves out the target and the other spawn points within 30 yards of it (or within your arrive distance, if that is larger) for 5 minutes",
+        "Spots you saw up on your minimap in the last 3 minutes stay in.",
+        "\n**🛤️ Shared ways**\n", "never today's ways, never in your guild channel, at most 4,800 steps a day",
+        "Before a character sends for the first time, it tells you once in chat.",
+        "- **Share ridden ways** (Options › Sharing) sends them.", "- **Use shared ways** (Options › Sharing) lets ways reported by at least two other characters fill the gaps between your own.",
+        "- **Where the way is a guess, the line is faint**", "`/gcr ways clear` deletes what came in.",
+        "\n**⛰️ Routes around terrain**\n", "The terrain data was taken offline from the game client; bridges and buildings are not in it yet",
+        "Off: Options › Rares & prices › Farm runs › \"Route around terrain (estimated)\".",
+        "A small button at the top right of the world map switches its nodes on and off – the minimap stays as it is.",
+        "`/gcr worldpins` *(nodes on the world map on/off)* · `/gcr ways` *(shared ways)*", "· Nodes on the world map ·",
+        "Press Skip and you're on your way to the next spot – the other spawn points right there are left out with it for 5 minutes.",
+        "Questing mode – gather along the way", "`/gcr quest`", "Gathercraft is **actively developed** – expect **updates every week**." }) do
+        assert(readme:find(said, 1, true), "README: nothing about \"" .. said .. "\"")
+    end
     local live = readme:match("Live now.-\n\n(.-)\n\n")
     assert(live, "README: no list \"Live now\"")
-    for _, said in ipairs({ "- **Skill plan 2.0** – ", "- **Farm for plan** – ", "- **Item tooltips** for herbs, ores and reagents", "- **Trainers and recipe vendors on your map** – ",
-        "- **Smoother farm runs** – ", "- **Your best runs per zone** and a **search range ring** around your target", "- **Skill plan counts what's in your bags** at its market value",
-        "- **Share your ridden paths** – `/gcr shareways` turns your recorded ways into text you can send through a short form, to help build a path network for everyone",
-        "- **Routes that follow the ways you ride** – the route line and arrow lead along paths you have actually ridden instead of straight across cliffs" }) do
+    for _, said in ipairs({ "- **Skill plan 2.0** – ", "- **Farm for plan** – ", "- **Routes that follow the ways you ride** – ",
+        "- **Shared ways** – ", "- **Routes around steep slopes and deep water** – ", "- **A faint line where the way is a guess** – ",
+        "- **Skip the whole spot** – ", "- **The world map opens without freezing** – " }) do
         assert(live:find(said, 1, true), "README, Live now: no line " .. said)
     end
     local nextUp = readme:match("Next up.-\n\n(.-)\n\n")
-    assert(nextUp and nextUp:find("- **Ways shared between players automatically**", 1, true) and nextUp:find("- **Skip a whole group of nearby spots at once**", 1, true)
-        and nextUp:find("- **Lower memory use**", 1, true) and not nextUp:find("Routes that follow", 1, true) and not nextUp:find("Share your ridden paths", 1, true),
+    assert(nextUp and nextUp:find("- **Whole route around terrain** – the whole route around water and mountains, not just the way to your next target", 1, true)
+        and nextUp:find("- **Bridges and buildings**", 1, true) and nextUp:find("- **Planning around water** – route planning that avoids water and mountains", 1, true)
+        and nextUp:find("- **A new options window**", 1, true) and nextUp:find("new Forever zones", 1, true) and nextUp:find("- **Disenchant values**", 1, true)
+        and not nextUp:find("Ways shared", 1, true) and not nextUp:find("Skip a whole group", 1, true) and not nextUp:find("Routes around steep slopes", 1, true),
         "README: Next up")
-    -- Codex' notes of the 0.2.3 release check (README lines 47, 83, 137): a short route, not the shortest through every
-    -- node; what confirmations do, no promise about fakes; what sharing sends - the zone's question and the version too
     assert(not readme:find("shortest path", 1, true) and readme:find("Gathercraft plans a short route through the nodes you selected on your continent", 1, true),
         "README: the shortest path through every node")
-    assert(not readme:find("fake nodes go nowhere", 1, true)
-        and readme:find(("a stranger's node needs confirmations from %d different players before it counts"):format(ns.SYNC_CONFIRMATIONS), 1, true),
+    -- (the release order, e) counted are characters' names
+    assert(readme:find(("a stranger's node needs confirmations from %d different characters before it counts"):format(ns.SYNC_CONFIRMATIONS), 1, true),
         "README: the confirmations")
-    -- (0.2.5 a10, Codex' check of the merge, M1) with the ways' sync: the ways too, in the public channel
-    -- (0.2.5 a10, Codex' check of a10, M2) who sees the sender: the character, in the channel as in the guild
-    assert(readme:find("Node positions (object, zone, coordinates), a short question for a zone's nodes when you arrive, and the Gathercraft version you run – in the public channel also the ways you rode on earlier days (Options › Sharing › Share ridden ways). Players who receive it can see which character sends it, in the public channel as in your guild. Their Gathercraft keeps up to four reporter names with a spot and a pseudonymous sender code with the reported ways. Nothing else about you or your character. Off with one click.", 1, true),
+    -- what sharing sends: Codex' smallest correction of a10 (R2-M1), no number of reporter names
+    assert(readme:find("Node positions (object, zone, coordinates), a short question for a zone's nodes when you arrive, and the Gathercraft version you run – in the public channel also the ways you rode on earlier days (Options › Sharing › Share ridden ways). Players who receive it can see which character sends it, in the public channel as in your guild. Their Gathercraft stores reporter names with a spot and derives a pseudonymous sender code for reported ways. Nothing else about you or your character. Off with one click.", 1, true),
         "README, FAQ: what sharing sends")
-    assert(readme:find('\n**"Does Gathercraft record where I ride?"**\n\nYes. It notes the ways you ride as rough 25-yard steps, so your routes can follow real paths instead of cutting across cliffs. With sharing in the public channel on, the ways of earlier days also go to other Gathercraft players – turn off Options › Sharing › Share ridden ways to keep them on your computer. If you want to help, `/gcr shareways` shows your ways as text you can send through a short form – only the ways, no names, no times.\n', 1, true),
-        "README, FAQ: no question on the ways you ride")
+    assert(readme:find('\n**"Does Gathercraft record where I ride?"**\n\nYes. It notes the ways you ride as rough 25-yard steps', 1, true), "README, FAQ: no question on the ways you ride")
     assert(not readme:find("roadmap.jpg", 1, true) and not io.open(ROOT .. "/docs/roadmap.jpg"), "README: the roadmap picture is back")
-    -- the changelog: 0.2.4 only, with the date of the release
-    local cf = assert(io.open(ROOT .. "/CHANGELOG.md"))
-    local changelog = cf:read("*a") cf:close()
-    assert(changelog:find("^## v0%.2%.4") and not changelog:find("## v0.2.3", 1, true), "CHANGELOG: not 0.2.4 only")
-    local heading = changelog:match("^(## v0%.2%.4[^\r\n]*)")
-    assert(heading == "## v0.2.4 – 2026-11-28", "CHANGELOG heading: " .. tostring(heading))
-    -- three groups, in this order; "Fixed" holds what Sven saw broken and saw mended in the game (live test of
-    -- 28.11.2026): the four of his list, no more
-    local added, changed, fixed = changelog:find("\n### Added\n", 1, true), changelog:find("\n### Changed\n", 1, true), changelog:find("\n### Fixed\n", 1, true)
-    assert(added and changed and fixed and added < changed and changed < fixed, "CHANGELOG: not the groups Added, Changed, Fixed")
+    -- the changelog: 0.2.6 only, with the date of the release; Added and Changed, no Fixed (the release order, b)
+    local changelog = Read("CHANGELOG.md"):gsub("\r", "")
+    assert(changelog:find("^## v0%.2%.6") and not changelog:find("## v0.2.4", 1, true) and not changelog:find("## v0.2.5", 1, true), "CHANGELOG: not 0.2.6 only")
+    local heading = changelog:match("^(## v0%.2%.6[^\n]*)")
+    assert(heading == "## v0.2.6 – 2026-12-02", "CHANGELOG heading: " .. tostring(heading))
+    local added, changed = changelog:find("\n### Added\n", 1, true), changelog:find("\n### Changed\n", 1, true)
+    assert(added and changed and added < changed and not changelog:find("### Fixed", 1, true), "CHANGELOG: not the groups Added and Changed")
     local function Points(part) local n = 0 for _ in ("\n" .. part):gmatch("\n%- %*%*") do n = n + 1 end return n end
-    assert(Points(changelog:sub(added, changed - 1)) == 3 and Points(changelog:sub(changed, fixed - 1)) == 2 and Points(changelog:sub(fixed)) == 4,
-        "CHANGELOG: not three Added, two Changed and four Fixed")
-    -- what stays out (in the code, not seen broken and mended in the game; Sven 28.11.2026), and no place promised
-    for _, said in ipairs({ "Shared spots stay in GathercraftSync", "continent's map", "Your own spots in the guild", "paths diag", "vorgemerkt",
-        "joins behind General", "not on /1", "grabs /1", "takes /1", "no longer grabs", "no longer takes", "behind General", "before General" }) do
-        assert(not changelog:find(said, 1, true), "CHANGELOG names \"" .. said .. "\"")
-    end
-    for _, said in ipairs({
-        -- S1 and S1.1
-        "**The route line follows your ridden ways:**", "the head of the route line and the arrow follow the ways you have ridden yourself",
-        "gaps between your ways are guessed", "\"Path: your ridden ways\" (with the guessed share, without the first and last yards) or \"Path: straight line\"",
-        "On unless you turn it off: \"Route line and arrow follow your ridden paths\" (Options › Sharing › Paths)",
-        "Without height, a way may cross under a bridge or into a cave.",
-        "**A smooth line along your ways:**", "with rounded corners", "Until it is ready, the line stays straight, as with the switch off.",
-        -- the starter spots (Sven 28.11.2026; the number and the zones are the data's: the starter data's changelog step)
-        "\n- **More starter spots:** 185 new gathering spots in the new zones Mount Hyjal, Zephras Isle and Riverglades.\n",
-        -- Changed
-        "**No hitch after a harvest:** a farm run gathers its points again only in the zones that changed, and the Smart plan improves the route in small bites, a little each frame.",
-        "**Sharing your ways:** the window now tells you to paste each part into its own field of the form (Part 1, Part 2, …) and to submit once at the end.",
-        -- Fixed
-        "**Auction prices for gear:** weapons and armour now get their cheapest buyout, shown as \"lowest offer\" in the tooltip.",
-        "Trade goods keep their market price.",
-        "\n- **GathercraftSync waits for General after login:** the sharing channel now waits up to 30 seconds for General or another zone channel before it joins, so General can take its usual place first. If your sync channel is still on /1 from an older version, Gathercraft tells you once how to fix it (type /leave GathercraftSync and log out once).\n",
-        "**Jumping is no fall:** jumping several times in a row no longer marks your recorded path as a fall. Real falls are still noted.",
-        "**The fishing key no longer gets stuck on a lure you can't use yet:** it picks one you can use, or casts without a lure." }) do
-        assert(changelog:find(said, 1, true), "CHANGELOG: nothing about \"" .. said .. "\"")
-    end
-    -- what the changelog must not promise: no frame rates (Codex), no "no lag" ("cheapest buyout" is a price's name)
-    for _, said in ipairs({ "fastest", "FPS", "fps", "frames per second", "no lag", "lag-free", "always", "the best", "all nodes", "forever", "for ever", "automatically" }) do
+    assert(Points(changelog:sub(added, changed - 1)) == 7 and Points(changelog:sub(changed)) == 15, "CHANGELOG: not seven Added and fifteen Changed")
+    for _, said in ipairs({ "anonymous", "safe", "/1", "behind General", "before General", "up to four", "Ready-made", "mart sharing", "2,400",
+        "fastest", "FPS", "fps", "frames per second", "no lag", "lag-free", "always", "the best", "all nodes", "forever", "for ever", "automatically" }) do
         assert(not changelog:find(said, 1, true), "CHANGELOG says \"" .. said .. "\"")
     end
-    -- the numbers it gives are the code's: 30 s at the latest; the texts it quotes are the ones the addon shows
-    local sf = assert(io.open(ROOT .. "/Sync.lua"))
-    local sync = sf:read("*a") sf:close()
-    assert(sync:find("\nlocal JOIN_LATEST = 30 ", 1, true), "test setup: the login join waits 30 s at the latest")
-    -- (0.2.6-s4a4-2: the changelog of 0.2.4 says "Path: your ridden ways", as the line was then; it is "Path: ridden
-    -- ways" now - the way may lead over ways others rode. The released changelog keeps its wording.)
-    for _, name in ipairs({ "Path: ridden ways", "Path: straight line", "Route line and arrow follow your ridden paths", "Sharing", "Paths", "lowest offer", "Smart" }) do
+    for _, said in ipairs({
+        "**Shared ways guide your route:**", "ways reported by at least two other characters fill the gaps between your own ways",
+        "\"Some shared ways left out.\"", "Off: Options › Sharing › Use shared ways.",
+        "**Your ridden ways, shared:**", "never today's ways, never to your guild", "At most three short messages a minute and 4,800 steps of 25 yards a day.",
+        "a pseudonymous sender code is stored with your ways", "sending starts 10 minutes later", "Off: Options › Sharing › Share ridden ways.",
+        "**Routes around steep slopes and deep water (estimated):**", "bridges and buildings are not in it yet",
+        "Option: Options › Rares & prices › Farm runs › \"Route around terrain (estimated)\".",
+        "**You see where the way is a guess:**", "\"Way to the current target is mostly estimated.\"", "Options › Sharing › Donation hint in chat",
+        "**Skip leaves out the whole spot:**", "within 30 yards of it (or within your arrive distance, if that is larger) for 5 minutes",
+        "Spots you saw up on your minimap in the last 3 minutes stay in your route.",
+        "**A switch for the nodes on the world map:**", "\"Show / hide nodes on the world map\"", "`/gcr worldpins [on|off]`",
+        "**/gcr ways:**", "`/gcr ways ping` sends one test message to the public channel (once a minute)",
+        "**The world map opens without a long freeze:**", "**\"Route line shows\" is \"Next 10 points\" by default now**",
+        "**Close to the target** (under 50 yards)", "**The sync channel is joined reliably after login**, also when it shows up late, and shared ways from it arrive.",
+        "**Shared ways arrive from senders without a realm too.**", "**Sending your ways no longer hangs on passes left open from the day before.**",
+        "**Every zone gets its turn:**", "**Less load with \"Whole route\" on the open world map:**" }) do
+        assert(changelog:find(said, 1, true), "CHANGELOG: nothing about \"" .. said .. "\"")
+    end
+    -- the numbers it gives are the code's; the names it quotes are the ones the addon shows
+    assert(Read("WaysSend.lua"):find("\nlocal WINDOW, WINDOW_MSGS, WINDOW_STEPS, DAY_STEPS = 60, 3, 240, 4800\n", 1, true), "test setup: 3 messages a minute, 4,800 steps a day")
+    assert(Read("WaysSend.lua"):find("from earlier days in 10 minutes.", 1, true) and Read("WaysSend.lua"):find("\nlocal PING_LOCK = 60\n", 1, true), "test setup: 10 minutes, the ping once a minute")
+    local route = Read("Route.lua")
+    assert(route:find("\nlocal SKIP_TIME = 300 ", 1, true) and route:find("\nlocal SKIP_GROUP = 30 ", 1, true) and route:find("\nlocal UP_FRESH = 180 ", 1, true),
+        "test setup: 5 minutes, 30 yards, 3 minutes")
+    assert(Read("Ways.lua"):find("\nlocal NEAR_YARDS = 50 ", 1, true), "test setup: 50 yards")
+    for _, name in ipairs({ "Use shared ways", "Share ridden ways", "Donation hint in chat", "Route around terrain (estimated)", "Rares & prices", "Farm runs",
+        "Sharing", "Route line shows", "Next 10 points", "Whole route", "Some shared ways left out.", "Way to the current target is mostly estimated.",
+        "Show / hide nodes on the world map" }) do
         assert(ns.Locales.deDE[name], "the changelog quotes \"" .. name .. "\", which the addon does not show")
     end
-    assert(not ns.Locales.deDE["Path: your ridden ways"], "the old line is still in the German texts")
     local keepMeta, keepVersion, keepFresh = C_AddOns.GetAddOnMetadata, ns.db.lastVersion, ns.freshInstall
     local ok, err = pcall(function()
         C_AddOns.GetAddOnMetadata = function() return version end
         ns.freshInstall = false
         local text = ns.L[key]
         assert(LOCALE == "enUS" or text ~= key, "English text in " .. LOCALE)
-        -- the login after the update shows it once, in this language
+        -- the login after the update from the release 0.2.4 shows it once, in this language
         local win = _G.GathercraftWhatsNew
         if win then win:Hide() end
-        ns.db.lastVersion = "0.2.3"
+        ns.db.lastVersion = "0.2.4"
         ns.WelcomeOnLogin()
         win = _G.GathercraftWhatsNew
         assert(win and win:IsShown() and win.body:GetText() == text and win.title:GetText():find(version, 1, true),
@@ -20330,7 +20323,7 @@ end)
 step("What's new: a window with a box \"Coming next\", once per update, /gcr news (v0.1.19 Q5)", function()
     local L = ns.L
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall, height = methods.GetStringHeight }
-    local version = "0.2.4" -- the release: its text is the one that has to fit the window
+    local version = "0.2.6" -- the release: its text is the one that has to fit the window
     local ok, err = pcall(function()
         C_AddOns.GetAddOnMetadata = function() return version end
         ns.freshInstall = false
@@ -20358,8 +20351,10 @@ step("What's new: a window with a box \"Coming next\", once per update, /gcr new
         local oldKey = "Skill plan 2.0 · Item tooltips · Shopping list on the map"
         local oldKey2 = "Smoother Loop routes · More spawn points for the new Forever zones · Disenchant values" -- (0.2.0 to 0.2.2)
         local oldKey3 = "Routes that follow the ways you ride · More spawn points for the new Forever zones · Disenchant values" -- (0.2.3)
+        local oldKey4 = "Ways shared between players automatically · Skip a whole group of nearby spots at once · Lower memory use" -- (0.2.4)
         for _, code in ipairs({ "deDE", "esES", "frFR", "itIT", "koKR", "ptBR", "ruRU", "zhCN", "zhTW" }) do
-            assert(ns.Locales[code] and ns.Locales[code][oldKey] == nil and ns.Locales[code][oldKey2] == nil and ns.Locales[code][oldKey3] == nil,
+            assert(ns.Locales[code] and ns.Locales[code][oldKey] == nil and ns.Locales[code][oldKey2] == nil and ns.Locales[code][oldKey3] == nil
+                and ns.Locales[code][oldKey4] == nil,
                 code .. " still has an old Coming next line")
             local tr = ns.Locales[code][coming]
             local _, dots = tostring(tr):gsub(" · ", "")
@@ -28980,7 +28975,7 @@ step("Farm for plan: every text in nine languages with the same placeholders, th
     -- The order's part 6; concept test 10 (long names in all 11 language
     -- codes). Since the release 0.2.0 the changelog and "What's new" name it.
     local toc = assert(io.open(ROOT .. "/Gathercraft.toc")):read("*a")
-    assert(toc:match("## Version: ([%w%.%-]+)") == "0.2.6-m7", "TOC version: " .. tostring(toc:match("## Version: ([%w%.%-]+)"))) -- (0.2.2, 0.2.3, 0.2.4)
+    assert(toc:match("## Version: ([%w%.%-]+)") == "0.2.6", "TOC version: " .. tostring(toc:match("## Version: ([%w%.%-]+)"))) -- (0.2.2, 0.2.3, 0.2.4)
     local function Read(name) return assert(io.open(ROOT .. "/" .. name)):read("*a") end
     local farm = Read("PlanFarm.lua")
     -- ---- the texts: every L["..."] of PlanFarm.lua, the reasons it looks up, and the three in Route.lua and UI.lua
@@ -31429,12 +31424,13 @@ end)
 -- import, also in zones never visited (the first spots on 11 December), and
 -- it is gone (A1). It does not say starter spots are parked: the sync
 -- self-healing parks spots that came by sync only, never a starter spot.
-step("Starter data: the changelog gives the new spots and their zones as the data have them (against 0.2.3's: gathering spots in the new Forever zones, none lost), under Added; no promise of completeness, nothing of parking (0.2.2, 0.2.3, 0.2.4)", function()
+step("Starter data: the data are the release 0.2.4's (against 0.2.3's: 185 gathering spots in the new Forever zones, none lost); the changelog of 0.2.6 names no starter spots, no promise of completeness, nothing of parking (0.2.2, 0.2.3, 0.2.4, 0.2.6)", function()
     -- 0.2.2 P1 point 5: the starter data refreshed from the saved data of 21.11.2026, 797 -> 897 rows; the 0.2.3
     -- release again, from 25.11.2026, 897 -> 1181 rows; the 0.2.4 release, from 28.11.2026, 1181 -> 1366 rows, none
     -- lost (tools/starter_shipped.txt). What 0.2.2 and 0.2.3 said of it is in the history (tags v0.2.2, v0.2.3); the
     -- changelog of 0.2.4 has Sven's list of 28.11.2026 and, by his word of the same day, a line on the starter spots under
-    -- Added, as 0.2.3 had one: their number and their zones are the data's.
+    -- Added, as 0.2.3 had one: their number and their zones are the data's. 0.2.6 (02.12.2026): the starter data are not
+    -- exported anew - still those of 28.11.2026, shipped with 0.2.4 - so its changelog has no line on them.
     local f = assert(io.open(ROOT .. "/CHANGELOG.md"))
     local changelog = f:read("*a") f:close()
     assert(GathercraftStarterData and GathercraftStarterData.version == "forever-2026-11-28", "test setup: the starter data are not those of 28.11.2026")
@@ -31458,23 +31454,8 @@ step("Starter data: the changelog gives the new spots and their zones as the dat
     end
     for z in pairs(zones) do assert(FOREVER_ZONES[z], ("new starter spots in zone %d, not a new Forever zone"):format(z)) end
     assert(new == 185 and count == 3, ("test setup: %d new spots in %d zones, the data commit e6fa1af has 185 in 3"):format(new, count))
-    local line = changelog:match("\n%- %*%*More starter spots:%*%* ([^\n]*)")
-    assert(line, "CHANGELOG: no line on the starter spots")
-    -- the number, and the zones by name: every zone with new spots, no other (all of them are new Forever zones)
-    local n = tonumber(line:match("^(%d+) new gathering spots in the new zones "))
-    assert(n == new, ("CHANGELOG: \"%s\" - the data have %d new spots"):format(line, new))
-    local names, said = {}, line:match("in the new zones (.-)%.$")
-    for z in pairs(zones) do names[#names + 1] = FOREVER_ZONES[z] end
-    table.sort(names)
-    local listed = {}
-    for name in ((said or ""):gsub(" and ", ", ") .. ", "):gmatch("(.-), ") do listed[#listed + 1] = name end
-    table.sort(listed)
-    assert(table.concat(listed, "|") == table.concat(names, "|"), ("CHANGELOG: the zones \"%s\", the data have new spots in %s"):format(tostring(said), table.concat(names, ", ")))
-    assert(not line:find("mostly", 1, true), "CHANGELOG: \"mostly\" - every new spot is in these zones")
-    -- under Added (the release of 28.11.2026)
-    local added, changed = changelog:find("\n### Added\n", 1, true), changelog:find("\n### Changed\n", 1, true)
-    local at = changelog:find("\n- **More starter spots:**", 1, true)
-    assert(added and changed and at and added < at and at < changed, "CHANGELOG: the starter spots are not under Added")
+    -- (0.2.6) the starter spots were 0.2.4's news: the changelog of 0.2.6 has no line on them
+    assert(not changelog:find("starter spot", 1, true) and not changelog:find("More starter", 1, true), "CHANGELOG: a line on starter spots - the data are 0.2.4's")
     -- no promise of completeness, not parked: no word of it, nor of the self-healing
     local low = changelog:lower()
     for _, said in ipairs({ "complete", "all spots", "every spot in", "park", "self-heal", "self heal", "selfheal" }) do
@@ -31881,7 +31862,7 @@ end)
 step("Version 0.2.1: the TOC says it, /gcr shows it, the What's new window of 0.2.1 once after 0.2.0, 0.2.1-a1 or 0.1.23 (0.2.1)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- the TOC says the build's version (own step); the window checked is 0.2.1's
-    assert(version == "0.2.6-m7", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6", "TOC version: " .. tostring(version))
     version = "0.2.1"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.1, none for the test build
@@ -31890,7 +31871,7 @@ step("Version 0.2.1: the TOC says it, /gcr shows it, the What's new window of 0.
     assert(entry, "Welcome.lua has no What's new entry for 0.2.1")
     assert(not welcome:find('["0.2.1-a1"]', 1, true), "Welcome.lua has a What's new entry for the test build")
     -- the changelog is the next release's: 0.2.1's section is in the history (tag v0.2.1)
-    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.4 – 2026-11-28", "the changelog is not 0.2.4's")
+    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.6 – 2026-12-02", "the changelog is not 0.2.6's")
     -- /gcr: the main window shows the TOC version ("v" and it)
     assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
@@ -33249,7 +33230,7 @@ end)
 step("Version 0.2.2: the TOC says it, /gcr shows it, the What's new window of 0.2.2 once after 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.2)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.5 test build: the TOC says its mark (own step); the window checked is 0.2.2's
-    assert(version == "0.2.6-m7", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6", "TOC version: " .. tostring(version))
     version = "0.2.2"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.2, none for a test build
@@ -33260,7 +33241,7 @@ step("Version 0.2.2: the TOC says it, /gcr shows it, the What's new window of 0.
         assert(not welcome:find('["' .. mark .. '"]', 1, true), "Welcome.lua has a What's new entry for the test build " .. mark)
     end
     -- the changelog is the next release's: 0.2.2's section is in the history (tag v0.2.2)
-    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.4 – 2026-11-28", "the changelog is not 0.2.4's")
+    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.6 – 2026-12-02", "the changelog is not 0.2.6's")
     -- /gcr: the main window shows the TOC version ("v" and it)
     assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
@@ -33291,7 +33272,7 @@ end)
 step("Version 0.2.3: the TOC says it, /gcr shows it, the What's new window of 0.2.3 once after 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.3)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.5 test build: the TOC says its mark (own step); the window checked is 0.2.3's
-    assert(version == "0.2.6-m7", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6", "TOC version: " .. tostring(version))
     version = "0.2.3"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.3, none for a test build; 0.2.2's stays
@@ -33303,7 +33284,7 @@ step("Version 0.2.3: the TOC says it, /gcr shows it, the What's new window of 0.
     end
     assert(welcome:find('["0.2.2"]', 1, true), "the What's new of 0.2.2 is gone")
     -- the changelog has its section, with the date
-    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.4 – 2026-11-28", "the changelog is not 0.2.4's")
+    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.6 – 2026-12-02", "the changelog is not 0.2.6's")
     -- /gcr: the main window shows the TOC version ("v" and it)
     assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
@@ -33360,7 +33341,7 @@ end)
 step("Version 0.2.4: the TOC says it, /gcr shows it, the What's new window of 0.2.4 once after 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.4)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.5 test build: the TOC says its mark (own step); the window checked is 0.2.4's
-    assert(version == "0.2.6-m7", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6", "TOC version: " .. tostring(version))
     version = "0.2.4"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.4, none for a test build; 0.2.3's and 0.2.2's stay
@@ -33372,7 +33353,7 @@ step("Version 0.2.4: the TOC says it, /gcr shows it, the What's new window of 0.
     end
     assert(welcome:find('["0.2.3"]', 1, true) and welcome:find('["0.2.2"]', 1, true), "the What's new of 0.2.3 or 0.2.2 is gone")
     -- the changelog has its section, with the date
-    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.4 – 2026-11-28", "the changelog has no section for 0.2.4")
+    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.6 – 2026-12-02", "the changelog is not 0.2.6's (0.2.4's is in the history, tag v0.2.4)")
     -- /gcr: the main window shows the TOC version ("v" and it)
     assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
@@ -33456,39 +33437,41 @@ end)
 -- 0.2.6-grenzen1 for more limit in 0.2.6: 4,800 sent a day, 480 in 60 s and 6,000 a day received (the smart sharing goes to 0.2.7).
 -- 0.2.6-grenzen2 for Codex' check of grenzen1 (M1: the arrival time in the reservation, with 479 steps taken in; tests only).
 -- 0.2.6-m7 for dev-0.2.6-grenzen (0.2.6-kanal2, 0.2.6-grenzen1, 0.2.6-grenzen2) merged into dev-0.2.6 on 0.2.6-m6.
--- No What's new window for them - not after the release 0.2.4 either (its window is not shown again), and not after
--- 0.2.3 (a test build has no What's new of its own): 0.2.5, its changelog and its What's new come with its release commit.
-step("Version 0.2.6-m7: the TOC says it, /gcr shows it, no What's new window after 0.2.6-grenzen2, 0.2.6-grenzen1, 0.2.6-kanal2, 0.2.6-m6, 0.2.6-m5, 0.2.6-kanal1, 0.2.6-m4c, 0.2.6-m4b, 0.2.6-m4, 0.2.6-syncfix1, 0.2.6-syncdiag, 0.2.6-t2e, 0.2.6-t2d, 0.2.6-t2c, 0.2.6-karte1, 0.2.6-m3, 0.2.6-t2b, 0.2.6-m2, 0.2.6-t2a, 0.2.6-luft2, 0.2.6-m1c, 0.2.6-terrain2, 0.2.6-m1b, 0.2.6-m1, 0.2.6-luft1, 0.2.6-terrain1, 0.2.6-pins6, 0.2.6-pins5, 0.2.6-pins4, 0.2.6-pins3, 0.2.6-pins2, 0.2.6-pins1, 0.2.6-s4a4-4, 0.2.6-s4a4-3, 0.2.6-s4a4-2, 0.2.6-a1, 0.2.5-a10, 0.2.5-a9, 0.2.5-a8, 0.2.5-a7, 0.2.5-a6, 0.2.5-a5, 0.2.5-a4, 0.2.5-a3, 0.2.5-a2, 0.2.5-a1, 0.2.4, 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0, 0.1.23", function()
+-- No What's new window for them. The release (Sven, 02.12.2026; 0.2.5 was never released) says 0.2.6, has its What's
+-- new and the changelog with the date: the first login after any of them, and after 0.2.4 and older, shows the window
+-- of 0.2.6, once.
+step("Version 0.2.6: the TOC says it, /gcr shows it, the What's new window of 0.2.6 once after 0.2.6-m7, 0.2.6-grenzen2, 0.2.6-grenzen1, 0.2.6-kanal2, 0.2.6-m6, 0.2.6-m5, 0.2.6-kanal1, 0.2.6-m4c, 0.2.6-m4b, 0.2.6-m4, 0.2.6-syncfix1, 0.2.6-syncdiag, 0.2.6-t2e, 0.2.6-t2d, 0.2.6-t2c, 0.2.6-karte1, 0.2.6-m3, 0.2.6-t2b, 0.2.6-m2, 0.2.6-t2a, 0.2.6-luft2, 0.2.6-m1c, 0.2.6-terrain2, 0.2.6-m1b, 0.2.6-m1, 0.2.6-luft1, 0.2.6-terrain1, 0.2.6-pins6, 0.2.6-pins5, 0.2.6-pins4, 0.2.6-pins3, 0.2.6-pins2, 0.2.6-pins1, 0.2.6-s4a4-4, 0.2.6-s4a4-3, 0.2.6-s4a4-2, 0.2.6-a1, 0.2.5-a10, 0.2.5-a9, 0.2.5-a8, 0.2.5-a7, 0.2.5-a6, 0.2.5-a5, 0.2.5-a4, 0.2.5-a3, 0.2.5-a2, 0.2.5-a1, 0.2.4, 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0, 0.1.23", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
-    assert(version == "0.2.6-m7", "TOC version: " .. tostring(version))
+    assert(version == "0.2.6", "TOC version: " .. tostring(version))
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
-    -- "What's new" has no entry for it, nor for 0.2.5 yet: the build is not a release; 0.2.4's, 0.2.3's and 0.2.2's stay
+    -- "What's new" has the entry of 0.2.6, none for 0.2.5 (never released) or a test build; 0.2.4's, 0.2.3's and 0.2.2's stay
     local welcome = Read("Welcome.lua")
-    for _, mark in ipairs({ "0.2.3-a1", "0.2.3-a2", "0.2.3-a3", "0.2.3-a4", "0.2.3-a5", "0.2.3-a6", "0.2.3-a7", "0.2.3-a8", "0.2.3-a9", "0.2.3-a10", "0.2.3-a11", "0.2.3-a12", "0.2.3-a13", "0.2.3-a14", "0.2.4-a1", "0.2.4-a2", "0.2.4-a3", "0.2.4-a4", "0.2.4-a5", "0.2.4-a6", "0.2.4-a7", "0.2.4-a8", "0.2.4-a9", "0.2.4-a10", "0.2.4-a11", "0.2.4-a12", "0.2.4-a13", "0.2.4-a14", "0.2.4-a15", "0.2.4-a16", "0.2.4-a17", "0.2.4-a18", "0.2.4-a19", "0.2.4-a20", "0.2.4-a21", "0.2.5-a1", "0.2.5-a2", "0.2.5-a3", "0.2.5-a4", "0.2.5-a5", "0.2.5-a6", "0.2.5-a7", "0.2.5-a8", "0.2.5-a9", "0.2.5-a10", "0.2.5", "0.2.6-a1", "0.2.6-s4a4-2", "0.2.6-s4a4-3", "0.2.6-s4a4-4", "0.2.6-luft1", "0.2.6", "0.2.6-pins1", "0.2.6-pins2", "0.2.6-pins3", "0.2.6-pins4", "0.2.6-pins5", "0.2.6-pins6", "0.2.6-terrain1", "0.2.6-terrain2", "0.2.6-syncdiag", "0.2.6-syncfix1", "0.2.6-m4b", "0.2.6-kanal1", "0.2.6-kanal2", "0.2.6-grenzen1", "0.2.6-grenzen2" }) do
+    local entry = welcome:match('%["0%.2%.6"%] = "([^"]+)"')
+    assert(entry, "Welcome.lua has no What's new entry for 0.2.6")
+    for _, mark in ipairs({ "0.2.3-a1", "0.2.3-a2", "0.2.3-a3", "0.2.3-a4", "0.2.3-a5", "0.2.3-a6", "0.2.3-a7", "0.2.3-a8", "0.2.3-a9", "0.2.3-a10", "0.2.3-a11", "0.2.3-a12", "0.2.3-a13", "0.2.3-a14", "0.2.4-a1", "0.2.4-a2", "0.2.4-a3", "0.2.4-a4", "0.2.4-a5", "0.2.4-a6", "0.2.4-a7", "0.2.4-a8", "0.2.4-a9", "0.2.4-a10", "0.2.4-a11", "0.2.4-a12", "0.2.4-a13", "0.2.4-a14", "0.2.4-a15", "0.2.4-a16", "0.2.4-a17", "0.2.4-a18", "0.2.4-a19", "0.2.4-a20", "0.2.4-a21", "0.2.5-a1", "0.2.5-a2", "0.2.5-a3", "0.2.5-a4", "0.2.5-a5", "0.2.5-a6", "0.2.5-a7", "0.2.5-a8", "0.2.5-a9", "0.2.5-a10", "0.2.5", "0.2.6-a1", "0.2.6-s4a4-2", "0.2.6-s4a4-3", "0.2.6-s4a4-4", "0.2.6-luft1", "0.2.6-pins1", "0.2.6-pins2", "0.2.6-pins3", "0.2.6-pins4", "0.2.6-pins5", "0.2.6-pins6", "0.2.6-terrain1", "0.2.6-terrain2", "0.2.6-syncdiag", "0.2.6-syncfix1", "0.2.6-m4b", "0.2.6-kanal1", "0.2.6-kanal2", "0.2.6-grenzen1", "0.2.6-grenzen2" , "0.2.6-m7" }) do
         assert(not welcome:find('["' .. mark .. '"]', 1, true), "Welcome.lua has a What's new entry for " .. mark)
     end
     assert(welcome:find('["0.2.4"]', 1, true) and welcome:find('["0.2.3"]', 1, true) and welcome:find('["0.2.2"]', 1, true),
         "the What's new of 0.2.4, 0.2.3 or 0.2.2 is gone")
-    -- the changelog is the release 0.2.4's (merged in), the README too but for its two answers about sharing (0.2.5
-    -- a10): no word of 0.2.5 yet
-    local changelog = Read("CHANGELOG.md")
-    assert(changelog:match("^(## v[^\r\n]*)") == "## v0.2.4 – 2026-11-28" and not changelog:find("0.2.5", 1, true) and not changelog:find("0.2.6", 1, true),
-        "the changelog is not 0.2.4's, or has a 0.2.5 or 0.2.6 section")
-    assert(not Read("README.md"):find("0.2.5", 1, true) and not Read("README.md"):find("0.2.6", 1, true), "the README names 0.2.5 or 0.2.6")
+    -- the changelog has its section, with the date (0.2.4's is in the history, tag v0.2.4)
+    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.6 – 2026-12-02", "the changelog has no section for 0.2.6")
     -- /gcr: the main window shows the TOC version ("v" and it)
     assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
     local ok, err = pcall(function()
         C_AddOns.GetAddOnMetadata = function(_, field) if field == "Version" then return version end end
         ns.freshInstall = false
-        for _, before in ipairs({ "0.2.6-grenzen2", "0.2.6-grenzen1", "0.2.6-kanal2", "0.2.6-m6", "0.2.6-m5", "0.2.6-kanal1", "0.2.6-m4c", "0.2.6-m4b", "0.2.6-m4", "0.2.6-syncfix1", "0.2.6-syncdiag", "0.2.6-t2e", "0.2.6-t2d", "0.2.6-t2c", "0.2.6-karte1", "0.2.6-m3", "0.2.6-t2b", "0.2.6-m2", "0.2.6-t2a", "0.2.6-luft2", "0.2.6-m1c", "0.2.6-terrain2", "0.2.6-m1b", "0.2.6-m1", "0.2.6-luft1", "0.2.6-terrain1", "0.2.6-pins6", "0.2.6-pins5", "0.2.6-pins4", "0.2.6-pins3", "0.2.6-pins2", "0.2.6-pins1", "0.2.6-s4a4-4", "0.2.6-s4a4-3", "0.2.6-s4a4-2", "0.2.6-a1", "0.2.5-a10", "0.2.5-a9", "0.2.5-a8", "0.2.5-a7", "0.2.5-a6", "0.2.5-a5", "0.2.5-a4", "0.2.5-a3", "0.2.5-a2", "0.2.5-a1", "0.2.4", "0.2.4-a21", "0.2.4-a20", "0.2.4-a19", "0.2.4-a18", "0.2.4-a17", "0.2.4-a16", "0.2.4-a15", "0.2.4-a14", "0.2.4-a13", "0.2.4-a12", "0.2.4-a11", "0.2.4-a10", "0.2.4-a9", "0.2.4-a8", "0.2.4-a7", "0.2.4-a6", "0.2.4-a5", "0.2.4-a4", "0.2.4-a3", "0.2.4-a2", "0.2.4-a1", "0.2.3", "0.2.3-a14", "0.2.3-a13", "0.2.3-a12", "0.2.3-a11", "0.2.3-a10", "0.2.3-a9", "0.2.3-a8", "0.2.3-a7", "0.2.3-a6", "0.2.3-a5", "0.2.3-a4", "0.2.3-a3", "0.2.3-a2", "0.2.3-a1", "0.2.2", "0.2.2-a8", "0.2.2-a7", "0.2.2-a6", "0.2.2-a5", "0.2.2-a4", "0.2.2-a3", "0.2.2-a2", "0.2.2-a1", "0.2.1", "0.2.1-a1", "0.2.0", "0.1.23" }) do
+        for _, before in ipairs({ "0.2.6-m7", "0.2.6-grenzen2", "0.2.6-grenzen1", "0.2.6-kanal2", "0.2.6-m6", "0.2.6-m5", "0.2.6-kanal1", "0.2.6-m4c", "0.2.6-m4b", "0.2.6-m4", "0.2.6-syncfix1", "0.2.6-syncdiag", "0.2.6-t2e", "0.2.6-t2d", "0.2.6-t2c", "0.2.6-karte1", "0.2.6-m3", "0.2.6-t2b", "0.2.6-m2", "0.2.6-t2a", "0.2.6-luft2", "0.2.6-m1c", "0.2.6-terrain2", "0.2.6-m1b", "0.2.6-m1", "0.2.6-luft1", "0.2.6-terrain1", "0.2.6-pins6", "0.2.6-pins5", "0.2.6-pins4", "0.2.6-pins3", "0.2.6-pins2", "0.2.6-pins1", "0.2.6-s4a4-4", "0.2.6-s4a4-3", "0.2.6-s4a4-2", "0.2.6-a1", "0.2.5-a10", "0.2.5-a9", "0.2.5-a8", "0.2.5-a7", "0.2.5-a6", "0.2.5-a5", "0.2.5-a4", "0.2.5-a3", "0.2.5-a2", "0.2.5-a1", "0.2.4", "0.2.4-a21", "0.2.4-a20", "0.2.4-a19", "0.2.4-a18", "0.2.4-a17", "0.2.4-a16", "0.2.4-a15", "0.2.4-a14", "0.2.4-a13", "0.2.4-a12", "0.2.4-a11", "0.2.4-a10", "0.2.4-a9", "0.2.4-a8", "0.2.4-a7", "0.2.4-a6", "0.2.4-a5", "0.2.4-a4", "0.2.4-a3", "0.2.4-a2", "0.2.4-a1", "0.2.3", "0.2.3-a14", "0.2.3-a13", "0.2.3-a12", "0.2.3-a11", "0.2.3-a10", "0.2.3-a9", "0.2.3-a8", "0.2.3-a7", "0.2.3-a6", "0.2.3-a5", "0.2.3-a4", "0.2.3-a3", "0.2.3-a2", "0.2.3-a1", "0.2.2", "0.2.2-a8", "0.2.2-a7", "0.2.2-a6", "0.2.2-a5", "0.2.2-a4", "0.2.2-a3", "0.2.2-a2", "0.2.2-a1", "0.2.1", "0.2.1-a1", "0.2.0", "0.1.23"  }) do
             local win = _G.GathercraftWhatsNew
             if win then win:Hide() end
             ns.db.lastVersion = before
             ns.WelcomeOnLogin()
             win = _G.GathercraftWhatsNew
-            assert(not (win and win:IsShown()), "a What's new window after " .. before)
-            assert(ns.db.lastVersion == "0.2.6-m7", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
+            assert(win and win:IsShown() and win.body:GetText() == ns.L[entry], "no What's new window of 0.2.6 after " .. before)
+            assert(ns.db.lastVersion == "0.2.6", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
+            win:Hide()
+            ns.WelcomeOnLogin()
+            assert(not win:IsShown(), "the What's new window again at the next login after " .. before)
         end
     end)
     local win = _G.GathercraftWhatsNew
@@ -42462,7 +42445,7 @@ step("Sharing 0.2.5 a10: no text says the ridden ways stay on this computer - th
     local PATHS = "Paths: recording is %s. %d path pieces in %d zones (at most %d), about %d KB in the saved data."
     local NOTE = "New: Gathercraft notes which ways you ride, as small pieces per map square. Later routes can go around obstacles with it. Switch: Options, %s. What it holds: /gcr paths"
     local OLD = { "Only on this computer, nothing is sent. Helps routes later.", "Only node spots are shared. Minimap spots follow once you harvest them.", "Paths: recording is %s. %d path pieces in %d zones (at most %d), about %d KB in the saved data. Only on this computer.", "New: Gathercraft notes which ways you ride, as small pieces per map square - only on this computer, nothing is sent. Later routes can go around obstacles with it. Switch: Options, %s. What it holds: /gcr paths" }
-    local SEND = "Node positions (object, zone, coordinates), a short question for a zone's nodes when you arrive, and the Gathercraft version you run – in the public channel also the ways you rode on earlier days (Options › Sharing › Share ridden ways). Players who receive it can see which character sends it, in the public channel as in your guild. Their Gathercraft keeps up to four reporter names with a spot and a pseudonymous sender code with the reported ways. Nothing else about you or your character. Off with one click."
+    local SEND = "Node positions (object, zone, coordinates), a short question for a zone's nodes when you arrive, and the Gathercraft version you run – in the public channel also the ways you rode on earlier days (Options › Sharing › Share ridden ways). Players who receive it can see which character sends it, in the public channel as in your guild. Their Gathercraft stores reporter names with a spot and derives a pseudonymous sender code for reported ways. Nothing else about you or your character. Off with one click."
     -- (Codex' check of a10, M2) the answer before: it said a code is sent, and "nothing else" - the players get the
     -- character that sends, their Gathercraft keeps reporter names and makes the code itself
     local SEND_BEFORE = "Node positions (object, zone, coordinates), a short question for a zone's nodes when you arrive, and the Gathercraft version you run. In the public channel also the ways you rode on earlier days, with a pseudonymous sender code (Options › Sharing › Share ridden ways). Nothing else about you or your character. Off with one click."
