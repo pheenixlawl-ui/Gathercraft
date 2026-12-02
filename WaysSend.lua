@@ -521,6 +521,7 @@ local function LaterNext(zone, pass, z, mark, w, h, gen, today, defer, bites)
         lw.at = i
         if lw.n > 0 and (lw.n >= MSG_STEPS or i > #later) then
             lw.ready = true
+            lw.whole = i > #later -- (the look went through all of the list: what is gathered is all that may go now)
         elseif i <= #later then
             return nil, "more"
         else
@@ -533,12 +534,17 @@ local function LaterNext(zone, pass, z, mark, w, h, gen, today, defer, bites)
     if defer then return nil, "make" end
     local keys, values = lw.keys, lw.values
     -- ((N1) only what fits now: the keys after it stay in the list - gathered again when this message went)
+    -- ((0.2.7-teilen7, Codex R2-M2 of teilen6) all: these keys are all of the list that may go now - a message of
+    -- them may be smaller than ROOM_SMALL. Of any other message "at least ROOM_SMALL steps" holds to the end: when
+    -- keys fall out of it before it goes (ridden again, taken out, touched) and fewer are left, it is not sent -
+    -- its pieces stay in the list and are gathered anew, others moving up (TooSmall, below).)
+    local all = fit == lw.n and lw.whole == true
     for j = lw.n, fit + 1, -1 do values[keys[j]] = nil keys[j] = nil end
     lw.keys, lw.values = {}, {}
-    lw.at, lw.n, lw.ready = 1, 0, nil
+    lw.at, lw.n, lw.ready, lw.whole = 1, 0, nil, nil
     if bites then
         local j = NewJob(zone, keys, values, gen, false, nil)
-        j.later = true
+        j.later, j.all = true, all
         return j
     end
     local mk, mv = {}, {}
@@ -549,9 +555,9 @@ local function LaterNext(zone, pass, z, mark, w, h, gen, today, defer, bites)
             mk[#mk + 1], mv[k] = k, v
         end
     end
-    if #mk > 0 then
+    if #mk > 0 and not (not all and #mk < #keys and #mk < ROOM_SMALL) then
         local msg = Make(zone, mk, mv, gen, false, nil)
-        if msg then msg.later = true end
+        if msg then msg.later, msg.all = true, all end
         return msg, msg == nil and "more" or nil
     end
     return nil, "more"
@@ -1209,6 +1215,7 @@ local function JobStep(j, budget, today)
         local used = i - j.ci + 1
         j.ci = i
         if i > #keys then
+            if #kept < #keys then j.lost = true end -- ((R2-M2) keys fell out: fewer than were handed to it)
             if #kept == 0 then
                 j.done, j.why = true, "empty"
             else
@@ -1241,7 +1248,7 @@ local function JobStep(j, budget, today)
         end
     end
     j.msg = Message(m, j.gen, j.fromRest, j.last)
-    j.msg.later = j.later
+    j.msg.later, j.msg.all = j.later, j.all
     j.msg.madeAt = GetTime()
     j.done = true
     return m.n
@@ -1279,7 +1286,17 @@ local function Take(now)
     end
     local today = Today()
     while queue[1] do
+        -- ((0.2.7-teilen7, Codex R2-M1 of teilen6) A message made while its zone had a size does not go when the size
+        -- is gone: it is taken out of the line, nothing is booked and nothing moves - its pieces are where they were
+        -- (after the cursor, in rest, in later) and are put together again when the size is back. The batch is set
+        -- up anew: S.Begin sets the zone's pass aside.
+        while queue[1] and not ns.PathsGrid(queue[1].zone) do
+            local zone = table.remove(queue, 1).zone
+            restWalk[zone], laterWalk[zone] = nil, nil -- (the looks through its lists begin anew)
+            S.gridWaits, run.list = true, nil
+        end
         local msg = queue[1]
+        if not msg then return end
         if msg.gen ~= st.generation then Drop(true) return end
         -- (0.2.5 a5, R2-M2) not in the frame that made it: that frame's time is the work frame's
         if msg.madeAt == now then return end
@@ -1299,7 +1316,7 @@ local function Take(now)
             -- (R2-M2: made anew by the work frame, as a job in bites - its keys looked at again first, R2-M3)
             table.remove(queue, 1)
             job = NewJob(msg.zone, keys, values, msg.gen, msg.fromRest, msg.last, true)
-            job.later = msg.later
+            job.later, job.all = msg.later, msg.all
             return
         end
         table.remove(queue, 1)
@@ -1733,7 +1750,13 @@ local function Work(budget)
         local used = JobStep(j, budget, Today())
         if j.done then
             job = nil
-            if j.msg then
+            if j.msg and j.msg.later and not j.msg.all and (j.lost or j.rebuild) and j.msg.steps < ROOM_SMALL then
+                -- ((0.2.7-teilen7, Codex R2-M2 of teilen6) A second phase's message that lost keys before it went
+                -- and has fewer than ROOM_SMALL steps left, while more of the list may go: not sent ("at least 20
+                -- steps or all"). Its pieces are in the list still; the look through it begins anew and hands on
+                -- as many as fit now - others move up, or it waits for room.
+                laterWalk[j.zone] = nil
+            elseif j.msg then
                 -- ((0.2.6-teilen1) a first phase's message stands before a second phase's that waits)
                 if not j.msg.later and queue[1] and queue[1].later and queue[1] ~= pending then
                     table.insert(queue, 1, j.msg)
@@ -1745,7 +1768,9 @@ local function Work(budget)
                 run.seen[j.zone], run.list = true, nil
             elseif j.why == "none" and not ns.PathsGrid(j.zone) then
                 -- ((0.2.6-teilen4, B1) no W of them because the zone's size is gone: nothing moves, nothing is passed)
-                run.seen[j.zone], run.list = true, nil
+                -- ((0.2.7-teilen7, R2-M1) ... and the zone is not done for the day: the batch is set up anew - S.Begin
+                -- sets its pass aside until the size is back)
+                S.gridWaits, run.list = true, nil
             elseif j.why == "empty" or (j.why == "none" and j.rebuild) then
                 -- (none of its keys may go now: they are in rest, or gone - the cursor may go past them; of a message
                 -- from rest they stay in rest; (0.2.6-teilen1) of a second phase's they stay in later)
@@ -1855,7 +1880,15 @@ local function Work(budget)
     -- ((0.2.6-teilen1) a second phase's message waits and this zone is in its second phase: nothing of a first
     -- phase here - the zone goes on when that message went)
     if parked and not restOnly and passNow and passNow.phase == 2 then return 0 end
-    -- nothing more of this zone now ("empty", "wait", "none", "nogrid"): the next one; this zone again next batch
+    if why == "nogrid" then
+        -- ((0.2.7-teilen7, Codex R2-M1 of teilen6) The zone's size went after the batch was set up: the zone is not
+        -- done for the day (before: marked as seen - with the size back it was not worked until the next day, and
+        -- the look every ten seconds never began). The batch is set up anew: S.Begin sets its pass aside - cursor,
+        -- lists and mark as they are - and says that a zone waits (S.gridWaits); with the size back it is worked.
+        S.gridWaits, run.list = true, nil
+        return 1
+    end
+    -- nothing more of this zone now ("empty", "wait", "none"): the next one; this zone again next batch
     run.seen[entry] = true
     run.zi = run.zi + 1
     return 1

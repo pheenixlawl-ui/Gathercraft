@@ -1124,10 +1124,11 @@ return function(part, env)
             assert(pump() == nil and passOf(1434) and passOf(1434).cursor == cursor and not mark(1434), "the size gone between two steps: the cursor moved or the zone closed")
             assert(S.gridWaits, "the size gone between two steps: the sender does not know that a zone waits for its size")
             gridOff[1434] = nil
-            clockAt = clockAt + 9.9
+            -- (the batch was set up when the size was found gone; the frames of the work since then are well under 1 s)
+            clockAt = clockAt + 9
             work()
-            assert(#S.queue == 0 and not S.Job(), "the size back, 9.9 s: looked again before the ten seconds")
-            clockAt = clockAt + 0.2
+            assert(#S.queue == 0 and not S.Job(), "the size back, 9 s: looked again before the ten seconds")
+            clockAt = clockAt + 1.5
             all = drain()
             all[#all + 1] = m
             seen, n = keysOf(all)
@@ -1167,6 +1168,25 @@ return function(part, env)
             all = drain()
             seen, n = keysOf(all)
             assert(n == 10 and mark(1434) == TODAY - 1 and ns.db.waysDay.steps == 10, ("the size back: the ten go once (%d)"):format(n))
+            -- c) ... and while a message is being made (a job in its first bite): none comes of it, the zone is not
+            -- done for the day - with the size back all of it goes
+            e = {}
+            for i = 0, 599 do e[key(i % 300, 2 + math.floor(i / 300), 5)] = pack(100, 0, TODAY - 5) end
+            setup({ [1434] = e }, TODAY)
+            look()
+            local guard = 0
+            while not S.Job() do
+                guard = guard + 1
+                assert(guard < 10000, "test setup: no message is ever being made")
+                S.Work(64)
+            end
+            gridOff[1434] = true
+            assert(pump() == nil and passOf(1434) and passOf(1434).cursor == -1 and not mark(1434), "the size gone while a message was made: sent, or the cursor moved")
+            gridOff[1434] = nil
+            clockAt = clockAt + 15
+            all = drain()
+            seen, n = keysOf(all)
+            assert(n == 600 and mark(1434) == TODAY - 1, ("the size back after a message being made: every piece once (%d of 600)"):format(n))
         end)
 
     elseif part == "rest" then
