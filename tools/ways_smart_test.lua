@@ -1187,6 +1187,146 @@ return function(part, env)
             all = drain()
             seen, n = keysOf(all)
             assert(n == 600 and mark(1434) == TODAY - 1, ("the size back after a message being made: every piece once (%d of 600)"):format(n))
+            -- 9. (Codex' check of 0.2.7-teilen7, B1) The size is gone only while the message's encoding is begun, and
+            -- back before the work's next step: what the failed step was for was asked a step later, of the size of
+            -- then - the reason was lost. The reason is noted where the encoding fails.
+            local function untilNone(what)
+                gridOff[1434] = true
+                local g = 0
+                while S.Job() and not (S.Job().m and S.Job().m.phase == "none") do
+                    g = g + 1
+                    assert(g < 10000, what .. ": test setup: the encoding never begins")
+                    S.Work(64)
+                end
+                assert(S.Job() and S.Job().m and S.Job().m.phase == "none", what .. ": test setup: no encoding failed for the size")
+                gridOff[1434] = nil
+            end
+            -- a) 600 pieces, the first message being made
+            e = {}
+            for i = 0, 599 do e[key(i % 300, 2 + math.floor(i / 300), 5)] = pack(100, 0, TODAY - 5) end
+            setup({ [1434] = e }, TODAY)
+            look()
+            guard = 0
+            while not S.Job() do
+                guard = guard + 1
+                assert(guard < 10000, "test setup: no message is ever being made")
+                S.Work(64)
+            end
+            untilNone("9a")
+            all = drain()
+            seen, n = keysOf(all)
+            assert(n == 600 and mark(1434) == TODAY - 1, ("the size gone for the encoding's start only: every piece once (%d of 600)"):format(n))
+            -- b) 50 pieces made in the first phase, one taken out: made anew at the take - the size gone for that
+            -- encoding's start only. Before: the cursor passed the 49, the zone closed with its mark, none ever went.
+            e = {}
+            for x = 0, 49 do e[key(x, 2, 5)] = pack(100, 0, TODAY - 5) end
+            setup({ [1434] = e }, TODAY)
+            look()
+            work()
+            assert(S.queue[1] and not S.queue[1].later and S.queue[1].steps == 50, "test setup: the message of 50 is made")
+            ns.db.paths.zones[1434].e[key(7, 2, 5)] = nil
+            ns.db.paths.zones[1434].n = 49
+            coord = coord + 61
+            assert(S.Take(coord) == nil and S.Job() and S.Job().rebuild, "test setup: the message is made anew")
+            untilNone("9b")
+            S.Work(64)
+            assert(passOf(1434) and passOf(1434).cursor == -1 and not mark(1434), "the size gone while a message was made anew: the cursor moved or the zone closed")
+            all = drain()
+            seen, n = keysOf(all)
+            assert(n == 49 and mark(1434) == TODAY - 1, ("the size gone while a message was made anew: the 49 go once (%d of 49)"):format(n))
+            -- 10. All the moments at once: the size is gone for `len` calls of the sender (its work's steps and the
+            -- coordinator's takes, counted through), beginning at every call of a whole run in turn - before, while
+            -- and after a message is made, made anew, taken. Whenever it is gone: every piece that may go goes once,
+            -- and the zone closes with its mark. Four worlds: a first phase; one with a message made anew (a piece
+            -- changed - it goes from rest - and one taken out); a second phase; one with its message made anew.
+            local function driven(world, from, len, hook)
+                world()
+                local step, msgs, calm, hooked = 0, {}, 0, false
+                local function tick()
+                    step = step + 1
+                    gridOff[1434] = (len > 0 and step >= from and step < from + len) or nil
+                end
+                while calm < 3 do
+                    local idle, g = 0, 0
+                    while idle < 3 do
+                        g = g + 1
+                        assert(g < 400000, "the sender's work never rests")
+                        tick()
+                        if S.Work(64) == 0 then
+                            idle = idle + 1
+                            clockAt = clockAt + 0.02
+                        else
+                            idle = 0
+                        end
+                        if hook and not hooked and S.queue[1] then
+                            hooked = true
+                            hook(S.queue[1])
+                        end
+                    end
+                    coord = coord + 61
+                    tick()
+                    local text = S.Take(coord)
+                    if text then
+                        local msg = S.queue[1]
+                        for i = 1, #S.queue do if S.queue[i].text == text then msg = S.queue[i] end end
+                        local copy = { zone = msg.zone, steps = msg.steps, later = msg.later, keys = {} }
+                        for i, kk in ipairs(msg.keys) do copy.keys[i] = kk end
+                        S.Result(true, coord)
+                        msgs[#msgs + 1] = copy
+                        calm = 0
+                    elseif not S.Job() and step >= from + len then
+                        calm = calm + 1
+                    end
+                    clockAt = clockAt + 11 -- (a zone that waits for its size is looked for every ten seconds)
+                end
+                gridOff[1434] = nil
+                return msgs, step
+            end
+            local function pieces(count)
+                local t = {}
+                for i = 0, count - 1 do t[key(1 + (i * 7) % 300, 2 + i % 9, (i * 3) % 4)] = pack(100, 0, TODAY - 5) end
+                return t
+            end
+            local function change(msg)
+                local zz = ns.db.paths.zones[1434]
+                zz.e[msg.keys[3]] = pack(150, 0, TODAY - 4)
+                zz.e[msg.keys[5]] = nil
+                zz.n = zz.n - 1
+            end
+            local worlds = {
+                { "a first phase", function() setup({ [1434] = pieces(150) }, TODAY) look() end },
+                { "a first phase, a message made anew", function() setup({ [1434] = pieces(150) }, TODAY) look() end, change },
+                { "a second phase", function()
+                    local t = pieces(100)
+                    setup({ [1434] = t }, TODAY)
+                    for kk in pairs(t) do confirm(1434, kk, { B, C }) end
+                    look()
+                end },
+                { "a second phase, a message made anew", function()
+                    local t = pieces(100)
+                    setup({ [1434] = t }, TODAY)
+                    for kk in pairs(t) do confirm(1434, kk, { B, C }) end
+                    look()
+                end, change },
+            }
+            local bad, cases = {}, 0
+            for _, wd in ipairs(worlds) do
+                local base, steps = driven(wd[2], 0, 0, wd[3])
+                local _, n0 = keysOf(base)
+                assert(n0 >= 99 and mark(1434) == TODAY - 1 and not passOf(1434), ("test setup: %s - %d pieces went, the zone closed"):format(wd[1], n0))
+                for _, len in ipairs({ 1, 3 }) do
+                    for from = 1, steps do
+                        local got = driven(wd[2], from, len, wd[3])
+                        local okKeys, _, nn = pcall(keysOf, got)
+                        cases = cases + 1
+                        if not okKeys or nn ~= n0 or mark(1434) ~= TODAY - 1 or passOf(1434) then
+                            bad[#bad + 1] = ("%s, gone for %d from call %d: %s of %d%s"):format(wd[1], len, from, okKeys and nn or "a key twice", n0,
+                                mark(1434) == TODAY - 1 and "" or ", no mark")
+                        end
+                    end
+                end
+            end
+            assert(#bad == 0, ("the size gone for a moment: %d of %d moments lose pieces - %s"):format(#bad, cases, table.concat(bad, "; ", 1, math.min(#bad, 6))))
         end)
 
     elseif part == "rest" then
@@ -1753,6 +1893,166 @@ return function(part, env)
             ns.db.waysDay = { day = TODAY, steps = S.LIMITS.daySteps - 19 }
             m = pump()
             assert(m and m.later and m.steps == 19 and ns.db.waysDay.steps == S.LIMITS.daySteps, "19 in the list, 19 of the day left: they go")
+            -- 9. (Codex' check of 0.2.7-teilen7, N1) "At least 20 steps or all" through every way a message gets
+            -- smaller. The rule, asked of every message of a second phase at the moment it is handed to the channel:
+            -- it has 20 steps at the least, or it holds every piece of the list that may go now (there, not touched,
+            -- not of today). A message is cut by the room (window, day), by its bytes (the first W of the pieces
+            -- gathered), and by pieces that fall out - taken out, ridden again, touched - while it is looked at
+            -- (the job's first look), while it is made, or when it waits made. All of them, in turn and together.
+            local function mayGo()
+                local p, zz, c = passOf(1434), ns.db.paths.zones[1434], 0
+                if p and type(p.later) == "table" then
+                    for _, kk in ipairs(p.later) do
+                        local v = zz and zz.e[kk]
+                        if v and not touched[kk] and v % 16384 <= TODAY - 1 then c = c + 1 end
+                    end
+                end
+                return c
+            end
+            local broken
+            local function send()
+                work()
+                coord = coord + 61
+                local text
+                for _ = 1, 3 do
+                    text = S.Take(coord)
+                    if text then break end
+                    work()
+                end
+                if not text then return nil end
+                local msg = S.queue[1]
+                for i = 1, #S.queue do if S.queue[i].text == text then msg = S.queue[i] end end
+                local copy = { steps = msg.steps, later = msg.later, keys = {} }
+                for i, kk in ipairs(msg.keys) do copy.keys[i] = kk end
+                local can = mayGo()
+                if msg.later and msg.steps < 20 and msg.steps ~= can and not broken then
+                    broken = ("%d steps went, %d may go"):format(msg.steps, can)
+                end
+                S.Result(true, coord)
+                return copy
+            end
+            local function sendAll()
+                local msgs = {}
+                for _ = 1, 1000 do
+                    local sm = send()
+                    if not sm then break end
+                    msgs[#msgs + 1] = sm
+                end
+                return msgs
+            end
+            -- (pieces apart from each other: a chain each, 41 of them fill a W)
+            local function apart(count)
+                local t = {}
+                for i = 0, count - 1 do t[key(1 + 4 * (i % 50), 2 + math.floor(i / 50), 5)] = pack(100, 0, TODAY - 5) end
+                return t
+            end
+            local OPS = {
+                out = function(kk)
+                    local zz = ns.db.paths.zones[1434]
+                    zz.e[kk] = nil
+                    zz.n = zz.n - 1
+                end,
+                ridden = function(kk) ns.db.paths.zones[1434].e[kk] = pack(100, 0, TODAY) end,
+                touched = function(kk) touched[kk] = true end,
+            }
+            local WORLDS = {
+                { "100 apart, the day free", 100, 0 },
+                { "50 apart, 20 of the day left", 50, 20 },
+                { "30 apart, the day free", 30, 0 },
+                { "60 apart, 45 of the day left", 60, 45 },
+            }
+            local badCuts, nCuts = {}, 0
+            for _, wd in ipairs(WORLDS) do
+                for _, moment in ipairs({ "made", "check", "make" }) do
+                    for opName, op in pairs(OPS) do
+                        local tried, cutAt = {}, 1
+                        -- (the cuts: by the number of keys the message or the job holds - found in the first run)
+                        local cuts = { 1 }
+                        while cuts[cutAt] do
+                            local cut = cuts[cutAt]
+                            cutAt = cutAt + 1
+                            local t = apart(wd[2])
+                            setup({ [1434] = t }, TODAY)
+                            for kk in pairs(t) do confirm(1434, kk, { B, C }) end
+                            look()
+                            if wd[3] > 0 then ns.db.waysDay = { day = TODAY, steps = S.LIMITS.daySteps - wd[3] } end
+                            broken = nil
+                            local list
+                            if moment == "made" then
+                                work()
+                                assert(S.queue[1] and S.queue[1].later, "test setup: a message of the second phase waits made")
+                                list = S.queue[1].keys
+                            else
+                                local g = 0
+                                while not (S.Job() and S.Job().later and (moment == "check" or S.Job().phase == "make")) do
+                                    g = g + 1
+                                    assert(g < 100000 and not S.queue[1], "test setup: no message of the second phase is being made")
+                                    S.Work(64)
+                                end
+                                list = moment == "check" and S.Job().keys or S.Job().m.keys
+                            end
+                            local count = #list
+                            if not tried.set then
+                                tried.set = true
+                                for _, c in ipairs({ 2, 21, 22, count - 20, count - 19, count - 1, count }) do
+                                    local known = false
+                                    for _, c0 in ipairs(cuts) do known = known or c0 == c end
+                                    if c >= 1 and c <= count and not known then cuts[#cuts + 1] = c end
+                                end
+                            end
+                            local picked = {}
+                            for i = 1, cut do picked[i] = list[i] end
+                            for _, kk in ipairs(picked) do op(kk) end
+                            local msgs = sendAll()
+                            TODAY = TODAY + 1
+                            look() -- (the foreign store's own work of the new day: a piece's step can be asked again)
+                            for _, sm in ipairs(sendAll()) do msgs[#msgs + 1] = sm end
+                            local okKeys, seen, n = pcall(keysOf, msgs)
+                            -- (a piece ridden again is the next pass's: it leaves the list and goes the next day, in
+                            -- that pass - once; one taken out never goes; one touched waits in the list)
+                            local want = opName == "ridden" and wd[2] or wd[2] - cut
+                            local leftWant = opName == "touched" and cut or 0
+                            if opName == "ridden" then picked = {} end
+                            local say
+                            if not okKeys then say = "a piece went twice"
+                            elseif broken then say = broken
+                            elseif n ~= want then say = ("%d of %d went"):format(n, want)
+                            elseif laterN(1434) ~= leftWant then say = ("%d left in the list, not %d"):format(laterN(1434), leftWant)
+                            else
+                                for _, kk in ipairs(picked) do if seen[kk] then say = "a piece that fell out went" end end
+                            end
+                            nCuts = nCuts + 1
+                            if say then badCuts[#badCuts + 1] = ("%s, %d %s while %s: %s"):format(wd[1], cut, opName, moment, say) end
+                            TODAY = TODAY - 1
+                        end
+                    end
+                end
+            end
+            assert(#badCuts == 0, ("at least 20 steps or all: %d of %d cuts break it - %s"):format(#badCuts, nCuts, table.concat(badCuts, "; ", 1, math.min(#badCuts, 6))))
+            -- 10. ... and the bytes alone: ways that run down the map. Their chains cross the keys' order - the first W
+            -- of all of them holds whole columns, of the keys in order only the first few (one a column). A message of
+            -- a second phase has 20 steps then all the same: any 20 steps fit into one W (124 bytes at the most).
+            local down = {}
+            for x = 10, 50, 10 do
+                for y = 2, 41 do down[key(x, y, 7)] = pack(100, 0, TODAY - 5) end
+            end
+            setup({ [1434] = down }, TODAY)
+            for kk in pairs(down) do confirm(1434, kk, { B, C }) end
+            look()
+            broken = nil
+            local dm = sendAll()
+            local _, dn = keysOf(dm, true)
+            local least = math.huge
+            for i = 1, #dm - 1 do if dm[i].steps < least then least = dm[i].steps end end
+            assert(dn == 200 and not broken and least >= 20, ("ways down the map: every message of the second phase has 20 steps at the least (%s; the smallest %s; %d of 200)"):format(tostring(broken), tostring(least), dn))
+            -- ... and 20 pieces apart from each other in a W of their own, with exactly 20 of the day left
+            local t20 = apart(40)
+            setup({ [1434] = t20 }, TODAY)
+            for kk in pairs(t20) do confirm(1434, kk, { B, C }) end
+            look()
+            ns.db.waysDay = { day = TODAY, steps = S.LIMITS.daySteps - 20 }
+            m = pump()
+            assert(m and m.later and m.steps == 20 and #m.text <= 124, "20 pieces apart: one W of 124 bytes at the most - " .. tostring(m and #m.text))
         end)
 
     else
