@@ -490,6 +490,142 @@ return function(part, env)
         ns.db.sync.enabled, ns.db.sync.public = keepEnabled, keepPublic
         restore()
         assert(ok, err)
+    elseif part == "grenzen" then
+        -- (0.2.6-grenzen1) The day's limit of the sending: 4,800 steps - exactly at it a message goes, one step over it
+        -- does not; the window (3 messages, 240 steps in 60 s) unchanged. Through Sync.lua's send tick.
+        local advance = env.advance
+        local out = {}
+        local keepSend, keepState, keepEnabled, keepPublic = C_ChatInfo.SendAddonMessage, W.State, ns.db.sync.enabled, ns.db.sync.public
+        local state = { send = true, generation = 1, enabled = true, public = true, joined = true, share = true }
+        local ok, err = pcall(function()
+            advance(80)
+            C_ChatInfo.SendAddonMessage = function(prefix, msg, chan, target)
+                out[#out + 1] = { prefix = prefix, msg = msg }
+                return 0
+            end
+            local db = ns.db
+            local sync = db.sync
+            local keepPaths, keepPass, keepShared, keepDay = db.paths, db.waysPass, db.waysShared, db.waysDay
+            local today = ns.PathsToday()
+            local function ways()
+                local n = 0
+                for _, o in ipairs(out) do if o.prefix == S.PREFIX then n = n + 1 end end
+                return n
+            end
+            local function pieces(n, steps)
+                local e = {}
+                for x = 0, n - 1 do e[key(x, 2, 5)] = pack(100, 0, today - 5) end
+                db.paths = { zones = { [1434] = { n = n, e = e } } }
+                db.waysPass, db.waysShared = nil, nil
+                db.waysDay = { day = today, steps = steps }
+                S.Reset()
+            end
+            ns.PathsGrid = function(id) if id >= 1434 and id <= 1437 then return 512, 32 end end
+            W.State = function() return state end
+            W.WasTouched = function(_, k) return touched[k] == true end
+            sync.enabled, sync.public = true, true
+            local fails = {}
+            local function check(c, t) if not c then fails[#fails + 1] = t end end
+            local inner, innerErr = pcall(function()
+                check(S.LIMITS.daySteps == 4800, "the day's limit: " .. tostring(S.LIMITS.daySteps) .. " (wanted 4,800)")
+                check(S.LIMITS.windowMsgs == 3 and S.LIMITS.windowSteps == 240 and S.LIMITS.window == 60, "the window changed")
+                -- 20 pieces beside 4,780: exactly 4,800 - it goes
+                out = {}
+                pieces(20, 4780)
+                advance(70)
+                check(ways() == 1 and db.waysDay.steps == 4800, ("20 beside 4,780: %d messages, %d steps"):format(ways(), db.waysDay.steps))
+                check(S.Why(GetTime()) == "day", "at 4,800 the sending does not say 'day': " .. tostring(S.Why(GetTime())))
+                -- 21 pieces beside 4,780: 4,801 - nothing goes
+                out = {}
+                pieces(21, 4780)
+                advance(70)
+                check(ways() == 0 and db.waysDay.steps == 4780, ("21 beside 4,780: %d messages, %d steps"):format(ways(), db.waysDay.steps))
+                check(S.Why(GetTime()) ~= "day", "at 4,780 the sending says 'day'")
+            end)
+            db.paths, db.waysPass, db.waysShared, db.waysDay = keepPaths, keepPass, keepShared, keepDay
+            S.Reset()
+            if not inner then error(innerErr, 0) end
+            assert(#fails == 0, #fails .. " case(s) wrong:\n" .. table.concat(fails, "\n"))
+        end)
+        C_ChatInfo.SendAddonMessage, W.State = keepSend, keepState
+        ns.db.sync.enabled, ns.db.sync.public = keepEnabled, keepPublic
+        restore()
+        W.State()
+        assert(ok, err)
+    elseif part == "fair" then
+        -- (0.2.6 m4b) The passes in turn: the zone that has waited longest goes first - the one sent the longest ago (its
+        -- mark, saved: over logins too), a zone never sent before all. Before: the smallest map number with pieces due -
+        -- who rides more than 2,400 steps a day in a zone of a small number kept a zone of a larger one out for good.
+        -- 3,000 new steps a day in zone 1434, zone 1437 with 1,000 pieces of ten days ago: 1437 goes within a few days.
+        -- The day's limit (2,400) and the sending itself unchanged. Through Sync.lua's send tick and the work frame.
+        -- (0.2.6-grenzen1, Codex' V5 of teilen2) With 4,800 a day 3,000 new steps did not tell the right order from the
+        -- map number's: now 6,000 due steps a day in a rotating set of at most 8,000 in the zone (500 x 16 squares), the
+        -- day's account checked on every day against the limit; 21 minutes a day (4,800 at 240 a minute).
+        local advance = env.advance
+        local out = {}
+        local keepSend, keepState, keepEnabled, keepPublic = C_ChatInfo.SendAddonMessage, W.State, ns.db.sync.enabled, ns.db.sync.public
+        local keepToday = ns.PathsToday
+        local state = { send = true, generation = 1 }
+        local ok, err = pcall(function()
+            advance(80)
+            C_ChatInfo.SendAddonMessage = function(prefix, msg, chan, target)
+                out[#out + 1] = { prefix = prefix, msg = msg, t = GetTime() }
+                return 0
+            end
+            local db = ns.db
+            local sync = db.sync
+            local keepPaths, keepPass, keepShared, keepDay = db.paths, db.waysPass, db.waysShared, db.waysDay
+            local day = keepToday()
+            ns.PathsToday = function() return day end
+            ns.PathsGrid = function(id) if id >= 1434 and id <= 1437 then return 512, 32 end end
+            W.State = function() return state end
+            W.WasTouched = function(_, k) return touched[k] == true end
+            sync.enabled, sync.public = true, true
+            local inner, innerErr = pcall(function()
+                local small, big = {}, {}
+                for i = 0, 999 do big[key(i % 500, 20 + math.floor(i / 500), 5)] = pack(100, 0, day - 10) end
+                db.paths = { zones = { [1434] = { n = 0, e = small }, [1437] = { n = 1000, e = big } } }
+                db.waysPass, db.waysShared, db.waysDay = nil, nil, nil
+                S.Reset()
+                local function ways(zone)
+                    local n = 0
+                    for _, o in ipairs(out) do
+                        if o.prefix == S.PREFIX and W.Decode(o.msg) == zone then n = n + 1 end
+                    end
+                    return n
+                end
+                local row = 0
+                local firstBig
+                for d = 1, 5 do
+                    -- yesterday's 3,000 new steps in the small zone
+                    for _ = 1, 6000 do
+                        small[key(row % 500, math.floor(row / 500) % 16, 5)] = pack(100, 0, day - 1)
+                        row = row + 1
+                    end
+                    local n = 0
+                    for _ in pairs(small) do n = n + 1 end
+                    db.paths.zones[1434].n = n
+                    db.paths.zones[1434].e = small
+                    state.generation = state.generation + 1
+                    -- (every other day a new session, as at a login: the order holds over it - the marks are saved)
+                    if d % 2 == 0 then S.Reset() end
+                    advance(1260) -- (21 minutes: the day's 4,800 steps go in 20)
+                    if not firstBig and ways(1437) > 0 then firstBig = d end
+                    -- (0.2.6-kanal1, Codex' check of m4b) the day's limit every day, not only on the last
+                    assert(db.waysDay and db.waysDay.steps <= S.LIMITS.daySteps, ("day %d: %s steps, over %d"):format(d, tostring(db.waysDay and db.waysDay.steps), S.LIMITS.daySteps))
+                    day = day + 1
+                end
+                assert(firstBig and firstBig <= 3, ("zone 1437 (old pieces) not sent within 3 days - first on day %s; zone 1434 %d messages, 1437 %d"):format(
+                    tostring(firstBig), ways(1434), ways(1437)))
+            end)
+            db.paths, db.waysPass, db.waysShared, db.waysDay = keepPaths, keepPass, keepShared, keepDay
+            S.Reset()
+            if not inner then error(innerErr, 0) end
+        end)
+        C_ChatInfo.SendAddonMessage, W.State, ns.PathsToday = keepSend, keepState, keepToday
+        ns.db.sync.enabled, ns.db.sync.public = keepEnabled, keepPublic
+        restore()
+        assert(ok, err)
     elseif part == "transitions" then
         -- Every line of F4 §F's column "Senden" (with F4.1 Nr. 3), with the real W.State(): the switches, the
         -- channel, a login; also while a zone is being sorted. Whatever happens, no key goes twice and at the
@@ -1252,6 +1388,68 @@ return function(part, env)
         sync.enabled, sync.public = keep.enabled, keep.public
         db.waysShareOff, db.waysUseOff, db.waysCollector = keep.shareOff, keep.useOff, keep.collector
         restore()
+        assert(ok, err)
+    elseif part == "listonly" then
+        -- (0.2.6-kanal1, Codex' check of m4b, M1) GathercraftSync only in the channel list (/6), GetChannelName says none
+        -- (the tester's login): the sending used the list's number since m4b, the receiving still asked GetChannelName
+        -- alone and dropped a P or W from /6 as "unknown". Now the receiving reads the same number as the sending; where
+        -- a message came from is still told by the event's own fields. Codex' probe through the real handler: a foreign
+        -- P and W on /6 - a ping seen and a way heard; the control: the same from another channel stays "other".
+        local fire = env.fire
+        local db = ns.db
+        local sync = db.sync
+        local keep = { chan = GetChannelName, list = GetChannelList, full = UnitFullName, print = ns.Print, enabled = sync.enabled,
+            public = sync.public, shareOff = db.waysShareOff, useOff = db.waysUseOff, collector = db.waysCollector }
+        local ok, err = pcall(function()
+            GetChannelName = function() return 0 end
+            GetChannelList = function() return 1, "General", false, 2, "Trade", false, 6, "GathercraftSync", false end
+            UnitFullName = function(u) if u == "player" then return "Test Player", "Forever" end end
+            ns.Print = function() end
+            sync.enabled, sync.public = true, true
+            db.waysShareOff, db.waysUseOff, db.waysCollector = nil, nil, nil
+            local h = S.heard
+            local function at() return { ways = h.ways, pings = h.pings, echo = h.echo, other = h.other or 0, unknown = h.unknown or 0 } end
+            local function event(text, who, localID, name)
+                local a = at()
+                fire("CHAT_MSG_ADDON", S.PREFIX, text, "CHANNEL", who, nil, nil, localID, name)
+                local b = at()
+                return ("ways %+d pings %+d echo %+d other %+d unknown %+d"):format(b.ways - a.ways, b.pings - a.pings, b.echo - a.echo,
+                    b.other - a.other, b.unknown - a.unknown)
+            end
+            local OTHER, ME = "Other Player-Forever", "Test Player-Forever"
+            local W1 = "WAAWaAoFAg"
+            assert(W.State().joined == true and ns.SyncWayChannel() == 6, "test setup: /6 from the list for the sending and /gcr ways")
+            local cases = {
+                { "P", OTHER, 6, "GathercraftSync", "ways +0 pings +1 echo +0 other +0 unknown +0", "a foreign P on /6, only in the list" },
+                { W1, OTHER, 6, "GathercraftSync", "ways +1 pings +0 echo +0 other +0 unknown +0", "a foreign W on /6, only in the list" },
+                { "P", OTHER, 6, nil, "ways +0 pings +1 echo +0 other +0 unknown +0", "a foreign P, the number 6 alone" },
+                { "P", ME, 6, "GathercraftSync", "ways +0 pings +0 echo +1 other +0 unknown +0", "the own echo on /6" },
+                -- the control: another channel stays another channel
+                { "P", OTHER, 2, "Trade", "ways +0 pings +0 echo +0 other +1 unknown +0", "a P from Trade (/2)" },
+                { W1, OTHER, 2, "Trade", "ways +0 pings +0 echo +0 other +1 unknown +0", "a W from Trade (/2)" },
+                { "P", OTHER, 6, "Trade", "ways +0 pings +0 echo +0 other +1 unknown +0", "the number 6 and another name" },
+            }
+            local fails = {}
+            for _, c in ipairs(cases) do
+                local got = event(c[1], c[2], c[3], c[4])
+                if got ~= c[5] then fails[#fails + 1] = ("%s: %s (wanted %s)"):format(c[6], got, c[5]) end
+            end
+            -- nothing in the list either: a W dropped as "unknown", as before
+            GetChannelList = function() return 1, "General", false, 2, "Trade", false end
+            local R = ns.WaysReceive
+            local d0 = R.dropped.unknown or 0
+            local got = event(W1, OTHER, 6, "GathercraftSync")
+            local d1 = R.dropped.unknown or 0
+            if got ~= "ways +0 pings +0 echo +0 other +0 unknown +0" or d1 - d0 ~= 1 then
+                fails[#fails + 1] = ("GathercraftSync nowhere: %s, W dropped as unknown %+d (wanted +1)"):format(got, d1 - d0)
+            end
+            assert(#fails == 0, #fails .. " case(s) wrong:\n" .. table.concat(fails, "\n"))
+        end)
+        GetChannelName, GetChannelList, UnitFullName, ns.Print = keep.chan, keep.list, keep.full, keep.print
+        sync.enabled, sync.public = keep.enabled, keep.public
+        db.waysShareOff, db.waysUseOff, db.waysCollector = keep.shareOff, keep.useOff, keep.collector
+        restore()
+        W.State()
         assert(ok, err)
     elseif part == "foreign" then
         -- (0.2.5 a5, R2-M1) Where a P or W came from (and whether its sender is blocked) is asked before anything that
@@ -2399,8 +2597,8 @@ return function(part, env)
                 end
             end
             S.Frame, S.Take = realFrame, realTake
-            -- ((0.2.6-teilen1) 4,800 a day: 8,000 pieces take two days and more - four at 2,400)
-            assert(count(sent) == 8000 and again == 1 and days >= 2,
+            -- (0.2.6-grenzen1: 8,000 steps take as many days as the day's limit asks - 4 with 2,400, 2 with 4,800)
+            assert(count(sent) == 8000 and again == 1 and days >= math.ceil(8000 / S.LIMITS.daySteps),
                 ("8,000 pieces: %d sent, the changed one %d times again, %d days (pass %s, rest %s, mark %s, today %d, why %s)"):format(count(sent), again, days,
                 tostring(db.waysPass and db.waysPass[1435] and db.waysPass[1435].cursor), tostring(db.waysPass and db.waysPass[1435] and #db.waysPass[1435].rest),
                 tostring(db.waysShared and db.waysShared[1435]), day - today, tostring((S.Why(GetTime())))))

@@ -16,7 +16,9 @@ strsplit = function(sep, s)
 end
 tDeleteItem = function(t, v) for i = #t, 1, -1 do if t[i] == v then table.remove(t, i) end end end
 debugprofilestop = function() return os.clock() * 1000 end
-local NOW = 1000
+-- (0.2.7-tests) GC_START_SHIFT=<seconds>: the whole run started that much later (the proof that no step hangs on
+-- the time the run started at)
+local NOW = 1000 + tonumber(os.getenv("GC_START_SHIFT") or "0")
 GetTime = function() return NOW end
 time = function() return 1792400000 + math.floor(NOW) end
 print = function(...) note("PRINT", ...) end
@@ -241,24 +243,46 @@ local function fire(event, ...)
 end
 
 -- ---------------------------------------------------------------- timers
+-- (0.2.7-tests, Codex N2 on m4b) The mock's times are on a grid of a microsecond (the double nearest to a whole number
+-- of microseconds): a time reached by many small steps - a 0.1 s ticker over hours - is the very same number as the
+-- same time reached otherwise, so which of two timers comes first does not hang on how the sums were rounded, nor on
+-- how far the clock had gone before. Two timers at the same time run in the order they were made (table.sort alone
+-- is not stable). (The worlds of the ways have a beat of their own on top: ClockRestart.)
+local function OnGrid(t) return math.floor(t * 1e6 + 0.5) / 1e6 end
 local timers = {}
+local timerSeq = 0
+local function AddTimer(t)
+    timerSeq = timerSeq + 1
+    t.seq = timerSeq
+    timers[#timers + 1] = t
+    return t
+end
 C_Timer = {
-    After = function(s, fn) timers[#timers + 1] = { at = NOW + s, fn = fn } end,
-    NewTicker = function(s, fn) local t = { at = NOW + s, fn = fn, every = s } timers[#timers + 1] = t return { Cancel = function() t.cancelled = true end } end,
-    NewTimer = function(s, fn) local t = { at = NOW + s, fn = fn } timers[#timers + 1] = t return { Cancel = function() t.cancelled = true end } end,
+    After = function(s, fn) AddTimer({ at = OnGrid(NOW + s), fn = fn }) end,
+    NewTicker = function(s, fn) local t = AddTimer({ at = OnGrid(NOW + s), fn = fn, every = s }) return { Cancel = function() t.cancelled = true end } end,
+    NewTimer = function(s, fn) local t = AddTimer({ at = OnGrid(NOW + s), fn = fn }) return { Cancel = function() t.cancelled = true end } end,
 }
+local function TimerFirst(a, b)
+    if a.at ~= b.at then return a.at < b.at end
+    return (a.seq or math.huge) < (b.seq or math.huge)
+end
+-- (the own beat of a world of the ways, see ClockRestart: while it lasts, what the test does after advance() lies
+-- after a frame that came at the very end, never in it)
+local beat, AFTER = nil, 4e-7
 local function advance(seconds)
-    local target = NOW + seconds
+    local target = OnGrid(NOW + seconds)
+    local last
     while true do
-        table.sort(timers, function(a, b) return a.at < b.at end)
+        table.sort(timers, TimerFirst)
         local t = timers[1]
         if not t or t.at > target then break end
         table.remove(timers, 1)
         NOW = t.at
+        last = t.at
         if not t.cancelled then
             local ok, err = pcall(t.fn)
             if not ok then errors[#errors + 1] = "timer: " .. tostring(err) end
-            if t.every then t.at = NOW + t.every timers[#timers + 1] = t end
+            if t.every then t.at = OnGrid(NOW + t.every) timers[#timers + 1] = t end
         end
         -- OnUpdate of visible frames (see updFrames)
         local outer = updAt
@@ -274,7 +298,28 @@ local function advance(seconds)
         end
         updAt = outer
     end
-    NOW = target
+    NOW = (beat and last == target) and (target + AFTER) or target
+end
+
+-- (0.2.7-tests, Codex N2 on m4b) A beat of its own for the worlds of the ways (WAYS.World), whose steps compare
+-- frames. A frame of the mock is a moment a timer runs at (the OnUpdate of the visible frames runs after it; S1 knows
+-- a frame by GetTime()): how many frames a second had, hung on how the tickers made before happened to lie to each
+-- other - on what ran before the step and when the run began. Now: every ticker running starts its beat afresh, its
+-- next turn one period and BEAT_PHASE from now (a fixed odd part of a second: its turns do not fall on the round
+-- times a step moves the clock to); a timer of the world's own makes a frame every BEAT seconds from BEAT_PHASE on;
+-- and what the test does after advance() lies after a frame at the very end, never in it. ClockEnd() at the
+-- world's end.
+local BEAT, BEAT_PHASE = 1 / 32, 0.0123
+local function ClockEnd()
+    if beat then beat.cancelled = true end
+    beat = nil
+end
+local function ClockRestart()
+    ClockEnd()
+    for _, t in ipairs(timers) do
+        if t.every and not t.cancelled then t.at = OnGrid(NOW + BEAT_PHASE + t.every) end
+    end
+    beat = AddTimer({ at = OnGrid(NOW + BEAT_PHASE), every = BEAT, fn = function() end })
 end
 
 -- ---------------------------------------------------------------- map / player
@@ -1420,6 +1465,173 @@ step("Route 0.2.6-karte2 V2: a loop run's round on the open world map - a node r
     P.AddWorldMapIconWorld, P.RemoveAllWorldMapIcons = keep.add, keep.all
     if ns.run then ns.StopRun() end
     ns.db.nodes[Z], ns.db.routeMode, ns.db.routeLineLength, ns.db.routeLineStyle = keep.nodes, keep.mode, keep.len, keep.style
+    player.x, player.y, player.map = keep.x, keep.y, keep.map
+    WORLDMAP.Back()
+    if not ok then error(err, 0) end
+end)
+-- (0.2.6-karte3, Codex' M1 of m4) "Whole route" on the open world map shows the path the run planned - not the kept
+-- round of V2 where the path leaves it. Codex' case: the shorter round all harvested a moment ago, the run rides to
+-- points of the whole round meanwhile (stand-ins, not in the shorter round): m3 drew 936 dots between them, m4 none.
+-- The same check in every case: the dots seen on the world map lie on the path drawn (none further than 5 yd from it),
+-- and every part of it longer than 100 yd has dots. A loop run in The Barrens' size: a dense patch, a ring round it.
+step("Route 0.2.6-karte3: the world map line is the planned path - a loop's round as it is, shortened, grown back, all of the shorter round harvested (the whole round's stand-ins), a target skipped, Next 10 <-> Whole route", function()
+    local Z = 1467
+    local P = LibStub("HereBeDragons-Pins-2.0")
+    local keep = { nodes = ns.db.nodes[Z], mode = ns.db.routeMode, len = ns.db.routeLineLength, style = ns.db.routeLineStyle,
+        short = ns.db.loopShort, add = P.AddWorldMapIconWorld, all = P.RemoveAllWorldMapIcons, x = player.x, y = player.y, map = player.map }
+    local REF = "GathercraftRoute"
+    local adds, live = 0, {}
+    P.AddWorldMapIconWorld = function(self, ref, icon, inst, x, y, ...)
+        if ref == REF then adds = adds + 1 live[icon] = { x, y } end
+        return keep.add(self, ref, icon, inst, x, y, ...)
+    end
+    P.RemoveAllWorldMapIcons = function(self, ref, ...)
+        if ref == REF then live = {} end
+        return keep.all(self, ref, ...)
+    end
+    local cooled = {}
+    local ok, err = pcall(function()
+        local function vein(x, y) return { id = "o1731", name = "Copper Vein", type = "ore", x = x, y = y, count = 3, last = 1 } end
+        ns.db.nodes[Z] = {}
+        for i = 0, 23 do table.insert(ns.db.nodes[Z], vein(0.42 + (i % 6) * 0.03, 0.42 + math.floor(i / 6) * 0.03)) end
+        for i = 1, 12 do
+            local a = i * math.pi / 6
+            table.insert(ns.db.nodes[Z], vein(0.5 + 0.4 * math.cos(a), 0.5 + 0.4 * math.sin(a)))
+        end
+        ns.db.loopShort = nil
+        ns.db.routeMode, ns.db.routeLineLength, ns.db.routeLineStyle = "loop", "all", nil
+        player.map, player.x, player.y = Z, 0.45, 0.45
+        WORLDMAP.On(Z)
+        ns.StartRun("ore", Z) advance(1)
+        local run = ns.run
+        assert(run and run.loopMode and run.loopN0 == 36 and run.loopSize == 36, "test setup: the loop of 36")
+        -- the dots seen against the path drawn (Whole route: all of it; Next 10: its first 10 points)
+        local function Check(what)
+            local path = assert(run.path, what .. ": no path")
+            local m = ns.RouteLineLength() == "next10" and math.min(#path, 10) or #path
+            assert(m >= 2, ("%s: test setup: a path of %d points"):format(what, m))
+            local seen = {}
+            for icon, at in pairs(live) do
+                if rawget(icon, "tex") and icon.tex.__shown ~= false then seen[#seen + 1] = at end
+            end
+            local function Near(x, y, a, b)
+                local dx, dy = b.wx - a.wx, b.wy - a.wy
+                local l2 = dx * dx + dy * dy
+                local u = l2 > 0 and math.max(0, math.min(1, ((x - a.wx) * dx + (y - a.wy) * dy) / l2)) or 0
+                local ex, ey = a.wx + u * dx - x, a.wy + u * dy - y
+                return math.sqrt(ex * ex + ey * ey), u
+            end
+            -- a round kept: every dot with the library is one of the round's (none of an earlier drawing left there)
+            local registered = 0
+            for _ in pairs(live) do registered = registered + 1 end
+            local rd = #ns.RouteRound.dots
+            assert(rd == 0 or registered == rd, ("%s: %d dots with the library, %d of them the round's - the rest of an earlier drawing"):format(what, registered, rd))
+            local stray, gaps, longest, gapAt = 0, 0, 0, {}
+            for _, at in ipairs(seen) do
+                local best = math.huge
+                for k = 1, m - 1 do best = math.min(best, (Near(at[1], at[2], path[k], path[k + 1]))) end
+                if best > 5 then stray = stray + 1 end
+                if best > longest and best < math.huge then longest = best end
+            end
+            for k = 1, m - 1 do
+                local a, b = path[k], path[k + 1]
+                if math.sqrt((b.wx - a.wx) ^ 2 + (b.wy - a.wy) ^ 2) > 100 then
+                    local has = false
+                    for _, at in ipairs(seen) do
+                        local d, u = Near(at[1], at[2], a, b)
+                        if d <= 5 and u > 0 and u < 1 then has = true break end
+                    end
+                    if not has then
+                        gaps = gaps + 1
+                        if #gapAt < 4 then
+                            gapAt[#gapAt + 1] = ("%d: %.0f yd, round %s -> %s"):format(k, math.sqrt((b.wx - a.wx) ^ 2 + (b.wy - a.wy) ^ 2),
+                                tostring(run.loopIndex and run.loopIndex[a.node]), tostring(run.loopIndex and run.loopIndex[b.node]))
+                        end
+                    end
+                end
+            end
+            assert(#seen > 0 and stray == 0 and gaps == 0, ("%s: %d dots seen for a path of %d points, %d of them off the path (up to %.0f yd), %d parts over 100 yd without dots (%s)")
+                :format(what, #seen, m, stray, longest, gaps, table.concat(gapAt, "; ")))
+            return #seen
+        end
+        local function Redraw() ns.RedrawRouteLine() advance(1) end
+        Check("the whole round")
+        -- shortened: a busy zone (the passes of "Loop gets shorter")
+        local rev = {}
+        for i = 1, 60 do rev[i] = { t = (i % 2 == 0) and 180 or 1800, hit = i % 5 == 0 } end
+        run.loopStats.rev = rev
+        run.adaptAt = 0
+        advance(1)
+        run.loopStats.rev = {}
+        assert(run.loopSize < 36, "test setup: the round did not get shorter: " .. run.loopSize)
+        Redraw()
+        Check("the round shortened to " .. run.loopSize)
+        -- grown back: farming alone
+        rev = {}
+        for i = 1, 60 do
+            local long = i % 2 == 0
+            rev[i] = { t = long and 3600 or 180, hit = long and i % 4 == 0 }
+        end
+        run.loopStats.rev = rev
+        run.adaptAt = 0
+        advance(1)
+        run.loopStats.rev = {}
+        assert(run.loopSize == 36, "test setup: the round did not grow back: " .. run.loopSize)
+        Redraw()
+        Check("the round grown back to 36")
+        -- Codex' case: shorter again, then all of the shorter round harvested a moment ago - the stand-ins of the whole round
+        rev = {}
+        for i = 1, 60 do rev[i] = { t = (i % 2 == 0) and 180 or 1800, hit = i % 5 == 0 } end
+        run.loopStats.rev = rev
+        run.adaptAt = 0
+        advance(1)
+        run.loopStats.rev = {}
+        assert(run.loopSize < 36, "test setup: the round did not get shorter again: " .. run.loopSize)
+        local short = {}
+        for _, node in ipairs(run.loop) do
+            node.emptyUntil = time() + 900
+            short[node] = true
+            cooled[#cooled + 1] = node
+        end
+        run.target, run.targetPoint = nil, nil
+        advance(6)
+        local stand = 0
+        for _, p in ipairs(run.path or {}) do if not short[p.node] then stand = stand + 1 end end
+        assert(run.target and not short[run.target] and stand >= 2, ("test setup: %d stand-ins of the whole round in a path of %d"):format(stand, #(run.path or {})))
+        Redraw()
+        Check(("Codex' case, %d stand-ins of the whole round, Whole route"):format(stand))
+        ns.db.routeLineLength = "next10"
+        Redraw()
+        Check("Codex' case, Next 10")
+        ns.db.routeLineLength = "all"
+        Redraw()
+        Check("Codex' case, back to Whole route")
+        for _, node in ipairs(cooled) do node.emptyUntil = nil end
+        cooled = {}
+        -- the shorter round open again; a target skipped (Skip leaves it out with its spot): the path goes past it
+        run.target, run.targetPoint = nil, nil
+        advance(6)
+        assert(run.target and run.loopIndex[run.target], "test setup: the shorter round's target")
+        Redraw()
+        Check("the shorter round open again")
+        local skipped = run.target
+        slash("skip") advance(1)
+        assert(run.target and run.target ~= skipped, "test setup: the target was not skipped")
+        Redraw()
+        Check("a target skipped")
+        -- Next 10 <-> Whole route on the open map
+        ns.db.routeLineLength = "next10"
+        Redraw()
+        Check("Next 10")
+        ns.db.routeLineLength = "all"
+        Redraw()
+        Check("Whole route again")
+        ns.StopRun(true)
+    end)
+    for _, node in ipairs(cooled) do node.emptyUntil = nil end
+    P.AddWorldMapIconWorld, P.RemoveAllWorldMapIcons = keep.add, keep.all
+    if ns.run then ns.StopRun(true) end
+    ns.db.nodes[Z], ns.db.routeMode, ns.db.routeLineLength, ns.db.routeLineStyle, ns.db.loopShort = keep.nodes, keep.mode, keep.len, keep.style, keep.short
     player.x, player.y, player.map = keep.x, keep.y, keep.map
     WORLDMAP.Back()
     if not ok then error(err, 0) end
@@ -6090,7 +6302,7 @@ step("Places: your faction cannot be read - only a trainer or vendor friendly to
     fire("ZONE_CHANGED_NEW_AREA")
     if not ok then error(err, 0) end
 end)
-step("Skill plan 2.0: texts in every language, the release 0.2.0 - its what's new stays, the TOC and the changelog are 0.2.4's (v0.2 A7)", function()
+step("Skill plan 2.0: texts in every language, the release 0.2.0 - its what's new stays, the TOC and the changelog are 0.2.6's (v0.2 A7)", function()
     -- 0.2 was built block by block under internal marks (b1 ... b3) and was
     -- published as one release: the TOC said 0.2.0, "What's new" has its
     -- entry and the changelog had its section with the date.
@@ -6098,8 +6310,8 @@ step("Skill plan 2.0: texts in every language, the release 0.2.0 - its what's ne
     -- 0.2.1: the TOC says 0.2.1; what follows checks the What's new of 0.2.0,
     -- which stays for players who skip a version. The changelog holds the
     -- current version only: the 0.2.0 section is in the history (tag v0.2.0).
-    -- the changelog is 0.2.4's (0.2.3's is in the history, tag v0.2.3); the TOC says the build's version
-    assert(version == "0.2.6-teilen5", "TOC version: " .. tostring(version))
+    -- the changelog is 0.2.6's (0.2.4's is in the history, tag v0.2.4); the TOC says the build's version
+    assert(version == "0.2.7-a1", "TOC version: " .. tostring(version))
     version = "0.2.0"
     -- the two files of building block 2 load last: they read the data files only after login
     assert(toc:gsub("\r", ""):match("\nStarter%.lua\nSpawnCounts%.lua\nItemTooltip%.lua\n?$"), "the TOC does not end with Starter.lua, SpawnCounts.lua, ItemTooltip.lua")
@@ -6115,12 +6327,12 @@ step("Skill plan 2.0: texts in every language, the release 0.2.0 - its what's ne
     assert(not welcome:find('%["0%.2%.0%-'), "What's new has an entry for an internal build")
     -- "Coming next" names what comes after 0.2.0 (Sven, 20.11.2026), not what 0.2.0 ships; since the
     -- release 0.2.3 the three points of the README's "Next up" that lead it (the roadmap of 24.11.2026; 0.2.4:
-    -- the roadmap of 28.11.2026)
-    assert(welcome:find('local COMING_NEXT = "Ways shared between players automatically · Skip a whole group of nearby spots at once · Lower memory use"', 1, true),
+    -- the roadmap of 28.11.2026; 0.2.6: the release order of 01.12.2026 with its Nachtrag 1)
+    assert(welcome:find('local COMING_NEXT = "Whole route around terrain · Bridges and buildings · Planning around water"', 1, true),
         "Coming next is not the three points of Next up")
     assert(not welcome:find("Shopping list on the map", 1, true), "Coming next still names what 0.2.0 ships")
     local heading = changelog:match("^(## v[^\r\n]*)")
-    assert(heading == "## v0.2.4 – 2026-11-28", "CHANGELOG heading: " .. tostring(heading))
+    assert(heading == "## v0.2.6 – 2026-12-02", "CHANGELOG heading: " .. tostring(heading))
     -- the release shows "what's new" at the first login after 0.1.23, with the text of 0.2.0
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
     C_AddOns.GetAddOnMetadata = function() return version end
@@ -9678,10 +9890,11 @@ step("README says what the addon does, no more (v0.1.18 S8)", function()
     local nextUp = text:match("Next up.-\n\n(.-)\n\n")
     -- (0.2.0: the rebuilt skill plan is published - it stands under "Live now", see the release step;
     -- 0.2.3: the roadmap of 24.11.2026 - routes that follow your ways lead "Next up"; 0.2.4, 28.11.2026: they are
-    -- live, the ways shared, the group skip and less memory lead it)
+    -- live, the ways shared, the group skip and less memory lead it; 0.2.6: the whole route around the terrain, bridges
+    -- and buildings, planning around water - the release order with its Nachtrag 1)
     assert(nextUp and not nextUp:find("Skill plan rebuilt", 1, true) and not nextUp:find("Routes that follow the ways you ride", 1, true)
-        and nextUp:find("Ways shared between players automatically", 1, true) and nextUp:find("Skip a whole group of nearby spots at once", 1, true)
-        and nextUp:find("Lower memory use", 1, true)
+        and nextUp:find("Whole route around terrain", 1, true) and nextUp:find("Bridges and buildings", 1, true)
+        and nextUp:find("Planning around water", 1, true)
         and nextUp:find("Disenchant values", 1, true) and nextUp:find("new Forever zones", 1, true), "README: Next up")
 end)
 step("README: the price text says what Prices.lua does (v0.1.18 F3)", function()
@@ -20001,148 +20214,142 @@ step("Welcome, what's new and the run summary (v0.1.13)", function()
     ns.db.summaryOff = nil
     SendChatMessage = nil
 end)
-step("What's new: 0.2.4 after an update, in this language and all translations; the README and the changelog of 0.2.4", function()
+step("What's new: 0.2.6 after an update, in this language and all translations; the README and the changelog of 0.2.6", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
-    -- the release 0.2.4 (Sven, 28.11.2026); a 0.2.5 test build: the TOC says its mark, the window checked is 0.2.4's
-    assert(version == "0.2.6-teilen5", "TOC version: " .. tostring(version))
-    version = "0.2.4"
+    -- the release 0.2.6 (Sven, 02.12.2026; 0.2.5 was never released: its points are in 0.2.6's changelog); a 0.2.7 test
+    -- build: the TOC says its mark (own step), the window checked is 0.2.6's
+    assert(version == "0.2.7-a1", "TOC version: " .. tostring(version))
+    version = "0.2.6"
     assert(toc:match("## Interface: (%d+)") == "16001", "TOC interface changed")
-    local f = assert(io.open(ROOT .. "/Welcome.lua"))
-    local src = f:read("*a") f:close()
-    local key = src:match('%["0%.2%.4"%] = "([^"]+)"')
-    assert(key, "no entry for 0.2.4 in Welcome.lua")
-    -- in this order: the route line along your ways, smooth, with its switch; the fishing key; the sync channel -
-    -- no place promised for it (Codex' check of a21, N1)
-    local a = key:find("The route line and the arrow of a farm run follow the ways you have ridden, as a smooth line (switch: Options, Sharing, Paths).", 1, true)
-    local b = key:find("The fishing key no longer gets stuck on a lure you can't use yet.", 1, true)
-    local c = key:find("After login, the sync channel waits for General or another zone channel before it joins.", 1, true)
-    assert(a and b and c and a < b and b < c, "what's new 0.2.4: not the three points in their order: " .. key)
-    -- (Codex' release check of 0.2.4, N1 of a21) no place promised for the channel: the code waits, it keeps no number
-    -- free - with General late or not there GathercraftSync may get /1
-    for _, said in ipairs({ "/1", "behind General", "before General", "grabs", "takes /", "its usual place", "no longer takes", "no longer grabs" }) do
-        assert(not key:find(said, 1, true), "what's new 0.2.4 promises the channel a place: \"" .. said .. "\"")
+    local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
+    local src = Read("Welcome.lua")
+    local key = src:match('%["0%.2%.6"%] = "([^"]+)"')
+    assert(key, "no entry for 0.2.6 in Welcome.lua")
+    -- (the release order, f) in this order: the shared ways, the routes around the terrain, the world map's opening
+    -- and its key
+    local a = key:find("Shared ways guide your route: ways two other characters reported fill the gaps between your own.", 1, true)
+    local b = key:find("Routes around steep slopes and deep water where no ridden way is known (estimated, drawn faint).", 1, true)
+    local c = key:find("The world map opens without freezing, and one key switches its nodes.", 1, true)
+    assert(a and b and c and a < b and b < c, "what's new 0.2.6: not the three points in their order: " .. key)
+    assert(not src:find('%["0%.2%.5"%]') and not src:find('%["0%.2%.6%-'), "What's new has an entry for 0.2.5 or an internal build")
+    -- no word the release order forbids, no place for the channel, no promise
+    for _, said in ipairs({ "anonymous", "safe", "/1", "behind General", "before General", "up to four", "Ready-made", "smart sharing",
+        "cheapest", "fastest", "guarantee", "fps", "no lag", "lag-free", "%", "every node", "correct", "forever", "for ever", "always", "automatic" }) do
+        assert(not key:lower():find(said:lower(), 1, true), "what's new 0.2.6 says \"" .. said .. "\"")
     end
-    assert(not src:find('%["0%.2%.4%-'), "What's new has an entry for an internal build")
-    -- said as it is: no promise - no frame rates, no "no lag"
-    for _, word in ipairs({ "cheapest", "fastest", "guarantee", "fps", "no lag", "lag-free", "%", "every node", "correct", "forever", "for ever", "park", "always", "automatic" }) do
-        assert(not key:lower():find(word, 1, true), "what's new 0.2.4 says \"" .. word .. "\"")
-    end
-    -- no longer than the longest entry before (0.1.22, 404 characters; the height of the window in this language is a
-    -- step of its own)
-    assert(#key <= 404, "what's new 0.2.4 is long: " .. #key .. " characters")
+    -- no longer than the longest entry before (0.1.22, 404 characters; the window's height is a step of its own)
+    assert(#key <= 404, "what's new 0.2.6 is long: " .. #key .. " characters")
     -- the entries before stay for players who skip a version
-    assert(src:match('%["0%.2%.2"%] = "([^"]+)"') and src:match('%["0%.2%.3"%] = "([^"]+)"'), "the 0.2.2 or 0.2.3 entry is gone")
-    -- every translation: no channel number, the switch's place by the names the addon shows in that language (the
-    -- first tab is "Options" in every language), no sign that does not belong into the text
+    for _, v in ipairs({ "0.2.2", "0.2.3", "0.2.4" }) do
+        assert(src:match('%["' .. v:gsub("%.", "%%.") .. '"%] = "([^"]+)"'), "the " .. v .. " entry is gone")
+    end
+    -- every translation: there, no channel number, no sign that does not belong into the text
     for _, code in ipairs({ "deDE", "esES", "frFR", "itIT", "koKR", "ptBR", "ruRU", "zhCN", "zhTW" }) do
         local loc = ns.Locales[code]
         local tr = loc and loc[key]
         assert(type(tr) == "string" and tr ~= "" and tr ~= key, "no translation in " .. code)
-        assert(not tr:find("/1", 1, true) and not tr:find("/%d") , code .. ": a channel's number: " .. tr)
-        assert(tr:find("Options", 1, true) and tr:find(loc["Sharing"], 1, true) and tr:find(loc["Paths"], 1, true),
-            code .. ": the switch's place not by the names the addon shows: " .. tr)
+        assert(not tr:find("/%d"), code .. ": a channel's number: " .. tr)
         assert(not tr:find('"', 1, true) and not tr:find("\\", 1, true) and not tr:find("%", 1, true), code .. ": a sign that does not belong into the text")
     end
-    -- README (the roadmap of 28.11.2026): the line on top, Live now, Next up, Codex' notes of the 0.2.3 release check,
-    -- the FAQ on the ways you ride, no roadmap picture
-    local rf = assert(io.open(ROOT .. "/README.md"))
-    local readme = rf:read("*a") rf:close()
-    assert(readme:find("\n**New in 0.2.4:** the route line follows the ways you ride · fishing key fix · sync channel waits for General after login. Coming soon: ways shared between players.\n", 1, true),
-        "README: no line New in 0.2.4 under the banner")
-    for _, said in ipairs({ "grabs /1", "takes /1", "not on /1", "no longer grabs", "no longer takes", "behind General", "before General" }) do
-        assert(not readme:find(said, 1, true), "README promises the channel a place: \"" .. said .. "\"")
+    -- README (the release order, Nachtrag 1): the line on top, the new sections, Live now, Next up, the FAQ
+    local readme = Read("README.md"):gsub("\r", "")
+    assert(readme:find("\n**New in 0.2.6:** shared ways guide your route · routes around steep slopes and deep water · the world map opens without freezing · one key for its nodes.\n", 1, true),
+        "README: no line New in 0.2.6 under the banner")
+    for _, said in ipairs({ "anonymous", "safe", "/1", "behind General", "before General", "up to four", "Ready-made", "grabs /1", "takes /1",
+        "no longer grabs", "no longer takes", "2,400", "mart sharing" }) do
+        assert(not readme:find(said, 1, true), "README says \"" .. said .. "\"")
     end
-    assert(readme:find("Questing mode – gather along the way", 1, true) and readme:find("`/gcr quest`", 1, true), "README: no questing mode")
-    assert(readme:find("Gathercraft is **actively developed** – expect **updates every week**.", 1, true) and not readme:find("almost every day", 1, true),
-        "README: not \"updates every week\"")
+    for _, said in ipairs({
+        "\n**⏭️ Skip the whole spot**\n", "leaves out the target and the other spawn points within 30 yards of it (or within your arrive distance, if that is larger) for 5 minutes",
+        "Spots you saw up on your minimap in the last 3 minutes stay in.",
+        "\n**🛤️ Shared ways**\n", "never today's ways, never in your guild channel, at most 4,800 steps a day",
+        "Before a character sends for the first time, it tells you once in chat.",
+        "- **Share ridden ways** (Options › Sharing) sends them.", "- **Use shared ways** (Options › Sharing) lets ways reported by at least two other characters fill the gaps between your own.",
+        "- **Where the way is a guess, the line is faint**", "`/gcr ways clear` deletes what came in.",
+        "\n**⛰️ Routes around terrain**\n", "The terrain data was taken offline from the game client; bridges and buildings are not in it yet",
+        "Off: Options › Rares & prices › Farm runs › \"Route around terrain (estimated)\".",
+        "A small button at the top right of the world map switches its nodes on and off – the minimap stays as it is.",
+        "`/gcr worldpins` *(nodes on the world map on/off)* · `/gcr ways` *(shared ways)*", "· Nodes on the world map ·",
+        "Press Skip and you're on your way to the next spot – the other spawn points right there are left out with it for 5 minutes.",
+        "Questing mode – gather along the way", "`/gcr quest`", "Gathercraft is **actively developed** – expect **updates every week**." }) do
+        assert(readme:find(said, 1, true), "README: nothing about \"" .. said .. "\"")
+    end
     local live = readme:match("Live now.-\n\n(.-)\n\n")
     assert(live, "README: no list \"Live now\"")
-    for _, said in ipairs({ "- **Skill plan 2.0** – ", "- **Farm for plan** – ", "- **Item tooltips** for herbs, ores and reagents", "- **Trainers and recipe vendors on your map** – ",
-        "- **Smoother farm runs** – ", "- **Your best runs per zone** and a **search range ring** around your target", "- **Skill plan counts what's in your bags** at its market value",
-        "- **Share your ridden paths** – `/gcr shareways` turns your recorded ways into text you can send through a short form, to help build a path network for everyone",
-        "- **Routes that follow the ways you ride** – the route line and arrow lead along paths you have actually ridden instead of straight across cliffs" }) do
+    for _, said in ipairs({ "- **Skill plan 2.0** – ", "- **Farm for plan** – ", "- **Routes that follow the ways you ride** – ",
+        "- **Shared ways** – ", "- **Routes around steep slopes and deep water** – ", "- **A faint line where the way is a guess** – ",
+        "- **Skip the whole spot** – ", "- **The world map opens without freezing** – " }) do
         assert(live:find(said, 1, true), "README, Live now: no line " .. said)
     end
     local nextUp = readme:match("Next up.-\n\n(.-)\n\n")
-    assert(nextUp and nextUp:find("- **Ways shared between players automatically**", 1, true) and nextUp:find("- **Skip a whole group of nearby spots at once**", 1, true)
-        and nextUp:find("- **Lower memory use**", 1, true) and not nextUp:find("Routes that follow", 1, true) and not nextUp:find("Share your ridden paths", 1, true),
+    assert(nextUp and nextUp:find("- **Whole route around terrain** – the whole route around water and mountains, not just the way to your next target", 1, true)
+        and nextUp:find("- **Bridges and buildings**", 1, true) and nextUp:find("- **Planning around water** – route planning that avoids water and mountains", 1, true)
+        and nextUp:find("- **A new options window**", 1, true) and nextUp:find("new Forever zones", 1, true) and nextUp:find("- **Disenchant values**", 1, true)
+        and not nextUp:find("Ways shared", 1, true) and not nextUp:find("Skip a whole group", 1, true) and not nextUp:find("Routes around steep slopes", 1, true),
         "README: Next up")
-    -- Codex' notes of the 0.2.3 release check (README lines 47, 83, 137): a short route, not the shortest through every
-    -- node; what confirmations do, no promise about fakes; what sharing sends - the zone's question and the version too
     assert(not readme:find("shortest path", 1, true) and readme:find("Gathercraft plans a short route through the nodes you selected on your continent", 1, true),
         "README: the shortest path through every node")
-    assert(not readme:find("fake nodes go nowhere", 1, true)
-        and readme:find(("a stranger's node needs confirmations from %d different players before it counts"):format(ns.SYNC_CONFIRMATIONS), 1, true),
+    -- (the release order, e) counted are characters' names
+    assert(readme:find(("a stranger's node needs confirmations from %d different characters before it counts"):format(ns.SYNC_CONFIRMATIONS), 1, true),
         "README: the confirmations")
-    -- (0.2.5 a10, Codex' check of the merge, M1) with the ways' sync: the ways too, in the public channel
-    -- (0.2.5 a10, Codex' check of a10, M2) who sees the sender: the character, in the channel as in the guild
-    assert(readme:find("Node positions (object, zone, coordinates), a short question for a zone's nodes when you arrive, and the Gathercraft version you run – in the public channel also the ways you rode on earlier days (Options › Sharing › Share ridden ways). Players who receive it can see which character sends it, in the public channel as in your guild. Their Gathercraft keeps up to four reporter names with a spot and a pseudonymous sender code with the reported ways. Nothing else about you or your character. Off with one click.", 1, true),
+    -- what sharing sends: Codex' smallest correction of a10 (R2-M1), no number of reporter names
+    assert(readme:find("Node positions (object, zone, coordinates), a short question for a zone's nodes when you arrive, and the Gathercraft version you run – in the public channel also the ways you rode on earlier days (Options › Sharing › Share ridden ways). Players who receive it can see which character sends it, in the public channel as in your guild. Their Gathercraft stores reporter names with a spot and derives a pseudonymous sender code for reported ways. Nothing else about you or your character. Off with one click.", 1, true),
         "README, FAQ: what sharing sends")
-    assert(readme:find('\n**"Does Gathercraft record where I ride?"**\n\nYes. It notes the ways you ride as rough 25-yard steps, so your routes can follow real paths instead of cutting across cliffs. With sharing in the public channel on, the ways of earlier days also go to other Gathercraft players – turn off Options › Sharing › Share ridden ways to keep them on your computer. If you want to help, `/gcr shareways` shows your ways as text you can send through a short form – only the ways, no names, no times.\n', 1, true),
-        "README, FAQ: no question on the ways you ride")
+    assert(readme:find('\n**"Does Gathercraft record where I ride?"**\n\nYes. It notes the ways you ride as rough 25-yard steps', 1, true), "README, FAQ: no question on the ways you ride")
     assert(not readme:find("roadmap.jpg", 1, true) and not io.open(ROOT .. "/docs/roadmap.jpg"), "README: the roadmap picture is back")
-    -- the changelog: 0.2.4 only, with the date of the release
-    local cf = assert(io.open(ROOT .. "/CHANGELOG.md"))
-    local changelog = cf:read("*a") cf:close()
-    assert(changelog:find("^## v0%.2%.4") and not changelog:find("## v0.2.3", 1, true), "CHANGELOG: not 0.2.4 only")
-    local heading = changelog:match("^(## v0%.2%.4[^\r\n]*)")
-    assert(heading == "## v0.2.4 – 2026-11-28", "CHANGELOG heading: " .. tostring(heading))
-    -- three groups, in this order; "Fixed" holds what Sven saw broken and saw mended in the game (live test of
-    -- 28.11.2026): the four of his list, no more
-    local added, changed, fixed = changelog:find("\n### Added\n", 1, true), changelog:find("\n### Changed\n", 1, true), changelog:find("\n### Fixed\n", 1, true)
-    assert(added and changed and fixed and added < changed and changed < fixed, "CHANGELOG: not the groups Added, Changed, Fixed")
+    -- the changelog: 0.2.6 only, with the date of the release; Added and Changed, no Fixed (the release order, b)
+    local changelog = Read("CHANGELOG.md"):gsub("\r", "")
+    assert(changelog:find("^## v0%.2%.6") and not changelog:find("## v0.2.4", 1, true) and not changelog:find("## v0.2.5", 1, true), "CHANGELOG: not 0.2.6 only")
+    local heading = changelog:match("^(## v0%.2%.6[^\n]*)")
+    assert(heading == "## v0.2.6 – 2026-12-02", "CHANGELOG heading: " .. tostring(heading))
+    local added, changed = changelog:find("\n### Added\n", 1, true), changelog:find("\n### Changed\n", 1, true)
+    assert(added and changed and added < changed and not changelog:find("### Fixed", 1, true), "CHANGELOG: not the groups Added and Changed")
     local function Points(part) local n = 0 for _ in ("\n" .. part):gmatch("\n%- %*%*") do n = n + 1 end return n end
-    assert(Points(changelog:sub(added, changed - 1)) == 3 and Points(changelog:sub(changed, fixed - 1)) == 2 and Points(changelog:sub(fixed)) == 4,
-        "CHANGELOG: not three Added, two Changed and four Fixed")
-    -- what stays out (in the code, not seen broken and mended in the game; Sven 28.11.2026), and no place promised
-    for _, said in ipairs({ "Shared spots stay in GathercraftSync", "continent's map", "Your own spots in the guild", "paths diag", "vorgemerkt",
-        "joins behind General", "not on /1", "grabs /1", "takes /1", "no longer grabs", "no longer takes", "behind General", "before General" }) do
-        assert(not changelog:find(said, 1, true), "CHANGELOG names \"" .. said .. "\"")
-    end
-    for _, said in ipairs({
-        -- S1 and S1.1
-        "**The route line follows your ridden ways:**", "the head of the route line and the arrow follow the ways you have ridden yourself",
-        "gaps between your ways are guessed", "\"Path: your ridden ways\" (with the guessed share, without the first and last yards) or \"Path: straight line\"",
-        "On unless you turn it off: \"Route line and arrow follow your ridden paths\" (Options › Sharing › Paths)",
-        "Without height, a way may cross under a bridge or into a cave.",
-        "**A smooth line along your ways:**", "with rounded corners", "Until it is ready, the line stays straight, as with the switch off.",
-        -- the starter spots (Sven 28.11.2026; the number and the zones are the data's: the starter data's changelog step)
-        "\n- **More starter spots:** 185 new gathering spots in the new zones Mount Hyjal, Zephras Isle and Riverglades.\n",
-        -- Changed
-        "**No hitch after a harvest:** a farm run gathers its points again only in the zones that changed, and the Smart plan improves the route in small bites, a little each frame.",
-        "**Sharing your ways:** the window now tells you to paste each part into its own field of the form (Part 1, Part 2, …) and to submit once at the end.",
-        -- Fixed
-        "**Auction prices for gear:** weapons and armour now get their cheapest buyout, shown as \"lowest offer\" in the tooltip.",
-        "Trade goods keep their market price.",
-        "\n- **GathercraftSync waits for General after login:** the sharing channel now waits up to 30 seconds for General or another zone channel before it joins, so General can take its usual place first. If your sync channel is still on /1 from an older version, Gathercraft tells you once how to fix it (type /leave GathercraftSync and log out once).\n",
-        "**Jumping is no fall:** jumping several times in a row no longer marks your recorded path as a fall. Real falls are still noted.",
-        "**The fishing key no longer gets stuck on a lure you can't use yet:** it picks one you can use, or casts without a lure." }) do
-        assert(changelog:find(said, 1, true), "CHANGELOG: nothing about \"" .. said .. "\"")
-    end
-    -- what the changelog must not promise: no frame rates (Codex), no "no lag" ("cheapest buyout" is a price's name)
-    for _, said in ipairs({ "fastest", "FPS", "fps", "frames per second", "no lag", "lag-free", "always", "the best", "all nodes", "forever", "for ever", "automatically" }) do
+    assert(Points(changelog:sub(added, changed - 1)) == 7 and Points(changelog:sub(changed)) == 15, "CHANGELOG: not seven Added and fifteen Changed")
+    for _, said in ipairs({ "anonymous", "safe", "/1", "behind General", "before General", "up to four", "Ready-made", "mart sharing", "2,400",
+        "fastest", "FPS", "fps", "frames per second", "no lag", "lag-free", "always", "the best", "all nodes", "forever", "for ever", "automatically" }) do
         assert(not changelog:find(said, 1, true), "CHANGELOG says \"" .. said .. "\"")
     end
-    -- the numbers it gives are the code's: 30 s at the latest; the texts it quotes are the ones the addon shows
-    local sf = assert(io.open(ROOT .. "/Sync.lua"))
-    local sync = sf:read("*a") sf:close()
-    assert(sync:find("\nlocal JOIN_LATEST = 30 ", 1, true), "test setup: the login join waits 30 s at the latest")
-    -- (0.2.6-s4a4-2: the changelog of 0.2.4 says "Path: your ridden ways", as the line was then; it is "Path: ridden
-    -- ways" now - the way may lead over ways others rode. The released changelog keeps its wording.)
-    for _, name in ipairs({ "Path: ridden ways", "Path: straight line", "Route line and arrow follow your ridden paths", "Sharing", "Paths", "lowest offer", "Smart" }) do
+    for _, said in ipairs({
+        "**Shared ways guide your route:**", "ways reported by at least two other characters fill the gaps between your own ways",
+        "\"Some shared ways left out.\"", "Off: Options › Sharing › Use shared ways.",
+        "**Your ridden ways, shared:**", "never today's ways, never to your guild", "At most three short messages a minute and 4,800 steps of 25 yards a day.",
+        "a pseudonymous sender code is stored with your ways", "sending starts 10 minutes later", "Off: Options › Sharing › Share ridden ways.",
+        "**Routes around steep slopes and deep water (estimated):**", "bridges and buildings are not in it yet",
+        "Option: Options › Rares & prices › Farm runs › \"Route around terrain (estimated)\".",
+        "**You see where the way is a guess:**", "\"Way to the current target is mostly estimated.\"", "Options › Sharing › Donation hint in chat",
+        "**Skip leaves out the whole spot:**", "within 30 yards of it (or within your arrive distance, if that is larger) for 5 minutes",
+        "Spots you saw up on your minimap in the last 3 minutes stay in your route.",
+        "**A switch for the nodes on the world map:**", "\"Show / hide nodes on the world map\"", "`/gcr worldpins [on|off]`",
+        "**/gcr ways:**", "`/gcr ways ping` sends one test message to the public channel (once a minute)",
+        "**The world map opens without a long freeze:**", "**\"Route line shows\" is \"Next 10 points\" by default now**",
+        "**Close to the target** (under 50 yards)", "**The sync channel is joined reliably after login**, also when it shows up late, and shared ways from it arrive.",
+        "**Shared ways arrive from senders without a realm too.**", "**Sending your ways no longer hangs on passes left open from the day before.**",
+        "**Every zone gets its turn:**", "**Less load with \"Whole route\" on the open world map:**" }) do
+        assert(changelog:find(said, 1, true), "CHANGELOG: nothing about \"" .. said .. "\"")
+    end
+    -- the numbers it gives are the code's; the names it quotes are the ones the addon shows
+    assert(Read("WaysSend.lua"):find("\nlocal WINDOW, WINDOW_MSGS, WINDOW_STEPS, DAY_STEPS = 60, 3, 240, 4800\n", 1, true), "test setup: 3 messages a minute, 4,800 steps a day")
+    assert(Read("WaysSend.lua"):find("from earlier days in 10 minutes.", 1, true) and Read("WaysSend.lua"):find("\nlocal PING_LOCK = 60\n", 1, true), "test setup: 10 minutes, the ping once a minute")
+    local route = Read("Route.lua")
+    assert(route:find("\nlocal SKIP_TIME = 300 ", 1, true) and route:find("\nlocal SKIP_GROUP = 30 ", 1, true) and route:find("\nlocal UP_FRESH = 180 ", 1, true),
+        "test setup: 5 minutes, 30 yards, 3 minutes")
+    assert(Read("Ways.lua"):find("\nlocal NEAR_YARDS = 50 ", 1, true), "test setup: 50 yards")
+    for _, name in ipairs({ "Use shared ways", "Share ridden ways", "Donation hint in chat", "Route around terrain (estimated)", "Rares & prices", "Farm runs",
+        "Sharing", "Route line shows", "Next 10 points", "Whole route", "Some shared ways left out.", "Way to the current target is mostly estimated.",
+        "Show / hide nodes on the world map" }) do
         assert(ns.Locales.deDE[name], "the changelog quotes \"" .. name .. "\", which the addon does not show")
     end
-    assert(not ns.Locales.deDE["Path: your ridden ways"], "the old line is still in the German texts")
     local keepMeta, keepVersion, keepFresh = C_AddOns.GetAddOnMetadata, ns.db.lastVersion, ns.freshInstall
     local ok, err = pcall(function()
         C_AddOns.GetAddOnMetadata = function() return version end
         ns.freshInstall = false
         local text = ns.L[key]
         assert(LOCALE == "enUS" or text ~= key, "English text in " .. LOCALE)
-        -- the login after the update shows it once, in this language
+        -- the login after the update from the release 0.2.4 shows it once, in this language
         local win = _G.GathercraftWhatsNew
         if win then win:Hide() end
-        ns.db.lastVersion = "0.2.3"
+        ns.db.lastVersion = "0.2.4"
         ns.WelcomeOnLogin()
         win = _G.GathercraftWhatsNew
         assert(win and win:IsShown() and win.body:GetText() == text and win.title:GetText():find(version, 1, true),
@@ -20160,10 +20367,28 @@ step("What's new: 0.2.4 after an update, in this language and all translations; 
     if not ok then error(err, 0) end
 end)
 
+-- (the release order 0.2.6, d) /gcr help names /gcr ways - the shared ways' counts, the ping and clearing them - in
+-- every language
+step("Release 0.2.6: /gcr help names /gcr ways, in this language and all translations", function()
+    local KEY = "  /gcr ways         - shared ways: counts, ping, clear"
+    local f = assert(io.open(ROOT .. "/Core.lua"))
+    local core = f:read("*a") f:close()
+    assert(core:find('print(L["' .. KEY .. '"])', 1, true), "Core.lua: /gcr help does not name /gcr ways")
+    for _, code in ipairs({ "deDE", "esES", "frFR", "itIT", "koKR", "ptBR", "ruRU", "zhCN", "zhTW" }) do
+        local tr = ns.Locales[code] and ns.Locales[code][KEY]
+        assert(type(tr) == "string" and tr ~= "" and tr ~= KEY, "no translation of the help line in " .. code)
+        assert(tr:find("  /gcr ways ", 1, true) == 1, code .. ": the command is not as it is typed: " .. tr)
+    end
+    local mark = #log
+    slash("help")
+    local said = false
+    for i = mark + 1, #log do if type(log[i]) == "string" and log[i]:find(ns.L[KEY], 1, true) then said = true end end
+    assert(said, "/gcr help does not show the line " .. ns.L[KEY])
+end)
 step("What's new: a window with a box \"Coming next\", once per update, /gcr news (v0.1.19 Q5)", function()
     local L = ns.L
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall, height = methods.GetStringHeight }
-    local version = "0.2.4" -- the release: its text is the one that has to fit the window
+    local version = "0.2.6" -- the release: its text is the one that has to fit the window
     local ok, err = pcall(function()
         C_AddOns.GetAddOnMetadata = function() return version end
         ns.freshInstall = false
@@ -20191,8 +20416,10 @@ step("What's new: a window with a box \"Coming next\", once per update, /gcr new
         local oldKey = "Skill plan 2.0 · Item tooltips · Shopping list on the map"
         local oldKey2 = "Smoother Loop routes · More spawn points for the new Forever zones · Disenchant values" -- (0.2.0 to 0.2.2)
         local oldKey3 = "Routes that follow the ways you ride · More spawn points for the new Forever zones · Disenchant values" -- (0.2.3)
+        local oldKey4 = "Ways shared between players automatically · Skip a whole group of nearby spots at once · Lower memory use" -- (0.2.4)
         for _, code in ipairs({ "deDE", "esES", "frFR", "itIT", "koKR", "ptBR", "ruRU", "zhCN", "zhTW" }) do
-            assert(ns.Locales[code] and ns.Locales[code][oldKey] == nil and ns.Locales[code][oldKey2] == nil and ns.Locales[code][oldKey3] == nil,
+            assert(ns.Locales[code] and ns.Locales[code][oldKey] == nil and ns.Locales[code][oldKey2] == nil and ns.Locales[code][oldKey3] == nil
+                and ns.Locales[code][oldKey4] == nil,
                 code .. " still has an old Coming next line")
             local tr = ns.Locales[code][coming]
             local _, dots = tostring(tr):gsub(" · ", "")
@@ -21877,6 +22104,342 @@ step("Sync 0.2.4 a16: GathercraftSync is joined behind General - at 8 s when a z
     ns.db.debug = keep.debug
     ns.db.sync.enabled, ns.db.sync.public = keep.enabled, keep.public
     slash("sync on") -- (joined again at the mock's number)
+    advance(10)
+    if not ok then error(err, 0) end
+end)
+-- (0.2.6 m4b; the tester's login with 0.2.6-m4: GathercraftSync in the game's list as /6 behind General, Trade,
+-- LocalDefense, Services, TradeLocal, all options on - Gathercraft not in it for a long time, "Not in the sharing
+-- channel yet", /gcr ways "waits - not in the public Sync channel"; after a /reload at once) The game joins a channel
+-- of one's own at the login itself, and a join is answered later, not in the call: the number GathercraftSync has
+-- may come after the login join - it is taken when it comes (a channel notice, the list's update), from the game's
+-- number or, where that says none, from the channel list; a join without an answer is tried again later. Before:
+-- the number was read once, right after the join, and nothing read it again - the mock's join answered at once.
+step("Sync 0.2.6 m4b: GathercraftSync's number after the login join is taken when it comes - the game's own channel restored before or after General (/2, /6), listed while GetChannelName says none, a join answered later or not at all", function()
+    local keep = { chan = GetChannelName, join = JoinTemporaryChannel, leave = LeaveChannelByName, list = GetChannelList,
+        server = EnumerateServerChannels, ticker = C_Timer.NewTicker, public = ns.db.sync.public, enabled = ns.db.sync.enabled }
+    local sync
+    for f in pairs(eventFrames.PLAYER_LOGIN or {}) do
+        if eventFrames.CHAT_MSG_ADDON and eventFrames.CHAT_MSG_ADDON[f] and eventFrames.ZONE_CHANGED_NEW_AREA and eventFrames.ZONE_CHANGED_NEW_AREA[f] then
+            sync = f
+        end
+    end
+    assert(sync, "test setup: the Sync module's frame")
+    -- the game's side: the channels listed (name -> number), whether GetChannelName knows GathercraftSync's number,
+    -- and what a join does (answered after `answer` s with a notice and the list's update, or never)
+    local listed, nameKnows, answer, joins, tickers = {}, true, 1, {}, 0
+    local ok, err = pcall(function()
+        GetChannelList = function()
+            local ids = {}
+            for name, id in pairs(listed) do ids[#ids + 1] = { id, name } end
+            table.sort(ids, function(a, b) return a[1] < b[1] end)
+            local t = {}
+            for _, x in ipairs(ids) do t[#t + 1], t[#t + 2], t[#t + 3] = x[1], x[2], false end
+            return unpack(t)
+        end
+        EnumerateServerChannels = function() return "General", "Trade", "LocalDefense", "LookingForGroup" end
+        GetChannelName = function(name)
+            if name == "GathercraftSync" and listed.GathercraftSync and nameKnows then return listed.GathercraftSync, name end
+            return 0
+        end
+        local function Comes(name, id)
+            listed[name] = id
+            fire("CHAT_MSG_CHANNEL_NOTICE", "YOU_JOINED", "", "", id .. ". " .. name, "", "", 0, id, name)
+            fire("CHANNEL_UI_UPDATE")
+        end
+        JoinTemporaryChannel = function(name)
+            joins[#joins + 1] = NOW
+            if listed[name] then return end
+            if answer then C_Timer.After(answer, function() if not listed[name] then Comes(name, 6) end end) end
+        end
+        LeaveChannelByName = function() end
+        C_Timer.NewTicker = function(...) tickers = tickers + 1 return keep.ticker(...) end
+        local function Login(plan)
+            slash("sync off")
+            advance(1)
+            ns.db.sync.enabled, ns.db.sync.public = true, true
+            for k in pairs(joins) do joins[k] = nil end
+            tickers = 0
+            local t0 = NOW
+            sync.__scripts.OnEvent(sync, "PLAYER_LOGIN")
+            local at
+            for i = 1, 600 do -- (150 s)
+                advance(0.25)
+                local s = i * 0.25
+                if plan[s] then plan[s]() end
+                if not at and select(4, ns.SyncSummary()) then at = NOW - t0 end
+            end
+            return at
+        end
+        local zones = function() Comes("General", 1) Comes("Trade", 2) Comes("LocalDefense", 3) Comes("Services", 4) Comes("TradeLocal", 5) end
+        local fails = {}
+        local function Case(what, plan, want, setup)
+            listed, nameKnows, answer = {}, true, 1
+            if setup then setup() end
+            local at = Login(plan)
+            local function check(cond, text) if not cond then fails[#fails + 1] = what .. ": " .. text end end
+            if want == "later" then
+                check(at ~= nil, "never in the channel")
+            else
+                check(at and math.abs(at - want) < 0.01, ("in the channel at %s s (wanted %s)"):format(tostring(at), want))
+            end
+            check(ns.SyncWayChannel() == listed.GathercraftSync, ("the ways' channel %s (wanted %s)"):format(tostring((ns.SyncWayChannel())),
+                tostring(listed.GathercraftSync)))
+            check(ns.WaysSync.State().joined == true, "/gcr ways: not in the public Sync channel")
+            check(tickers == 0, tickers .. " tickers made")
+            check(not (eventFrames.CHANNEL_UI_UPDATE or {})[sync] and not (eventFrames.CHAT_MSG_CHANNEL_NOTICE or {})[sync],
+                "the channel events are still listened to once in the channel")
+        end
+        -- the game restores the own channel before General (/2: Sven's login): in it at 8 s, no join
+        Case("restored at 2 s as /2", { [1] = function() Comes("General", 1) end, [2] = function() Comes("GathercraftSync", 2) end }, 8)
+        -- the game restores it after the zone channels (/6: the tester's login) - after the login join at 8 s
+        Case("restored at 12 s as /6, General at 3 s", { [3] = zones, [12] = function() Comes("GathercraftSync", 6) end }, 12,
+            function() answer = nil end)
+        Case("restored at 40 s as /6, General at 3 s", { [3] = zones, [40] = function() Comes("GathercraftSync", 6) end }, 40,
+            function() answer = nil end)
+        -- in the game's list as /6 while GetChannelName says none: the number from the list
+        Case("listed as /6 at 12 s, GetChannelName says none", { [3] = zones, [12] = function() Comes("GathercraftSync", 6) end }, 12,
+            function() answer, nameKnows = nil, false end)
+        -- the join at 8 s answered 1 s later
+        Case("the join answered 1 s later", { [3] = zones }, 9)
+        -- the join at 8 s never answered: tried again later - answered then
+        local tries = 0
+        Case("the first join not answered, a later one is", { [3] = zones }, "later", function()
+            JoinTemporaryChannel = function(name)
+                joins[#joins + 1] = NOW
+                tries = tries + 1
+                if tries >= 2 and not listed[name] then C_Timer.After(1, function() if not listed[name] then Comes(name, 6) end end) end
+            end
+        end)
+        if not (#joins >= 2 and joins[2] - joins[1] > 0) then
+            fails[#fails + 1] = ("a join without an answer was not tried again (%d joins)"):format(#joins)
+        end
+        assert(#fails == 0, #fails .. " login case(s) wrong:\n" .. table.concat(fails, "\n"))
+    end)
+    GetChannelName, JoinTemporaryChannel, LeaveChannelByName = keep.chan, keep.join, keep.leave
+    GetChannelList, EnumerateServerChannels, C_Timer.NewTicker = keep.list, keep.server, keep.ticker
+    ns.db.sync.enabled, ns.db.sync.public = keep.enabled, keep.public
+    slash("sync on")
+    advance(10)
+    if not ok then error(err, 0) end
+end)
+-- (0.2.6-kanal1, Codex' check of m4b: M2, M3, N1) The join after the login and the other ways in: one join that is
+-- under way is used by every way in (the login, /gcr sync on, the public switch) - no second call to the game - and the
+-- channel events stay listened to while a number is still awaited (M2); the login's public question for the zone, which
+-- had no target while the number was missing, is asked once when the number comes (M3); a membership only in the list
+-- is taken at 8 s by the login, without a join, and "sync off" or the public switch off leave it (N1). The waiting
+-- behind General stays for a join that is really new. The Sync module's login alone, the mock's clock in 0.25 s.
+step("Sync 0.2.6 kanal1: one join for every way in, the events kept while a number is awaited; the login's public question asked once the number comes; a membership only in the list taken at 8 s and left by sync off", function()
+    local keep = { chan = GetChannelName, join = JoinTemporaryChannel, leave = LeaveChannelByName, list = GetChannelList,
+        server = EnumerateServerChannels, guild = IsInGuild, send = C_ChatInfo.SendAddonMessage, print = ns.Print,
+        public = ns.db.sync.public, enabled = ns.db.sync.enabled, lastQuery = ns.db.sync.lastQuery }
+    local sync
+    for f in pairs(eventFrames.PLAYER_LOGIN or {}) do
+        if eventFrames.CHAT_MSG_ADDON and eventFrames.CHAT_MSG_ADDON[f] and eventFrames.ZONE_CHANGED_NEW_AREA and eventFrames.ZONE_CHANGED_NEW_AREA[f] then
+            sync = f
+        end
+    end
+    assert(sync, "test setup: the Sync module's frame")
+    local listed, nameKnows, joins, leaves, qs = {}, true, {}, 0, {}
+    local ok, err = pcall(function()
+        GetChannelList = function()
+            local ids = {}
+            for name, id in pairs(listed) do ids[#ids + 1] = { id, name } end
+            table.sort(ids, function(a, b) return a[1] < b[1] end)
+            local t = {}
+            for _, x in ipairs(ids) do t[#t + 1], t[#t + 2], t[#t + 3] = x[1], x[2], false end
+            return unpack(t)
+        end
+        EnumerateServerChannels = function() return "General", "Trade", "LocalDefense", "LookingForGroup" end
+        GetChannelName = function(name)
+            if name == "GathercraftSync" and listed.GathercraftSync and nameKnows then return listed.GathercraftSync, name end
+            return 0
+        end
+        local function Comes(name, id)
+            listed[name] = id
+            fire("CHAT_MSG_CHANNEL_NOTICE", "YOU_JOINED", "", "", id .. ". " .. name, "", "", 0, id, name)
+            fire("CHANNEL_UI_UPDATE")
+        end
+        -- the game: a join is never answered by itself here - the list says when the channel is there
+        JoinTemporaryChannel = function() joins[#joins + 1] = NOW end
+        LeaveChannelByName = function(name) if name == "GathercraftSync" then leaves = leaves + 1 listed.GathercraftSync = nil end end
+        IsInGuild = function() return false end
+        ns.Print = function() end
+        C_ChatInfo.SendAddonMessage = function(prefix, text, chan, target)
+            if prefix == "Gathercraft" and type(text) == "string" and text:match("^Q:") then qs[#qs + 1] = { t = NOW, chan = chan, target = target } end
+            return keep.send(prefix, text, chan, target)
+        end
+        local t0
+        local function Login(plan, seconds)
+            slash("sync off")
+            advance(1)
+            listed, nameKnows = {}, true
+            if plan.setup then plan.setup() end
+            ns.db.sync.enabled, ns.db.sync.public = true, true
+            ns.db.sync.lastQuery = {}
+            for k in pairs(joins) do joins[k] = nil end
+            for k in pairs(qs) do qs[k] = nil end
+            leaves = 0
+            t0 = NOW
+            sync.__scripts.OnEvent(sync, "PLAYER_LOGIN")
+            local at
+            for i = 1, (seconds or 60) * 4 do
+                advance(0.25)
+                local s = i * 0.25
+                if plan[s] then plan[s]() end
+                if not at and select(4, ns.SyncSummary()) then at = NOW - t0 end
+            end
+            return at
+        end
+        local zones = function() Comes("General", 1) Comes("Trade", 2) Comes("LocalDefense", 3) Comes("Services", 4) Comes("TradeLocal", 5) end
+        local fails = {}
+        local function check(cond, text) if not cond then fails[#fails + 1] = text end end
+        local function listening() return (eventFrames.CHANNEL_UI_UPDATE or {})[sync] and (eventFrames.CHAT_MSG_CHANNEL_NOTICE or {})[sync] end
+        -- M2: /gcr sync on at 5 s (General since 3 s), the login join at 8 s: one join; the list's /6 at 12 s taken at once
+        local heard12
+        local at = Login({ [3] = zones, [5] = function() slash("sync on") end,
+            [11] = function() heard12 = listening() end,
+            [12] = function() Comes("GathercraftSync", 6) end })
+        check(#joins == 1, ("M2 on at 5 s + login at 8 s: %d joins (wanted 1)"):format(#joins))
+        check(heard12, "M2: the channel events not listened to while the number is awaited (11 s)")
+        check(at and math.abs(at - 12) < 0.01, ("M2: in the channel at %s s (wanted 12)"):format(tostring(at)))
+        -- M2: the login's join at 8 s, /gcr sync on at 10 and 12 s: still one join; /6 at 14 s
+        at = Login({ [3] = zones, [10] = function() slash("sync on") end, [12] = function() slash("sync on") end,
+            [14] = function() Comes("GathercraftSync", 6) end })
+        check(#joins == 1, ("M2 login at 8 s + on at 10 and 12 s: %d joins (wanted 1)"):format(#joins))
+        check(at and math.abs(at - 14) < 0.01, ("M2 (2): in the channel at %s s (wanted 14)"):format(tostring(at)))
+        check(not listening(), "M2: the channel events still listened to once in the channel")
+        -- M3: no guild, the number at 100 s: one public question within 150 s; the control: the number early - one too
+        at = Login({ [3] = zones, [100] = function() Comes("GathercraftSync", 6) end }, 150)
+        local public = 0
+        for _, q in ipairs(qs) do if q.chan == "CHANNEL" then public = public + 1 end end
+        check(at and math.abs(at - 100) < 0.01, ("M3: in the channel at %s s (wanted 100)"):format(tostring(at)))
+        check(public == 1, ("M3 the number at 100 s: %d public questions in 150 s (wanted 1)"):format(public))
+        at = Login({ [1] = function() Comes("General", 1) end, [2] = function() Comes("GathercraftSync", 2) end }, 150)
+        public = 0
+        for _, q in ipairs(qs) do if q.chan == "CHANNEL" then public = public + 1 end end
+        check(public == 1, ("M3 control, the number early: %d public questions in 150 s (wanted 1)"):format(public))
+        -- N1: a membership only in the list (/6 since 3 s, GetChannelName says none), no zone channel: taken at 8 s, no join
+        at = Login({ setup = function() nameKnows = false end, [3] = function() Comes("GathercraftSync", 6) end })
+        check(at and math.abs(at - 8) < 0.01, ("N1 only in the list: in the channel at %s s (wanted 8)"):format(tostring(at)))
+        check(#joins == 0, ("N1 only in the list: %d joins (wanted 0)"):format(#joins))
+        -- ... and sync off leaves it; the public switch off too
+        slash("sync off")
+        check(leaves == 1, ("N1 sync off: LeaveChannelByName %d times (wanted 1)"):format(leaves))
+        at = Login({ setup = function() nameKnows = false end, [3] = function() Comes("GathercraftSync", 6) end })
+        slash("sync public")
+        check(leaves == 1, ("N1 public off: LeaveChannelByName %d times (wanted 1)"):format(leaves))
+        -- the waiting behind General stays for a real join: General at 10 s, the join not before it
+        at = Login({ [10] = zones, [12] = function() Comes("GathercraftSync", 6) end })
+        check(#joins == 1 and joins[1] - t0 >= 10 - 0.01, ("behind General: %d joins, the first at %s s (wanted 1, not before 10)"):format(#joins,
+            joins[1] and tostring(joins[1] - t0) or "-"))
+        assert(#fails == 0, #fails .. " case(s) wrong:\n" .. table.concat(fails, "\n"))
+    end)
+    GetChannelName, JoinTemporaryChannel, LeaveChannelByName = keep.chan, keep.join, keep.leave
+    GetChannelList, EnumerateServerChannels, IsInGuild = keep.list, keep.server, keep.guild
+    C_ChatInfo.SendAddonMessage, ns.Print = keep.send, keep.print
+    ns.db.sync.enabled, ns.db.sync.public, ns.db.sync.lastQuery = keep.enabled, keep.public, keep.lastQuery
+    slash("sync on")
+    advance(10)
+    if not ok then error(err, 0) end
+end)
+-- (0.2.6-kanal2, Codex' check of kanal1, R2-M1) The login's zone question and its public catch-up each wait a moment of
+-- their own; they shared one 10-minute pause for the zone, whatever they reached. When the catch-up went first, the
+-- login's question found the zone asked and never reached the guild. Now every recipient has its own pause: exactly one
+-- Q to each recipient that may be asked, in both orders of the two timers; another player's public question only keeps
+-- the channel quiet, never the guild. The moments are set through math.random (QUERY_JITTER 15 s).
+step("Sync 0.2.6 kanal2: the login's zone question and its public catch-up - one Q to the guild and one to the channel in both orders of their moments; another player's public question does not use up the guild's", function()
+    local keep = { chan = GetChannelName, join = JoinTemporaryChannel, leave = LeaveChannelByName, list = GetChannelList,
+        server = EnumerateServerChannels, guild = IsInGuild, send = C_ChatInfo.SendAddonMessage, print = ns.Print, random = math.random,
+        public = ns.db.sync.public, enabled = ns.db.sync.enabled, lastQuery = ns.db.sync.lastQuery }
+    local sync
+    for f in pairs(eventFrames.PLAYER_LOGIN or {}) do
+        if eventFrames.CHAT_MSG_ADDON and eventFrames.CHAT_MSG_ADDON[f] and eventFrames.ZONE_CHANGED_NEW_AREA and eventFrames.ZONE_CHANGED_NEW_AREA[f] then
+            sync = f
+        end
+    end
+    assert(sync, "test setup: the Sync module's frame")
+    local listed, qs, moments = {}, {}, {}
+    local ok, err = pcall(function()
+        GetChannelList = function()
+            local ids = {}
+            for name, id in pairs(listed) do ids[#ids + 1] = { id, name } end
+            table.sort(ids, function(a, b) return a[1] < b[1] end)
+            local t = {}
+            for _, x in ipairs(ids) do t[#t + 1], t[#t + 2], t[#t + 3] = x[1], x[2], false end
+            return unpack(t)
+        end
+        EnumerateServerChannels = function() return "General", "Trade", "LocalDefense", "LookingForGroup" end
+        GetChannelName = function(name)
+            if name == "GathercraftSync" and listed.GathercraftSync then return listed.GathercraftSync, name end
+            return 0
+        end
+        local function Comes(name, id)
+            listed[name] = id
+            fire("CHAT_MSG_CHANNEL_NOTICE", "YOU_JOINED", "", "", id .. ". " .. name, "", "", 0, id, name)
+            fire("CHANNEL_UI_UPDATE")
+        end
+        JoinTemporaryChannel = function() end
+        LeaveChannelByName = function(name) if name == "GathercraftSync" then listed.GathercraftSync = nil end end
+        IsInGuild = function() return true end
+        ns.Print = function() end
+        -- the moments of the zone questions, in the order they are drawn (then 0.5)
+        math.random = function(a, b)
+            if a == nil and #moments > 0 then return table.remove(moments, 1) end
+            if a == nil then return keep.random() end
+            if b == nil then return keep.random(a) end
+            return keep.random(a, b)
+        end
+        C_ChatInfo.SendAddonMessage = function(prefix, text, chan, target)
+            if prefix == "Gathercraft" and type(text) == "string" and text:match("^Q:" .. ns.PlayerMap() .. ":") then qs[#qs + 1] = chan end
+            return keep.send(prefix, text, chan, target)
+        end
+        local function Login(plan, draws)
+            slash("sync off")
+            advance(30) -- (what waits from the steps before goes out before the counting begins)
+            listed = {}
+            ns.db.sync.enabled, ns.db.sync.public = true, true
+            ns.db.sync.lastQuery = {}
+            for k in pairs(qs) do qs[k] = nil end
+            moments = {}
+            for i, d in ipairs(draws) do moments[i] = d / 15 end
+            sync.__scripts.OnEvent(sync, "PLAYER_LOGIN")
+            for i = 1, 600 do -- (150 s)
+                advance(0.25)
+                if plan[i * 0.25] then plan[i * 0.25]() end
+            end
+            local n = { CHANNEL = 0, GUILD = 0 }
+            for _, c in ipairs(qs) do n[c] = (n[c] or 0) + 1 end
+            return n
+        end
+        local zones = function() Comes("General", 1) Comes("Trade", 2) Comes("LocalDefense", 3) Comes("Services", 4) Comes("TradeLocal", 5) end
+        local fails = {}
+        local function case(what, plan, draws, wantC, wantG)
+            local n = Login(plan, draws)
+            if n.CHANNEL ~= wantC or n.GUILD ~= wantG then
+                fails[#fails + 1] = ("%s: %d public, %d guild (wanted %d, %d)"):format(what, n.CHANNEL, n.GUILD, wantC, wantG)
+            end
+        end
+        local at12 = { [3] = zones, [12] = function() Comes("GathercraftSync", 6) end }
+        -- the login's question at 10 s (no number yet: the guild), the catch-up at 14 s (the channel)
+        case("/6 at 12 s, the login's question waits 13.5 s, the catch-up 0.15 s", at12, { 13.5, 0.15 }, 1, 1)
+        case("/6 at 12 s, both wait 0.15 s", at12, { 0.15, 0.15 }, 1, 1)
+        case("/6 at 12 s, the login's question waits 0.15 s, the catch-up 13.5 s", at12, { 0.15, 13.5 }, 1, 1)
+        case("/6 at 100 s, both wait 0.15 s", { [3] = zones, [100] = function() Comes("GathercraftSync", 6) end }, { 0.15, 0.15 }, 1, 1)
+        -- another player's public question for the zone at 13 s: the channel stays quiet, the guild is asked
+        local heard = { [3] = zones, [12] = function() Comes("GathercraftSync", 6) end,
+            [13] = function() fire("CHAT_MSG_ADDON", "Gathercraft", ("Q:%d:0"):format(ns.PlayerMap()), "CHANNEL", "Other-Forever", "", 0, 6, "GathercraftSync", 0) end }
+        case("another player's public question at 13 s, the login's question waits 13.5 s, the catch-up 0.15 s", heard, { 13.5, 0.15 }, 0, 1)
+        case("another player's public question at 13 s, both wait 0.15 s", heard, { 0.15, 0.15 }, 0, 1)
+        -- (no guild: one public question, as in kanal1)
+        IsInGuild = function() return false end
+        case("no guild, /6 at 12 s, the login's question waits 13.5 s, the catch-up 0.15 s", at12, { 13.5, 0.15 }, 1, 0)
+        assert(#fails == 0, #fails .. " case(s) wrong:\n" .. table.concat(fails, "\n"))
+    end)
+    GetChannelName, JoinTemporaryChannel, LeaveChannelByName = keep.chan, keep.join, keep.leave
+    GetChannelList, EnumerateServerChannels, IsInGuild = keep.list, keep.server, keep.guild
+    C_ChatInfo.SendAddonMessage, ns.Print, math.random = keep.send, keep.print, keep.random
+    ns.db.sync.enabled, ns.db.sync.public, ns.db.sync.lastQuery = keep.enabled, keep.public, keep.lastQuery
+    slash("sync on")
     advance(10)
     if not ok then error(err, 0) end
 end)
@@ -28477,7 +29040,7 @@ step("Farm for plan: every text in nine languages with the same placeholders, th
     -- The order's part 6; concept test 10 (long names in all 11 language
     -- codes). Since the release 0.2.0 the changelog and "What's new" name it.
     local toc = assert(io.open(ROOT .. "/Gathercraft.toc")):read("*a")
-    assert(toc:match("## Version: ([%w%.%-]+)") == "0.2.6-teilen5", "TOC version: " .. tostring(toc:match("## Version: ([%w%.%-]+)"))) -- (0.2.2, 0.2.3, 0.2.4)
+    assert(toc:match("## Version: ([%w%.%-]+)") == "0.2.7-a1", "TOC version: " .. tostring(toc:match("## Version: ([%w%.%-]+)"))) -- (0.2.2, 0.2.3, 0.2.4)
     local function Read(name) return assert(io.open(ROOT .. "/" .. name)):read("*a") end
     local farm = Read("PlanFarm.lua")
     -- ---- the texts: every L["..."] of PlanFarm.lua, the reasons it looks up, and the three in Route.lua and UI.lua
@@ -30926,12 +31489,13 @@ end)
 -- import, also in zones never visited (the first spots on 11 December), and
 -- it is gone (A1). It does not say starter spots are parked: the sync
 -- self-healing parks spots that came by sync only, never a starter spot.
-step("Starter data: the changelog gives the new spots and their zones as the data have them (against 0.2.3's: gathering spots in the new Forever zones, none lost), under Added; no promise of completeness, nothing of parking (0.2.2, 0.2.3, 0.2.4)", function()
+step("Starter data: the data are the release 0.2.4's (against 0.2.3's: 185 gathering spots in the new Forever zones, none lost); the changelog of 0.2.6 names no starter spots, no promise of completeness, nothing of parking (0.2.2, 0.2.3, 0.2.4, 0.2.6)", function()
     -- 0.2.2 P1 point 5: the starter data refreshed from the saved data of 21.11.2026, 797 -> 897 rows; the 0.2.3
     -- release again, from 25.11.2026, 897 -> 1181 rows; the 0.2.4 release, from 28.11.2026, 1181 -> 1366 rows, none
     -- lost (tools/starter_shipped.txt). What 0.2.2 and 0.2.3 said of it is in the history (tags v0.2.2, v0.2.3); the
     -- changelog of 0.2.4 has Sven's list of 28.11.2026 and, by his word of the same day, a line on the starter spots under
-    -- Added, as 0.2.3 had one: their number and their zones are the data's.
+    -- Added, as 0.2.3 had one: their number and their zones are the data's. 0.2.6 (02.12.2026): the starter data are not
+    -- exported anew - still those of 28.11.2026, shipped with 0.2.4 - so its changelog has no line on them.
     local f = assert(io.open(ROOT .. "/CHANGELOG.md"))
     local changelog = f:read("*a") f:close()
     assert(GathercraftStarterData and GathercraftStarterData.version == "forever-2026-11-28", "test setup: the starter data are not those of 28.11.2026")
@@ -30955,23 +31519,8 @@ step("Starter data: the changelog gives the new spots and their zones as the dat
     end
     for z in pairs(zones) do assert(FOREVER_ZONES[z], ("new starter spots in zone %d, not a new Forever zone"):format(z)) end
     assert(new == 185 and count == 3, ("test setup: %d new spots in %d zones, the data commit e6fa1af has 185 in 3"):format(new, count))
-    local line = changelog:match("\n%- %*%*More starter spots:%*%* ([^\n]*)")
-    assert(line, "CHANGELOG: no line on the starter spots")
-    -- the number, and the zones by name: every zone with new spots, no other (all of them are new Forever zones)
-    local n = tonumber(line:match("^(%d+) new gathering spots in the new zones "))
-    assert(n == new, ("CHANGELOG: \"%s\" - the data have %d new spots"):format(line, new))
-    local names, said = {}, line:match("in the new zones (.-)%.$")
-    for z in pairs(zones) do names[#names + 1] = FOREVER_ZONES[z] end
-    table.sort(names)
-    local listed = {}
-    for name in ((said or ""):gsub(" and ", ", ") .. ", "):gmatch("(.-), ") do listed[#listed + 1] = name end
-    table.sort(listed)
-    assert(table.concat(listed, "|") == table.concat(names, "|"), ("CHANGELOG: the zones \"%s\", the data have new spots in %s"):format(tostring(said), table.concat(names, ", ")))
-    assert(not line:find("mostly", 1, true), "CHANGELOG: \"mostly\" - every new spot is in these zones")
-    -- under Added (the release of 28.11.2026)
-    local added, changed = changelog:find("\n### Added\n", 1, true), changelog:find("\n### Changed\n", 1, true)
-    local at = changelog:find("\n- **More starter spots:**", 1, true)
-    assert(added and changed and at and added < at and at < changed, "CHANGELOG: the starter spots are not under Added")
+    -- (0.2.6) the starter spots were 0.2.4's news: the changelog of 0.2.6 has no line on them
+    assert(not changelog:find("starter spot", 1, true) and not changelog:find("More starter", 1, true), "CHANGELOG: a line on starter spots - the data are 0.2.4's")
     -- no promise of completeness, not parked: no word of it, nor of the self-healing
     local low = changelog:lower()
     for _, said in ipairs({ "complete", "all spots", "every spot in", "park", "self-heal", "self heal", "selfheal" }) do
@@ -31378,7 +31927,7 @@ end)
 step("Version 0.2.1: the TOC says it, /gcr shows it, the What's new window of 0.2.1 once after 0.2.0, 0.2.1-a1 or 0.1.23 (0.2.1)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- the TOC says the build's version (own step); the window checked is 0.2.1's
-    assert(version == "0.2.6-teilen5", "TOC version: " .. tostring(version))
+    assert(version == "0.2.7-a1", "TOC version: " .. tostring(version))
     version = "0.2.1"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.1, none for the test build
@@ -31387,7 +31936,7 @@ step("Version 0.2.1: the TOC says it, /gcr shows it, the What's new window of 0.
     assert(entry, "Welcome.lua has no What's new entry for 0.2.1")
     assert(not welcome:find('["0.2.1-a1"]', 1, true), "Welcome.lua has a What's new entry for the test build")
     -- the changelog is the next release's: 0.2.1's section is in the history (tag v0.2.1)
-    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.4 – 2026-11-28", "the changelog is not 0.2.4's")
+    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.6 – 2026-12-02", "the changelog is not 0.2.6's")
     -- /gcr: the main window shows the TOC version ("v" and it)
     assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
@@ -32745,8 +33294,8 @@ end)
 -- with the date.
 step("Version 0.2.2: the TOC says it, /gcr shows it, the What's new window of 0.2.2 once after 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.2)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
-    -- a 0.2.5 test build: the TOC says its mark (own step); the window checked is 0.2.2's
-    assert(version == "0.2.6-teilen5", "TOC version: " .. tostring(version))
+    -- a 0.2.7 test build: the TOC says its mark (own step); the window checked is 0.2.2's
+    assert(version == "0.2.7-a1", "TOC version: " .. tostring(version))
     version = "0.2.2"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.2, none for a test build
@@ -32757,7 +33306,7 @@ step("Version 0.2.2: the TOC says it, /gcr shows it, the What's new window of 0.
         assert(not welcome:find('["' .. mark .. '"]', 1, true), "Welcome.lua has a What's new entry for the test build " .. mark)
     end
     -- the changelog is the next release's: 0.2.2's section is in the history (tag v0.2.2)
-    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.4 – 2026-11-28", "the changelog is not 0.2.4's")
+    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.6 – 2026-12-02", "the changelog is not 0.2.6's")
     -- /gcr: the main window shows the TOC version ("v" and it)
     assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
@@ -32787,8 +33336,8 @@ end)
 -- changelog with the date: the first login after any of them shows the window of 0.2.3, once.
 step("Version 0.2.3: the TOC says it, /gcr shows it, the What's new window of 0.2.3 once after 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.3)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
-    -- a 0.2.5 test build: the TOC says its mark (own step); the window checked is 0.2.3's
-    assert(version == "0.2.6-teilen5", "TOC version: " .. tostring(version))
+    -- a 0.2.7 test build: the TOC says its mark (own step); the window checked is 0.2.3's
+    assert(version == "0.2.7-a1", "TOC version: " .. tostring(version))
     version = "0.2.3"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.3, none for a test build; 0.2.2's stays
@@ -32800,7 +33349,7 @@ step("Version 0.2.3: the TOC says it, /gcr shows it, the What's new window of 0.
     end
     assert(welcome:find('["0.2.2"]', 1, true), "the What's new of 0.2.2 is gone")
     -- the changelog has its section, with the date
-    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.4 – 2026-11-28", "the changelog is not 0.2.4's")
+    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.6 – 2026-12-02", "the changelog is not 0.2.6's")
     -- /gcr: the main window shows the TOC version ("v" and it)
     assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
@@ -32856,8 +33405,8 @@ end)
 -- with the date: the first login after any of them shows the window of 0.2.4, once.
 step("Version 0.2.4: the TOC says it, /gcr shows it, the What's new window of 0.2.4 once after 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.4)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
-    -- a 0.2.5 test build: the TOC says its mark (own step); the window checked is 0.2.4's
-    assert(version == "0.2.6-teilen5", "TOC version: " .. tostring(version))
+    -- a 0.2.7 test build: the TOC says its mark (own step); the window checked is 0.2.4's
+    assert(version == "0.2.7-a1", "TOC version: " .. tostring(version))
     version = "0.2.4"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.4, none for a test build; 0.2.3's and 0.2.2's stay
@@ -32869,7 +33418,7 @@ step("Version 0.2.4: the TOC says it, /gcr shows it, the What's new window of 0.
     end
     assert(welcome:find('["0.2.3"]', 1, true) and welcome:find('["0.2.2"]', 1, true), "the What's new of 0.2.3 or 0.2.2 is gone")
     -- the changelog has its section, with the date
-    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.4 – 2026-11-28", "the changelog has no section for 0.2.4")
+    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.6 – 2026-12-02", "the changelog is not 0.2.6's (0.2.4's is in the history, tag v0.2.4)")
     -- /gcr: the main window shows the TOC version ("v" and it)
     assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
@@ -32944,44 +33493,94 @@ end)
 -- 0.2.6-syncdiag for the live test of the ways sync: "invalid" by its cause in /gcr ways and /gcr ways heard.
 -- 0.2.6-syncfix1 for the fix of the ways sync after the live test of 0.2.6-m3 (a pass left open from yesterday, a sender without a realm).
 -- 0.2.6-m4 for dev-0.2.6-karte (0.2.6-karte1 and its follow-ups), dev-0.2.6-t2 (0.2.6-t2e) and dev-0.2.6-syncfix (0.2.6-syncfix1) merged into dev-0.2.6 on 0.2.6-m3; the route line's default is the next 10 points for loops too.
+-- 0.2.6-m4b for the release: GathercraftSync's number taken when it comes after the login join, the passes in turn by how long they waited.
+-- 0.2.6-m4c for 0.2.6-m4b and dev-0.2.6-karte3 (Codex' M1 of m4: the world map line is the planned path) merged on dev-0.2.6-karte3.
+-- 0.2.6-kanal1 for Codex' check of 0.2.6-m4b: one join for every way in, the login's public question when the number comes, a membership only in the list, the ways' receiving on the sending's number.
+-- 0.2.6-m5 for dev-0.2.6-kanal (0.2.6-kanal1) merged into dev-0.2.6 on 0.2.6-m4c.
+-- 0.2.6-m6 for dev-0.2.6-karte3 (Codex' M1-M3 of 0.2.6-m4c: the zoom with a way of the net, no bare part when thinned, a reserve in the 2 ms) merged into dev-0.2.6 on 0.2.6-m5.
+-- 0.2.6-kanal2 for Codex' check of 0.2.6-kanal1: the pause after a zone question per recipient (R2-M1).
+-- 0.2.6-grenzen1 for more limit in 0.2.6: 4,800 sent a day, 480 in 60 s and 6,000 a day received (the smart sharing goes to 0.2.7).
+-- 0.2.6-grenzen2 for Codex' check of grenzen1 (M1: the arrival time in the reservation, with 479 steps taken in; tests only).
+-- 0.2.6-m7 for dev-0.2.6-grenzen (0.2.6-kanal2, 0.2.6-grenzen1, 0.2.6-grenzen2) merged into dev-0.2.6 on 0.2.6-m6.
 -- 0.2.6-teilen1 for smart sharing (confirmed pieces after the others; 4,800 / 6,000 steps a day) on 0.2.6-m4.
 -- 0.2.6-teilen2 for the receiver's minute limit of 400 steps a sender (Nachtrag 1 to smart sharing).
 -- 0.2.6-teilen3 for the receiver's minute limit of 480 steps a sender (Nachtrag 1b).
 -- 0.2.6-teilen4 for the fixes of Codex' check of 0.2.6-teilen2 (B1, V1-V4).
 -- 0.2.6-teilen5 for Nachtrag 2 finished (for 0.2.7): the dense rows' asks counted (V4), whole runs, package.
--- No What's new window for them - not after the release 0.2.4 either (its window is not shown again), and not after
--- 0.2.3 (a test build has no What's new of its own): 0.2.5, its changelog and its What's new come with its release commit.
-step("Version 0.2.6-teilen5: the TOC says it, /gcr shows it, no What's new window after 0.2.6-teilen4, 0.2.6-teilen3, 0.2.6-teilen2, 0.2.6-teilen1, 0.2.6-m4, 0.2.6-syncfix1, 0.2.6-syncdiag, 0.2.6-t2e, 0.2.6-t2d, 0.2.6-t2c, 0.2.6-karte1, 0.2.6-m3, 0.2.6-t2b, 0.2.6-m2, 0.2.6-t2a, 0.2.6-luft2, 0.2.6-m1c, 0.2.6-terrain2, 0.2.6-m1b, 0.2.6-m1, 0.2.6-luft1, 0.2.6-terrain1, 0.2.6-pins6, 0.2.6-pins5, 0.2.6-pins4, 0.2.6-pins3, 0.2.6-pins2, 0.2.6-pins1, 0.2.6-s4a4-4, 0.2.6-s4a4-3, 0.2.6-s4a4-2, 0.2.6-a1, 0.2.5-a10, 0.2.5-a9, 0.2.5-a8, 0.2.5-a7, 0.2.5-a6, 0.2.5-a5, 0.2.5-a4, 0.2.5-a3, 0.2.5-a2, 0.2.5-a1, 0.2.4, 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0, 0.1.23", function()
+-- No What's new window for them. The release (Sven, 02.12.2026; 0.2.5 was never released) says 0.2.6, has its What's
+-- new and the changelog with the date: the first login after any of them, and after 0.2.4 and older, shows the window
+-- of 0.2.6, once.
+step("Version 0.2.6: the TOC says it, /gcr shows it, the What's new window of 0.2.6 once after 0.2.6-m7, 0.2.6-grenzen2, 0.2.6-grenzen1, 0.2.6-kanal2, 0.2.6-m6, 0.2.6-m5, 0.2.6-kanal1, 0.2.6-m4c, 0.2.6-m4b, 0.2.6-m4, 0.2.6-syncfix1, 0.2.6-syncdiag, 0.2.6-t2e, 0.2.6-t2d, 0.2.6-t2c, 0.2.6-karte1, 0.2.6-m3, 0.2.6-t2b, 0.2.6-m2, 0.2.6-t2a, 0.2.6-luft2, 0.2.6-m1c, 0.2.6-terrain2, 0.2.6-m1b, 0.2.6-m1, 0.2.6-luft1, 0.2.6-terrain1, 0.2.6-pins6, 0.2.6-pins5, 0.2.6-pins4, 0.2.6-pins3, 0.2.6-pins2, 0.2.6-pins1, 0.2.6-s4a4-4, 0.2.6-s4a4-3, 0.2.6-s4a4-2, 0.2.6-a1, 0.2.5-a10, 0.2.5-a9, 0.2.5-a8, 0.2.5-a7, 0.2.5-a6, 0.2.5-a5, 0.2.5-a4, 0.2.5-a3, 0.2.5-a2, 0.2.5-a1, 0.2.4, 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0, 0.1.23", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
-    assert(version == "0.2.6-teilen5", "TOC version: " .. tostring(version))
+    -- a 0.2.7 test build: the TOC says its mark (own step); the window checked is 0.2.6's
+    assert(version == "0.2.7-a1", "TOC version: " .. tostring(version))
+    version = "0.2.6"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
-    -- "What's new" has no entry for it, nor for 0.2.5 yet: the build is not a release; 0.2.4's, 0.2.3's and 0.2.2's stay
+    -- "What's new" has the entry of 0.2.6, none for 0.2.5 (never released) or a test build; 0.2.4's, 0.2.3's and 0.2.2's stay
     local welcome = Read("Welcome.lua")
-    for _, mark in ipairs({ "0.2.3-a1", "0.2.3-a2", "0.2.3-a3", "0.2.3-a4", "0.2.3-a5", "0.2.3-a6", "0.2.3-a7", "0.2.3-a8", "0.2.3-a9", "0.2.3-a10", "0.2.3-a11", "0.2.3-a12", "0.2.3-a13", "0.2.3-a14", "0.2.4-a1", "0.2.4-a2", "0.2.4-a3", "0.2.4-a4", "0.2.4-a5", "0.2.4-a6", "0.2.4-a7", "0.2.4-a8", "0.2.4-a9", "0.2.4-a10", "0.2.4-a11", "0.2.4-a12", "0.2.4-a13", "0.2.4-a14", "0.2.4-a15", "0.2.4-a16", "0.2.4-a17", "0.2.4-a18", "0.2.4-a19", "0.2.4-a20", "0.2.4-a21", "0.2.5-a1", "0.2.5-a2", "0.2.5-a3", "0.2.5-a4", "0.2.5-a5", "0.2.5-a6", "0.2.5-a7", "0.2.5-a8", "0.2.5-a9", "0.2.5-a10", "0.2.5", "0.2.6-a1", "0.2.6-s4a4-2", "0.2.6-s4a4-3", "0.2.6-s4a4-4", "0.2.6-luft1", "0.2.6", "0.2.6-pins1", "0.2.6-pins2", "0.2.6-pins3", "0.2.6-pins4", "0.2.6-pins5", "0.2.6-pins6", "0.2.6-terrain1", "0.2.6-terrain2", "0.2.6-syncdiag", "0.2.6-syncfix1" }) do
+    local entry = welcome:match('%["0%.2%.6"%] = "([^"]+)"')
+    assert(entry, "Welcome.lua has no What's new entry for 0.2.6")
+    for _, mark in ipairs({ "0.2.3-a1", "0.2.3-a2", "0.2.3-a3", "0.2.3-a4", "0.2.3-a5", "0.2.3-a6", "0.2.3-a7", "0.2.3-a8", "0.2.3-a9", "0.2.3-a10", "0.2.3-a11", "0.2.3-a12", "0.2.3-a13", "0.2.3-a14", "0.2.4-a1", "0.2.4-a2", "0.2.4-a3", "0.2.4-a4", "0.2.4-a5", "0.2.4-a6", "0.2.4-a7", "0.2.4-a8", "0.2.4-a9", "0.2.4-a10", "0.2.4-a11", "0.2.4-a12", "0.2.4-a13", "0.2.4-a14", "0.2.4-a15", "0.2.4-a16", "0.2.4-a17", "0.2.4-a18", "0.2.4-a19", "0.2.4-a20", "0.2.4-a21", "0.2.5-a1", "0.2.5-a2", "0.2.5-a3", "0.2.5-a4", "0.2.5-a5", "0.2.5-a6", "0.2.5-a7", "0.2.5-a8", "0.2.5-a9", "0.2.5-a10", "0.2.5", "0.2.6-a1", "0.2.6-s4a4-2", "0.2.6-s4a4-3", "0.2.6-s4a4-4", "0.2.6-luft1", "0.2.6-pins1", "0.2.6-pins2", "0.2.6-pins3", "0.2.6-pins4", "0.2.6-pins5", "0.2.6-pins6", "0.2.6-terrain1", "0.2.6-terrain2", "0.2.6-syncdiag", "0.2.6-syncfix1", "0.2.6-m4b", "0.2.6-kanal1", "0.2.6-kanal2", "0.2.6-grenzen1", "0.2.6-grenzen2" , "0.2.6-m7" }) do
         assert(not welcome:find('["' .. mark .. '"]', 1, true), "Welcome.lua has a What's new entry for " .. mark)
     end
     assert(welcome:find('["0.2.4"]', 1, true) and welcome:find('["0.2.3"]', 1, true) and welcome:find('["0.2.2"]', 1, true),
         "the What's new of 0.2.4, 0.2.3 or 0.2.2 is gone")
-    -- the changelog is the release 0.2.4's (merged in), the README too but for its two answers about sharing (0.2.5
-    -- a10): no word of 0.2.5 yet
-    local changelog = Read("CHANGELOG.md")
-    assert(changelog:match("^(## v[^\r\n]*)") == "## v0.2.4 – 2026-11-28" and not changelog:find("0.2.5", 1, true) and not changelog:find("0.2.6", 1, true),
-        "the changelog is not 0.2.4's, or has a 0.2.5 or 0.2.6 section")
-    assert(not Read("README.md"):find("0.2.5", 1, true) and not Read("README.md"):find("0.2.6", 1, true), "the README names 0.2.5 or 0.2.6")
+    -- the changelog has its section, with the date (0.2.4's is in the history, tag v0.2.4)
+    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.6 – 2026-12-02", "the changelog has no section for 0.2.6")
     -- /gcr: the main window shows the TOC version ("v" and it)
     assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
     local ok, err = pcall(function()
         C_AddOns.GetAddOnMetadata = function(_, field) if field == "Version" then return version end end
         ns.freshInstall = false
-        for _, before in ipairs({ "0.2.6-teilen4", "0.2.6-teilen3", "0.2.6-teilen2", "0.2.6-teilen1", "0.2.6-m4", "0.2.6-syncfix1", "0.2.6-syncdiag", "0.2.6-t2e", "0.2.6-t2d", "0.2.6-t2c", "0.2.6-karte1", "0.2.6-m3", "0.2.6-t2b", "0.2.6-m2", "0.2.6-t2a", "0.2.6-luft2", "0.2.6-m1c", "0.2.6-terrain2", "0.2.6-m1b", "0.2.6-m1", "0.2.6-luft1", "0.2.6-terrain1", "0.2.6-pins6", "0.2.6-pins5", "0.2.6-pins4", "0.2.6-pins3", "0.2.6-pins2", "0.2.6-pins1", "0.2.6-s4a4-4", "0.2.6-s4a4-3", "0.2.6-s4a4-2", "0.2.6-a1", "0.2.5-a10", "0.2.5-a9", "0.2.5-a8", "0.2.5-a7", "0.2.5-a6", "0.2.5-a5", "0.2.5-a4", "0.2.5-a3", "0.2.5-a2", "0.2.5-a1", "0.2.4", "0.2.4-a21", "0.2.4-a20", "0.2.4-a19", "0.2.4-a18", "0.2.4-a17", "0.2.4-a16", "0.2.4-a15", "0.2.4-a14", "0.2.4-a13", "0.2.4-a12", "0.2.4-a11", "0.2.4-a10", "0.2.4-a9", "0.2.4-a8", "0.2.4-a7", "0.2.4-a6", "0.2.4-a5", "0.2.4-a4", "0.2.4-a3", "0.2.4-a2", "0.2.4-a1", "0.2.3", "0.2.3-a14", "0.2.3-a13", "0.2.3-a12", "0.2.3-a11", "0.2.3-a10", "0.2.3-a9", "0.2.3-a8", "0.2.3-a7", "0.2.3-a6", "0.2.3-a5", "0.2.3-a4", "0.2.3-a3", "0.2.3-a2", "0.2.3-a1", "0.2.2", "0.2.2-a8", "0.2.2-a7", "0.2.2-a6", "0.2.2-a5", "0.2.2-a4", "0.2.2-a3", "0.2.2-a2", "0.2.2-a1", "0.2.1", "0.2.1-a1", "0.2.0", "0.1.23" }) do
+        for _, before in ipairs({ "0.2.6-m7", "0.2.6-grenzen2", "0.2.6-grenzen1", "0.2.6-kanal2", "0.2.6-m6", "0.2.6-m5", "0.2.6-kanal1", "0.2.6-m4c", "0.2.6-m4b", "0.2.6-teilen5", "0.2.6-teilen4", "0.2.6-teilen3", "0.2.6-teilen2", "0.2.6-teilen1", "0.2.6-m4", "0.2.6-syncfix1", "0.2.6-syncdiag", "0.2.6-t2e", "0.2.6-t2d", "0.2.6-t2c", "0.2.6-karte1", "0.2.6-m3", "0.2.6-t2b", "0.2.6-m2", "0.2.6-t2a", "0.2.6-luft2", "0.2.6-m1c", "0.2.6-terrain2", "0.2.6-m1b", "0.2.6-m1", "0.2.6-luft1", "0.2.6-terrain1", "0.2.6-pins6", "0.2.6-pins5", "0.2.6-pins4", "0.2.6-pins3", "0.2.6-pins2", "0.2.6-pins1", "0.2.6-s4a4-4", "0.2.6-s4a4-3", "0.2.6-s4a4-2", "0.2.6-a1", "0.2.5-a10", "0.2.5-a9", "0.2.5-a8", "0.2.5-a7", "0.2.5-a6", "0.2.5-a5", "0.2.5-a4", "0.2.5-a3", "0.2.5-a2", "0.2.5-a1", "0.2.4", "0.2.4-a21", "0.2.4-a20", "0.2.4-a19", "0.2.4-a18", "0.2.4-a17", "0.2.4-a16", "0.2.4-a15", "0.2.4-a14", "0.2.4-a13", "0.2.4-a12", "0.2.4-a11", "0.2.4-a10", "0.2.4-a9", "0.2.4-a8", "0.2.4-a7", "0.2.4-a6", "0.2.4-a5", "0.2.4-a4", "0.2.4-a3", "0.2.4-a2", "0.2.4-a1", "0.2.3", "0.2.3-a14", "0.2.3-a13", "0.2.3-a12", "0.2.3-a11", "0.2.3-a10", "0.2.3-a9", "0.2.3-a8", "0.2.3-a7", "0.2.3-a6", "0.2.3-a5", "0.2.3-a4", "0.2.3-a3", "0.2.3-a2", "0.2.3-a1", "0.2.2", "0.2.2-a8", "0.2.2-a7", "0.2.2-a6", "0.2.2-a5", "0.2.2-a4", "0.2.2-a3", "0.2.2-a2", "0.2.2-a1", "0.2.1", "0.2.1-a1", "0.2.0", "0.1.23"  }) do
+            local win = _G.GathercraftWhatsNew
+            if win then win:Hide() end
+            ns.db.lastVersion = before
+            ns.WelcomeOnLogin()
+            win = _G.GathercraftWhatsNew
+            assert(win and win:IsShown() and win.body:GetText() == ns.L[entry], "no What's new window of 0.2.6 after " .. before)
+            assert(ns.db.lastVersion == "0.2.6", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
+            win:Hide()
+            ns.WelcomeOnLogin()
+            assert(not win:IsShown(), "the What's new window again at the next login after " .. before)
+        end
+    end)
+    local win = _G.GathercraftWhatsNew
+    if win then win:Hide() end
+    C_AddOns.GetAddOnMetadata, ns.db.lastVersion, ns.freshInstall = keep.meta, keep.last, keep.fresh
+    if not ok then error(err, 0) end
+end)
+-- 0.2.7: test builds under their own marks after the release 0.2.6 - 0.2.7-a1 for dev-0.2.7 on v0.2.6 with
+-- dev-0.2.7-tests (Opus 2's N2 test clock) merged. No What's new window for them: 0.2.7, its changelog and its What's
+-- new come with its release commit.
+step("Version 0.2.7-a1: the TOC says it, /gcr shows it, no What's new window after 0.2.6, 0.2.6-m7, 0.2.6-m6, 0.2.5-a10, 0.2.4 or 0.2.3 (0.2.7 base)", function()
+    local version = toc:match("## Version: ([%w%.%-]+)")
+    assert(version == "0.2.7-a1", "TOC version: " .. tostring(version))
+    local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
+    -- "What's new" has no entry for it nor for 0.2.7 yet; 0.2.6's stays
+    local welcome = Read("Welcome.lua")
+    for _, mark in ipairs({ "0.2.7-a1", "0.2.7" }) do
+        assert(not welcome:find('["' .. mark .. '"]', 1, true), "Welcome.lua has a What's new entry for " .. mark)
+    end
+    assert(welcome:find('["0.2.6"]', 1, true), "the What's new of 0.2.6 is gone")
+    -- the changelog is still 0.2.6's
+    local changelog = Read("CHANGELOG.md")
+    assert(changelog:match("^(## v[^\r\n]*)") == "## v0.2.6 – 2026-12-02" and not changelog:find("0.2.7", 1, true), "the changelog has a 0.2.7 section")
+    -- /gcr: the main window shows the TOC version ("v" and it)
+    assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
+    local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
+    local ok, err = pcall(function()
+        C_AddOns.GetAddOnMetadata = function(_, field) if field == "Version" then return version end end
+        ns.freshInstall = false
+        for _, before in ipairs({ "0.2.6", "0.2.6-m7", "0.2.6-m6", "0.2.5-a10", "0.2.4", "0.2.3" }) do
             local win = _G.GathercraftWhatsNew
             if win then win:Hide() end
             ns.db.lastVersion = before
             ns.WelcomeOnLogin()
             win = _G.GathercraftWhatsNew
             assert(not (win and win:IsShown()), "a What's new window after " .. before)
-            assert(ns.db.lastVersion == "0.2.6-teilen5", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
+            assert(ns.db.lastVersion == "0.2.7-a1", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
         end
     end)
     local win = _G.GathercraftWhatsNew
@@ -33875,12 +34474,23 @@ step("World map pins 0.2.2 W-B1: the route line on the world map only while the 
         Ride(5)
         assert((W.dup[HEAD] or 0) == d0.head and (W.dup[LINE] or 0) == d0.line,
             ("with the map open %d head and %d line dots were added again while still on the map"):format((W.dup[HEAD] or 0) - d0.head, (W.dup[LINE] or 0) - d0.line))
-        -- the same line every time it is drawn on the open map
+        -- the same line every time it is drawn on the open map ((0.2.6-karte3 (2b)) its world map dots come in portions
+        -- of at most 2 ms a frame: the rest of them put on here, frame after frame, without moving the mock's clock - the
+        -- Terrain T2 steps later in the run cut their frames by the tickers' phase)
+        local function Drain()
+            local RR = ns.RouteRound
+            for _ = 1, 1000 do
+                if RR.qi > #RR.q then break end
+                RR.workFrame = nil
+                RR.Work()
+            end
+            assert(RR.qi > #RR.q, "the line's portions did not end")
+        end
         LINE_PTS = {}
-        ns.RedrawRouteLine()
+        ns.RedrawRouteLine() Drain()
         local first = LINE_PTS
         LINE_PTS = {}
-        ns.RedrawRouteLine()
+        ns.RedrawRouteLine() Drain()
         assert(#first > 0 and #first == #LINE_PTS, ("the line on the open map: %d dots, then %d"):format(#first, #LINE_PTS))
         for i, p in ipairs(first) do assert(p[1] == LINE_PTS[i][1] and p[2] == LINE_PTS[i][2], "the line on the open map moved at dot " .. i) end
         -- closed again: off the world map
@@ -36181,6 +36791,8 @@ end)
 -- by hand, ore nodes to ride to. Recording is off: the pieces are the ones given.
 function WAYS.World(pieces)
     local HBD = LibStub("HereBeDragons-2.0")
+    -- (0.2.7-tests, Codex N2) every world of the ways starts on a beat of its own (see ClockRestart)
+    ClockRestart()
     local Z = 1470
     local W = { Z = Z, w = 5000, h = 3333 }
     local db = ns.db
@@ -36262,6 +36874,7 @@ function WAYS.World(pieces)
         local k = W.keep
         if ns.run then ns.StopRun(true) end
         advance(1)
+        ClockEnd()
         HBD.GetZoneSize, issecretvalue, ns.WaysClock = k.size, k.secret, k.clock
         local ops = select(5, ns.WaysState())
         for kind in pairs(ops) do ops[kind] = nil end
@@ -41944,7 +42557,7 @@ step("Sharing 0.2.5 a10: no text says the ridden ways stay on this computer - th
     local PATHS = "Paths: recording is %s. %d path pieces in %d zones (at most %d), about %d KB in the saved data."
     local NOTE = "New: Gathercraft notes which ways you ride, as small pieces per map square. Later routes can go around obstacles with it. Switch: Options, %s. What it holds: /gcr paths"
     local OLD = { "Only on this computer, nothing is sent. Helps routes later.", "Only node spots are shared. Minimap spots follow once you harvest them.", "Paths: recording is %s. %d path pieces in %d zones (at most %d), about %d KB in the saved data. Only on this computer.", "New: Gathercraft notes which ways you ride, as small pieces per map square - only on this computer, nothing is sent. Later routes can go around obstacles with it. Switch: Options, %s. What it holds: /gcr paths" }
-    local SEND = "Node positions (object, zone, coordinates), a short question for a zone's nodes when you arrive, and the Gathercraft version you run – in the public channel also the ways you rode on earlier days (Options › Sharing › Share ridden ways). Players who receive it can see which character sends it, in the public channel as in your guild. Their Gathercraft keeps up to four reporter names with a spot and a pseudonymous sender code with the reported ways. Nothing else about you or your character. Off with one click."
+    local SEND = "Node positions (object, zone, coordinates), a short question for a zone's nodes when you arrive, and the Gathercraft version you run – in the public channel also the ways you rode on earlier days (Options › Sharing › Share ridden ways). Players who receive it can see which character sends it, in the public channel as in your guild. Their Gathercraft stores reporter names with a spot and derives a pseudonymous sender code for reported ways. Nothing else about you or your character. Off with one click."
     -- (Codex' check of a10, M2) the answer before: it said a code is sent, and "nothing else" - the players get the
     -- character that sends, their Gathercraft keeps reporter names and makes the code itself
     local SEND_BEFORE = "Node positions (object, zone, coordinates), a short question for a zone's nodes when you arrive, and the Gathercraft version you run. In the public channel also the ways you rode on earlier days, with a pseudonymous sender code (Options › Sharing › Share ridden ways). Nothing else about you or your character. Off with one click."
@@ -42330,7 +42943,7 @@ for _,part in ipairs({"format", "identity", "touch", "controls"}) do
     end)
 end
 -- (0.2.5 a3) S4a-2: sending the ways
-for _, part in ipairs({ "passes", "send", "batch", "transitions", "notice", "receive", "ping", "status", "budget", "channel", "origin", "restfirst", "chain", "reload", "frame", "encoder", "foreign", "rebuild", "secret", "heardlog", "keepfree" }) do
+for _, part in ipairs({ "passes", "send", "batch", "transitions", "notice", "receive", "ping", "status", "budget", "channel", "origin", "listonly", "restfirst", "chain", "reload", "frame", "encoder", "foreign", "rebuild", "secret", "heardlog", "keepfree" }) do
     step("S4a-2: " .. part, function()
         assert(loadfile(ROOT .. "/tools/ways_send_test.lua"))()(part, { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note, timers = timers })
     end)
@@ -42484,6 +43097,353 @@ note("MEASURE T2 arrow's end:", ns.WaysCore.ter.tails, "drawings shown,", ns.Way
 -- (0.2.4 a2) how many collects of farm runs were compared with a full collect (see step)
 note("MEASURE collect check:", ns.RouteCollectCheck.checks, "collects compared with a full collect,", ns.RouteCollectCheck.partial,
     "of them by zones,", #ns.RouteCollectCheck.bad, "differed")
+-- (0.2.6-karte3 (2)) near the end of the run, before the last step: its rides and redraws move the mock's clock by
+-- about 20 s - the steps before it (Terrain T2 withdraw and budget cut their frames by the tickers' phase) see it as before
+-- (0.2.6-karte3 (2), Sven's measurement on m4 in Winterspring: a loop of 575 nodes, the world map open, "Whole route" -
+-- 1,605 world map pins, ~1,030 of them the line's, 256 of 8,347 frames over 33 ms, Route longest 41.6 ms; "Next 10
+-- points": 617 pins, 4 of 13,066 frames over 33 ms) (a) the line's world map dots by the zoom: zoomed out at most half
+-- of them, all on the path, no part without dots; the zoom changed: drawn anew by itself; (b) put on the map in portions
+-- of at most 2 ms a frame (the test's clock: 0.02 ms a call), all of them in the end, none after the map closed; (c) the
+-- head's world map dots set anew only for a real change - riding 10 s, the minimap's head goes on as before
+step("Route 0.2.6-karte3 (2): Whole route on the open world map - dots by the zoom (at most half zoomed out, on the path, drawn anew when the zoom changes), put on the map in portions of at most 2 ms a frame, the head's world map dots only for a real change", function()
+    local Z = 1452
+    local P = LibStub("HereBeDragons-Pins-2.0")
+    local keep = { nodes = ns.db.nodes[Z], mode = ns.db.routeMode, len = ns.db.routeLineLength, style = ns.db.routeLineStyle,
+        add = P.AddWorldMapIconWorld, all = P.RemoveAllWorldMapIcons, addM = P.AddMinimapIconWorld, x = player.x, y = player.y,
+        map = player.map, gcs = WorldMapFrame.GetCanvasScale, gc = WorldMapFrame.GetCanvas, dps = debugprofilestop }
+    local LINE, HEAD = "GathercraftRoute", "GathercraftRouteHead"
+    local live, adds, alls, miniHead = {}, { [LINE] = 0, [HEAD] = 0 }, { [LINE] = 0, [HEAD] = 0 }, 0
+    local fake, cost, byFrame = nil, 0.02, {}
+    P.AddWorldMapIconWorld = function(self, ref, icon, inst, x, y, ...)
+        if ref == LINE then
+            live[icon] = { x, y }
+            if fake then
+                fake = fake + cost
+                local f = GetTime()
+                byFrame[f] = (byFrame[f] or 0) + cost
+            end
+        end
+        if adds[ref] then adds[ref] = adds[ref] + 1 end
+        return keep.add(self, ref, icon, inst, x, y, ...)
+    end
+    P.RemoveAllWorldMapIcons = function(self, ref, ...)
+        if ref == LINE then live = {} end
+        if alls[ref] then alls[ref] = alls[ref] + 1 end
+        return keep.all(self, ref, ...)
+    end
+    P.AddMinimapIconWorld = function(self, ref, ...)
+        if ref == HEAD then miniHead = miniHead + 1 end
+        return keep.addM(self, ref, ...)
+    end
+    local SCALE = 4
+    local canvas = { GetWidth = function() return 1002 end, GetHeight = function() return 668 end }
+    WorldMapFrame.GetCanvasScale = function() return SCALE end
+    WorldMapFrame.GetCanvas = function() return canvas end
+    local ok, err = pcall(function()
+        local function vein(x, y) return { id = "o1731", name = "Copper Vein", type = "ore", x = x, y = y, count = 3, last = 1 } end
+        ns.db.nodes[Z] = {}
+        local seed = 7
+        local function rnd() seed = (seed * 1103515245 + 12345) % 2147483648 return seed / 2147483648 end
+        for _ = 1, 300 do table.insert(ns.db.nodes[Z], vein(0.1 + 0.8 * rnd(), 0.1 + 0.8 * rnd())) end
+        ns.db.routeMode, ns.db.routeLineLength, ns.db.routeLineStyle = "loop", "all", nil
+        player.map, player.x, player.y = Z, 0.5, 0.5
+        WORLDMAP.On(Z)
+        ns.StartRun("ore", Z) advance(1)
+        local run = ns.run
+        assert(run and run.loopMode and #run.loop >= 250, "test setup: the loop")
+        local function Registered() local n = 0 for _ in pairs(live) do n = n + 1 end return n end
+        -- the dots on the path (within 5 yd of a part of it) and no part over 4 spacings without one
+        local function OnPath(what, spacing)
+            local path = run.path
+            local pts = {}
+            for icon, at in pairs(live) do if rawget(icon, "tex") and icon.tex.__shown ~= false then pts[#pts + 1] = at end end -- (the dots seen)
+            local function Near(x, y, a, b)
+                local dx, dy = b.wx - a.wx, b.wy - a.wy
+                local l2 = dx * dx + dy * dy
+                local u = l2 > 0 and math.max(0, math.min(1, ((x - a.wx) * dx + (y - a.wy) * dy) / l2)) or 0
+                return math.sqrt((a.wx + u * dx - x) ^ 2 + (a.wy + u * dy - y) ^ 2), u
+            end
+            local stray, gaps = 0, 0
+            for _, at in ipairs(pts) do
+                local best = math.huge
+                for k = 1, #path - 1 do best = math.min(best, (Near(at[1], at[2], path[k], path[k + 1]))) end
+                if best > 5 then stray = stray + 1 end
+            end
+            for k = 1, #path - 1 do
+                local a, b = path[k], path[k + 1]
+                if math.sqrt((b.wx - a.wx) ^ 2 + (b.wy - a.wy) ^ 2) > 4 * spacing then
+                    local has = false
+                    for _, at in ipairs(pts) do
+                        local d, u = Near(at[1], at[2], a, b)
+                        if d <= 5 and u > 0 and u < 1 then has = true break end
+                    end
+                    if not has then gaps = gaps + 1 end
+                end
+            end
+            assert(stray == 0 and gaps == 0, ("%s: %d dots, %d off the path, %d parts over %.0f yd without dots"):format(what, #pts, stray, gaps, 4 * spacing))
+        end
+        -- (a) zoomed in (scale 4: about 1.2 yd a pixel) against zoomed out (0.554: about 9 yd a pixel)
+        ns.RedrawRouteLine() advance(1)
+        local zoomedIn = Registered()
+        OnPath("zoomed in", 25)
+        SCALE = 0.554
+        local a0 = alls[LINE]
+        advance(0.5) -- (the head's tick sees the zoom)
+        local zoomedOut = Registered()
+        assert(alls[LINE] > a0, "the zoom changed: the line was not drawn anew")
+        assert(zoomedOut > 20 and zoomedOut * 2 <= zoomedIn, ("zoomed out %d dots, zoomed in %d - want at most half"):format(zoomedOut, zoomedIn))
+        OnPath("zoomed out", 4 * 4 * 9)
+        -- (b) a whole drawing anew (another look), zoomed in: in portions of at most 2 ms a frame of the test's clock
+        SCALE = 4
+        ns.RedrawRouteLine() advance(1)
+        local want = Registered()
+        fake, byFrame = 0, {}
+        debugprofilestop = function() return fake end
+        ns.db.routeLineStyle = "dots"
+        ns.RedrawRouteLine()
+        local first = Registered()
+        for _ = 1, 120 do advance(1 / 30) end
+        debugprofilestop = keep.dps
+        local most, frames = 0, 0
+        for _, ms in pairs(byFrame) do frames = frames + 1 if ms > most then most = ms end end
+        local all = Registered()
+        assert(all > 200 and first < all, ("test setup: %d dots in the first frame of %d"):format(first, all))
+        assert(most <= 2 + 1e-9 and frames >= 2, ("the drawing: %d frames, the most line work in one %.2f ms - want at most 2 (Codex' M3 of m4c: no call over)"):format(frames, most))
+        -- ... and the map closed half-way: nothing more after it
+        fake = 0
+        debugprofilestop = function() return fake end
+        ns.db.routeLineStyle = nil
+        ns.RedrawRouteLine()
+        assert(Registered() < all, "test setup: the drawing done at once")
+        WorldMapFrame:Hide()
+        local after = adds[LINE]
+        for _ = 1, 30 do advance(1 / 30) end
+        debugprofilestop = keep.dps
+        assert(adds[LINE] == after and Registered() == 0, ("the map closed: %d dots put on it after"):format(adds[LINE] - after))
+        WORLDMAP.On(Z)
+        ns.RedrawRouteLine() advance(1)
+        -- (c) riding 10 s at 7 yd/s, zoomed out: the head's world map dots set anew only every 2 pixels (18 yd) or so
+        SCALE = 0.554
+        advance(1)
+        local tp = assert(run.targetPoint, "no target")
+        local h0, m0 = alls[HEAD], miniHead
+        local W, H = 5000, 3333
+        for _ = 1, 100 do
+            local dx, dy = (tp.node.x - player.x) * W, (tp.node.y - player.y) * H
+            local d = math.sqrt(dx * dx + dy * dy)
+            if d > 30 then player.x, player.y = player.x + dx / d * 0.7 / W, player.y + dy / d * 0.7 / H end
+            advance(0.1)
+        end
+        assert(run.targetPoint == tp, "test setup: the target changed while riding")
+        assert(alls[HEAD] - h0 <= 10, ("riding 10 s: the head's world map dots taken off %d times - want at most 10 (a real change)"):format(alls[HEAD] - h0))
+        assert(miniHead - m0 >= 20, ("riding 10 s: the minimap's head dots put on %d times - it goes on as before"):format(miniHead - m0))
+        ns.StopRun(true)
+    end)
+    debugprofilestop = keep.dps
+    P.AddWorldMapIconWorld, P.RemoveAllWorldMapIcons, P.AddMinimapIconWorld = keep.add, keep.all, keep.addM
+    WorldMapFrame.GetCanvasScale, WorldMapFrame.GetCanvas = keep.gcs, keep.gc
+    if ns.run then ns.StopRun(true) end
+    ns.db.nodes[Z], ns.db.routeMode, ns.db.routeLineLength, ns.db.routeLineStyle = keep.nodes, keep.mode, keep.len, keep.style
+    player.x, player.y, player.map = keep.x, keep.y, keep.map
+    WORLDMAP.Back()
+    if not ok then error(err, 0) end
+end)
+-- (0.2.6-karte3, Codex' check of m4c) M1: with a way of the net shown (S1) the head's tick left before it looked at the
+-- zoom - zoomed out, the whole route kept its dots (Codex: 1,097, not redrawn). M2: thinned, a sample within 6 yd of a
+-- node was dropped - nodes about one spacing apart left the whole connection without a dot (Codex: 16 nodes on a square,
+-- 144 yd apart, 9 yd a pixel: 2,160 yd of way, no dot). M3: the 2 ms a frame held only for even costs - the next call
+-- guessed from the last one, from nothing again when called twice in a frame (Codex: 2.20 and 2.23 ms with a dearer call
+-- now and then). Near the end of the run, as the step (2): it moves the mock's clock.
+step("Route 0.2.6-karte3 (3): Codex' M1-M3 of m4c - the zoom looked at with a way of the net shown; every part of the path between two nodes has a dot when thinned; at most 2 ms a frame also with dearer calls now and then and called twice in a frame", function()
+    local Z = 1452
+    local P = LibStub("HereBeDragons-Pins-2.0")
+    local RR = ns.RouteRound
+    local keep = { nodes = ns.db.nodes[Z], mode = ns.db.routeMode, len = ns.db.routeLineLength, style = ns.db.routeLineStyle,
+        add = P.AddWorldMapIconWorld, all = P.RemoveAllWorldMapIcons, x = player.x, y = player.y, map = player.map,
+        gcs = WorldMapFrame.GetCanvasScale, gc = WorldMapFrame.GetCanvas, dps = debugprofilestop, read = ns.WaysRead,
+        tick = ns.WaysTick, redraw = ns.RedrawRouteLine }
+    local LINE = "GathercraftRoute"
+    local live, redraws = {}, 0
+    local fake, costOf, n, byFrame = nil, nil, 0, {}
+    P.AddWorldMapIconWorld = function(self, ref, icon, inst, x, y, ...)
+        if ref == LINE then
+            live[icon] = { x, y }
+            if fake then
+                n = n + 1
+                local c = costOf(n)
+                fake = fake + c
+                local f = GetTime()
+                byFrame[f] = (byFrame[f] or 0) + c
+            end
+        end
+        return keep.add(self, ref, icon, inst, x, y, ...)
+    end
+    P.RemoveAllWorldMapIcons = function(self, ref, ...)
+        if ref == LINE then live = {} end
+        return keep.all(self, ref, ...)
+    end
+    local SCALE = 4
+    local canvas = { GetWidth = function() return 1002 end, GetHeight = function() return 668 end }
+    WorldMapFrame.GetCanvasScale = function() return SCALE end
+    WorldMapFrame.GetCanvas = function() return canvas end
+    local function Registered() local k = 0 for _ in pairs(live) do k = k + 1 end return k end
+    local function Seen()
+        local out = {}
+        for icon, at in pairs(live) do if rawget(icon, "tex") and icon.tex.__shown ~= false then out[#out + 1] = at end end
+        return out
+    end
+    local function vein(x, y) return { id = "o1731", name = "Copper Vein", type = "ore", x = x, y = y, count = 3, last = 1 } end
+    local ok, err = pcall(function()
+        ns.db.routeMode, ns.db.routeLineLength, ns.db.routeLineStyle = "loop", "all", nil
+        -- ---- M1: a way of the net shown (S1), the target the same; zoomed out and in again
+        ns.db.nodes[Z] = {}
+        local seed = 11
+        local function rnd() seed = (seed * 1103515245 + 12345) % 2147483648 return seed / 2147483648 end
+        for _ = 1, 300 do table.insert(ns.db.nodes[Z], vein(0.1 + 0.8 * rnd(), 0.1 + 0.8 * rnd())) end
+        player.map, player.x, player.y = Z, 0.5, 0.5
+        WORLDMAP.On(Z)
+        ns.StartRun("ore", Z) advance(1)
+        local run = assert(ns.run, "no run")
+        assert(run.loopMode and #run.loop >= 250, "test setup: the loop")
+        RR.workFrame = nil
+        while RR.qi <= #RR.q do RR.workFrame = nil RR.Work() end
+        local dense = Registered()
+        -- the way of the net: S1 says it is shown and the same (its drawer has nothing to do); the line's own drawing
+        -- (when the zoom changed) gets the straight head, as the drawer of the net's dots is not what is looked at here
+        local _, _, wh = ns.RouteWaysHead()
+        wh.at = wh.at or 0
+        local way = { state = "net", straight = false, pub = wh.pub, srev = wh.srev, seg = wh.seg, pos = wh.at }
+        local drawing = false
+        ns.WaysTick = function() end
+        ns.WaysRead = function() if drawing then return nil end return way end
+        ns.RedrawRouteLine = function(...)
+            redraws = redraws + 1
+            drawing = true
+            local r = keep.redraw(...)
+            drawing = false
+            return r
+        end
+        local tp = run.targetPoint
+        SCALE = 0.554
+        advance(0.5)
+        while RR.qi <= #RR.q do RR.workFrame = nil RR.Work() end
+        assert(run.targetPoint == tp, "test setup: the target changed")
+        assert(redraws >= 1 and Registered() * 2 <= dense, ("M1, a way of the net shown, zoomed out: %d redraws, %d dots of %d zoomed in - want drawn anew, at most half"):format(redraws, Registered(), dense))
+        local r0 = redraws
+        SCALE = 4
+        advance(0.5)
+        while RR.qi <= #RR.q do RR.workFrame = nil RR.Work() end
+        assert(redraws > r0 and Registered() == dense, ("M1, zoomed in again: %d redraws, %d dots - want %d"):format(redraws - r0, Registered(), dense))
+        ns.WaysRead, ns.WaysTick, ns.RedrawRouteLine = keep.read, keep.tick, keep.redraw
+        ns.StopRun(true)
+        -- ---- M2: 16 nodes on a square, each about one spacing from the next (Codex' case): every part has a dot
+        SCALE = 0.554
+        local ypp = assert(RR.YardsPerPixel(), "test setup: no yards a pixel")
+        local step = 4 * 4 * ypp -- (the spacing of the default look: LINE_PX dot widths of 4 px)
+        local W, H = 5000, 3333
+        for _, d in ipairs({ step, step - 0.2 }) do
+            ns.db.nodes[Z] = {}
+            local x0, y0 = 0.4, 0.4
+            local pts = {}
+            for k = 0, 3 do pts[#pts + 1] = { x0 + k * d / W, y0 } end
+            for k = 0, 3 do pts[#pts + 1] = { x0 + 4 * d / W, y0 + k * d / H } end
+            for k = 0, 3 do pts[#pts + 1] = { x0 + (4 - k) * d / W, y0 + 4 * d / H } end
+            for k = 0, 3 do pts[#pts + 1] = { x0, y0 + (4 - k) * d / H } end
+            for _, q in ipairs(pts) do table.insert(ns.db.nodes[Z], vein(q[1], q[2])) end
+            player.x, player.y = x0 - 30 / W, y0 - 30 / H
+            ns.StartRun("ore", Z) advance(1)
+            run = assert(ns.run, "no run")
+            ns.RedrawRouteLine()
+            while RR.qi <= #RR.q do RR.workFrame = nil RR.Work() end
+            local seen = Seen()
+            local path, empty, long = run.path, 0, 0
+            for k = 1, #path - 1 do
+                local a, b = path[k], path[k + 1]
+                local len = math.sqrt((b.wx - a.wx) ^ 2 + (b.wy - a.wy) ^ 2)
+                if len > 20 then
+                    long = long + 1
+                    local has = false
+                    for _, at in ipairs(seen) do
+                        local dx, dy = b.wx - a.wx, b.wy - a.wy
+                        local u = ((at[1] - a.wx) * dx + (at[2] - a.wy) * dy) / (len * len)
+                        local ex, ey = a.wx + u * dx - at[1], a.wy + u * dy - at[2]
+                        if u > 0 and u < 1 and math.sqrt(ex * ex + ey * ey) <= 5 then has = true break end
+                    end
+                    if not has then empty = empty + 1 end
+                end
+            end
+            assert(long >= 10 and empty == 0, ("M2, nodes %.1f yd apart, a spacing of %.1f yd: %d of %d parts between two nodes without a dot (%d dots seen)"):format(d, step, empty, long, #seen))
+            ns.StopRun(true)
+        end
+        -- ---- M3: at most 2 ms a frame of the test's clock - even costs, a dearer call now and then, called twice a frame
+        ns.db.nodes[Z] = {}
+        seed = 5
+        for _ = 1, 300 do table.insert(ns.db.nodes[Z], vein(0.1 + 0.8 * rnd(), 0.1 + 0.8 * rnd())) end
+        player.x, player.y = 0.5, 0.5
+        SCALE = 4
+        ns.StartRun("ore", Z) advance(1)
+        while RR.qi <= #RR.q do RR.workFrame = nil RR.Work() end
+        -- (Codex' release check of m7, M3) and the outlier: the profiler moves 0.001 ms at every reading, only the 4th
+        -- call costs 1.55 ms - after it the drawing stood (the dearest call of the job, 1.551 ms, over the 1.5 ms planned:
+        -- no dot of a new frame came; after 120 and after 1,200 frames 4 of 1,118 dots, the driver still shown)
+        for _, case in ipairs({ { "even 0.02 ms", function() return 0.02 end, 0, { 120 } },
+                                { "0.02 ms, each 53rd 0.25 ms", function(i) return i % 53 == 0 and 0.25 or 0.02 end, 0, { 120 } },
+                                { "0.02 ms, each 100th 0.25 ms", function(i) return i % 100 == 0 and 0.25 or 0.02 end, 0, { 120 } },
+                                { "the 4th call 1.55 ms, else 0.02 ms, the profiler 0.001 ms a reading", function(i) return i == 4 and 1.55 or 0.02 end, 0.001, { 120, 1080 } },
+                                -- (Codex' check of the fix 3e7b137) blocks known before and coming again: the first four of
+                                -- every 310 calls 0.8 ms - halving the guess at every frame let 66 cheap ones and a dear one
+                                -- into a frame (2.12 ms); and a first late block, calls 65 to 85 at 0.8 ms (2.08 ms)
+                                { "the first four of every 310 calls 0.8 ms, else 0.02 ms, the profiler 0.001 ms a reading", function(i) return (i - 1) % 310 < 4 and 0.8 or 0.02 end, 0.001, { 120, 1080 } },
+                                { "calls 65 to 85 0.8 ms, else 0.02 ms, the profiler 0.001 ms a reading", function(i) return i >= 65 and i <= 85 and 0.8 or 0.02 end, 0.001, { 120, 1080 } } }) do
+            local tick = case[3]
+            fake, costOf, n, byFrame = 0, case[2], 0, {}
+            debugprofilestop = function() fake = fake + tick return fake end
+            ns.db.routeLineStyle = (ns.db.routeLineStyle == "dots") and "line" or "dots"
+            ns.RedrawRouteLine()
+            RR.Work() -- (called again in the same frame: the budget is the frame's)
+            local done = 0
+            for _, frames in ipairs(case[4]) do
+                for _ = 1, frames do advance(1 / 30) end
+                done = done + frames
+                local all = Registered()
+                -- ((Codex' check of the fix 3e7b137, the gap) the dots on the map counted, not only the queue: all 1,118)
+                assert(all == 1118 and RR.qi > #RR.q and not (RR.driver and RR.driver:IsShown()),
+                    ("M3, %s: after %d frames %d dots on the map, %d waiting, the driver %s - want all 1118, the driver hidden"):format(case[1], done, all,
+                    math.max(0, (#RR.q - RR.qi + 1) / 3), tostring(RR.driver and RR.driver:IsShown())))
+            end
+            debugprofilestop = keep.dps
+            fake = nil
+            local most, frames = 0, 0
+            for _, ms in pairs(byFrame) do frames = frames + 1 if ms > most then most = ms end end
+            assert(frames >= 2 and most <= 2 + 1e-9, ("M3, %s: %d frames, the most line work in one %.2f ms - want at most 2"):format(case[1], frames, most))
+            note("MEASURE karte3 M3", case[1], Registered(), "dots,", frames, "frames, the most", ("%.2f"):format(most), "ms")
+        end
+        ns.StopRun(true)
+    end)
+    debugprofilestop = keep.dps
+    ns.WaysRead, ns.WaysTick, ns.RedrawRouteLine = keep.read, keep.tick, keep.redraw
+    P.AddWorldMapIconWorld, P.RemoveAllWorldMapIcons = keep.add, keep.all
+    WorldMapFrame.GetCanvasScale, WorldMapFrame.GetCanvas = keep.gcs, keep.gc
+    if ns.run then ns.StopRun(true) end
+    ns.db.nodes[Z], ns.db.routeMode, ns.db.routeLineLength, ns.db.routeLineStyle = keep.nodes, keep.mode, keep.len, keep.style
+    player.x, player.y, player.map = keep.x, keep.y, keep.map
+    WORLDMAP.Back()
+    if not ok then error(err, 0) end
+end)
+-- (0.2.6-grenzen1) the higher limits: the sending's day (4,800) and the receiving's 60 s (480) and day (6,000), each
+-- exactly at the limit and one over - at the end, with fair: their days take the mock's clock far on
+step("S4a-2: grenzen", function()
+    assert(loadfile(ROOT .. "/tools/ways_send_test.lua"))()("grenzen", { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note, timers = timers })
+end)
+step("S4a-3: grenzen", function()
+    assert(loadfile(ROOT .. "/tools/ways_receive_test.lua"))()("grenzen", { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note, timers = timers, eventFrames = eventFrames })
+end)
+-- (0.2.6 m4b) S4a-2: the passes in turn (tools/ways_send_test.lua "fair"). The last step: its five days through the
+-- real send tick take 75 minutes of the mock's clock - the steps before it see the clock as they did without it (some of
+-- their rides compare frames whose cut depends on the tickers' phase at the start)
+step("S4a-2: fair", function()
+    assert(loadfile(ROOT .. "/tools/ways_send_test.lua"))()("fair", { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note, timers = timers })
+end)
 io.write("\n--- errors: " .. #errors .. "\n")
 for _, e in ipairs(errors) do io.write("  " .. e .. "\n") end
 io.write("\n--- notable log lines:\n")

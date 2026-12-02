@@ -2,7 +2,7 @@
   <img src="docs/banner.png" alt="Gathercraft – Gather. Route. Profit." width="100%">
 </p>
 
-**New in 0.2.4:** the route line follows the ways you ride · fishing key fix · sync channel waits for General after login. Coming soon: ways shared between players.
+**New in 0.2.6:** shared ways guide your route · routes around steep slopes and deep water · the world map opens without freezing · one key for its nodes.
 
 <h3 align="center"><i>Peacebloom fears you now.</i></h3>
 
@@ -38,7 +38,7 @@
 
 **🗺️ The Map That Never Forgets**
 
-Herbs and ores are recorded the moment you gather them, no setup. On top of that, **16,000+ known herb, ore and chest spawn points** across Kalimdor and the Eastern Kingdoms load as you explore. Spots where Copper *or* Tin can spawn get one pin, harvested nodes fade until they respawn. Chests show on the map only – they never clutter your routes.
+Herbs and ores are recorded the moment you gather them, no setup. On top of that, **16,000+ known herb, ore and chest spawn points** across Kalimdor and the Eastern Kingdoms load as you explore. Spots where Copper *or* Tin can spawn get one pin, harvested nodes fade until they respawn. Chests show on the map only – they never clutter your routes. A small button at the top right of the world map switches its nodes on and off – the minimap stays as it is.
 
 <p align="center"><img src="docs/map.jpg" width="70%" alt="Every node on your map"></p>
 
@@ -70,6 +70,10 @@ Open the auction house and Gathercraft reads every auction (at most once in the 
 
 A forged golden arrow points to your next node with live distance. The farm panel shows nodes gathered, per hour, **gold per hour** and skill points gained. Skip and Stop always one click away.
 
+**⏭️ Skip the whole spot**
+
+Many herbs and veins have several spawn points a few yards apart. **Skip** leaves out the target and the other spawn points within 30 yards of it (or within your arrive distance, if that is larger) for 5 minutes – in Smart and in Loop runs. Spots you saw up on your minimap in the last 3 minutes stay in. Chat tells you how many went.
+
 **🎣 One Key. One Fish. Repeat.**
 
 Bind one key. It equips your pole, applies your best lure, casts, and reels in the bobber. While you fish, the panel shows your catches, catches per hour, gold per hour and how long your lure lasts. Every press is one action – you're always in control. An optional louder splash helps in busy spots.
@@ -80,7 +84,20 @@ A rare walks into view and an announcer roars **"RARE!"**, with a warning across
 
 **🤝 Stronger Together**
 
-Optional node sharing with other Gathercraft players. Guild and friends are trusted instantly; a stranger's node needs confirmations from 3 different players before it counts. In brand-new zones, a node someone else found shows up right away as a grey pin – it joins your routes once confirmed. `/gcr sync` shows who shared what, and where; *Options → Sharing* counts the spots other players sent you.
+Optional node sharing with other Gathercraft players. Guild and friends are trusted instantly; a stranger's node needs confirmations from 3 different characters before it counts. In brand-new zones, a node someone else found shows up right away as a grey pin – it joins your routes once confirmed. `/gcr sync` shows who shared what, and where; *Options → Sharing* counts the spots other players sent you.
+
+**🛤️ Shared ways**
+
+Gathercraft notes the ways you ride as 25-yard steps, so the route line and the arrow can follow real paths. With Sync and the public channel on, it shares the ways you rode on **earlier days** with other Gathercraft players – never today's ways, never in your guild channel, at most 4,800 steps a day. Before a character sends for the first time, it tells you once in chat.
+
+- **Share ridden ways** (Options › Sharing) sends them. A pseudonymous sender code is stored with them, and players in the channel can see which character sends.
+- **Use shared ways** (Options › Sharing) lets ways reported by at least two other characters fill the gaps between your own. Reports can be wrong; your own ways come first.
+- **Where the way is a guess, the line is faint** – on the world map and the minimap. When most of the way to your target is estimated, the run window says so, and the chat asks once per zone and session whether you'd like to ride there and donate your ways.
+- `/gcr ways` shows your own ways, what went out today and what came in; `/gcr ways clear` deletes what came in.
+
+**⛰️ Routes around terrain**
+
+Where no ridden or shared way leads to your target, Gathercraft looks for an estimated way around steep slopes and deep water and draws it faint – the maps, the arrow and the progress follow it. The terrain data was taken offline from the game client; bridges and buildings are not in it yet, so a way may still lead under a bridge or past a cave entrance. Off: Options › Rares & prices › Farm runs › "Route around terrain (estimated)".
 
 **🌍 Every client language**
 
@@ -107,9 +124,9 @@ Then visit the auction house once – the scan starts by itself (or press *Gathe
 | **Skills** | Which nodes gave you skill-ups so far |
 | **Options** | Map & minimap, farm runs, leveling, sharing, rares & prices, fishing, general |
 
-For power users and macros: `/gcr run herb|ore|both` · `/gcr route` *(preview)* · `/gcr loadall` *(whole continent)* · `/gcr help` *(all commands)*
+For power users and macros: `/gcr run herb|ore|both` · `/gcr route` *(preview)* · `/gcr loadall` *(whole continent)* · `/gcr worldpins` *(nodes on the world map on/off)* · `/gcr ways` *(shared ways)* · `/gcr help` *(all commands)*
 
-**Key bindings:** Options › Keybindings › AddOns › Gathercraft *(Fish · Start/stop run · Skip node · Zones window · Questing mode · Find Herbs / Find Minerals)*
+**Key bindings:** Options › Keybindings › AddOns › Gathercraft *(Fish · Start/stop run · Skip node · Zones window · Questing mode · Nodes on the world map · Find Herbs / Find Minerals)*
 
 ## ❓ FAQ
 **"Does it play for me?"**
@@ -122,7 +139,7 @@ No. It shows known spawn points and what you and other players have found. The g
 
 **"Why is a node empty when I get there?"**
 
-Known spawn points are *possible* spawns – not every one is up at the same time. Press Skip and you're on your way to the next.
+Known spawn points are *possible* spawns – not every one is up at the same time. Press Skip and you're on your way to the next spot – the other spawn points right there are left out with it for 5 minutes.
 
 **"Do I need Auctionator?"**
 
@@ -134,7 +151,7 @@ Prices come from your own scan, so they're as fresh as your last visit. Some tra
 
 **"What does sharing send?"**
 
-Node positions (object, zone, coordinates), a short question for a zone's nodes when you arrive, and the Gathercraft version you run – in the public channel also the ways you rode on earlier days (Options › Sharing › Share ridden ways). Players who receive it can see which character sends it, in the public channel as in your guild. Their Gathercraft keeps up to four reporter names with a spot and a pseudonymous sender code with the reported ways. Nothing else about you or your character. Off with one click.
+Node positions (object, zone, coordinates), a short question for a zone's nodes when you arrive, and the Gathercraft version you run – in the public channel also the ways you rode on earlier days (Options › Sharing › Share ridden ways). Players who receive it can see which character sends it, in the public channel as in your guild. Their Gathercraft stores reporter names with a spot and derives a pseudonymous sender code for reported ways. Nothing else about you or your character. Off with one click.
 
 **"Does Gathercraft record where I ride?"**
 
@@ -168,14 +185,19 @@ Gathercraft is **actively developed** – expect **updates every week**. Here's 
 - **Skill plan counts what's in your bags** at its market value
 - **Share your ridden paths** – `/gcr shareways` turns your recorded ways into text you can send through a short form, to help build a path network for everyone
 - **Routes that follow the ways you ride** – the route line and arrow lead along paths you have actually ridden instead of straight across cliffs
+- **Shared ways** – your ways of earlier days go to other Gathercraft players; ways two other characters reported guide your route
+- **Routes around steep slopes and deep water** – estimated from the game's terrain, drawn faint
+- **A faint line where the way is a guess** – ride there and donate your ways
+- **Skip the whole spot** – Skip leaves out the other spawn points right there too
+- **The world map opens without freezing** – and one key switches its nodes
 - One-key fishing with its own panel, RARE! announcer, optional node sharing
 - 10 languages, works in every client language
 
 **🔨 Next up**
 
-- **Ways shared between players automatically** – a path network for every Gathercraft player
-- **Skip a whole group of nearby spots at once**
-- **Lower memory use**
+- **Whole route around terrain** – the whole route around water and mountains, not just the way to your next target
+- **Bridges and buildings** in the terrain
+- **Planning around water** – route planning that avoids water and mountains
 - **A new options window** – every setting explained, pages that scroll, a search box
 - **More spawn points for the new Forever zones** as soon as they are known
 - **Disenchant values**

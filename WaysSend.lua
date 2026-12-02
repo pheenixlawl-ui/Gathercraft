@@ -892,6 +892,19 @@ function S.Sent(msg)
     end
 end
 
+-- (0.2.6 m4b) The passes in turn: the zone that has waited longest first - the one sent the longest ago (its mark: the
+-- day up to which it was sent, saved, so over logins too); a zone never sent before all; the map number only between
+-- equals. Before: the smallest map number with pieces due - 3,000 steps a day in a zone of a small number kept a zone
+-- of a larger one out for good (the day's 2,400 steps went to the small one every day).
+local function Longest(marks)
+    return function(a, b)
+        local ma, mb = marks and marks[a] or -1, marks and marks[b] or -1
+        if ma ~= mb then return ma < mb end
+        return a < b
+    end
+end
+S.Longest = Longest -- (the tests)
+
 -- (0.2.6-teilen1) The order the zones take turns in. Here: the map number. The fair order of 0.2.6-m4b (S.Longest:
 -- the zone that waited longest first) takes its place where it is there - the phases only ask "who is first", and
 -- for the pass that gives its place "who waited shortest": the last in that order.
@@ -1488,7 +1501,10 @@ function S.Heard(text, distribution, sender, localID, name, f5, f6, f9)
     local b = text:byte(1)
     if b ~= 80 and b ~= 87 then return end
     if ns.SyncSenderBlocked(sender) then return end
-    local channel = GetChannelName and GetChannelName("GathercraftSync")
+    -- (0.2.6-kanal1, Codex' check of m4b, M1) the number the sending uses (Sync.lua: GetChannelName's, else the channel
+    -- list's) - before, GetChannelName alone: on /6 only in the list every P and W was dropped as "unknown"
+    local channel = ns.SyncWayChannel and ns.SyncWayChannel()
+    if channel == nil then channel = GetChannelName and GetChannelName("GathercraftSync") end
     -- (0.2.5 a6, S4a-3: a W that ends here is counted by its reason - the guild or another channel, an origin not
     -- known, the own name not known)
     if distribution ~= "CHANNEL" then

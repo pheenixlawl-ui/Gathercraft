@@ -39,7 +39,10 @@ function W.State()
     local public = sync and sync.public == true or false
     local share, use, collector = not db.waysShareOff, not db.waysUseOff, db.waysCollector == true
     local channel
-    if enabled and public and GetChannelName then channel = GetChannelName("GathercraftSync") end
+    -- (0.2.6 m4b) the number as Sync.lua takes it: the game's, else the channel list's
+    if enabled and public and GetChannelName then
+        channel = ns.SyncChannelNumber and ns.SyncChannelNumber() or GetChannelName("GathercraftSync")
+    end
     local joined = not ns.AnySecret("ways channel",channel) and type(channel)=="number" and channel>0
     if owner~=db or state.enabled~=enabled or state.public~=public or state.joined~=joined
         or state.share~=share or state.use~=use or state.collector~=collector then
