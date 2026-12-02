@@ -1581,6 +1581,57 @@ return function(part, env)
             work()
             local q = S.queue[1]
             assert(q and q.later and q.steps == 20, "room to send: the message of the second phase is made at once")
+            -- 6. room for a part: only as many pieces are put together as fit now - 50 to send, 30 of the day left:
+            -- 30 go today, 20 stay in the list and go the next day
+            local e5 = {}
+            for x = 0, 49 do e5[key(x, 2, 5)] = pack(100, 0, TODAY - 5) end
+            local function world5()
+                setup({ [1434] = e5 }, TODAY)
+                for k in pairs(e5) do confirm(1434, k, { B, C }) end
+                look()
+            end
+            world5()
+            ns.db.waysDay = { day = TODAY, steps = S.LIMITS.daySteps - 30 }
+            m = pump()
+            assert(m and m.later and m.steps == 30 and ns.db.waysDay.steps == S.LIMITS.daySteps, "30 steps of the day left, 50 to send: 30 go - " .. tostring(m and m.steps))
+            quiet("the day full after the part")
+            assert(pump() == nil and laterN(1434) == 20, "... and 20 stay in the list")
+            TODAY = TODAY + 1
+            m = pump()
+            assert(m and m.later and m.steps == 20 and laterN(1434) == 0, "the next day: the other 20 go")
+            -- ... and in the window: 200 of 240 steps used, 50 to send - 40 go now, 10 when the window is free
+            world5()
+            e0 = {}
+            for x = 0, 199 do e0[key(x, 5, 5)] = pack(100, 0, TODAY - 5) end
+            ns.db.paths.zones[1436] = { n = 200, e = e0 }
+            t0 = coord + 1000
+            a = pump(t0)
+            assert(a and a.zone == 1436 and not a.later and a.steps == 200, "test setup: one message of 200 steps in the window")
+            m = pump(t0 + 2)
+            assert(m and m.later and m.steps == 40, "200 of 240 steps used, 50 to send: 40 go - " .. tostring(m and m.steps))
+            quiet("the window full after the part")
+            assert(pump(t0 + 3) == nil and laterN(1434) == 10, "... and 10 stay in the list")
+            m = pump(t0 + 70)
+            assert(m and m.later and m.steps == 10, "the window free again: the other 10 go")
+            -- 7. a message holds fewer pieces than are gathered (its bytes): the pieces gathered beyond it do not
+            -- ask for room - three messages of a second phase go in one window while their steps fit
+            local e7, n7 = {}, 0
+            for y = 2, 40, 2 do
+                for x = 0, 500, 37 do
+                    e7[key(x + y % 7, y, (x + y) % 8)] = pack(100, 0, TODAY - 5)
+                    n7 = n7 + 1
+                end
+            end
+            setup({ [1434] = e7 }, TODAY)
+            for k in pairs(e7) do confirm(1434, k, { B, C }) end
+            look()
+            t0 = coord + 1000
+            local m1 = pump(t0)
+            assert(m1 and m1.later, "test setup: a message of the second phase")
+            assert(m1.steps <= 110 and n7 >= 240, ("test setup: a message that holds fewer pieces than are gathered (%d of %d)"):format(m1.steps, n7))
+            local m2 = pump(t0 + 1)
+            assert(m2 and m2.later, ("a second message of the second phase in the same window (the first had %d steps)"):format(m1.steps))
+            assert(m1.steps + m2.steps <= S.LIMITS.windowSteps, "the window's steps")
         end)
 
     else

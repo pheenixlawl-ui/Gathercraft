@@ -468,17 +468,19 @@ S.NewJob = NewJob
 -- written today waits in it. Returns a message or a job; or nil and "more" / "make"; or nil, nil: none may go now.
 -- (0.2.7-teilen6, Codex N1 of 0.2.6-teilen2; F2.2 P1) Not without room to send: a message of a second phase is put
 -- together only when it could go right now. The look through the list begins only with room for a step at all (the
--- window not full of messages or steps, the day's account not full); and the keys gathered become a message only
--- when all of them fit into the window and the day as they are now - until then they wait gathered (the job looks
--- at each of them again). Then nil, "room": nothing is made, nothing moves, the pieces stay in the list. Before, the
--- message was made at once and waited in the queue. It is not made smaller to fit: as a first phase's message,
--- which waits whole for its room. (Room: below the window and the day's account.)
+-- window not full of messages or steps, the day's account not full). Of the keys gathered (up to 240; a message
+-- holds what its bytes allow, often 50 to 80) only as many are handed on as the window and the day have room for
+-- now: the message made of them cannot be larger. The others stay in the list and are gathered again. Fewer than
+-- ROOM_SMALL steps of room, and not all gathered fit: nothing is made (no scraps of messages at the window's edge).
+-- Then nil, "room": nothing moves, the pieces stay in the list. Before, the message was made at once and waited in
+-- the queue. (Room: below the window and the day's account.)
+local ROOM_SMALL = 20
 local Room
 local ADD2 = {}
 local function LaterNext(zone, pass, z, mark, w, h, gen, today, defer, bites)
     local later = pass.later
     if type(later) ~= "table" or #later == 0 then return end
-    if not Room(1, today) then return nil, "room" end
+    if Room(1, today) == 0 then return nil, "room" end
     local lw = laterWalk[zone]
     local ver = restVer[later] or 0
     if not lw or lw.list ~= later then
@@ -526,9 +528,12 @@ local function LaterNext(zone, pass, z, mark, w, h, gen, today, defer, bites)
         end
     end
     if not lw.ready then return end
-    if not Room(lw.n, today) then return nil, "room" end
+    local fit = Room(lw.n, today)
+    if fit == 0 then return nil, "room" end
     if defer then return nil, "make" end
     local keys, values = lw.keys, lw.values
+    -- ((N1) only what fits now: the keys after it stay in the list - gathered again when this message went)
+    for j = lw.n, fit + 1, -1 do values[keys[j]] = nil keys[j] = nil end
     lw.keys, lw.values = {}, {}
     lw.at, lw.n, lw.ready = 1, 0, nil
     if bites then
@@ -1088,11 +1093,18 @@ local function Fits(msg, now, today)
     local msgs, steps = Window(now)
     return msgs < WINDOW_MSGS and steps + msg.steps <= WINDOW_STEPS and DaySteps(today) + msg.steps <= DAY_STEPS
 end
--- ((0.2.7-teilen6, N1) Would a message of n steps fit right now - asked before a second phase's message is put
--- together (LaterNext). The time: the game's, as the coordinator's takes have it (S.now: the tests' coordinator).)
+-- ((0.2.7-teilen6, N1) How many of n steps a message of a second phase may have right now - asked before it is put
+-- together (LaterNext): n when all fit into the window and the day; fewer when only so many fit and they are
+-- ROOM_SMALL at the least; 0 when the window is full of messages or the room is smaller than that.
+-- The time: the game's, as the coordinator's takes have it (S.now: the tests' coordinator).)
 Room = function(n, today)
     local msgs, steps = Window((S.now or GetTime)())
-    return msgs < WINDOW_MSGS and steps + n <= WINDOW_STEPS and DaySteps(today) + n <= DAY_STEPS
+    if msgs >= WINDOW_MSGS then return 0 end
+    local room, day = WINDOW_STEPS - steps, DAY_STEPS - DaySteps(today)
+    if day < room then room = day end
+    if room >= n then return n end
+    if room >= ROOM_SMALL then return room end
+    return 0
 end
 
 local function Drop(why)
