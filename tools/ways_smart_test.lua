@@ -1288,6 +1288,56 @@ return function(part, env)
             local st = W.State()
             assert(st.send and st.useForeign and W.SelfID(), ("test setup: the real state sends and uses shared ways, the own code is known (send %s, use %s, code %s; enabled %s, public %s, joined %s, share %s)"):format(
                 tostring(st.send), tostring(st.useForeign), tostring(W.SelfID()), tostring(st.enabled), tostring(st.public), tostring(st.joined), tostring(st.share)))
+            -- (0.2.6-teilen5) What the times below depend on, counted - the same on every machine: whether the store
+            -- can be read (R.Job, R.Usable - and with it the state and the own sender code, asked at the same place)
+            -- is asked once for a bite of work, not for every key. The due rows side by side, all confirmed: before,
+            -- each of the 2,000 steps taken asked anew (2,000 asks and more); a bite takes 16 steps at the most now.
+            -- (The times alone were not red on the sender before on every machine: 0.32 to 0.40 ms here.)
+            do
+                local e, due = {}, {}
+                for y = 2, 17 do
+                    for x = 0, 499 do
+                        local k = key(x, y, 5)
+                        if y >= 6 and y <= 9 then
+                            e[k] = pack(100, 0, TODAY - 5)
+                            due[#due + 1] = k
+                        else
+                            e[k] = pack(100, 0, TODAY - 50)
+                        end
+                    end
+                end
+                db.paths = { zones = { [1434] = { n = 8000, e = e } } }
+                db.waysPass, db.waysDay, db.waysForeign = nil, nil, nil
+                db.waysShared = { [1434] = TODAY - 20 }
+                R.Reset()
+                S.Reset()
+                for _, k in ipairs(due) do confirm(1434, k, { B, C }) end
+                look()
+                local real = { state = W.State, self = W.SelfID, job = R.Job, usable = R.Usable, confirmed = R.Confirmed }
+                local n = { state = 0, self = 0, job = 0, usable = 0, confirmed = 0 }
+                W.State = function(...) n.state = n.state + 1 return real.state(...) end
+                W.SelfID = function(...) n.self = n.self + 1 return real.self(...) end
+                R.Job = function(...) n.job = n.job + 1 return real.job(...) end
+                R.Usable = function(...) n.usable = n.usable + 1 return real.usable(...) end
+                R.Confirmed = function(...) n.confirmed = n.confirmed + 1 return real.confirmed(...) end
+                local steps, frames = 0, 0
+                local okCount, errCount = pcall(function()
+                    for f = 1, 4000 do
+                        clockAt = clockAt + 1 / 60
+                        S.Frame()
+                        frames = f
+                        if S.LaterAll() >= 2000 then break end
+                    end
+                end)
+                W.State, W.SelfID, R.Job, R.Usable, R.Confirmed = real.state, real.self, real.job, real.usable, real.confirmed
+                assert(okCount, errCount)
+                steps = n.confirmed
+                env.note("MEASURE smart dense asks", ("%d steps taken in %d frames; asked: store busy %d, store readable %d, state %d, own code %d"):format(
+                    steps, frames, n.job, n.usable, n.state, n.self))
+                assert(S.LaterAll() >= 2000 and steps >= 2000, ("test setup: the 2,000 due pieces were looked at and put back (%d put back, %d steps taken)"):format(S.LaterAll(), steps))
+                assert(n.job * 4 <= steps and n.usable * 4 <= steps, ("asked for every key, not once for a bite of work: %d steps taken, the store asked %d and %d times (a quarter of the steps at the most)"):format(
+                    steps, n.job, n.usable))
+            end
             local results = {}
             for series = 1, 2 do
                 for _, case in ipairs({ "all due pieces confirmed", "every third confirmed, W coming" }) do
