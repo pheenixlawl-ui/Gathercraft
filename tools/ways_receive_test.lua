@@ -2392,6 +2392,31 @@ return function(part, env)
             look()
             settle()
             assert(R.stats.taken == 3 and dropped(zero) == "quota 1", ("61 s after the first: %d taken in, dropped %s"):format(R.stats.taken, dropped(zero)))
+            -- c2. (0.2.6-grenzen2, Codex M1 on grenzen1) the same times with 479 steps taken in (240 + 239): the account
+            -- is not full yet when 240 more come 59 s after them, so the look at the account when they came lets them
+            -- wait - only the reservation, at the look 61 s after the first and measured from the time they came, turns
+            -- them away; 240 that came 61 s after the first are taken in
+            begin()
+            zero = drops()
+            comes(row(1434, 0, 5, 240), "Minute479-Forever")
+            comes(row(1434, 0, 6, 239), "Minute479-Forever")
+            look()
+            settle()
+            assert(R.stats.taken == 2 and dropped(zero) == "", ("479 steps: %d taken in, dropped %s"):format(R.stats.taken, dropped(zero)))
+            later(59)
+            comes(row(1434, 0, 7, 240), "Minute479-Forever")
+            later(2)
+            look()
+            assert(R.Waiting() == 1 and dropped(zero) == "",
+                ("479 taken, 240 more that came 59 s after them, when looked at: %d waiting, dropped %s"):format(R.Waiting(), dropped(zero)))
+            settle()
+            assert(R.stats.taken == 2 and dropped(zero) == "quota 1",
+                ("479 taken, the reservation by the time the 240 came: %d taken in, dropped %s"):format(R.stats.taken, dropped(zero)))
+            comes(row(1434, 0, 8, 240), "Minute479-Forever")
+            look()
+            settle()
+            assert(R.stats.taken == 3 and dropped(zero) == "quota 1",
+                ("479 taken, 240 that came 61 s after the first: %d taken in, dropped %s"):format(R.stats.taken, dropped(zero)))
 
             -- 3. a change between a message's coming and the look at it: it never writes
             local function changed(name, change, want, undo)
