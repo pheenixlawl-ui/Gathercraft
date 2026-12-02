@@ -1234,7 +1234,7 @@ return function(part, env)
             all = drain()
             seen, n = keysOf(all)
             assert(n == 49 and mark(1434) == TODAY - 1, ("the size gone while a message was made anew: the 49 go once (%d of 49)"):format(n))
-            -- 10. All the moments at once: the size is gone for `len` calls of the sender (its work's steps and the
+            -- 10. All the moments at once: the size is gone for `len` calls (1, 3, 25) of the sender (its work's steps and the
             -- coordinator's takes, counted through), beginning at every call of a whole run in turn - before, while
             -- and after a message is made, made anew, taken. Whenever it is gone: every piece that may go goes once,
             -- and the zone closes with its mark. Four worlds: a first phase; one with a message made anew (a piece
@@ -1314,7 +1314,7 @@ return function(part, env)
                 local base, steps = driven(wd[2], 0, 0, wd[3])
                 local _, n0 = keysOf(base)
                 assert(n0 >= 99 and mark(1434) == TODAY - 1 and not passOf(1434), ("test setup: %s - %d pieces went, the zone closed"):format(wd[1], n0))
-                for _, len in ipairs({ 1, 3 }) do
+                for _, len in ipairs({ 1, 3, 25 }) do
                     for from = 1, steps do
                         local got = driven(wd[2], from, len, wd[3])
                         local okKeys, _, nn = pcall(keysOf, got)
@@ -2029,13 +2029,15 @@ return function(part, env)
                 end
             end
             assert(#badCuts == 0, ("at least 20 steps or all: %d of %d cuts break it - %s"):format(#badCuts, nCuts, table.concat(badCuts, "; ", 1, math.min(#badCuts, 6))))
-            -- 10. ... and the bytes alone: ways that run down the map. Their chains cross the keys' order - the first W
-            -- of all of them holds whole columns, of the keys in order only the first few (one a column). A message of
-            -- a second phase has 20 steps then all the same: any 20 steps fit into one W (124 bytes at the most).
+            -- 10. ... and the bytes alone: a long way whose chain crosses the keys' order. One way runs down the map
+            -- (60 steps) and on along its lower edge (200): one chain. The first W of the pieces gathered is full of
+            -- it (240 steps) - and holds only the first of the keys in order: the second, a piece of its own in the
+            -- upper row, is not in it. Before, the message was that one step. Now a message of a second phase is not
+            -- made smaller than 20 steps by its bytes: any 20 steps fit into one W (124 bytes at the most).
             local down = {}
-            for x = 10, 50, 10 do
-                for y = 2, 41 do down[key(x, y, 7)] = pack(100, 0, TODAY - 5) end
-            end
+            for y = 2, 61 do down[key(10, y, 7)] = pack(100, 0, TODAY - 5) end
+            for x = 10, 209 do down[key(x, 62, 5)] = pack(100, 0, TODAY - 5) end
+            down[key(300, 2, 5)] = pack(100, 0, TODAY - 5)
             setup({ [1434] = down }, TODAY)
             for kk in pairs(down) do confirm(1434, kk, { B, C }) end
             look()
@@ -2044,7 +2046,7 @@ return function(part, env)
             local _, dn = keysOf(dm, true)
             local least = math.huge
             for i = 1, #dm - 1 do if dm[i].steps < least then least = dm[i].steps end end
-            assert(dn == 200 and not broken and least >= 20, ("ways down the map: every message of the second phase has 20 steps at the least (%s; the smallest %s; %d of 200)"):format(tostring(broken), tostring(least), dn))
+            assert(dn == 261 and not broken and least >= 20, ("a chain across the keys' order: every message of the second phase has 20 steps at the least (%s; the smallest %s; %d of 261)"):format(tostring(broken), tostring(least), dn))
             -- ... and 20 pieces apart from each other in a W of their own, with exactly 20 of the day left
             local t20 = apart(40)
             setup({ [1434] = t20 }, TODAY)
@@ -2053,6 +2055,30 @@ return function(part, env)
             ns.db.waysDay = { day = TODAY, steps = S.LIMITS.daySteps - 20 }
             m = pump()
             assert(m and m.later and m.steps == 20 and #m.text <= 124, "20 pieces apart: one W of 124 bytes at the most - " .. tostring(m and #m.text))
+            -- 11. "All" is said of the list as it was looked through. 25 pieces of the list are put together, all
+            -- that may go; 30 more wait in rest (touched). They may go again and are put back into the list while
+            -- the message waits; then 6 of the 25 are taken out: 19 are not "all" any more - 20 at the least go.
+            -- (In the game a touched piece stays touched for the session; the mark is taken off here by hand.)
+            local t11, hold11 = apart(55), {}
+            setup({ [1434] = t11 }, TODAY)
+            for kk in pairs(t11) do confirm(1434, kk, { B, C }) end
+            for i = 25, 54 do
+                local kk = key(1 + 4 * (i % 50), 2 + math.floor(i / 50), 5)
+                touched[kk], hold11[#hold11 + 1] = true, kk
+            end
+            look()
+            work()
+            q = S.queue[1]
+            assert(q and q.later and q.steps == 25 and #passOf(1434).rest == 30, "test setup: 25 put together, 30 in rest")
+            for _, kk in ipairs(hold11) do touched[kk] = nil end
+            for i = 1, 6 do OPS.out(q.keys[i]) end
+            broken = nil
+            local m11 = send()
+            assert(m11 and m11.later and m11.steps >= 20 and not broken, ("pieces put back while the message waited: %s steps went (%s)"):format(tostring(m11 and m11.steps), tostring(broken)))
+            local all11 = sendAll()
+            all11[#all11 + 1] = m11
+            local _, n11 = keysOf(all11)
+            assert(n11 == 49 and not broken, ("... and all 49 go once (%d)"):format(n11))
         end)
 
     else
