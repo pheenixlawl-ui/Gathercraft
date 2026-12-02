@@ -243,24 +243,46 @@ local function fire(event, ...)
 end
 
 -- ---------------------------------------------------------------- timers
+-- (0.2.7-tests, Codex N2 on m4b) The mock's times are on a grid of a microsecond (the double nearest to a whole number
+-- of microseconds): a time reached by many small steps - a 0.1 s ticker over hours - is the very same number as the
+-- same time reached otherwise, so which of two timers comes first does not hang on how the sums were rounded, nor on
+-- how far the clock had gone before. Two timers at the same time run in the order they were made (table.sort alone
+-- is not stable). (The worlds of the ways have a beat of their own on top: ClockRestart.)
+local function OnGrid(t) return math.floor(t * 1e6 + 0.5) / 1e6 end
 local timers = {}
+local timerSeq = 0
+local function AddTimer(t)
+    timerSeq = timerSeq + 1
+    t.seq = timerSeq
+    timers[#timers + 1] = t
+    return t
+end
 C_Timer = {
-    After = function(s, fn) timers[#timers + 1] = { at = NOW + s, fn = fn } end,
-    NewTicker = function(s, fn) local t = { at = NOW + s, fn = fn, every = s } timers[#timers + 1] = t return { Cancel = function() t.cancelled = true end } end,
-    NewTimer = function(s, fn) local t = { at = NOW + s, fn = fn } timers[#timers + 1] = t return { Cancel = function() t.cancelled = true end } end,
+    After = function(s, fn) AddTimer({ at = OnGrid(NOW + s), fn = fn }) end,
+    NewTicker = function(s, fn) local t = AddTimer({ at = OnGrid(NOW + s), fn = fn, every = s }) return { Cancel = function() t.cancelled = true end } end,
+    NewTimer = function(s, fn) local t = AddTimer({ at = OnGrid(NOW + s), fn = fn }) return { Cancel = function() t.cancelled = true end } end,
 }
+local function TimerFirst(a, b)
+    if a.at ~= b.at then return a.at < b.at end
+    return (a.seq or math.huge) < (b.seq or math.huge)
+end
+-- (the own beat of a world of the ways, see ClockRestart: while it lasts, what the test does after advance() lies
+-- after a frame that came at the very end, never in it)
+local beat, AFTER = nil, 4e-7
 local function advance(seconds)
-    local target = NOW + seconds
+    local target = OnGrid(NOW + seconds)
+    local last
     while true do
-        table.sort(timers, function(a, b) return a.at < b.at end)
+        table.sort(timers, TimerFirst)
         local t = timers[1]
         if not t or t.at > target then break end
         table.remove(timers, 1)
         NOW = t.at
+        last = t.at
         if not t.cancelled then
             local ok, err = pcall(t.fn)
             if not ok then errors[#errors + 1] = "timer: " .. tostring(err) end
-            if t.every then t.at = NOW + t.every timers[#timers + 1] = t end
+            if t.every then t.at = OnGrid(NOW + t.every) timers[#timers + 1] = t end
         end
         -- OnUpdate of visible frames (see updFrames)
         local outer = updAt
@@ -276,7 +298,28 @@ local function advance(seconds)
         end
         updAt = outer
     end
-    NOW = target
+    NOW = (beat and last == target) and (target + AFTER) or target
+end
+
+-- (0.2.7-tests, Codex N2 on m4b) A beat of its own for the worlds of the ways (WAYS.World), whose steps compare
+-- frames. A frame of the mock is a moment a timer runs at (the OnUpdate of the visible frames runs after it; S1 knows
+-- a frame by GetTime()): how many frames a second had, hung on how the tickers made before happened to lie to each
+-- other - on what ran before the step and when the run began. Now: every ticker running starts its beat afresh, its
+-- next turn one period and BEAT_PHASE from now (a fixed odd part of a second: its turns do not fall on the round
+-- times a step moves the clock to); a timer of the world's own makes a frame every BEAT seconds from BEAT_PHASE on;
+-- and what the test does after advance() lies after a frame at the very end, never in it. ClockEnd() at the
+-- world's end.
+local BEAT, BEAT_PHASE = 1 / 32, 0.0123
+local function ClockEnd()
+    if beat then beat.cancelled = true end
+    beat = nil
+end
+local function ClockRestart()
+    ClockEnd()
+    for _, t in ipairs(timers) do
+        if t.every and not t.cancelled then t.at = OnGrid(NOW + BEAT_PHASE + t.every) end
+    end
+    beat = AddTimer({ at = OnGrid(NOW + BEAT_PHASE), every = BEAT, fn = function() end })
 end
 
 -- ---------------------------------------------------------------- map / player
@@ -36519,6 +36562,8 @@ end)
 -- by hand, ore nodes to ride to. Recording is off: the pieces are the ones given.
 function WAYS.World(pieces)
     local HBD = LibStub("HereBeDragons-2.0")
+    -- (0.2.7-tests, Codex N2) every world of the ways starts on a beat of its own (see ClockRestart)
+    ClockRestart()
     local Z = 1470
     local W = { Z = Z, w = 5000, h = 3333 }
     local db = ns.db
@@ -36600,6 +36645,7 @@ function WAYS.World(pieces)
         local k = W.keep
         if ns.run then ns.StopRun(true) end
         advance(1)
+        ClockEnd()
         HBD.GetZoneSize, issecretvalue, ns.WaysClock = k.size, k.secret, k.clock
         local ops = select(5, ns.WaysState())
         for kind in pairs(ops) do ops[kind] = nil end
