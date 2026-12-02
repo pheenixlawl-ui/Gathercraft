@@ -67,6 +67,8 @@ local Wrap = ns.PerfWrap or function(_, fn) return fn end
 --   What rest holds takes its step as any piece when it may go again; and
 --   the rest of a pass in its second phase is first work - looked at before
 --   any second phase's message.
+--   (0.2.6-teilen5) Also the rest of a second-phase pass that rests without
+--   a place: only its rest is looked through, the pass rests on.
 --   The state, the own sender code and whether the store can be read are
 --   asked once for a bite of work, not for every key.
 ---------------------------------------------------------------------------
@@ -1742,6 +1744,15 @@ local function Work(budget)
             local zone = list[i]
             if passes[zone] and #passes[zone].rest > 0 and not run.seen[-zone] then run.list[#run.list + 1] = -zone end
         end
+        -- ((0.2.6-teilen5) ... and the rest of a pass in its second phase that RESTS (it gave its place): what may
+        -- go again there is first work as well. Only its rest is looked through - the pass keeps resting, its
+        -- pieces put back wait for a place. (A pass set aside for its zone's size is not looked at.)
+        local more = {}
+        for zone, pass in pairs(passes) do
+            if pass.resting and not pass.nogrid and pass.phase == 2 and #pass.rest > 0 and not run.seen[-zone] then more[#more + 1] = zone end
+        end
+        table.sort(more, Turn(Marks(false)))
+        for _, zone in ipairs(more) do run.list[#run.list + 1] = -zone end
         for i = nFirst + 1, #list do
             local zone = list[i]
             if not run.seen[zone] then run.list[#run.list + 1] = zone end
