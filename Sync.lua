@@ -96,7 +96,7 @@ local channelID
 -- before the queue's next turn. The guild's messages do not belong to a join.
 local channelGen = 0
 local rate = {}               -- sender -> { start, count }
-local lastQuery = {}          -- mapID -> time (kept in the saved data: a /reload doesn't ask again)
+local lastQuery = {}          -- mapID -> time, the guild's "g"..mapID -> time (kept in the saved data: a /reload doesn't ask again)
 local answering = {}          -- mapID -> our answer to a zone question, from the question to its last packet (see OnQuery)
 local answeredAt = {}         -- mapID -> time we last answered a query for it
 local heardQuery = {}         -- mapID -> time someone else asked for it in the channel
@@ -630,10 +630,27 @@ local function ShareHarvest(mapID, node)
     SendNodes(mapID, { node }, Targets())
 end
 
+-- (0.2.6-kanal2, Codex' check of kanal1, R2-M1) The pause after a zone question is kept per recipient: the channel's
+-- under the zone's number (as before, also in the saved data), the guild's under "g" and the number. Before, one pause
+-- for both: the login's question and its public catch-up wait a moment each, and when the catch-up went first, the
+-- login's question found the zone asked and never reached the guild; another player's public question kept the guild
+-- quiet too. Now a question books only the recipients it was meant for.
+local function QueryKey(mapID, t) return t == "GUILD" and ("g" .. mapID) or mapID end
+local function QueryDue(mapID, t) return time() - (lastQuery[QueryKey(mapID, t)] or 0) >= QUERY_COOLDOWN end
+-- the recipients a question for the zone goes to now: the ones there are (only the one asked, if so) whose pause is over
+local function QueryTargets(mapID, only)
+    local out = {}
+    for _, t in ipairs(Targets()) do
+        if (not only or t == only) and QueryDue(mapID, t) then out[#out + 1] = t end
+    end
+    return out
+end
+
 -- Pull: ask who knows more nodes for a zone than we do
 local function QueryZone(mapID, now, only)
     if not DB().enabled or not mapID then return end
-    if time() - (lastQuery[mapID] or 0) < QUERY_COOLDOWN then return end
+    -- (no recipient whose pause is over - also not one still to come, the channel after the login: nothing to ask)
+    if not (QueryDue(mapID, only or "CHANNEL") or (not only and QueryDue(mapID, "GUILD"))) then return end
     -- a moment later: when many log in at once (launch, a megaserver), the
     -- first one asks and the others just listen to the answers
     if not now then
@@ -641,11 +658,12 @@ local function QueryZone(mapID, now, only)
         return
     end
     local heard = time() - (heardQuery[mapID] or 0) < QUERY_HEARD
-    -- Not in the public channel yet (e.g. right after login): don't use up the
-    -- cooldown, JoinChannel asks again once we are in
-    if not DB().public or (channelID and channelID > 0) then
-        lastQuery[mapID] = time()
-    end
+    -- the recipients now: the channel only once we are in it (not in it yet, e.g. right after the login: its pause is
+    -- not used up, the catch-up asks once we are in); each one's pause begins - the channel's also when another
+    -- player's question keeps it quiet (its answers reach us), the guild's never by that
+    local targets = QueryTargets(mapID, only)
+    if #targets == 0 then return end
+    for _, t in ipairs(targets) do lastQuery[QueryKey(mapID, t)] = time() end
     -- Count only what sync can add: nodes beyond the known spawn points
     local known = 0
     for _, n in ipairs(ns.db.nodes[mapID] or {}) do
@@ -654,9 +672,9 @@ local function QueryZone(mapID, now, only)
             known = known + 1
         end
     end
-    for _, t in ipairs(Targets()) do
+    for _, t in ipairs(targets) do
         -- the channel's answers to someone else's question reach us anyway; (0.2.6-kanal1) `only`: the one target asked
-        if not (heard and t == "CHANNEL") and (not only or t == only) then
+        if not (heard and t == "CHANNEL") then
             Enqueue(("Q:%d:%d"):format(mapID, known), t)
         end
     end
@@ -1590,7 +1608,7 @@ local function QueryRouteZones(mapIDs)
     local here = ns.PlayerMap()
     local n = 0
     for _, mapID in ipairs(mapIDs) do
-        if mapID ~= here and time() - (lastQuery[mapID] or 0) >= QUERY_COOLDOWN and n < ROUTE_QUERY_MAX then
+        if mapID ~= here and #QueryTargets(mapID) > 0 and n < ROUTE_QUERY_MAX then
             n = n + 1
             C_Timer.After(n * ROUTE_QUERY_GAP, function() QueryZone(mapID) end)
         end

@@ -620,7 +620,7 @@ S.Wrap = Wrap
 --   the prefix GathercraftW into the public Sync channel - never the guild,
 --   never under Gathercraft.
 --   Limits per client: in the last 60 s (sliding, GetTime) 3 messages and
---   240 steps at the most; 2,400 steps a day (waysDay = {day, steps}, saved
+--   240 steps at the most; 4,800 steps a day (waysDay = {day, steps}, saved
 --   - over /reload). A message goes only when it fits into both; it never
 --   has more than 240 steps. At most 10 messages made and waiting.
 --   Success is only the success value of the result (Enum, where there is
@@ -635,7 +635,8 @@ S.Wrap = Wrap
 --   moved for it). A piece that fails goes into rest, the message is made
 --   anew without it.
 ---------------------------------------------------------------------------
-local WINDOW, WINDOW_MSGS, WINDOW_STEPS, DAY_STEPS = 60, 3, 240, 2400
+-- (0.2.6-grenzen1, 02.12.2026) the day's steps 4,800 (were 2,400); the window unchanged
+local WINDOW, WINDOW_MSGS, WINDOW_STEPS, DAY_STEPS = 60, 3, 240, 4800
 local RETRY_WAIT, FAIL_PAUSE, FAIL_MAX = 30, 600, 3
 local PREFIX = "GathercraftW"
 S.PREFIX = PREFIX

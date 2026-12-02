@@ -289,17 +289,17 @@ return function(part, env)
                 w = ways()
                 assert(#w == 4 and w[4].t - t1 >= 60, "the fourth message did not go after the first left the window")
 
-                -- 3. the day's account: 2,400 steps; kept over /reload (S.Reset); another day: anew
+                -- 3. the day's account: 4,800 steps (0.2.6-grenzen1; was 2,400); kept over /reload (S.Reset); another day: anew
                 out = {}
                 e = {}
                 for x = 0, 19 do e[key(x, 2, 5)] = pack(100, 0, today - 5) end
                 pieces({ [1434] = e })
-                db.waysDay = { day = today, steps = 2390 }
+                db.waysDay = { day = today, steps = 4790 }
                 advance(70)
-                assert(#ways() == 0, "a message over the day's 2,400 steps went")
+                assert(#ways() == 0, "a message over the day's 4,800 steps went")
                 S.Reset()
                 advance(70)
-                assert(#ways() == 0 and db.waysDay.steps == 2390, "the day's account is lost over /reload")
+                assert(#ways() == 0 and db.waysDay.steps == 4790, "the day's account is lost over /reload")
                 local keepToday = ns.PathsToday
                 ns.PathsToday = function() return today + 1 end
                 advance(10)
@@ -487,12 +487,77 @@ return function(part, env)
         ns.db.sync.enabled, ns.db.sync.public = keepEnabled, keepPublic
         restore()
         assert(ok, err)
+    elseif part == "grenzen" then
+        -- (0.2.6-grenzen1) The day's limit of the sending: 4,800 steps - exactly at it a message goes, one step over it
+        -- does not; the window (3 messages, 240 steps in 60 s) unchanged. Through Sync.lua's send tick.
+        local advance = env.advance
+        local out = {}
+        local keepSend, keepState, keepEnabled, keepPublic = C_ChatInfo.SendAddonMessage, W.State, ns.db.sync.enabled, ns.db.sync.public
+        local state = { send = true, generation = 1, enabled = true, public = true, joined = true, share = true }
+        local ok, err = pcall(function()
+            advance(80)
+            C_ChatInfo.SendAddonMessage = function(prefix, msg, chan, target)
+                out[#out + 1] = { prefix = prefix, msg = msg }
+                return 0
+            end
+            local db = ns.db
+            local sync = db.sync
+            local keepPaths, keepPass, keepShared, keepDay = db.paths, db.waysPass, db.waysShared, db.waysDay
+            local today = ns.PathsToday()
+            local function ways()
+                local n = 0
+                for _, o in ipairs(out) do if o.prefix == S.PREFIX then n = n + 1 end end
+                return n
+            end
+            local function pieces(n, steps)
+                local e = {}
+                for x = 0, n - 1 do e[key(x, 2, 5)] = pack(100, 0, today - 5) end
+                db.paths = { zones = { [1434] = { n = n, e = e } } }
+                db.waysPass, db.waysShared = nil, nil
+                db.waysDay = { day = today, steps = steps }
+                S.Reset()
+            end
+            ns.PathsGrid = function(id) if id >= 1434 and id <= 1437 then return 512, 32 end end
+            W.State = function() return state end
+            W.WasTouched = function(_, k) return touched[k] == true end
+            sync.enabled, sync.public = true, true
+            local fails = {}
+            local function check(c, t) if not c then fails[#fails + 1] = t end end
+            local inner, innerErr = pcall(function()
+                check(S.LIMITS.daySteps == 4800, "the day's limit: " .. tostring(S.LIMITS.daySteps) .. " (wanted 4,800)")
+                check(S.LIMITS.windowMsgs == 3 and S.LIMITS.windowSteps == 240 and S.LIMITS.window == 60, "the window changed")
+                -- 20 pieces beside 4,780: exactly 4,800 - it goes
+                out = {}
+                pieces(20, 4780)
+                advance(70)
+                check(ways() == 1 and db.waysDay.steps == 4800, ("20 beside 4,780: %d messages, %d steps"):format(ways(), db.waysDay.steps))
+                check(S.Why(GetTime()) == "day", "at 4,800 the sending does not say 'day': " .. tostring(S.Why(GetTime())))
+                -- 21 pieces beside 4,780: 4,801 - nothing goes
+                out = {}
+                pieces(21, 4780)
+                advance(70)
+                check(ways() == 0 and db.waysDay.steps == 4780, ("21 beside 4,780: %d messages, %d steps"):format(ways(), db.waysDay.steps))
+                check(S.Why(GetTime()) ~= "day", "at 4,780 the sending says 'day'")
+            end)
+            db.paths, db.waysPass, db.waysShared, db.waysDay = keepPaths, keepPass, keepShared, keepDay
+            S.Reset()
+            if not inner then error(innerErr, 0) end
+            assert(#fails == 0, #fails .. " case(s) wrong:\n" .. table.concat(fails, "\n"))
+        end)
+        C_ChatInfo.SendAddonMessage, W.State = keepSend, keepState
+        ns.db.sync.enabled, ns.db.sync.public = keepEnabled, keepPublic
+        restore()
+        W.State()
+        assert(ok, err)
     elseif part == "fair" then
         -- (0.2.6 m4b) The passes in turn: the zone that has waited longest goes first - the one sent the longest ago (its
         -- mark, saved: over logins too), a zone never sent before all. Before: the smallest map number with pieces due -
         -- who rides more than 2,400 steps a day in a zone of a small number kept a zone of a larger one out for good.
         -- 3,000 new steps a day in zone 1434, zone 1437 with 1,000 pieces of ten days ago: 1437 goes within a few days.
         -- The day's limit (2,400) and the sending itself unchanged. Through Sync.lua's send tick and the work frame.
+        -- (0.2.6-grenzen1, Codex' V5 of teilen2) With 4,800 a day 3,000 new steps did not tell the right order from the
+        -- map number's: now 6,000 due steps a day in a rotating set of at most 8,000 in the zone (500 x 16 squares), the
+        -- day's account checked on every day against the limit; 21 minutes a day (4,800 at 240 a minute).
         local advance = env.advance
         local out = {}
         local keepSend, keepState, keepEnabled, keepPublic = C_ChatInfo.SendAddonMessage, W.State, ns.db.sync.enabled, ns.db.sync.public
@@ -530,8 +595,8 @@ return function(part, env)
                 local firstBig
                 for d = 1, 5 do
                     -- yesterday's 3,000 new steps in the small zone
-                    for _ = 1, 3000 do
-                        small[key(row % 500, math.floor(row / 500) % 20, 5)] = pack(100, 0, day - 1)
+                    for _ = 1, 6000 do
+                        small[key(row % 500, math.floor(row / 500) % 16, 5)] = pack(100, 0, day - 1)
                         row = row + 1
                     end
                     local n = 0
@@ -541,10 +606,10 @@ return function(part, env)
                     state.generation = state.generation + 1
                     -- (every other day a new session, as at a login: the order holds over it - the marks are saved)
                     if d % 2 == 0 then S.Reset() end
-                    advance(900) -- (15 minutes: the day's 2,400 steps go in 10)
+                    advance(1260) -- (21 minutes: the day's 4,800 steps go in 20)
                     if not firstBig and ways(1437) > 0 then firstBig = d end
                     -- (0.2.6-kanal1, Codex' check of m4b) the day's limit every day, not only on the last
-                    assert(db.waysDay and db.waysDay.steps <= 2400, ("day %d: %s steps, over 2,400"):format(d, tostring(db.waysDay and db.waysDay.steps)))
+                    assert(db.waysDay and db.waysDay.steps <= S.LIMITS.daySteps, ("day %d: %s steps, over %d"):format(d, tostring(db.waysDay and db.waysDay.steps), S.LIMITS.daySteps))
                     day = day + 1
                 end
                 assert(firstBig and firstBig <= 3, ("zone 1437 (old pieces) not sent within 3 days - first on day %s; zone 1434 %d messages, 1437 %d"):format(
@@ -924,7 +989,7 @@ return function(part, env)
                 local e = {}
                 for y = 0, 39 do for x = 0, 199 do e[key(x, y, 5)] = old end end
                 db.paths = { zones = { [1435] = { n = 8000, e = e } } }
-                db.waysShared, db.waysDay = nil, { day = today, steps = 2400 } -- (the day full: only the sorting works)
+                db.waysShared, db.waysDay = nil, { day = today, steps = S.LIMITS.daySteps } -- (the day full: only the sorting works)
                 db.waysPass = nil
                 S.Reset()
             end
@@ -1650,7 +1715,7 @@ return function(part, env)
             for y = 0, 39 do for x = 0, 199 do e[key(x, y, 5)] = pack(100, 0, today - 5) end end
             setup({ [1435] = e }, today)
             ns.PathsGrid = function(id) if id == 1435 then return 512, 64 end end
-            ns.db.waysDay = { day = today, steps = 2400 } -- (the day full: the sorting is the frames' work)
+            ns.db.waysDay = { day = today, steps = S.LIMITS.daySteps } -- (the day full: the sorting is the frames' work)
             W.State = function() return state end
             local t, step, reads = 0, 0.08, 0
             -- (dearAt: the reading after which the clock goes on by dear - the bite that begins then is that long)
@@ -2529,11 +2594,12 @@ return function(part, env)
                 end
             end
             S.Frame, S.Take = realFrame, realTake
-            assert(count(sent) == 8000 and again == 1 and days >= 4,
+            -- (0.2.6-grenzen1: 8,000 steps take as many days as the day's limit asks - 4 with 2,400, 2 with 4,800)
+            assert(count(sent) == 8000 and again == 1 and days >= math.ceil(8000 / S.LIMITS.daySteps),
                 ("8,000 pieces: %d sent, the changed one %d times again, %d days (pass %s, rest %s, mark %s, today %d, why %s)"):format(count(sent), again, days,
                 tostring(db.waysPass and db.waysPass[1435] and db.waysPass[1435].cursor), tostring(db.waysPass and db.waysPass[1435] and #db.waysPass[1435].rest),
                 tostring(db.waysShared and db.waysShared[1435]), day - today, tostring((S.Why(GetTime())))))
-            for d, steps in pairs(perDay) do assert(steps <= 2400, ("day %d: %d steps"):format(d, steps)) end
+            for d, steps in pairs(perDay) do assert(steps <= S.LIMITS.daySteps, ("day %d: %d steps"):format(d, steps)) end
             -- the sliding 60 s, over every minute boundary of the run: 3 messages and 240 steps at the most
             for i, m in ipairs(list) do
                 local msgs, steps = 0, 0
@@ -2586,7 +2652,7 @@ return function(part, env)
             db.paths.zones[1435].n = 8100
             day = day + 1
             ns.PathsToday = function() return day end
-            db.waysDay = { day = day, steps = 2400 }
+            db.waysDay = { day = day, steps = S.LIMITS.daySteps }
             for _ = 1, 30 do
                 if #S.queue > 0 then break end
                 advance(1)

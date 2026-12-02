@@ -22282,6 +22282,107 @@ step("Sync 0.2.6 kanal1: one join for every way in, the events kept while a numb
     advance(10)
     if not ok then error(err, 0) end
 end)
+-- (0.2.6-kanal2, Codex' check of kanal1, R2-M1) The login's zone question and its public catch-up each wait a moment of
+-- their own; they shared one 10-minute pause for the zone, whatever they reached. When the catch-up went first, the
+-- login's question found the zone asked and never reached the guild. Now every recipient has its own pause: exactly one
+-- Q to each recipient that may be asked, in both orders of the two timers; another player's public question only keeps
+-- the channel quiet, never the guild. The moments are set through math.random (QUERY_JITTER 15 s).
+step("Sync 0.2.6 kanal2: the login's zone question and its public catch-up - one Q to the guild and one to the channel in both orders of their moments; another player's public question does not use up the guild's", function()
+    local keep = { chan = GetChannelName, join = JoinTemporaryChannel, leave = LeaveChannelByName, list = GetChannelList,
+        server = EnumerateServerChannels, guild = IsInGuild, send = C_ChatInfo.SendAddonMessage, print = ns.Print, random = math.random,
+        public = ns.db.sync.public, enabled = ns.db.sync.enabled, lastQuery = ns.db.sync.lastQuery }
+    local sync
+    for f in pairs(eventFrames.PLAYER_LOGIN or {}) do
+        if eventFrames.CHAT_MSG_ADDON and eventFrames.CHAT_MSG_ADDON[f] and eventFrames.ZONE_CHANGED_NEW_AREA and eventFrames.ZONE_CHANGED_NEW_AREA[f] then
+            sync = f
+        end
+    end
+    assert(sync, "test setup: the Sync module's frame")
+    local listed, qs, moments = {}, {}, {}
+    local ok, err = pcall(function()
+        GetChannelList = function()
+            local ids = {}
+            for name, id in pairs(listed) do ids[#ids + 1] = { id, name } end
+            table.sort(ids, function(a, b) return a[1] < b[1] end)
+            local t = {}
+            for _, x in ipairs(ids) do t[#t + 1], t[#t + 2], t[#t + 3] = x[1], x[2], false end
+            return unpack(t)
+        end
+        EnumerateServerChannels = function() return "General", "Trade", "LocalDefense", "LookingForGroup" end
+        GetChannelName = function(name)
+            if name == "GathercraftSync" and listed.GathercraftSync then return listed.GathercraftSync, name end
+            return 0
+        end
+        local function Comes(name, id)
+            listed[name] = id
+            fire("CHAT_MSG_CHANNEL_NOTICE", "YOU_JOINED", "", "", id .. ". " .. name, "", "", 0, id, name)
+            fire("CHANNEL_UI_UPDATE")
+        end
+        JoinTemporaryChannel = function() end
+        LeaveChannelByName = function(name) if name == "GathercraftSync" then listed.GathercraftSync = nil end end
+        IsInGuild = function() return true end
+        ns.Print = function() end
+        -- the moments of the zone questions, in the order they are drawn (then 0.5)
+        math.random = function(a, b)
+            if a == nil and #moments > 0 then return table.remove(moments, 1) end
+            if a == nil then return keep.random() end
+            if b == nil then return keep.random(a) end
+            return keep.random(a, b)
+        end
+        C_ChatInfo.SendAddonMessage = function(prefix, text, chan, target)
+            if prefix == "Gathercraft" and type(text) == "string" and text:match("^Q:" .. ns.PlayerMap() .. ":") then qs[#qs + 1] = chan end
+            return keep.send(prefix, text, chan, target)
+        end
+        local function Login(plan, draws)
+            slash("sync off")
+            advance(30) -- (what waits from the steps before goes out before the counting begins)
+            listed = {}
+            ns.db.sync.enabled, ns.db.sync.public = true, true
+            ns.db.sync.lastQuery = {}
+            for k in pairs(qs) do qs[k] = nil end
+            moments = {}
+            for i, d in ipairs(draws) do moments[i] = d / 15 end
+            sync.__scripts.OnEvent(sync, "PLAYER_LOGIN")
+            for i = 1, 600 do -- (150 s)
+                advance(0.25)
+                if plan[i * 0.25] then plan[i * 0.25]() end
+            end
+            local n = { CHANNEL = 0, GUILD = 0 }
+            for _, c in ipairs(qs) do n[c] = (n[c] or 0) + 1 end
+            return n
+        end
+        local zones = function() Comes("General", 1) Comes("Trade", 2) Comes("LocalDefense", 3) Comes("Services", 4) Comes("TradeLocal", 5) end
+        local fails = {}
+        local function case(what, plan, draws, wantC, wantG)
+            local n = Login(plan, draws)
+            if n.CHANNEL ~= wantC or n.GUILD ~= wantG then
+                fails[#fails + 1] = ("%s: %d public, %d guild (wanted %d, %d)"):format(what, n.CHANNEL, n.GUILD, wantC, wantG)
+            end
+        end
+        local at12 = { [3] = zones, [12] = function() Comes("GathercraftSync", 6) end }
+        -- the login's question at 10 s (no number yet: the guild), the catch-up at 14 s (the channel)
+        case("/6 at 12 s, the login's question waits 13.5 s, the catch-up 0.15 s", at12, { 13.5, 0.15 }, 1, 1)
+        case("/6 at 12 s, both wait 0.15 s", at12, { 0.15, 0.15 }, 1, 1)
+        case("/6 at 12 s, the login's question waits 0.15 s, the catch-up 13.5 s", at12, { 0.15, 13.5 }, 1, 1)
+        case("/6 at 100 s, both wait 0.15 s", { [3] = zones, [100] = function() Comes("GathercraftSync", 6) end }, { 0.15, 0.15 }, 1, 1)
+        -- another player's public question for the zone at 13 s: the channel stays quiet, the guild is asked
+        local heard = { [3] = zones, [12] = function() Comes("GathercraftSync", 6) end,
+            [13] = function() fire("CHAT_MSG_ADDON", "Gathercraft", ("Q:%d:0"):format(ns.PlayerMap()), "CHANNEL", "Other-Forever", "", 0, 6, "GathercraftSync", 0) end }
+        case("another player's public question at 13 s, the login's question waits 13.5 s, the catch-up 0.15 s", heard, { 13.5, 0.15 }, 0, 1)
+        case("another player's public question at 13 s, both wait 0.15 s", heard, { 0.15, 0.15 }, 0, 1)
+        -- (no guild: one public question, as in kanal1)
+        IsInGuild = function() return false end
+        case("no guild, /6 at 12 s, the login's question waits 13.5 s, the catch-up 0.15 s", at12, { 13.5, 0.15 }, 1, 0)
+        assert(#fails == 0, #fails .. " case(s) wrong:\n" .. table.concat(fails, "\n"))
+    end)
+    GetChannelName, JoinTemporaryChannel, LeaveChannelByName = keep.chan, keep.join, keep.leave
+    GetChannelList, EnumerateServerChannels, IsInGuild = keep.list, keep.server, keep.guild
+    C_ChatInfo.SendAddonMessage, ns.Print, math.random = keep.send, keep.print, keep.random
+    ns.db.sync.enabled, ns.db.sync.public, ns.db.sync.lastQuery = keep.enabled, keep.public, keep.lastQuery
+    slash("sync on")
+    advance(10)
+    if not ok then error(err, 0) end
+end)
 -- (0.2.4 a21, order 2026-11-28_claude_auftrag_0.2.4-a21; Sven's live test with a20, 28.11.) GathercraftSync on /1 from
 -- an older version: the game keeps a channel of one's own over the logout and joins it at the login itself, before
 -- General; Gathercraft sees "in it already" and joins nothing (a18). Now that is seen - once a zone channel is in the
@@ -33351,6 +33452,9 @@ end)
 -- 0.2.6-kanal1 for Codex' check of 0.2.6-m4b: one join for every way in, the login's public question when the number comes, a membership only in the list, the ways' receiving on the sending's number.
 -- 0.2.6-m5 for dev-0.2.6-kanal (0.2.6-kanal1) merged into dev-0.2.6 on 0.2.6-m4c.
 -- 0.2.6-m6 for dev-0.2.6-karte3 (Codex' M1-M3 of 0.2.6-m4c: the zoom with a way of the net, no bare part when thinned, a reserve in the 2 ms) merged into dev-0.2.6 on 0.2.6-m5.
+-- 0.2.6-kanal2 for Codex' check of 0.2.6-kanal1: the pause after a zone question per recipient (R2-M1).
+-- 0.2.6-grenzen1 for more limit in 0.2.6: 4,800 sent a day, 480 in 60 s and 6,000 a day received (the smart sharing goes to 0.2.7).
+-- 0.2.6-grenzen2 for Codex' check of grenzen1 (M1: the arrival time in the reservation, with 479 steps taken in; tests only).
 -- No What's new window for them - not after the release 0.2.4 either (its window is not shown again), and not after
 -- 0.2.3 (a test build has no What's new of its own): 0.2.5, its changelog and its What's new come with its release commit.
 step("Version 0.2.6-m6: the TOC says it, /gcr shows it, no What's new window after 0.2.6-m5, 0.2.6-kanal1, 0.2.6-m4c, 0.2.6-m4b, 0.2.6-m4, 0.2.6-syncfix1, 0.2.6-syncdiag, 0.2.6-t2e, 0.2.6-t2d, 0.2.6-t2c, 0.2.6-karte1, 0.2.6-m3, 0.2.6-t2b, 0.2.6-m2, 0.2.6-t2a, 0.2.6-luft2, 0.2.6-m1c, 0.2.6-terrain2, 0.2.6-m1b, 0.2.6-m1, 0.2.6-luft1, 0.2.6-terrain1, 0.2.6-pins6, 0.2.6-pins5, 0.2.6-pins4, 0.2.6-pins3, 0.2.6-pins2, 0.2.6-pins1, 0.2.6-s4a4-4, 0.2.6-s4a4-3, 0.2.6-s4a4-2, 0.2.6-a1, 0.2.5-a10, 0.2.5-a9, 0.2.5-a8, 0.2.5-a7, 0.2.5-a6, 0.2.5-a5, 0.2.5-a4, 0.2.5-a3, 0.2.5-a2, 0.2.5-a1, 0.2.4, 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0, 0.1.23", function()
@@ -33359,7 +33463,7 @@ step("Version 0.2.6-m6: the TOC says it, /gcr shows it, no What's new window aft
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has no entry for it, nor for 0.2.5 yet: the build is not a release; 0.2.4's, 0.2.3's and 0.2.2's stay
     local welcome = Read("Welcome.lua")
-    for _, mark in ipairs({ "0.2.3-a1", "0.2.3-a2", "0.2.3-a3", "0.2.3-a4", "0.2.3-a5", "0.2.3-a6", "0.2.3-a7", "0.2.3-a8", "0.2.3-a9", "0.2.3-a10", "0.2.3-a11", "0.2.3-a12", "0.2.3-a13", "0.2.3-a14", "0.2.4-a1", "0.2.4-a2", "0.2.4-a3", "0.2.4-a4", "0.2.4-a5", "0.2.4-a6", "0.2.4-a7", "0.2.4-a8", "0.2.4-a9", "0.2.4-a10", "0.2.4-a11", "0.2.4-a12", "0.2.4-a13", "0.2.4-a14", "0.2.4-a15", "0.2.4-a16", "0.2.4-a17", "0.2.4-a18", "0.2.4-a19", "0.2.4-a20", "0.2.4-a21", "0.2.5-a1", "0.2.5-a2", "0.2.5-a3", "0.2.5-a4", "0.2.5-a5", "0.2.5-a6", "0.2.5-a7", "0.2.5-a8", "0.2.5-a9", "0.2.5-a10", "0.2.5", "0.2.6-a1", "0.2.6-s4a4-2", "0.2.6-s4a4-3", "0.2.6-s4a4-4", "0.2.6-luft1", "0.2.6", "0.2.6-pins1", "0.2.6-pins2", "0.2.6-pins3", "0.2.6-pins4", "0.2.6-pins5", "0.2.6-pins6", "0.2.6-terrain1", "0.2.6-terrain2", "0.2.6-syncdiag", "0.2.6-syncfix1", "0.2.6-m4b", "0.2.6-kanal1" }) do
+    for _, mark in ipairs({ "0.2.3-a1", "0.2.3-a2", "0.2.3-a3", "0.2.3-a4", "0.2.3-a5", "0.2.3-a6", "0.2.3-a7", "0.2.3-a8", "0.2.3-a9", "0.2.3-a10", "0.2.3-a11", "0.2.3-a12", "0.2.3-a13", "0.2.3-a14", "0.2.4-a1", "0.2.4-a2", "0.2.4-a3", "0.2.4-a4", "0.2.4-a5", "0.2.4-a6", "0.2.4-a7", "0.2.4-a8", "0.2.4-a9", "0.2.4-a10", "0.2.4-a11", "0.2.4-a12", "0.2.4-a13", "0.2.4-a14", "0.2.4-a15", "0.2.4-a16", "0.2.4-a17", "0.2.4-a18", "0.2.4-a19", "0.2.4-a20", "0.2.4-a21", "0.2.5-a1", "0.2.5-a2", "0.2.5-a3", "0.2.5-a4", "0.2.5-a5", "0.2.5-a6", "0.2.5-a7", "0.2.5-a8", "0.2.5-a9", "0.2.5-a10", "0.2.5", "0.2.6-a1", "0.2.6-s4a4-2", "0.2.6-s4a4-3", "0.2.6-s4a4-4", "0.2.6-luft1", "0.2.6", "0.2.6-pins1", "0.2.6-pins2", "0.2.6-pins3", "0.2.6-pins4", "0.2.6-pins5", "0.2.6-pins6", "0.2.6-terrain1", "0.2.6-terrain2", "0.2.6-syncdiag", "0.2.6-syncfix1", "0.2.6-m4b", "0.2.6-kanal1", "0.2.6-kanal2", "0.2.6-grenzen1", "0.2.6-grenzen2" }) do
         assert(not welcome:find('["' .. mark .. '"]', 1, true), "Welcome.lua has a What's new entry for " .. mark)
     end
     assert(welcome:find('["0.2.4"]', 1, true) and welcome:find('["0.2.3"]', 1, true) and welcome:find('["0.2.2"]', 1, true),
@@ -43203,6 +43307,13 @@ step("Route 0.2.6-karte3 (3): Codex' M1-M3 of m4c - the zoom looked at with a wa
     player.x, player.y, player.map = keep.x, keep.y, keep.map
     WORLDMAP.Back()
     if not ok then error(err, 0) end
+-- (0.2.6-grenzen1) the higher limits: the sending's day (4,800) and the receiving's 60 s (480) and day (6,000), each
+-- exactly at the limit and one over - at the end, with fair: their days take the mock's clock far on
+step("S4a-2: grenzen", function()
+    assert(loadfile(ROOT .. "/tools/ways_send_test.lua"))()("grenzen", { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note, timers = timers })
+end)
+step("S4a-3: grenzen", function()
+    assert(loadfile(ROOT .. "/tools/ways_receive_test.lua"))()("grenzen", { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note, timers = timers, eventFrames = eventFrames })
 end)
 -- (0.2.6 m4b) S4a-2: the passes in turn (tools/ways_send_test.lua "fair"). The last step: its five days through the
 -- real send tick take 75 minutes of the mock's clock - the steps before it see the clock as they did without it (some of
