@@ -43288,7 +43288,12 @@ step("Route 0.2.6-karte3 (3): Codex' M1-M3 of m4c - the zoom looked at with a wa
         for _, case in ipairs({ { "even 0.02 ms", function() return 0.02 end, 0, { 120 } },
                                 { "0.02 ms, each 53rd 0.25 ms", function(i) return i % 53 == 0 and 0.25 or 0.02 end, 0, { 120 } },
                                 { "0.02 ms, each 100th 0.25 ms", function(i) return i % 100 == 0 and 0.25 or 0.02 end, 0, { 120 } },
-                                { "the 4th call 1.55 ms, else 0.02 ms, the profiler 0.001 ms a reading", function(i) return i == 4 and 1.55 or 0.02 end, 0.001, { 120, 1080 } } }) do
+                                { "the 4th call 1.55 ms, else 0.02 ms, the profiler 0.001 ms a reading", function(i) return i == 4 and 1.55 or 0.02 end, 0.001, { 120, 1080 } },
+                                -- (Codex' check of the fix 3e7b137) blocks known before and coming again: the first four of
+                                -- every 310 calls 0.8 ms - halving the guess at every frame let 66 cheap ones and a dear one
+                                -- into a frame (2.12 ms); and a first late block, calls 65 to 85 at 0.8 ms (2.08 ms)
+                                { "the first four of every 310 calls 0.8 ms, else 0.02 ms, the profiler 0.001 ms a reading", function(i) return (i - 1) % 310 < 4 and 0.8 or 0.02 end, 0.001, { 120, 1080 } },
+                                { "calls 65 to 85 0.8 ms, else 0.02 ms, the profiler 0.001 ms a reading", function(i) return i >= 65 and i <= 85 and 0.8 or 0.02 end, 0.001, { 120, 1080 } } }) do
             local tick = case[3]
             fake, costOf, n, byFrame = 0, case[2], 0, {}
             debugprofilestop = function() fake = fake + tick return fake end
@@ -43300,8 +43305,9 @@ step("Route 0.2.6-karte3 (3): Codex' M1-M3 of m4c - the zoom looked at with a wa
                 for _ = 1, frames do advance(1 / 30) end
                 done = done + frames
                 local all = Registered()
-                assert(RR.qi > #RR.q and not (RR.driver and RR.driver:IsShown()),
-                    ("M3, %s: after %d frames %d dots on the map, %d waiting, the driver %s - want all, the driver hidden"):format(case[1], done, all,
+                -- ((Codex' check of the fix 3e7b137, the gap) the dots on the map counted, not only the queue: all 1,118)
+                assert(all == 1118 and RR.qi > #RR.q and not (RR.driver and RR.driver:IsShown()),
+                    ("M3, %s: after %d frames %d dots on the map, %d waiting, the driver %s - want all 1118, the driver hidden"):format(case[1], done, all,
                     math.max(0, (#RR.q - RR.qi + 1) / 3), tostring(RR.driver and RR.driver:IsShown())))
             end
             debugprofilestop = keep.dps

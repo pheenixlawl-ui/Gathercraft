@@ -1272,6 +1272,10 @@ ns.RouteRound.LINE_PX, ns.RouteRound.HEAD_PX, ns.RouteRound.ZOOM, ns.RouteRound.
 -- ((0.2.6-karte3, Codex' M3 of m4c) RESERVE: of the 2 ms a frame at most BUDGET - RESERVE planned - a dearer call than
 -- the dearest so far, or one the library makes longer, still stays under 2 ms)
 ns.RouteRound.RESERVE = 0.5
+-- ((Codex' check of the fix 3e7b137) FREE: a further dot in the same frame only while this much of the BUDGET is still
+-- free - a dear call seen before and coming again (blocks of 0.8 ms after many cheap ones) stays inside the 2 ms; the
+-- guess alone, halved at every frame, let 66 cheap dots and a dear one into a frame: 2.12 ms)
+ns.RouteRound.FREE = 0.8
 function ns.RouteRound.YardsPerPixel()
     local f = WorldMapFrame
     if not (f and f.GetCanvasScale and f.GetCanvas and f.GetMapID) then return nil end
@@ -1324,7 +1328,8 @@ function ns.RouteRound.Work()
     local t0, limit = debugprofilestop(), RR.BUDGET - RR.RESERVE
     while a and RR.qi <= #q do
         local now = debugprofilestop()
-        if RR.workBegun and RR.workSpent + (now - t0) + (RR.costMax or 0) > limit then break end
+        if RR.workBegun and (RR.workSpent + (now - t0) + (RR.costMax or 0) > limit
+            or RR.BUDGET - (RR.workSpent + (now - t0)) < RR.FREE) then break end
         RR.workBegun = true
         local i = RR.qi
         RR.qi = i + 3
