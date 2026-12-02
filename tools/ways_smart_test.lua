@@ -1110,6 +1110,63 @@ return function(part, env)
             all = drain()
             seen, n = keysOf(all)
             assert(n == 1 and seen[k] and mark(1434) == TODAY - 1, "a piece outside the known size: not sent, the zone closes")
+            -- 7. (Codex' check of 0.2.7-teilen6, R2-M1) The size goes between two steps of the work, nothing made
+            -- anew by hand (case 3 without S.Drop): the zone was taken for done for the day - 240 of 600 went, the
+            -- look every ten seconds never began. Now it waits and goes on when the size is back.
+            e = {}
+            for i = 0, 599 do e[key(i % 300, 2 + math.floor(i / 300), 5)] = pack(100, 0, TODAY - 5) end
+            setup({ [1434] = e }, TODAY)
+            look()
+            m = pump()
+            assert(m and m.steps > 0 and passOf(1434), "test setup: the first message of 600 pieces")
+            cursor = passOf(1434).cursor
+            gridOff[1434] = true
+            assert(pump() == nil and passOf(1434) and passOf(1434).cursor == cursor and not mark(1434), "the size gone between two steps: the cursor moved or the zone closed")
+            assert(S.gridWaits, "the size gone between two steps: the sender does not know that a zone waits for its size")
+            gridOff[1434] = nil
+            clockAt = clockAt + 9.9
+            work()
+            assert(#S.queue == 0 and not S.Job(), "the size back, 9.9 s: looked again before the ten seconds")
+            clockAt = clockAt + 0.2
+            all = drain()
+            all[#all + 1] = m
+            seen, n = keysOf(all)
+            assert(n == 600 and mark(1434) == TODAY - 1, ("the size back without a new session: every piece once (%d of 600)"):format(n))
+            -- 8. (R2-M1, the second way in) A message is made and waits; then the size goes: it is not handed to the
+            -- channel, nothing is booked, its pieces stay where they were. The size back: they go, once.
+            -- a) a second phase's message of 50 pieces
+            e = {}
+            for x = 0, 49 do e[key(x, 2, 5)] = pack(100, 0, TODAY - 5) end
+            setup({ [1434] = e }, TODAY)
+            for kk in pairs(e) do confirm(1434, kk, { B, C }) end
+            look()
+            work()
+            assert(S.queue[1] and S.queue[1].later and S.queue[1].steps == 50, "test setup: the message of the second phase is made")
+            gridOff[1434] = true
+            m = pump()
+            assert(m == nil, "a message made before went out for a zone without a size")
+            assert(laterN(1434) == 50 and passOf(1434) and not mark(1434) and (not ns.db.waysDay or ns.db.waysDay.steps == 0),
+                ("without the size: nothing booked, the 50 stay in the list (%d)"):format(laterN(1434)))
+            gridOff[1434] = nil
+            clockAt = clockAt + 15
+            all = drain()
+            seen, n = keysOf(all, true)
+            assert(n == 50 and laterN(1434) == 0 and ns.db.waysDay.steps == 50, ("the size back: the 50 go once, in the second phase (%d)"):format(n))
+            -- b) a first phase's message of 10 pieces
+            e = {}
+            for x = 0, 9 do e[key(x, 2, 5)] = pack(100, 0, TODAY - 5) end
+            setup({ [1434] = e }, TODAY)
+            look()
+            work()
+            assert(S.queue[1] and not S.queue[1].later and S.queue[1].steps == 10, "test setup: the message of the first phase is made")
+            gridOff[1434] = true
+            assert(pump() == nil and passOf(1434) and passOf(1434).cursor == -1 and not mark(1434) and (not ns.db.waysDay or ns.db.waysDay.steps == 0),
+                "a first phase's message made before went out for a zone without a size, or the cursor moved")
+            gridOff[1434] = nil
+            clockAt = clockAt + 15
+            all = drain()
+            seen, n = keysOf(all)
+            assert(n == 10 and mark(1434) == TODAY - 1 and ns.db.waysDay.steps == 10, ("the size back: the ten go once (%d)"):format(n))
         end)
 
     elseif part == "rest" then
@@ -1632,6 +1689,50 @@ return function(part, env)
             local m2 = pump(t0 + 1)
             assert(m2 and m2.later, ("a second message of the second phase in the same window (the first had %d steps)"):format(m1.steps))
             assert(m1.steps + m2.steps <= S.LIMITS.windowSteps, "the window's steps")
+            -- 8. (Codex' check of 0.2.7-teilen6, R2-M2) "At least 20 steps or all" also holds for the message that
+            -- goes: 50 to send, 20 of the day left - 20 are put together; one of them is ridden again before the
+            -- message goes (it is the next pass's). Before: the message went with 19, 30 more could have gone. Now a
+            -- piece moves up: 20 go, the day is full.
+            local function small(change, left, what)
+                world5()
+                ns.db.waysDay = { day = TODAY, steps = S.LIMITS.daySteps - 20 }
+                work()
+                local made = S.queue[1]
+                assert(made and made.later and made.steps == 20, "test setup: 20 of the 50 are put together")
+                local k = made.keys[7]
+                change(k)
+                local sent = pump()
+                assert(sent and sent.later and sent.steps == 20 and not has(sent.keys, k),
+                    ("%s: %s steps went - at least 20, or all that may go"):format(what, tostring(sent and sent.steps)))
+                assert(ns.db.waysDay.steps == S.LIMITS.daySteps and laterN(1434) == left, ("%s: the day full, %d left in the list (%d)"):format(what, left, laterN(1434)))
+                TODAY = TODAY + 1
+                local rest = drain()
+                local _, n = keysOf(rest, true)
+                assert(n == left and laterN(1434) == 0, ("%s: the next day the other %d go (%d)"):format(what, left, n))
+            end
+            small(function(k) ns.db.paths.zones[1434].e[k] = pack(100, 0, TODAY) end, 29, "one of the 20 ridden again")
+            small(function(k)
+                ns.db.paths.zones[1434].e[k] = nil
+                ns.db.paths.zones[1434].n = ns.db.paths.zones[1434].n - 1
+            end, 29, "one of the 20 taken out")
+            -- ... a message that holds all that may go is sent smaller than 20: all 20 of the list put together, one
+            -- ridden again - 19 go
+            world()
+            work()
+            q = S.queue[1]
+            assert(q and q.later and q.steps == 20, "test setup: the 20 are put together")
+            ns.db.paths.zones[1434].e[q.keys[7]] = pack(100, 0, TODAY)
+            m = pump()
+            assert(m and m.later and m.steps == 19, "all of the list in the message, one ridden again: the 19 go - " .. tostring(m and m.steps))
+            -- ... and 19 in the list with 19 steps of the day left: they go
+            local e19 = {}
+            for x = 0, 18 do e19[key(x, 2, 5)] = pack(100, 0, TODAY - 5) end
+            setup({ [1434] = e19 }, TODAY)
+            for k in pairs(e19) do confirm(1434, k, { B, C }) end
+            look()
+            ns.db.waysDay = { day = TODAY, steps = S.LIMITS.daySteps - 19 }
+            m = pump()
+            assert(m and m.later and m.steps == 19 and ns.db.waysDay.steps == S.LIMITS.daySteps, "19 in the list, 19 of the day left: they go")
         end)
 
     else
