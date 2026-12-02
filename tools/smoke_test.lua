@@ -43308,6 +43308,7 @@ step("Route 0.2.6-karte3 (3): Codex' M1-M3 of m4c - the zoom looked at with a wa
     player.x, player.y, player.map = keep.x, keep.y, keep.map
     WORLDMAP.Back()
     if not ok then error(err, 0) end
+end)
 -- (0.2.6-grenzen1) the higher limits: the sending's day (4,800) and the receiving's 60 s (480) and day (6,000), each
 -- exactly at the limit and one over - at the end, with fair: their days take the mock's clock far on
 step("S4a-2: grenzen", function()
