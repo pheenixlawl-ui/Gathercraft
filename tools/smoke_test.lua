@@ -16,7 +16,9 @@ strsplit = function(sep, s)
 end
 tDeleteItem = function(t, v) for i = #t, 1, -1 do if t[i] == v then table.remove(t, i) end end end
 debugprofilestop = function() return os.clock() * 1000 end
-local NOW = 1000
+-- (0.2.7-tests) GC_START_SHIFT=<seconds>: the whole run started that much later (the proof that no step hangs on
+-- the time the run started at)
+local NOW = 1000 + tonumber(os.getenv("GC_START_SHIFT") or "0")
 GetTime = function() return NOW end
 time = function() return 1792400000 + math.floor(NOW) end
 print = function(...) note("PRINT", ...) end
