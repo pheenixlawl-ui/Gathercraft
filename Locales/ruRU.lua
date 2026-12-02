@@ -815,6 +815,7 @@ ns.Locales.ruRU = {
     ["Ways ping not sent: Share ridden ways and Use shared ways are both off."] = "Пинг путей не отправлен: «Делиться путями» и «Использовать общие пути» выключены.",
     ["Ways ping: busy, try again later."] = "Пинг путей: занято, попробуйте позже.",
     ["Ways ping: once a minute - try again in %d s."] = "Пинг путей: раз в минуту - попробуйте снова через %d с.",
+    ["  /gcr ways         - shared ways: counts, ping, clear"] = "  /gcr ways         - общие пути: числа, пинг, очистить",
     ["  /gcr ways ping    - one test message to the public channel (once a minute)"] = "  /gcr ways ping    - одно тестовое сообщение в публичный канал (раз в минуту)",
     ["Ways heard: nothing since the load (kept in memory only)."] = "Услышанные пути: ничего с момента загрузки (только в памяти).",
     ["Ways heard: the last %d P/W messages looked at, the newest first (kept in memory only). Messages turned away for a full window, full places or a burst are only counted (see /gcr ways):"] = "Услышанные пути: последние %d просмотренных сообщений P/W, сначала новые (только в памяти). Отклонённые из-за полного окна, занятых мест или всплеска только считаются (см. /gcr ways):",

@@ -20320,6 +20320,24 @@ step("What's new: 0.2.6 after an update, in this language and all translations; 
     if not ok then error(err, 0) end
 end)
 
+-- (the release order 0.2.6, d) /gcr help names /gcr ways - the shared ways' counts, the ping and clearing them - in
+-- every language
+step("Release 0.2.6: /gcr help names /gcr ways, in this language and all translations", function()
+    local KEY = "  /gcr ways         - shared ways: counts, ping, clear"
+    local f = assert(io.open(ROOT .. "/Core.lua"))
+    local core = f:read("*a") f:close()
+    assert(core:find('print(L["' .. KEY .. '"])', 1, true), "Core.lua: /gcr help does not name /gcr ways")
+    for _, code in ipairs({ "deDE", "esES", "frFR", "itIT", "koKR", "ptBR", "ruRU", "zhCN", "zhTW" }) do
+        local tr = ns.Locales[code] and ns.Locales[code][KEY]
+        assert(type(tr) == "string" and tr ~= "" and tr ~= KEY, "no translation of the help line in " .. code)
+        assert(tr:find("  /gcr ways ", 1, true) == 1, code .. ": the command is not as it is typed: " .. tr)
+    end
+    local mark = #log
+    slash("help")
+    local said = false
+    for i = mark + 1, #log do if type(log[i]) == "string" and log[i]:find(ns.L[KEY], 1, true) then said = true end end
+    assert(said, "/gcr help does not show the line " .. ns.L[KEY])
+end)
 step("What's new: a window with a box \"Coming next\", once per update, /gcr news (v0.1.19 Q5)", function()
     local L = ns.L
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall, height = methods.GetStringHeight }

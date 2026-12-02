@@ -815,6 +815,7 @@ ns.Locales.itIT = {
     ["Ways ping not sent: Share ridden ways and Use shared ways are both off."] = "Ping dei percorsi non inviato: «Condividi percorsi» e «Usa percorsi condivisi» sono entrambi disattivati.",
     ["Ways ping: busy, try again later."] = "Ping dei percorsi: occupato, riprova più tardi.",
     ["Ways ping: once a minute - try again in %d s."] = "Ping dei percorsi: una volta al minuto - riprova tra %d s.",
+    ["  /gcr ways         - shared ways: counts, ping, clear"] = "  /gcr ways         - percorsi condivisi: numeri, ping, cancella",
     ["  /gcr ways ping    - one test message to the public channel (once a minute)"] = "  /gcr ways ping    - un messaggio di prova nel canale pubblico (una volta al minuto)",
     ["Ways heard: nothing since the load (kept in memory only)."] = "Percorsi sentiti: niente dal caricamento (solo in memoria).",
     ["Ways heard: the last %d P/W messages looked at, the newest first (kept in memory only). Messages turned away for a full window, full places or a burst are only counted (see /gcr ways):"] = "Percorsi sentiti: gli ultimi %d messaggi P/W esaminati, il più recente per primo (solo in memoria). Quelli respinti per finestra piena, posti pieni o una raffica sono solo contati (vedi /gcr ways):",

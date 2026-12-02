@@ -815,6 +815,7 @@ ns.Locales.ptBR = {
     ["Ways ping not sent: Share ridden ways and Use shared ways are both off."] = "Ping de caminhos não enviado: \"Compartilhar caminhos\" e \"Usar caminhos recebidos\" estão desligados.",
     ["Ways ping: busy, try again later."] = "Ping de caminhos: ocupado, tente mais tarde.",
     ["Ways ping: once a minute - try again in %d s."] = "Ping de caminhos: uma vez por minuto - tente de novo em %d s.",
+    ["  /gcr ways         - shared ways: counts, ping, clear"] = "  /gcr ways         - caminhos recebidos: números, ping, apagar",
     ["  /gcr ways ping    - one test message to the public channel (once a minute)"] = "  /gcr ways ping    - uma mensagem de teste no canal público (uma vez por minuto)",
     ["Ways heard: nothing since the load (kept in memory only)."] = "Caminhos ouvidos: nada desde o carregamento (só na memória).",
     ["Ways heard: the last %d P/W messages looked at, the newest first (kept in memory only). Messages turned away for a full window, full places or a burst are only counted (see /gcr ways):"] = "Caminhos ouvidos: as últimas %d mensagens P/W examinadas, a mais recente primeiro (só na memória). As recusadas por janela cheia, vagas cheias ou rajada só são contadas (veja /gcr ways):",

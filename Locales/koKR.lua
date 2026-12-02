@@ -815,6 +815,7 @@ ns.Locales.koKR = {
     ["Ways ping not sent: Share ridden ways and Use shared ways are both off."] = "경로 핑을 보내지 않았습니다: '이동 경로 공유'와 '공유 경로 사용'이 모두 꺼져 있습니다.",
     ["Ways ping: busy, try again later."] = "경로 핑: 사용 중입니다. 나중에 다시 시도하세요.",
     ["Ways ping: once a minute - try again in %d s."] = "경로 핑: 1분에 한 번 - %d초 후에 다시 시도하세요.",
+    ["  /gcr ways         - shared ways: counts, ping, clear"] = "  /gcr ways         - 공유 경로: 수치, 핑, 지우기",
     ["  /gcr ways ping    - one test message to the public channel (once a minute)"] = "  /gcr ways ping    - 공개 채널에 테스트 메시지 하나(1분에 한 번)",
     ["Ways heard: nothing since the load (kept in memory only)."] = "들은 경로: 불러온 뒤로 없음 (메모리에만 보관).",
     ["Ways heard: the last %d P/W messages looked at, the newest first (kept in memory only). Messages turned away for a full window, full places or a burst are only counted (see /gcr ways):"] = "들은 경로: 확인한 최근 %d개의 P/W 메시지, 최신 순 (메모리에만 보관). 창이 가득 차거나 자리가 없거나 폭주로 거부된 메시지는 개수만 셉니다 (/gcr ways 참고):",

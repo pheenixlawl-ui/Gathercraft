@@ -859,6 +859,7 @@ ns.Locales.deDE = {
     ["Ways ping not sent: Share ridden ways and Use shared ways are both off."] = "Wege-Ping nicht gesendet: „Gerittene Wege teilen“ und „Geteilte Wege nutzen“ sind beide aus.",
     ["Ways ping: busy, try again later."] = "Wege-Ping: belegt, versuch es später noch einmal.",
     ["Ways ping: once a minute - try again in %d s."] = "Wege-Ping: einmal je Minute – versuch es in %d s noch einmal.",
+    ["  /gcr ways         - shared ways: counts, ping, clear"] = "  /gcr ways         - geteilte Wege: Zahlen, Ping, löschen",
     ["  /gcr ways ping    - one test message to the public channel (once a minute)"] = "  /gcr ways ping    - eine Testnachricht in den öffentlichen Kanal (einmal je Minute)",
     ["Ways heard: nothing since the load (kept in memory only)."] = "Wege gehört: nichts seit dem Laden (nur im Speicher).",
     ["Ways heard: the last %d P/W messages looked at, the newest first (kept in memory only). Messages turned away for a full window, full places or a burst are only counted (see /gcr ways):"] = "Wege gehört: die letzten %d angesehenen P/W-Nachrichten, die neueste zuerst (nur im Speicher). Wegen vollem Fenster, voller Plätze oder eines Schubs abgewiesene werden nur gezählt (siehe /gcr ways):",

@@ -815,6 +815,7 @@ ns.Locales.zhTW = {
     ["Ways ping not sent: Share ridden ways and Use shared ways are both off."] = "路徑 ping 未傳送：「分享走過的路徑」和「使用共享路徑」都已關閉。",
     ["Ways ping: busy, try again later."] = "路徑 ping：忙碌中，請稍後再試。",
     ["Ways ping: once a minute - try again in %d s."] = "路徑 ping：每分鐘一次 - 請在 %d 秒後再試。",
+    ["  /gcr ways         - shared ways: counts, ping, clear"] = "  /gcr ways         - 共享路徑：數量、測試、清除",
     ["  /gcr ways ping    - one test message to the public channel (once a minute)"] = "  /gcr ways ping    - 向公共頻道傳送一則測試訊息（每分鐘一次）",
     ["Ways heard: nothing since the load (kept in memory only)."] = "收到的路徑：載入後沒有（僅在記憶體中）。",
     ["Ways heard: the last %d P/W messages looked at, the newest first (kept in memory only). Messages turned away for a full window, full places or a burst are only counted (see /gcr ways):"] = "收到的路徑：最近 %d 則已查看的 P/W 訊息，最新的在前（僅在記憶體中）。因視窗已滿、位置已滿或突發而拒絕的訊息只計數（見 /gcr ways）：",
