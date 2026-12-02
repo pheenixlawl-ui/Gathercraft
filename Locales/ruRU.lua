@@ -822,7 +822,10 @@ ns.Locales.ruRU = {
     ["  %d. %s, %s, channel %s / %s, GathercraftSync now %s: %s; fields 5-9: %s"] = "  %d. %s, %s, канал %s / %s, GathercraftSync сейчас %s: %s; поля 5-9: %s",
     ["not readable"] = "не читается",
     ["  /gcr ways heard   - the last five P/W messages heard (kept in memory only)"] = "  /gcr ways heard   - последние пять услышанных сообщений P/W (только в памяти)",
-    ["Own ways: %d. Outside the map grid: %d."] = "Своих путей: %d. Вне сетки карты: %d.",
+    -- (0.2.7 wege1) the limit of the own pieces, and the line when pieces go at a limit
+    ["Own ways: %d of at most %d. Outside the map grid: %d."] = "Своих путей: %d из %d возможных. Вне сетки карты: %d.",
+    ["Path pieces in %s: the limit of %d a zone is reached - the %d used longest ago were deleted."] = "Отрезки пути в зоне %s: достигнут предел %d на зону – удалено %d давно не использованных.",
+    ["Path pieces: the limit of %d is reached - the %d used longest ago were deleted."] = "Отрезки пути: достигнут предел %d – удалено %d давно не использованных.",
     ["Ways with unknown map size: %d."] = "Путей с неизвестным размером карты: %d.",
     ["Way collector on."] = "Сбор путей включён.",
     ["Way collector off."] = "Сбор путей выключен.",

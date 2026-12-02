@@ -822,7 +822,10 @@ ns.Locales.koKR = {
     ["  %d. %s, %s, channel %s / %s, GathercraftSync now %s: %s; fields 5-9: %s"] = "  %d. %s, %s, 채널 %s / %s, 현재 GathercraftSync %s: %s; 필드 5-9: %s",
     ["not readable"] = "읽을 수 없음",
     ["  /gcr ways heard   - the last five P/W messages heard (kept in memory only)"] = "  /gcr ways heard   - 최근에 들은 P/W 메시지 다섯 개 (메모리에만 보관)",
-    ["Own ways: %d. Outside the map grid: %d."] = "내 경로: %d. 지도 격자 밖: %d.",
+    -- (0.2.7 wege1) the limit of the own pieces, and the line when pieces go at a limit
+    ["Own ways: %d of at most %d. Outside the map grid: %d."] = "내 경로: %d (최대 %d). 지도 격자 밖: %d.",
+    ["Path pieces in %s: the limit of %d a zone is reached - the %d used longest ago were deleted."] = "%s의 길 조각: 구역당 한도 %d에 도달하여 가장 오래 쓰지 않은 %d개를 삭제했습니다.",
+    ["Path pieces: the limit of %d is reached - the %d used longest ago were deleted."] = "길 조각: 한도 %d에 도달하여 가장 오래 쓰지 않은 %d개를 삭제했습니다.",
     ["Ways with unknown map size: %d."] = "지도 크기를 모르는 경로: %d.",
     ["Way collector on."] = "경로 수집 켜짐.",
     ["Way collector off."] = "경로 수집 꺼짐.",

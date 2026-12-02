@@ -866,7 +866,10 @@ ns.Locales.deDE = {
     ["  %d. %s, %s, channel %s / %s, GathercraftSync now %s: %s; fields 5-9: %s"] = "  %d. %s, %s, Kanal %s / %s, GathercraftSync jetzt %s: %s; Felder 5-9: %s",
     ["not readable"] = "nicht lesbar",
     ["  /gcr ways heard   - the last five P/W messages heard (kept in memory only)"] = "  /gcr ways heard   - die letzten fünf gehörten P/W-Nachrichten (nur im Speicher)",
-    ["Own ways: %d. Outside the map grid: %d."] = "Eigene Wege: %d. Außerhalb des Kartenrasters: %d.",
+    -- (0.2.7 wege1) the limit of the own pieces, and the line when pieces go at a limit
+    ["Own ways: %d of at most %d. Outside the map grid: %d."] = "Eigene Wege: %d von höchstens %d. Außerhalb des Kartenrasters: %d.",
+    ["Path pieces in %s: the limit of %d a zone is reached - the %d used longest ago were deleted."] = "Wegstücke in %s: Die Grenze von %d je Zone ist erreicht – die %d am längsten nicht benutzten wurden gelöscht.",
+    ["Path pieces: the limit of %d is reached - the %d used longest ago were deleted."] = "Wegstücke: Die Grenze von %d ist erreicht – die %d am längsten nicht benutzten wurden gelöscht.",
     ["Ways with unknown map size: %d."] = "Wege mit unbekannter Kartengröße: %d.",
     ["Way collector on."] = "Wegesammler an.",
     ["Way collector off."] = "Wegesammler aus.",

@@ -822,7 +822,10 @@ ns.Locales.frFR = {
     ["  %d. %s, %s, channel %s / %s, GathercraftSync now %s: %s; fields 5-9: %s"] = "  %d. %s, %s, canal %s / %s, GathercraftSync maintenant %s : %s ; champs 5-9 : %s",
     ["not readable"] = "illisible",
     ["  /gcr ways heard   - the last five P/W messages heard (kept in memory only)"] = "  /gcr ways heard   - les cinq derniers messages P/W entendus (en mémoire seulement)",
-    ["Own ways: %d. Outside the map grid: %d."] = "Trajets personnels : %d. Hors de la grille : %d.",
+    -- (0.2.7 wege1) the limit of the own pieces, and the line when pieces go at a limit
+    ["Own ways: %d of at most %d. Outside the map grid: %d."] = "Trajets personnels : %d sur %d au maximum. Hors de la grille : %d.",
+    ["Path pieces in %s: the limit of %d a zone is reached - the %d used longest ago were deleted."] = "Tronçons dans %s : la limite de %d par zone est atteinte ; les %d utilisés il y a le plus longtemps ont été supprimés.",
+    ["Path pieces: the limit of %d is reached - the %d used longest ago were deleted."] = "Tronçons : la limite de %d est atteinte ; les %d utilisés il y a le plus longtemps ont été supprimés.",
     ["Ways with unknown map size: %d."] = "Trajets de dimensions de carte inconnues : %d.",
     ["Way collector on."] = "Collecteur de trajets activé.",
     ["Way collector off."] = "Collecteur de trajets désactivé.",

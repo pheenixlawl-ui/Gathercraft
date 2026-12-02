@@ -822,7 +822,10 @@ ns.Locales.zhCN = {
     ["  %d. %s, %s, channel %s / %s, GathercraftSync now %s: %s; fields 5-9: %s"] = "  %d. %s, %s, 频道 %s / %s, GathercraftSync 当前 %s: %s; 字段 5-9: %s",
     ["not readable"] = "不可读",
     ["  /gcr ways heard   - the last five P/W messages heard (kept in memory only)"] = "  /gcr ways heard   - 最近收到的五条 P/W 消息（仅在内存中）",
-    ["Own ways: %d. Outside the map grid: %d."] = "自己的路径：%d。地图网格外：%d。",
+    -- (0.2.7 wege1) the limit of the own pieces, and the line when pieces go at a limit
+    ["Own ways: %d of at most %d. Outside the map grid: %d."] = "自己的路径：%d（上限 %d）。地图网格外：%d。",
+    ["Path pieces in %s: the limit of %d a zone is reached - the %d used longest ago were deleted."] = "%s 的路径段：已达到每个区域 %d 的上限，已删除最久未用的 %d 段。",
+    ["Path pieces: the limit of %d is reached - the %d used longest ago were deleted."] = "路径段：已达到 %d 的上限，已删除最久未用的 %d 段。",
     ["Ways with unknown map size: %d."] = "地图大小未知的路径：%d。",
     ["Way collector on."] = "路径收集已开启。",
     ["Way collector off."] = "路径收集已关闭。",
