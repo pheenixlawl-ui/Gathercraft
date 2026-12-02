@@ -466,10 +466,19 @@ S.NewJob = NewJob
 -- (0.2.6-teilen1) The second phase's look through later: as the look through rest - SCAN_MAX keys a bite, the keys
 -- that may go gathered over the bites; a key whose piece is gone leaves the list; one touched in this session or
 -- written today waits in it. Returns a message or a job; or nil and "more" / "make"; or nil, nil: none may go now.
+-- (0.2.7-teilen6, Codex N1 of 0.2.6-teilen2; F2.2 P1) Not without room to send: a message of a second phase is put
+-- together only when it could go right now. The look through the list begins only with room for a step at all (the
+-- window not full of messages or steps, the day's account not full); and the keys gathered become a message only
+-- when all of them fit into the window and the day as they are now - until then they wait gathered (the job looks
+-- at each of them again). Then nil, "room": nothing is made, nothing moves, the pieces stay in the list. Before, the
+-- message was made at once and waited in the queue. It is not made smaller to fit: as a first phase's message,
+-- which waits whole for its room. (Room: below the window and the day's account.)
+local Room
 local ADD2 = {}
 local function LaterNext(zone, pass, z, mark, w, h, gen, today, defer, bites)
     local later = pass.later
     if type(later) ~= "table" or #later == 0 then return end
+    if not Room(1, today) then return nil, "room" end
     local lw = laterWalk[zone]
     local ver = restVer[later] or 0
     if not lw or lw.list ~= later then
@@ -517,6 +526,7 @@ local function LaterNext(zone, pass, z, mark, w, h, gen, today, defer, bites)
         end
     end
     if not lw.ready then return end
+    if not Room(lw.n, today) then return nil, "room" end
     if defer then return nil, "make" end
     local keys, values = lw.keys, lw.values
     lw.keys, lw.values = {}, {}
@@ -905,9 +915,9 @@ local function Longest(marks)
 end
 S.Longest = Longest -- (the tests)
 
--- (0.2.6-teilen1) The order the zones take turns in. Here: the map number. The fair order of 0.2.6-m4b (S.Longest:
--- the zone that waited longest first) takes its place where it is there - the phases only ask "who is first", and
--- for the pass that gives its place "who waited shortest": the last in that order.
+-- (0.2.6-teilen1) The order the zones take turns in: the fair order of 0.2.6-m4b (S.Longest: the zone that waited
+-- longest first; since the merge with 0.2.6 it is always there - without it, the map number). The phases only ask
+-- "who is first", and for the pass that gives its place "who waited shortest": the last in that order.
 local function Turn(marks)
     return S.Longest and S.Longest(marks) or nil
 end
@@ -1077,6 +1087,12 @@ S.Window = Window
 local function Fits(msg, now, today)
     local msgs, steps = Window(now)
     return msgs < WINDOW_MSGS and steps + msg.steps <= WINDOW_STEPS and DaySteps(today) + msg.steps <= DAY_STEPS
+end
+-- ((0.2.7-teilen6, N1) Would a message of n steps fit right now - asked before a second phase's message is put
+-- together (LaterNext). The time: the game's, as the coordinator's takes have it (S.now: the tests' coordinator).)
+Room = function(n, today)
+    local msgs, steps = Window((S.now or GetTime)())
+    return msgs < WINDOW_MSGS and steps + n <= WINDOW_STEPS and DaySteps(today) + n <= DAY_STEPS
 end
 
 local function Drop(why)
@@ -1799,6 +1815,13 @@ local function Work(budget)
     if why == "hold" then
         -- (the store cannot be read now: this zone again in the next work frame)
         run.holdAt = GetTime()
+        return 0
+    end
+    if why == "room" then
+        -- ((0.2.7-teilen6, N1) a second phase's pieces wait for room in the window or the day: nothing is put
+        -- together, the zone keeps its turn - asked again in the next work frame. (A zone that waits for its size
+        -- is still looked for every ten seconds, as at the list's end.)
+        if S.gridWaits and GetTime() - (run.beganAt or 0) >= 10 then run.list = nil end
         return 0
     end
     if why == "phase" then

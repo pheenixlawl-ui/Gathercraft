@@ -1514,7 +1514,15 @@ return function(part, env)
             -- 1. the day is full (Codex' case: 4,800 of 4,800)
             world()
             ns.db.waysDay = { day = TODAY, steps = S.LIMITS.daySteps }
+            -- (... and the list is not even looked through: no piece is asked for while the pass is in its second phase)
+            local asked = 0
+            W.WasTouched = function(_, k)
+                local pass = passOf(1434)
+                if pass and pass.phase == 2 then asked = asked + 1 end
+                return touched[k] == true
+            end
             quiet("the day full")
+            assert(asked == 0, ("the day full: %d pieces of the list looked at"):format(asked))
             assert(pump() == nil and #S.queue == 0 and not S.Job(), "the day full: nothing goes, nothing waits made")
             local p = passOf(1434)
             assert(p and p.phase == 2 and laterN(1434) == 20, "the day full: the pass stays open in its second phase, its 20 pieces in the list")
