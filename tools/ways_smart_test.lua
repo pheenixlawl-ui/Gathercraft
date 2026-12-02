@@ -19,6 +19,8 @@ return function(part, env)
     local state = { send = true, generation = 1, usage = 1, enabled = true, public = true, joined = true, share = true,
         use = true, collector = false, expire = true, useForeign = true, receive = true }
     local clockAt = 0 -- (the frames' time: GetTime; the tests move it)
+    -- (the coordinator's time: its takes, and - N1 - the time the sender asks its window's room at, S.now)
+    local coord, sendOk = 100000, true
     local function setup(zones, today)
         TODAY = today or TODAY
         local all = {}
@@ -36,6 +38,7 @@ return function(part, env)
         W.SelfID = function() return ME end
         ns.Print = function(t) printed[#printed + 1] = tostring(t) end
         GetTime = function() return keep.getTime() + clockAt end
+        S.now = function() return coord end
         state.send, state.use, state.useForeign, state.collector, state.expire = true, true, true, false, true
         state.generation = state.generation + 1
         for k in pairs(touched) do touched[k] = nil end
@@ -45,6 +48,7 @@ return function(part, env)
     local function restore()
         ns.PathsGrid, ns.PathsToday, ns.db, W.WasTouched, W.State, W.SelfID = keep.grid, keep.today, keep.db, keep.touched, keep.state, keep.self
         GetTime, ns.Print = keep.getTime, keep.print
+        S.now = nil
         for k, v in pairs(keep.limits) do R.LIMITS[k] = v end
         R.Reset()
         S.Reset()
@@ -65,7 +69,6 @@ return function(part, env)
     end
     -- The sender's work until it rests, then the coordinator's take: the message that went (or was refused), or nil.
     -- Every take is 61 s after the last one unless `at` says the coordinator's time (the window is its own test).
-    local coord, sendOk = 100000, true
     local function work()
         local idle, guard = 0, 0
         while idle < 3 do
@@ -1484,6 +1487,93 @@ return function(part, env)
         sync.enabled, sync.public = was.enabled, was.public
         restore()
         if not ok then error(err, 0) end
+
+    elseif part == "room" then
+        run(function()
+            -- (Codex' check of 0.2.6-teilen2, N1; F2.2 P1) A message of a second phase is not even put together
+            -- without room to send it: the day's account full, or not enough of it left; the window full of
+            -- messages, or of steps. Before, it was made and waited in the queue - work done ahead. Nothing is made
+            -- here means: in no bite a job of a second phase, no message of one in the queue. The pieces stay in the
+            -- list, the pass stays open, and with room again the message is made and goes.
+            local function quiet(what)
+                for _ = 1, 400 do
+                    S.Work(64)
+                    local j = S.Job()
+                    assert(not (j and j.later), what .. ": a message of the second phase is being put together")
+                    for i = 1, #S.queue do assert(not S.queue[i].later, what .. ": a message of the second phase was put together and waits") end
+                    clockAt = clockAt + 0.02
+                end
+            end
+            local e1 = {}
+            for x = 0, 19 do e1[key(x, 2, 5)] = pack(100, 0, TODAY - 5) end
+            local function world()
+                setup({ [1434] = e1 }, TODAY)
+                for k in pairs(e1) do confirm(1434, k, { B, C }) end
+                look()
+            end
+            -- 1. the day is full (Codex' case: 4,800 of 4,800)
+            world()
+            ns.db.waysDay = { day = TODAY, steps = S.LIMITS.daySteps }
+            quiet("the day full")
+            assert(pump() == nil and #S.queue == 0 and not S.Job(), "the day full: nothing goes, nothing waits made")
+            local p = passOf(1434)
+            assert(p and p.phase == 2 and laterN(1434) == 20, "the day full: the pass stays open in its second phase, its 20 pieces in the list")
+            assert(ns.db.waysDay.steps == S.LIMITS.daySteps, "the day full: nothing booked")
+            TODAY = TODAY + 1
+            local m = pump()
+            assert(m and m.later and m.steps == 20, "the next day: the message is put together and goes")
+            work()
+            assert(not passOf(1434) and laterN(1434) == 0, "... and the pass closes")
+            -- 2. 10 steps of the day left, 20 to send: not put together either (the message would not fit)
+            world()
+            ns.db.waysDay = { day = TODAY, steps = S.LIMITS.daySteps - 10 }
+            quiet("10 steps of the day left")
+            assert(pump() == nil and #S.queue == 0 and not S.Job() and laterN(1434) == 20, "10 steps of the day left: the 20 wait in the list, nothing made")
+            -- ... 20 left: it fits exactly, it is made and goes
+            ns.db.waysDay.steps = S.LIMITS.daySteps - 20
+            m = pump()
+            assert(m and m.later and m.steps == 20 and ns.db.waysDay.steps == S.LIMITS.daySteps, "20 steps of the day left: the 20 go")
+            -- 3. the window has no room for its steps: 230 of 240 used by a first phase, 20 to send
+            world()
+            local e0 = {}
+            for x = 0, 229 do e0[key(x, 5, 5)] = pack(100, 0, TODAY - 5) end
+            ns.db.paths.zones[1436] = { n = 230, e = e0 }
+            local t0 = coord + 1000
+            local a = pump(t0)
+            assert(a and a.zone == 1436 and not a.later, "test setup: the first message in the window")
+            local used, sentN = a.steps, 1
+            if used < 230 then
+                local b = pump(t0 + 1)
+                assert(b and b.zone == 1436 and used + b.steps == 230, "test setup: the second message in the window")
+                sentN = 2
+            end
+            assert(sentN < S.LIMITS.windowMsgs, "test setup: the window has room for one more message")
+            quiet("230 of 240 steps of the window used")
+            assert(pump(t0 + 3) == nil and #S.queue == 0 and not S.Job() and laterN(1434) == 20, "230 of 240 steps used: the 20 wait in the list, nothing made")
+            m = pump(t0 + 70)
+            assert(m and m.later and m.zone == 1434 and m.steps == 20, "the window free again: the message is put together and goes")
+            -- 4. the window has no room for a message: three messages of first phases in it (15 steps in all)
+            world()
+            for zone = 1435, 1437 do
+                local e = {}
+                for x = 0, 4 do e[key(x, 5, 5)] = pack(100, 0, TODAY - 5) end
+                ns.db.paths.zones[zone] = { n = 5, e = e }
+            end
+            t0 = coord + 1000
+            for i = 0, 2 do
+                local f = pump(t0 + i)
+                assert(f and not f.later and f.steps == 5, "test setup: three messages of first phases in the window")
+            end
+            quiet("three messages in the window")
+            assert(pump(t0 + 3) == nil and #S.queue == 0 and not S.Job() and laterN(1434) == 20, "three messages in the window: the 20 wait in the list, nothing made")
+            m = pump(t0 + 70)
+            assert(m and m.later and m.zone == 1434 and m.steps == 20, "the window free again: the message is put together and goes")
+            -- 5. with room all along nothing waits: the message of the second phase is made at once (as before)
+            world()
+            work()
+            local q = S.queue[1]
+            assert(q and q.later and q.steps == 20, "room to send: the message of the second phase is made at once")
+        end)
 
     else
         error("unknown part: " .. tostring(part))
