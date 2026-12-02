@@ -156,7 +156,8 @@ return function(part, ns)
             db.paths.zones[1434]={e={[key(0,0,5)]=pack(100,0),[key(1,0,5)]=pack(100,0)}}
             db.paths.zones[99]={e={[key(0,0,5)]=pack(100,0)}}
             SlashCmdList.GATHERCRAFT("ways")
-            assert(lines[1]==ns.L["Own ways: %d. Outside the map grid: %d."]:format(3,1))
+            -- (0.2.7 wege1) the limit of the own pieces stands beside their number
+            assert(lines[1]==ns.L["Own ways: %d of at most %d. Outside the map grid: %d."]:format(3,60000,1),tostring(lines[1]))
             assert(lines[2]==ns.L["Ways with unknown map size: %d."]:format(1))
             local state=W.State()
             assert(state.share and state.use and not state.collector)

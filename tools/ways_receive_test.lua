@@ -1892,7 +1892,7 @@ return function(part, env)
                 error(("%s: no line %q in %s"):format(what, text, table.concat(lines, " / ")), 2)
             end
             local KEYS = {
-                own = "Own ways: %d. Outside the map grid: %d.",
+                own = "Own ways: %d of at most %d. Outside the map grid: %d.", -- (0.2.7 wege1: with the limit)
                 shared = "Shared ways: %d, of them usable for the net (reported by 2 or more characters): %d. Sender accounts in this session: %d of %d.",
                 taken = "Ways taken in: %d messages (%d steps), %d waiting. Pieces not stored at the limits: %d, pushed out: %d, expired: %d.",
                 dropped = "Ways dropped: %d busy, %d other channel, %d unknown origin, %d own name not known, %d not wanted, %d over a sender's limit, %d sender accounts full, %d invalid, %d buffer full, %d too old, %d aborted.",
@@ -1922,7 +1922,7 @@ return function(part, env)
             for _, l in ipairs(lines) do
                 for a in l:gmatch("%d+") do
                     for b in l:gmatch("%d+") do
-                        if l == L[KEYS.own]:format(tonumber(a), tonumber(b)) then own = true end
+                        if l == L[KEYS.own]:format(tonumber(a), 60000, tonumber(b)) then own = true end
                     end
                 end
                 assert(not l:find(A, 1, true) and not l:find(B, 1, true) and not l:find("Dis", 1, true), "a name in /gcr ways: " .. l)
@@ -2074,7 +2074,8 @@ return function(part, env)
                     assert(marks(tr) == marks(k), ("%s: %q has other placeholders"):format(lang, k))
                 end
                 assert(dict["Heard, not taken in yet: %d ways, %d pings seen, %d own echoes, %d misaddressed W."] == nil
-                    and dict["Own ways: %d. Outside the map grid: %d. Shared ways: 0."] == nil, lang .. ": a text of before is still there")
+                    and dict["Own ways: %d. Outside the map grid: %d. Shared ways: 0."] == nil
+                    and dict["Own ways: %d. Outside the map grid: %d."] == nil, lang .. ": a text of before is still there")
             end
 
             -- 7. the store as it is saved: numbers, and letters of the codes - no name, no text of a message
