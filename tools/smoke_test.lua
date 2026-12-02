@@ -43001,7 +43001,7 @@ step("Route 0.2.6-karte3 (2): Whole route on the open world map - dots by the zo
         for _, ms in pairs(byFrame) do frames = frames + 1 if ms > most then most = ms end end
         local all = Registered()
         assert(all > 200 and first < all, ("test setup: %d dots in the first frame of %d"):format(first, all))
-        assert(most <= 2 + cost + 1e-9 and frames >= 2, ("the drawing: %d frames, the most line work in one %.2f ms - want at most 2"):format(frames, most))
+        assert(most <= 2 + 1e-9 and frames >= 2, ("the drawing: %d frames, the most line work in one %.2f ms - want at most 2 (Codex' M3 of m4c: no call over)"):format(frames, most))
         -- ... and the map closed half-way: nothing more after it
         fake = 0
         debugprofilestop = function() return fake end
@@ -43034,6 +43034,168 @@ step("Route 0.2.6-karte3 (2): Whole route on the open world map - dots by the zo
     end)
     debugprofilestop = keep.dps
     P.AddWorldMapIconWorld, P.RemoveAllWorldMapIcons, P.AddMinimapIconWorld = keep.add, keep.all, keep.addM
+    WorldMapFrame.GetCanvasScale, WorldMapFrame.GetCanvas = keep.gcs, keep.gc
+    if ns.run then ns.StopRun(true) end
+    ns.db.nodes[Z], ns.db.routeMode, ns.db.routeLineLength, ns.db.routeLineStyle = keep.nodes, keep.mode, keep.len, keep.style
+    player.x, player.y, player.map = keep.x, keep.y, keep.map
+    WORLDMAP.Back()
+    if not ok then error(err, 0) end
+end)
+-- (0.2.6-karte3, Codex' check of m4c) M1: with a way of the net shown (S1) the head's tick left before it looked at the
+-- zoom - zoomed out, the whole route kept its dots (Codex: 1,097, not redrawn). M2: thinned, a sample within 6 yd of a
+-- node was dropped - nodes about one spacing apart left the whole connection without a dot (Codex: 16 nodes on a square,
+-- 144 yd apart, 9 yd a pixel: 2,160 yd of way, no dot). M3: the 2 ms a frame held only for even costs - the next call
+-- guessed from the last one, from nothing again when called twice in a frame (Codex: 2.20 and 2.23 ms with a dearer call
+-- now and then). Near the end of the run, as the step (2): it moves the mock's clock.
+step("Route 0.2.6-karte3 (3): Codex' M1-M3 of m4c - the zoom looked at with a way of the net shown; every part of the path between two nodes has a dot when thinned; at most 2 ms a frame also with dearer calls now and then and called twice in a frame", function()
+    local Z = 1452
+    local P = LibStub("HereBeDragons-Pins-2.0")
+    local RR = ns.RouteRound
+    local keep = { nodes = ns.db.nodes[Z], mode = ns.db.routeMode, len = ns.db.routeLineLength, style = ns.db.routeLineStyle,
+        add = P.AddWorldMapIconWorld, all = P.RemoveAllWorldMapIcons, x = player.x, y = player.y, map = player.map,
+        gcs = WorldMapFrame.GetCanvasScale, gc = WorldMapFrame.GetCanvas, dps = debugprofilestop, read = ns.WaysRead,
+        tick = ns.WaysTick, redraw = ns.RedrawRouteLine }
+    local LINE = "GathercraftRoute"
+    local live, redraws = {}, 0
+    local fake, costOf, n, byFrame = nil, nil, 0, {}
+    P.AddWorldMapIconWorld = function(self, ref, icon, inst, x, y, ...)
+        if ref == LINE then
+            live[icon] = { x, y }
+            if fake then
+                n = n + 1
+                local c = costOf(n)
+                fake = fake + c
+                local f = GetTime()
+                byFrame[f] = (byFrame[f] or 0) + c
+            end
+        end
+        return keep.add(self, ref, icon, inst, x, y, ...)
+    end
+    P.RemoveAllWorldMapIcons = function(self, ref, ...)
+        if ref == LINE then live = {} end
+        return keep.all(self, ref, ...)
+    end
+    local SCALE = 4
+    local canvas = { GetWidth = function() return 1002 end, GetHeight = function() return 668 end }
+    WorldMapFrame.GetCanvasScale = function() return SCALE end
+    WorldMapFrame.GetCanvas = function() return canvas end
+    local function Registered() local k = 0 for _ in pairs(live) do k = k + 1 end return k end
+    local function Seen()
+        local out = {}
+        for icon, at in pairs(live) do if rawget(icon, "tex") and icon.tex.__shown ~= false then out[#out + 1] = at end end
+        return out
+    end
+    local function vein(x, y) return { id = "o1731", name = "Copper Vein", type = "ore", x = x, y = y, count = 3, last = 1 } end
+    local ok, err = pcall(function()
+        ns.db.routeMode, ns.db.routeLineLength, ns.db.routeLineStyle = "loop", "all", nil
+        -- ---- M1: a way of the net shown (S1), the target the same; zoomed out and in again
+        ns.db.nodes[Z] = {}
+        local seed = 11
+        local function rnd() seed = (seed * 1103515245 + 12345) % 2147483648 return seed / 2147483648 end
+        for _ = 1, 300 do table.insert(ns.db.nodes[Z], vein(0.1 + 0.8 * rnd(), 0.1 + 0.8 * rnd())) end
+        player.map, player.x, player.y = Z, 0.5, 0.5
+        WORLDMAP.On(Z)
+        ns.StartRun("ore", Z) advance(1)
+        local run = assert(ns.run, "no run")
+        assert(run.loopMode and #run.loop >= 250, "test setup: the loop")
+        RR.workFrame = nil
+        while RR.qi <= #RR.q do RR.workFrame = nil RR.Work() end
+        local dense = Registered()
+        -- the way of the net: S1 says it is shown and the same (its drawer has nothing to do); the line's own drawing
+        -- (when the zoom changed) gets the straight head, as the drawer of the net's dots is not what is looked at here
+        local _, _, wh = ns.RouteWaysHead()
+        wh.at = wh.at or 0
+        local way = { state = "net", straight = false, pub = wh.pub, srev = wh.srev, seg = wh.seg, pos = wh.at }
+        local drawing = false
+        ns.WaysTick = function() end
+        ns.WaysRead = function() if drawing then return nil end return way end
+        ns.RedrawRouteLine = function(...)
+            redraws = redraws + 1
+            drawing = true
+            local r = keep.redraw(...)
+            drawing = false
+            return r
+        end
+        local tp = run.targetPoint
+        SCALE = 0.554
+        advance(0.5)
+        while RR.qi <= #RR.q do RR.workFrame = nil RR.Work() end
+        assert(run.targetPoint == tp, "test setup: the target changed")
+        assert(redraws >= 1 and Registered() * 2 <= dense, ("M1, a way of the net shown, zoomed out: %d redraws, %d dots of %d zoomed in - want drawn anew, at most half"):format(redraws, Registered(), dense))
+        local r0 = redraws
+        SCALE = 4
+        advance(0.5)
+        while RR.qi <= #RR.q do RR.workFrame = nil RR.Work() end
+        assert(redraws > r0 and Registered() == dense, ("M1, zoomed in again: %d redraws, %d dots - want %d"):format(redraws - r0, Registered(), dense))
+        ns.WaysRead, ns.WaysTick, ns.RedrawRouteLine = keep.read, keep.tick, keep.redraw
+        ns.StopRun(true)
+        -- ---- M2: 16 nodes on a square, each about one spacing from the next (Codex' case): every part has a dot
+        SCALE = 0.554
+        local ypp = assert(RR.YardsPerPixel(), "test setup: no yards a pixel")
+        local step = 4 * 4 * ypp -- (the spacing of the default look: LINE_PX dot widths of 4 px)
+        local W, H = 5000, 3333
+        for _, d in ipairs({ step, step - 0.2 }) do
+            ns.db.nodes[Z] = {}
+            local x0, y0 = 0.4, 0.4
+            local pts = {}
+            for k = 0, 3 do pts[#pts + 1] = { x0 + k * d / W, y0 } end
+            for k = 0, 3 do pts[#pts + 1] = { x0 + 4 * d / W, y0 + k * d / H } end
+            for k = 0, 3 do pts[#pts + 1] = { x0 + (4 - k) * d / W, y0 + 4 * d / H } end
+            for k = 0, 3 do pts[#pts + 1] = { x0, y0 + (4 - k) * d / H } end
+            for _, q in ipairs(pts) do table.insert(ns.db.nodes[Z], vein(q[1], q[2])) end
+            player.x, player.y = x0 - 30 / W, y0 - 30 / H
+            ns.StartRun("ore", Z) advance(1)
+            run = assert(ns.run, "no run")
+            ns.RedrawRouteLine()
+            while RR.qi <= #RR.q do RR.workFrame = nil RR.Work() end
+            local seen = Seen()
+            local path, empty, long = run.path, 0, 0
+            for k = 1, #path - 1 do
+                local a, b = path[k], path[k + 1]
+                local len = math.sqrt((b.wx - a.wx) ^ 2 + (b.wy - a.wy) ^ 2)
+                if len > 20 then
+                    long = long + 1
+                    local has = false
+                    for _, at in ipairs(seen) do
+                        local dx, dy = b.wx - a.wx, b.wy - a.wy
+                        local u = ((at[1] - a.wx) * dx + (at[2] - a.wy) * dy) / (len * len)
+                        local ex, ey = a.wx + u * dx - at[1], a.wy + u * dy - at[2]
+                        if u > 0 and u < 1 and math.sqrt(ex * ex + ey * ey) <= 5 then has = true break end
+                    end
+                    if not has then empty = empty + 1 end
+                end
+            end
+            assert(long >= 10 and empty == 0, ("M2, nodes %.1f yd apart, a spacing of %.1f yd: %d of %d parts between two nodes without a dot (%d dots seen)"):format(d, step, empty, long, #seen))
+            ns.StopRun(true)
+        end
+        -- ---- M3: at most 2 ms a frame of the test's clock - even costs, a dearer call now and then, called twice a frame
+        ns.db.nodes[Z] = {}
+        seed = 5
+        for _ = 1, 300 do table.insert(ns.db.nodes[Z], vein(0.1 + 0.8 * rnd(), 0.1 + 0.8 * rnd())) end
+        player.x, player.y = 0.5, 0.5
+        SCALE = 4
+        ns.StartRun("ore", Z) advance(1)
+        while RR.qi <= #RR.q do RR.workFrame = nil RR.Work() end
+        for _, case in ipairs({ { "even 0.02 ms", function() return 0.02 end },
+                                { "0.02 ms, each 53rd 0.25 ms", function(i) return i % 53 == 0 and 0.25 or 0.02 end },
+                                { "0.02 ms, each 100th 0.25 ms", function(i) return i % 100 == 0 and 0.25 or 0.02 end } }) do
+            fake, costOf, n, byFrame = 0, case[2], 0, {}
+            debugprofilestop = function() return fake end
+            ns.db.routeLineStyle = (ns.db.routeLineStyle == "dots") and "line" or "dots"
+            ns.RedrawRouteLine()
+            RR.Work() -- (called again in the same frame: the budget is the frame's)
+            for _ = 1, 120 do advance(1 / 30) end
+            debugprofilestop = keep.dps
+            fake = nil
+            local most, frames = 0, 0
+            for _, ms in pairs(byFrame) do frames = frames + 1 if ms > most then most = ms end end
+            assert(RR.qi > #RR.q and frames >= 2 and most <= 2 + 1e-9, ("M3, %s: %d frames, the most line work in one %.2f ms - want at most 2"):format(case[1], frames, most))
+        end
+        ns.StopRun(true)
+    end)
+    debugprofilestop = keep.dps
+    ns.WaysRead, ns.WaysTick, ns.RedrawRouteLine = keep.read, keep.tick, keep.redraw
+    P.AddWorldMapIconWorld, P.RemoveAllWorldMapIcons = keep.add, keep.all
     WorldMapFrame.GetCanvasScale, WorldMapFrame.GetCanvas = keep.gcs, keep.gc
     if ns.run then ns.StopRun(true) end
     ns.db.nodes[Z], ns.db.routeMode, ns.db.routeLineLength, ns.db.routeLineStyle = keep.nodes, keep.mode, keep.len, keep.style
