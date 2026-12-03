@@ -651,10 +651,11 @@ local stats = { sent = 0, steps = 0, failed = 0, lastResult = nil, rebuilt = 0, 
 S.stats, S.run = stats, run
 
 -- the name of the game's answer to a send: the key of Enum.SendAddonMessageResult ("AddonMessageThrottle"), "error"
--- (no answer: an error caught in Send), "?" (an answer that cannot be read)
+-- (no answer: an error caught in Send), "?" (an answer that cannot be read). (0.2.7 wege2, Codex' check of wege1, M1)
+-- Whether it can be read is asked first, before any compare - also for nil and false.
 local function ResultName(result)
-    if result == nil or result == false then return "error" end
     if ns.AnySecret("ways send result", result) then return "?" end
+    if result == nil or result == false then return "error" end
     local e = Enum and Enum.SendAddonMessageResult
     if type(e) == "table" then
         for name, v in pairs(e) do
