@@ -1320,6 +1320,20 @@ local function Take(now)
         -- ((0.2.6-teilen1, F2.2 P1) a message of a second phase goes only when no first phase has a message made or
         -- to make - also one whose making has not begun: it waits here, first in line, and is not thrown away)
         if msg.later and S.FirstWaits(today) then return end
+        -- ((0.2.7-teilen9, Codex M1 of teilen8) A second phase's message smaller than ROOM_SMALL went as "all that
+        -- may go" - of the list as it was looked through. Pieces put back into the list since (its count of changes
+        -- moved) may go as well: the message is taken out of the line, nothing is booked, and the list is looked
+        -- through anew - at least ROOM_SMALL steps or all of it, as it is now. (One comparison; the list is not
+        -- gone through here.)
+        if msg.later and msg.steps < ROOM_SMALL then
+            local pass = (Passes(false) or {})[msg.zone]
+            local later = pass and pass.later
+            if type(later) == "table" and (restVer[later] or 0) ~= msg.allVer then
+                table.remove(queue, 1)
+                laterWalk[msg.zone] = nil
+                return
+            end
+        end
         if not Fits(msg, now, today) then return end
         local fresh, why, keys, values = Recheck(msg, today)
         if fresh then
