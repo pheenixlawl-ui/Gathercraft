@@ -593,6 +593,138 @@ step("Questie zone import (Mulgore)", function()
     assert(n > 200, "only " .. n .. " questie nodes")
     note("questie nodes", n, "pins", pinCount)
 end)
+-- (0.2.7-questie1, Sven 03.12.2026; Opus 2's count of the Questie doubles, proposal 1) A known spawn point is not loaded
+-- where a node of the SAME KIND is within 10 yd - the same type and the same CanonicalName (the English name of the
+-- spawn data), whatever its object ID: in the Barrens Questie gives generic IDs (o1617 Silverleaf ...) where the game's
+-- nodes have others (o3725 ...). As before only the nodes there before the import count (your own, shared, starter):
+-- two known spawn points are never merged with each other. The point that is not loaded keeps nothing: its saved state
+-- (resting, hits, misses) is not carried over to the node beside it - that node learns on its own - and it is gone
+-- from the saved state at the next logout. Run on a fresh copy of Starter.lua (its own list of imported zones) on the
+-- real data of the Barrens, with the zone's nodes, its saved state and the spawn zones put back afterwards.
+step("Questie import 0.2.7-questie1: a known spawn point beside a node of the same kind (another object ID) within 10 yd is not loaded - at 15 yd, of another kind or type it is; known points stay apart; its saved state goes, the node's stays", function()
+    local Z = 1413
+    local data = assert(GathercraftQuestieData, "no spawn data")
+    local kinds = data.kinds
+    local TYPES = { h = "herb", o = "ore", c = "chest" }
+    -- the Barrens' points in the data's order; the object IDs of each kind (type and English name)
+    local points, idsOf = {}, {}
+    for id, xs, ys in data.zones[Z]:gmatch("(%d+),(%d+),(%d+)") do
+        local oid = "o" .. id
+        local k = kinds[oid]
+        if k then
+            points[#points + 1] = { oid = oid, type = TYPES[k[1]], name = k[3], x = tonumber(xs) / 10000, y = tonumber(ys) / 10000, sk = oid .. ":" .. xs .. ":" .. ys }
+        end
+    end
+    for oid, k in pairs(kinds) do
+        local key = TYPES[k[1]] .. ":" .. k[3]
+        idsOf[key] = idsOf[key] or {}
+        table.insert(idsOf[key], oid)
+    end
+    for _, ids in pairs(idsOf) do table.sort(ids) end
+    -- the first herb whose kind has another object ID, and one of another kind far from it
+    local P, other, far
+    for _, p in ipairs(points) do
+        if not P and p.type == "herb" and #idsOf[p.type .. ":" .. p.name] >= 2 and p.x > 0.05 and p.x < 0.95 then P = p end
+    end
+    assert(P, "test setup: no herb of the Barrens with a second object ID")
+    for _, oid in ipairs(idsOf[P.type .. ":" .. P.name]) do if oid ~= P.oid then other = other or oid end end
+    for _, p in ipairs(points) do
+        if not far and p.type == "herb" and (math.abs(p.x - P.x) > 0.05 or math.abs(p.y - P.y) > 0.05) then far = p end
+    end
+    local herbOther -- a herb of another kind
+    for key, ids in pairs(idsOf) do
+        if key:match("^herb:") and key ~= P.type .. ":" .. P.name and (not herbOther or ids[1] < herbOther) then herbOther = ids[1] end
+    end
+    local yd = 1 / ns.Distance(Z, 0, 0, 1, 0) -- map units of one yard (x)
+    local keep = { nodes = ns.db.nodes[Z], state = ns.db.spawnState, zones = ns.db.spawnZones and ns.db.spawnZones[Z] }
+    local made = {}
+    -- one import of the Barrens with a fresh Starter.lua: the zone's nodes before it, its saved state
+    local function Import(nodes, state)
+        local env = setmetatable({}, { __index = _G })
+        env.CreateFrame = function(...) local f = CreateFrame(...) made[#made + 1] = f return f end
+        local chunk = assert(loadfile(ROOT .. "/Starter.lua"))
+        setfenv(chunk, env)
+        local own = setmetatable({ languageListeners = {} }, { __index = ns })
+        chunk("Gathercraft", own)
+        ns.db.nodes[Z] = nodes
+        ns.db.spawnState = { [Z] = state or {} }
+        ns.NotifyNodesChanged("zone", Z)
+        own.ImportQuestieZone(Z, true)
+        return own, ns.db.nodes[Z]
+    end
+    local function Find(list, sk)
+        for _, n in ipairs(list) do if n.source == "questie" and n.sk == sk then return n end end
+    end
+    local function Questie(list)
+        local c = 0
+        for _, n in ipairs(list) do if n.source == "questie" then c = c + 1 end end
+        return c
+    end
+    local function Node(id, x, y, t)
+        local k = kinds[id]
+        return { id = id, type = t or TYPES[k[1]], name = k[3], x = x, y = y, count = 4, last = time() - 100, hits = 1, misses = 0 }
+    end
+    local ok, err = pcall(function()
+        -- 0. nothing beside it: every point of the zone comes in
+        local _, list = Import({})
+        local all = Questie(list)
+        assert(all > 500 and Find(list, P.sk), ("test setup: the Barrens without nodes: %d known spawn points, %s not among them"):format(all, P.sk))
+        -- 1. your node of the same kind, another object ID, 5 yd away: the point is not loaded, every other one is;
+        -- its saved state (resting, 3 hits, 5 misses) is not carried over to your node
+        local mine = Node(other, P.x + 5 * yd, P.y)
+        local now = time()
+        local own
+        own, list = Import({ mine }, {
+            [P.sk] = ("%d:%d:%d:%d:%d"):format(now + 600, 2, 3, 5, now - 60),
+            [far.sk] = ("%d:%d:%d:%d:%d"):format(0, 0, 4, 1, 0),
+        })
+        assert(not Find(list, P.sk), ("%s (%s) 5 yd beside your %s of the same kind: loaded all the same"):format(P.oid, P.name, other))
+        -- (every point of that kind within 10 yd of your node stays out - Questie may have one of each ID there)
+        local gone = 0
+        for _, p in ipairs(points) do
+            if p.type == P.type and p.name == P.name and ns.Distance(Z, p.x, p.y, mine.x, mine.y) <= 10 then gone = gone + 1 end
+        end
+        assert(Questie(list) == all - gone, ("the other points: %d of %d (%d of that kind within 10 yd)"):format(Questie(list), all - gone, gone))
+        assert(mine.hits == 1 and mine.misses == 0 and not mine.emptyUntil and not mine.emptyStreak and not mine.emptyAt and mine.count == 4,
+            "your node took over the saved state of the point not loaded")
+        local f = assert(Find(list, far.sk), "the point far away is not loaded")
+        assert(f.hits == 4 and f.misses == 1, "the point far away lost its saved state")
+        -- ... and at the next logout its saved state is gone; the far point's stays
+        own.db = { nodes = { [Z] = list } }
+        for _, fr in ipairs(made) do
+            local fn = fr.__scripts and fr.__scripts.OnEvent
+            if fn and eventFrames.PLAYER_LOGOUT and eventFrames.PLAYER_LOGOUT[fr] then fn(fr, "PLAYER_LOGOUT") end
+        end
+        local saved = own.db.spawnState
+        own.db = nil
+        assert(saved and saved[Z] and saved[Z][far.sk] and not saved[Z][P.sk], ("the saved state at the logout: far %s, the point not loaded %s"):format(
+            tostring(saved and saved[Z] and saved[Z][far.sk]), tostring(saved and saved[Z] and saved[Z][P.sk])))
+        -- 2. the same object ID, 5 yd away: not loaded, as before
+        _, list = Import({ Node(P.oid, P.x + 5 * yd, P.y) })
+        assert(not Find(list, P.sk), "the same object ID 5 yd away: loaded")
+        -- 3. the same kind 15 yd away: loaded
+        _, list = Import({ Node(other, P.x + 15 * yd, P.y) })
+        assert(Find(list, P.sk), "the same kind 15 yd away: not loaded")
+        -- 4. another herb 5 yd away: loaded; the same name as an ore: loaded
+        _, list = Import({ Node(herbOther, P.x + 5 * yd, P.y) })
+        assert(Find(list, P.sk), "another kind of herb 5 yd away: not loaded")
+        _, list = Import({ Node(other, P.x + 5 * yd, P.y, "ore") })
+        assert(Find(list, P.sk), "a node of the same name but of the type ore 5 yd away: not loaded")
+        -- 5. a node you named yourself (an object the spawn data does not know) with the kind's English name: the same kind
+        local named = { id = "o999999", type = P.type, name = P.name, x = P.x + 5 * yd, y = P.y, count = 1, last = now }
+        _, list = Import({ named })
+        assert(not Find(list, P.sk), "your node of an unknown object with the kind's name 5 yd away: loaded")
+        -- 6. known points stay apart: with nothing beside them, as many as before
+        _, list = Import({})
+        assert(Questie(list) == all, "known spawn points were merged with each other")
+        note("MEASURE questie1", ("Barrens: %d known spawn points; %s (%s) beside your %s: %d of that kind within 10 yd not loaded"):format(all, P.oid, P.name, other, gone))
+    end)
+    for _, fr in ipairs(made) do if fr.UnregisterAllEvents then fr:UnregisterAllEvents() end fr:SetScript("OnEvent", nil) end
+    ns.db.nodes[Z], ns.db.spawnState = keep.nodes, keep.state
+    if ns.db.spawnZones then ns.db.spawnZones[Z] = keep.zones end
+    ns.NotifyNodesChanged("zone", Z)
+    if not ok then error(err, 0) end
+end)
 step("Gather herb (Herbalism + loot)", function()
     fire("UNIT_SPELLCAST_SENT", "player", "Peacebloom", "cast1", 2366)
     fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast1", 2366)
