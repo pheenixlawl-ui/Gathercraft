@@ -91,6 +91,37 @@ local function ZoneReady(mapID)
     if ns.PinsZoneReady then ns.PinsZoneReady(mapID) end
 end
 
+-- (0.2.7-questie1, Sven 03.12.2026) A known spawn point is not loaded where a node of the same kind is within
+-- MERGE_RADIUS: the same type and the same CanonicalName (the spawn data's English name; a node of an object the data
+-- does not know: its own name), whatever its object ID - Questie gives some places generic IDs (o1617 Silverleaf)
+-- where the game's nodes have others (o3725). Only the nodes there before the import count (your own, shared,
+-- starter), as with the same object ID: known points are never merged with each other. A point not loaded keeps
+-- nothing - its saved state (resting, hits, misses) is not carried over to the node beside it, and SaveSpawnState
+-- (it saves only the points loaded) lets it go at the next logout.
+local function KindKey(nodeType, id, name)
+    local c = ns.CanonicalName and ns.CanonicalName(id, name) or name
+    return (nodeType or "?") .. ":" .. (c and tostring(c):lower() or "?")
+end
+local function KindIndex(list)
+    local byKind = {}
+    for _, n in ipairs(list) do
+        if n.x and n.y then
+            local k = KindKey(n.type, n.id, n.name)
+            byKind[k] = byKind[k] or {}
+            table.insert(byKind[k], n)
+        end
+    end
+    return byKind
+end
+local function NearKind(mapID, nodes, x, y)
+    if not nodes then return end
+    for _, n in ipairs(nodes) do
+        if math.abs(n.x - x) < 0.02 and math.abs(n.y - y) < 0.02 and ns.Distance(mapID, x, y, n.x, n.y) <= MERGE_RADIUS then
+            return n
+        end
+    end
+end
+
 local function ImportQuestieZone(mapID, quiet, hold)
     local data = GathercraftQuestieData
     if not (mapID and ns.db) then return 0 end
@@ -112,12 +143,14 @@ local function ImportQuestieZone(mapID, quiet, hold)
 
     ns.db.nodes[mapID] = ns.db.nodes[mapID] or {}
     local list, added = ns.db.nodes[mapID], 0
+    local byKind = KindIndex(list) -- (0.2.7-questie1) the nodes there before the import, by kind
     for id, xs, ys in packed:gmatch("(%d+),(%d+),(%d+)") do
         local oid = "o" .. id
         local kind = data.kinds[oid]
         if kind then
             local x, y = tonumber(xs) / 10000, tonumber(ys) / 10000
-            if not ns.FindNode(mapID, oid, x, y, MERGE_RADIUS) then
+            if not ns.FindNode(mapID, oid, x, y, MERGE_RADIUS)
+                and not NearKind(mapID, byKind[KindKey(TYPES[kind[1]], oid, kind[3])], x, y) then
                 local key = SpawnKey(oid, xs, ys)
                 local n = {
                     id = oid, type = TYPES[kind[1]], name = LocalKindName(oid, kind), x = x, y = y,
