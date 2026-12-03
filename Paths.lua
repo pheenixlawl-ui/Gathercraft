@@ -42,7 +42,7 @@ local HBD = LibStub and LibStub("HereBeDragons-2.0", true)
 local TILE = 25           -- yards: the side of a square (W1)
 local TICK = 0.5          -- seconds between two looks (W5: never more than two a second)
 local GRID = 1024         -- squares per row in a key (a zone up to 25,600 yards wide)
-local MAX_TOTAL = 30000   -- path pieces kept in all zones together (W4)
+local MAX_TOTAL = 60000   -- path pieces kept in all zones together (W4; 0.2.7 wege1, Sven 02.12.2026: 30,000 -> 60,000)
 local MAX_ZONE = 8000     -- ... and in one zone
 local PRUNE_SHARE = 0.1   -- at a limit this share goes, the longest unused first
 local COUNT_MAX = 255     -- counts stop here (8 bits)
@@ -180,6 +180,8 @@ end
 -- A limit is reached: the pieces not used for the longest go first, about
 -- a tenth of them (so this runs once in a few thousand new pieces, not at
 -- every one). Within the last day that has to give, the rarely used first.
+-- (0.2.7 wege1, Sven 02.12.2026) What went is said in the chat, once each
+-- time: the limit and how many went (before, they went without a word).
 local function Prune(p, onlyZone)
     local days, total = {}, 0
     for mapID, z in pairs(p.zones) do
@@ -249,6 +251,14 @@ local function Prune(p, onlyZone)
     end
     p.total = max(0, p.total - removed)
     Changed(onlyZone, "gone")
+    if removed > 0 and ns.Print then
+        if onlyZone then
+            ns.Print((L["Path pieces in %s: the limit of %d a zone is reached - the %d used longest ago were deleted."]):format(
+                ns.GetZoneName and ns.GetZoneName(onlyZone) or tostring(onlyZone), MAX_ZONE, removed))
+        else
+            ns.Print((L["Path pieces: the limit of %d is reached - the %d used longest ago were deleted."]):format(MAX_TOTAL, removed))
+        end
+    end
     return removed
 end
 

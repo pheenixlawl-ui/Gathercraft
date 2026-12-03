@@ -15055,16 +15055,40 @@ step("Paths: a look costs the same however much is known, at most two a second (
     W.Done()
     if not ok then error(err, 0) end
 end)
-step("Paths: at most 30,000 pieces, 8,000 a zone - the longest unused go first; the size of the saved data (v0.1.22 W4)", function()
+step("Paths: at most 60,000 pieces, 8,000 a zone - the longest unused go first, a line in the chat when they go; the size of the saved data (v0.1.22 W4; 0.2.7 wege1: 60,000)", function()
     local W = PathsWorld()
     local keepTime, keepClock = time, GetTime
     local HBD = LibStub("HereBeDragons-2.0")
     local ok, err = pcall(function()
         local maxTotal, maxZone, tile = ns.PathsLimits()
-        assert(maxTotal == 30000 and maxZone == 8000 and tile == 25, ("limits %s / %s, squares of %s"):format(tostring(maxTotal), tostring(maxZone), tostring(tile)))
-        -- four zones with a size, a calendar and a clock of our own
-        -- (0.2.4 a10: the fourth zone is 1416 - the map used before is Kalimdor, a continent, where nothing is learned)
-        HBD.GetZoneSize = function(_, mapID) if (mapID >= 1411 and mapID <= 1413) or mapID == 1416 then return W.w, W.h end return 0, 0 end
+        assert(maxTotal == 60000 and maxZone == 8000 and tile == 25, ("limits %s / %s, squares of %s"):format(tostring(maxTotal), tostring(maxZone), tostring(tile)))
+        -- (0.2.7 wege1, Sven 02.12.2026) nine zones with a size, a calendar and a clock of our own
+        -- (0.2.4 a10: 1414 is left out - it is Kalimdor, a continent, where nothing is learned)
+        HBD.GetZoneSize = function(_, mapID) if mapID >= 1411 and mapID <= 1420 and mapID ~= 1414 then return W.w, W.h end return 0, 0 end
+        -- (0.2.7 wege1) what goes at a limit is said in the chat: once each time, with the limit and how many went
+        local L = ns.L
+        local ZONE_LINE = "Path pieces in %s: the limit of %d a zone is reached - the %d used longest ago were deleted."
+        local ALL_LINE = "Path pieces: the limit of %d is reached - the %d used longest ago were deleted."
+        local function Lines(from, text)
+            local n = 0
+            for i = from + 1, #log do if log[i]:find(text, 1, true) then n = n + 1 end end
+            return n
+        end
+        -- every line of a limit said since `from`, in the language of now: the line's text as a pattern, any number,
+        -- any zone name
+        local function Pattern(text)
+            return (text:gsub("[%^%$%(%)%.%[%]%*%+%-%?]", "%%%0"):gsub("%%d", "%%d+"):gsub("%%s", ".-"))
+        end
+        local patterns = { Pattern(L[ZONE_LINE]), Pattern(L[ALL_LINE]) }
+        local function Gone(from)
+            local n = 0
+            for i = from + 1, #log do
+                for _, pat in ipairs(patterns) do
+                    if log[i]:find(pat) then n = n + 1 break end
+                end
+            end
+            return n
+        end
         local day = 0
         time = function() return (20454 + 100 + day) * 86400 + 4000 end
         local clock = GetTime()
@@ -15125,7 +15149,10 @@ step("Paths: at most 30,000 pieces, 8,000 a zone - the longest unused go first; 
         day = 3
         Again(1412, 1, 50)
         assert(Pieces(1412) == 8000, "riding known pieces again made new ones")
+        local mark = #log
         Fill(1412, row, 1)
+        assert(Lines(mark, (L[ZONE_LINE]):format(ns.GetZoneName(1412), 8000, 800)) == 1 and Gone(mark) == 1,
+            "the zone's limit: no line in the chat, or another one (" .. tostring(log[#log]) .. ")")
         local days = ByDay(1412)
         local d1, d2, d3 = days[101] or 0, days[102] or 0, days[103] or 0
         assert(Pieces(1412) == 7201 and d1 + d2 + d3 == 7201, ("after the 8001st piece the zone holds %d, want 7201 (a tenth gone)"):format(Pieces(1412)))
@@ -15140,24 +15167,27 @@ step("Paths: at most 30,000 pieces, 8,000 a zone - the longest unused go first; 
         assert(twice == 100, "of the pieces ridden twice on the oldest day " .. twice .. " of 100 are left")
         assert(ns.PathsCount() == 7201, "the total does not follow the zone: " .. ns.PathsCount())
 
-        -- all zones together: three more zones, 30,000 in all, the oldest a small zone of its own
+        -- all zones together: seven more zones, 60,000 in all, the oldest a small zone of its own
         ns.db.paths = nil
         day = 1
         Fill(1416, 0, 40)
         day = 2
         Fill(1411, 0, 7960)
-        Fill(1412, 0, 8000)
+        Fill(1412, 0, 8000) Fill(1417, 0, 8000) Fill(1418, 0, 8000)
         day = 3
-        Fill(1413, 0, 8000)
+        Fill(1413, 0, 8000) Fill(1419, 0, 8000) Fill(1415, 0, 6000)
         Fill(1411, 60, 40) -- (rows the zone has not seen yet)
         local row14 = Fill(1416, 10, 5960)
         local total, zones = ns.PathsCount()
-        assert(total == 30000 and zones == 4, ("test setup: %d pieces in %d zones"):format(total, zones))
+        assert(total == 60000 and zones == 8, ("test setup: %d pieces in %d zones"):format(total, zones))
+        mark = #log
         local t0 = os.clock()
         Fill(1416, row14, 1)
         local took = (os.clock() - t0) * 1000
         total, zones = ns.PathsCount()
-        assert(total == 27001, "after the 30,001st piece " .. total .. " are kept, want 27,001 (a tenth gone)")
+        assert(total == 54001, "after the 60,001st piece " .. total .. " are kept, want 54,001 (a tenth gone)")
+        assert(Lines(mark, (L[ALL_LINE]):format(60000, 6000)) == 1 and Gone(mark) == 1,
+            "the limit of all zones: no line in the chat, or another one (" .. tostring(log[#log]) .. ")")
         -- the 40 of day 1 went, the rest from day 2; nothing of day 3
         local left = { [101] = 0, [102] = 0, [103] = 0 }
         local sum = 0
@@ -15167,8 +15197,8 @@ step("Paths: at most 30,000 pieces, 8,000 a zone - the longest unused go first; 
             assert(n == z.n, "zone " .. mapID .. " counts " .. z.n .. " and holds " .. n)
             sum = sum + n
         end
-        assert(sum == 27001 and left[101] == 0 and left[102] == 15960 - 2960 and left[103] == 14001,
-            ("left by day: %d / %d / %d, want 0 / 13000 / 14001"):format(left[101], left[102], left[103]))
+        assert(sum == 54001 and left[101] == 0 and left[102] == 31960 - 5960 and left[103] == 28001,
+            ("left by day: %d / %d / %d, want 0 / 26000 / 28001"):format(left[101], left[102], left[103]))
         note(("paths: making room at the limit took %.1f ms"):format(took))
         assert(took < 500, ("making room took %.0f ms"):format(took))
 
@@ -15177,22 +15207,23 @@ step("Paths: at most 30,000 pieces, 8,000 a zone - the longest unused go first; 
         day = 1
         Fill(1416, 0, 30)
         day = 2
-        Fill(1412, 0, 8000) Fill(1411, 0, 8000) Fill(1413, 0, 8000)
+        Fill(1412, 0, 8000) Fill(1411, 0, 8000) Fill(1413, 0, 8000) Fill(1420, 0, 8000)
+        Fill(1417, 0, 8000) Fill(1418, 0, 8000) Fill(1419, 0, 8000)
         player.map = 1416
         day = 3
-        local need = 30000 - ns.PathsCount()
-        assert(need == 5970, "test setup: " .. need .. " pieces to the limit")
+        local need = 60000 - ns.PathsCount()
+        assert(need == 3970, "test setup: " .. need .. " pieces to the limit")
         -- fill up with pieces of day 3 in a zone that has room, then one more
-        HBD.GetZoneSize = function(_, mapID) if mapID >= 1411 and mapID <= 1416 then return W.w, W.h end return 0, 0 end
-        Fill(1415, 0, 5971)
+        Fill(1415, 0, 3971)
         total, zones = ns.PathsCount()
-        assert(total == 27001 and zones == 4 and ns.db.paths.zones[1416] == nil, ("%d pieces in %d zones; the emptied zone is %s"):format(total, zones, ns.db.paths.zones[1416] and "still there" or "gone"))
+        assert(total == 54001 and zones == 8 and ns.db.paths.zones[1416] == nil, ("%d pieces in %d zones; the emptied zone is %s"):format(total, zones, ns.db.paths.zones[1416] and "still there" or "gone"))
 
         -- the saved data at the limit, written the way the game writes it
         ns.db.paths = nil
         day = 1
-        Fill(1411, 0, 8000) Fill(1412, 0, 8000) Fill(1413, 0, 8000) Fill(1416, 0, 6000)
-        assert(ns.PathsCount() == 30000, "test setup: the limit")
+        Fill(1411, 0, 8000) Fill(1412, 0, 8000) Fill(1413, 0, 8000) Fill(1419, 0, 8000)
+        Fill(1415, 0, 8000) Fill(1416, 0, 8000) Fill(1417, 0, 8000) Fill(1418, 0, 4000)
+        assert(ns.PathsCount() == 60000, "test setup: the limit")
         local bytes = 0
         for mapID, z in pairs(ns.db.paths.zones) do
             bytes = bytes + #(("\t\t\t[%d] = {\n\t\t\t\t[\"n\"] = %d,\n\t\t\t\t[\"e\"] = {\n\t\t\t\t},\n\t\t\t},\n"):format(mapID, z.n))
@@ -15200,8 +15231,9 @@ step("Paths: at most 30,000 pieces, 8,000 a zone - the longest unused go first; 
                 bytes = bytes + #(("\t\t\t\t\t[%d] = %.0f,\n"):format(key, value))
             end
         end
-        note(("paths: 30000 pieces are %.0f KB in the saved file, %.1f bytes a piece"):format(bytes / 1024, bytes / 30000))
-        assert(bytes < 1024 * 1024, ("the saved paths are %.0f KB at the limit, want under 1 MB"):format(bytes / 1024))
+        note(("paths: 60000 pieces are %.0f KB in the saved file, %.1f bytes a piece"):format(bytes / 1024, bytes / 60000))
+        -- (0.2.7 wege1) Sven took about 1.6 MB for the doubled limit
+        assert(bytes < 1.8 * 1024 * 1024, ("the saved paths are %.0f KB at the limit, want under 1.8 MB"):format(bytes / 1024))
     end)
     time, GetTime = keepTime, keepClock
     W.Done()
@@ -15282,7 +15314,7 @@ step("Paths: on by default with a switch in the options, a note once, /gcr paths
         mark = #log
         slash("paths")
         local _, _, _, bytes = ns.PathsLimits()
-        assert(Said(mark, (L["Paths: recording is %s. %d path pieces in %d zones (at most %d), about %d KB in the saved data."]):format(L["|cff00ff00ON|r"], 0, 0, 30000, 0)), "/gcr paths with nothing recorded")
+        assert(Said(mark, (L["Paths: recording is %s. %d path pieces in %d zones (at most %d), about %d KB in the saved data."]):format(L["|cff00ff00ON|r"], 0, 0, 60000, 0)), "/gcr paths with nothing recorded")
         W.Start(100, 124)
         W.Go(1, 0, 110)
         player.map = 1411
@@ -15291,7 +15323,7 @@ step("Paths: on by default with a switch in the options, a note once, /gcr paths
         player.map = 1412
         mark = #log
         slash("paths")
-        assert(Said(mark, (L["Paths: recording is %s. %d path pieces in %d zones (at most %d), about %d KB in the saved data."]):format(L["|cff00ff00ON|r"], 6, 2, 30000, math.floor(6 * bytes / 1024 + 0.5))), "/gcr paths after two rides")
+        assert(Said(mark, (L["Paths: recording is %s. %d path pieces in %d zones (at most %d), about %d KB in the saved data."]):format(L["|cff00ff00ON|r"], 6, 2, 60000, math.floor(6 * bytes / 1024 + 0.5))), "/gcr paths after two rides")
         assert(Said(mark, ("  %s: %d"):format(ns.GetZoneName(1412), 4)) and Said(mark, ("  %s: %d"):format(ns.GetZoneName(1411), 2)), "/gcr paths does not list the zones with their pieces")
         assert(bytes >= 25 and bytes <= 29, "a piece is said to take " .. tostring(bytes) .. " bytes; the saved file has 26.7")
         -- /gcr paths off and on do what the switch does
@@ -15439,8 +15471,9 @@ step("Paths: damaged saved path data is put right once, only where it is damaged
         Loaded("a zone that counts 8000 and holds nothing", { hinted = true, total = 8000, zones = { [1412] = { n = 8000, e = {} } } }, 2)
 
         -- ... also when a count goes wrong while playing: nothing goes, the counts are put right
-        ns.db.paths.total = 30000
+        ns.db.paths.total = (ns.PathsLimits())
         ns.db.paths.zones[1412].n = 8000
+        local saidBefore = #log
         local held = 0
         for _ in pairs(ns.db.paths.zones[1412].e) do held = held + 1 end
         row = row + 2
@@ -15449,6 +15482,15 @@ step("Paths: damaged saved path data is put right once, only where it is damaged
         W.Go(1, 0, 60)
         assert(#errors == errorsNow and not Fits(), "counts gone wrong while playing: " .. tostring(errors[#errors] or Fits()))
         assert(ns.db.paths.zones[1412].n == held + 2, "making room with wrong counts took pieces away: " .. ns.db.paths.zones[1412].n .. " of " .. (held + 2))
+        -- (0.2.7 wege1) nothing went: no line of a limit in the chat
+        local function Pattern(text)
+            return (text:gsub("[%^%$%(%)%.%[%]%*%+%-%?]", "%%%0"):gsub("%%d", "%%d+"):gsub("%%s", ".-"))
+        end
+        for i = saidBefore + 1, #log do
+            assert(not log[i]:find(Pattern(ns.L["Path pieces: the limit of %d is reached - the %d used longest ago were deleted."]))
+                and not log[i]:find(Pattern(ns.L["Path pieces in %s: the limit of %d a zone is reached - the %d used longest ago were deleted."])),
+                "counts gone wrong, nothing went, and the chat says pieces went: " .. log[i])
+        end
 
         -- once, not at every look: what breaks later in another zone is not looked for while riding
         Loaded("healthy data", { hinted = true, total = 1, zones = { [1411] = Zone() } }, 3)
@@ -15461,9 +15503,9 @@ step("Paths: damaged saved path data is put right once, only where it is damaged
         ns.db.paths.zones[1413] = nil
 
         -- looking through the most there can be takes a moment, not a second
-        local full = { hinted = true, total = 30000, zones = {} }
-        for m = 1411, 1414 do
-            local e, n = {}, m == 1414 and 6000 or 8000
+        local full = { hinted = true, total = 60000, zones = {} }
+        for m = 1411, 1418 do
+            local e, n = {}, m == 1418 and 4000 or 8000
             for i = 1, n do e[i * 9 + 5] = value end
             full.zones[m] = { n = n, e = e }
         end
@@ -15471,8 +15513,8 @@ step("Paths: damaged saved path data is put right once, only where it is damaged
         local t0 = os.clock()
         local total = ns.PathsCount()
         local took = (os.clock() - t0) * 1000
-        assert(total == 30000, "30000 healthy pieces: " .. tostring(total) .. " kept")
-        note(("paths: looking through 30000 saved pieces once took %.1f ms"):format(took))
+        assert(total == 60000, "60000 healthy pieces: " .. tostring(total) .. " kept")
+        note(("paths: looking through 60000 saved pieces once took %.1f ms"):format(took))
         assert(took < 500, ("looking through the saved paths took %.0f ms"):format(took))
     end)
     W.Done()
@@ -15836,7 +15878,7 @@ step("Paths: a crossing at the corner of a square is a piece too, as long as you
         local f = assert(io.open(ROOT .. "/Paths.lua"))
         local src = f:read("*a")
         f:close()
-        assert(src:find("\nlocal MAX_TOTAL = 30000 ", 1, true) and src:find("\nlocal MAX_ZONE = 8000 ", 1, true) and src:find("\nlocal TILE = 25 ", 1, true),
+        assert(src:find("\nlocal MAX_TOTAL = 60000 ", 1, true) and src:find("\nlocal MAX_ZONE = 8000 ", 1, true) and src:find("\nlocal TILE = 25 ", 1, true),
             "the limits or the size of a square changed")
         local keepPieces = {}
         for key, value in pairs(ns.db.paths.zones[1412].e) do keepPieces[key] = value end

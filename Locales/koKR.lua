@@ -806,6 +806,9 @@ ns.Locales.koKR = {
     ["Share ridden ways is off"] = "'이동 경로 공유'가 꺼져 있음",
     ["less than 10 minutes since the first notice"] = "첫 안내 후 10분이 지나지 않음",
     ["less than 5 minutes since the login"] = "접속 후 5분이 지나지 않음",
+    -- (0.2.7 wege1) no ways sent in an instance; the game's answer to a failed send
+    ["you are in an instance or a battleground"] = "인스턴스 또는 전장에 있음",
+    ["Failed sends this session: %d, the game's last answer: %s."] = "이번 세션의 전송 실패: %d회, 게임의 마지막 응답: %s.",
     -- (0.2.5 S4a-2) /gcr ways ping (F4.4 §3)
     ["Ways ping sent. Another character with this build in the public Sync channel sees it in /gcr ways (pings seen)."] = "경로 핑을 보냈습니다. 공개 Sync 채널에 있는 이 버전의 다른 캐릭터는 /gcr ways(받은 핑)에서 볼 수 있습니다.",
     ["Ways ping not sent: the game refused it (%s)."] = "경로 핑을 보내지 않았습니다: 게임이 거부했습니다(%s).",
@@ -823,7 +826,10 @@ ns.Locales.koKR = {
     ["  %d. %s, %s, channel %s / %s, GathercraftSync now %s: %s; fields 5-9: %s"] = "  %d. %s, %s, 채널 %s / %s, 현재 GathercraftSync %s: %s; 필드 5-9: %s",
     ["not readable"] = "읽을 수 없음",
     ["  /gcr ways heard   - the last five P/W messages heard (kept in memory only)"] = "  /gcr ways heard   - 최근에 들은 P/W 메시지 다섯 개 (메모리에만 보관)",
-    ["Own ways: %d. Outside the map grid: %d."] = "내 경로: %d. 지도 격자 밖: %d.",
+    -- (0.2.7 wege1) the limit of the own pieces, and the line when pieces go at a limit
+    ["Own ways: %d of at most %d. Outside the map grid: %d."] = "내 경로: %d (최대 %d). 지도 격자 밖: %d.",
+    ["Path pieces in %s: the limit of %d a zone is reached - the %d used longest ago were deleted."] = "%s의 길 조각: 구역당 한도 %d에 도달하여 가장 오래 쓰지 않은 %d개를 삭제했습니다.",
+    ["Path pieces: the limit of %d is reached - the %d used longest ago were deleted."] = "길 조각: 한도 %d에 도달하여 가장 오래 쓰지 않은 %d개를 삭제했습니다.",
     ["Ways with unknown map size: %d."] = "지도 크기를 모르는 경로: %d.",
     ["Way collector on."] = "경로 수집 켜짐.",
     ["Way collector off."] = "경로 수집 꺼짐.",

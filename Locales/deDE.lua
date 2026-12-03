@@ -850,6 +850,9 @@ ns.Locales.deDE = {
     ["Share ridden ways is off"] = "„Gerittene Wege teilen“ ist aus",
     ["less than 10 minutes since the first notice"] = "weniger als 10 Minuten seit dem ersten Hinweis",
     ["less than 5 minutes since the login"] = "weniger als 5 Minuten seit dem Login",
+    -- (0.2.7 wege1) no ways sent in an instance; the game's answer to a failed send
+    ["you are in an instance or a battleground"] = "du bist in einer Instanz oder auf einem Schlachtfeld",
+    ["Failed sends this session: %d, the game's last answer: %s."] = "Fehlgeschlagene Sendungen in dieser Sitzung: %d, letzte Antwort des Spiels: %s.",
     -- (0.2.5 S4a-2) /gcr ways ping (F4.4 §3)
     ["Ways ping sent. Another character with this build in the public Sync channel sees it in /gcr ways (pings seen)."] = "Wege-Ping gesendet. Ein anderer Charakter mit dieser Version im öffentlichen Sync-Kanal sieht ihn unter /gcr ways (Pings gesehen).",
     ["Ways ping not sent: the game refused it (%s)."] = "Wege-Ping nicht gesendet: Das Spiel hat ihn abgelehnt (%s).",
@@ -867,7 +870,10 @@ ns.Locales.deDE = {
     ["  %d. %s, %s, channel %s / %s, GathercraftSync now %s: %s; fields 5-9: %s"] = "  %d. %s, %s, Kanal %s / %s, GathercraftSync jetzt %s: %s; Felder 5-9: %s",
     ["not readable"] = "nicht lesbar",
     ["  /gcr ways heard   - the last five P/W messages heard (kept in memory only)"] = "  /gcr ways heard   - die letzten fünf gehörten P/W-Nachrichten (nur im Speicher)",
-    ["Own ways: %d. Outside the map grid: %d."] = "Eigene Wege: %d. Außerhalb des Kartenrasters: %d.",
+    -- (0.2.7 wege1) the limit of the own pieces, and the line when pieces go at a limit
+    ["Own ways: %d of at most %d. Outside the map grid: %d."] = "Eigene Wege: %d von höchstens %d. Außerhalb des Kartenrasters: %d.",
+    ["Path pieces in %s: the limit of %d a zone is reached - the %d used longest ago were deleted."] = "Wegstücke in %s: Die Grenze von %d je Zone ist erreicht – die %d am längsten nicht benutzten wurden gelöscht.",
+    ["Path pieces: the limit of %d is reached - the %d used longest ago were deleted."] = "Wegstücke: Die Grenze von %d ist erreicht – die %d am längsten nicht benutzten wurden gelöscht.",
     ["Ways with unknown map size: %d."] = "Wege mit unbekannter Kartengröße: %d.",
     ["Way collector on."] = "Wegesammler an.",
     ["Way collector off."] = "Wegesammler aus.",

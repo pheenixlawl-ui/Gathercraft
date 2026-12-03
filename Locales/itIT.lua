@@ -806,6 +806,9 @@ ns.Locales.itIT = {
     ["Share ridden ways is off"] = "«Condividi percorsi» è disattivato",
     ["less than 10 minutes since the first notice"] = "meno di 10 minuti dal primo avviso",
     ["less than 5 minutes since the login"] = "meno di 5 minuti dall'accesso",
+    -- (0.2.7 wege1) no ways sent in an instance; the game's answer to a failed send
+    ["you are in an instance or a battleground"] = "sei in un'istanza o in un campo di battaglia",
+    ["Failed sends this session: %d, the game's last answer: %s."] = "Invii falliti in questa sessione: %d; ultima risposta del gioco: %s.",
     -- (0.2.5 S4a-2) /gcr ways ping (F4.4 §3)
     ["Ways ping sent. Another character with this build in the public Sync channel sees it in /gcr ways (pings seen)."] = "Ping dei percorsi inviato. Un altro personaggio con questa versione nel canale pubblico di Sync lo vede in /gcr ways (ping visti).",
     ["Ways ping not sent: the game refused it (%s)."] = "Ping dei percorsi non inviato: il gioco l'ha rifiutato (%s).",
@@ -823,7 +826,10 @@ ns.Locales.itIT = {
     ["  %d. %s, %s, channel %s / %s, GathercraftSync now %s: %s; fields 5-9: %s"] = "  %d. %s, %s, canale %s / %s, GathercraftSync ora %s: %s; campi 5-9: %s",
     ["not readable"] = "non leggibile",
     ["  /gcr ways heard   - the last five P/W messages heard (kept in memory only)"] = "  /gcr ways heard   - gli ultimi cinque messaggi P/W sentiti (solo in memoria)",
-    ["Own ways: %d. Outside the map grid: %d."] = "Percorsi propri: %d. Fuori griglia: %d.",
+    -- (0.2.7 wege1) the limit of the own pieces, and the line when pieces go at a limit
+    ["Own ways: %d of at most %d. Outside the map grid: %d."] = "Percorsi propri: %d su un massimo di %d. Fuori griglia: %d.",
+    ["Path pieces in %s: the limit of %d a zone is reached - the %d used longest ago were deleted."] = "Tratti in %s: raggiunto il limite di %d per zona; eliminati i %d usati meno di recente.",
+    ["Path pieces: the limit of %d is reached - the %d used longest ago were deleted."] = "Tratti: raggiunto il limite di %d; eliminati i %d usati meno di recente.",
     ["Ways with unknown map size: %d."] = "Percorsi con dimensioni della mappa sconosciute: %d.",
     ["Way collector on."] = "Raccolta percorsi attiva.",
     ["Way collector off."] = "Raccolta percorsi disattiva.",

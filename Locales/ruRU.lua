@@ -806,6 +806,9 @@ ns.Locales.ruRU = {
     ["Share ridden ways is off"] = "«Делиться путями» выключено",
     ["less than 10 minutes since the first notice"] = "менее 10 минут после первого уведомления",
     ["less than 5 minutes since the login"] = "менее 5 минут после входа",
+    -- (0.2.7 wege1) no ways sent in an instance; the game's answer to a failed send
+    ["you are in an instance or a battleground"] = "вы в подземелье или на поле боя",
+    ["Failed sends this session: %d, the game's last answer: %s."] = "Неудачных отправок за сеанс: %d, последний ответ игры: %s.",
     -- (0.2.5 S4a-2) /gcr ways ping (F4.4 §3)
     ["Ways ping sent. Another character with this build in the public Sync channel sees it in /gcr ways (pings seen)."] = "Пинг путей отправлен. Другой персонаж с этой версией в публичном канале Sync увидит его в /gcr ways (полученные пинги).",
     ["Ways ping not sent: the game refused it (%s)."] = "Пинг путей не отправлен: игра отклонила его (%s).",
@@ -823,7 +826,10 @@ ns.Locales.ruRU = {
     ["  %d. %s, %s, channel %s / %s, GathercraftSync now %s: %s; fields 5-9: %s"] = "  %d. %s, %s, канал %s / %s, GathercraftSync сейчас %s: %s; поля 5-9: %s",
     ["not readable"] = "не читается",
     ["  /gcr ways heard   - the last five P/W messages heard (kept in memory only)"] = "  /gcr ways heard   - последние пять услышанных сообщений P/W (только в памяти)",
-    ["Own ways: %d. Outside the map grid: %d."] = "Своих путей: %d. Вне сетки карты: %d.",
+    -- (0.2.7 wege1) the limit of the own pieces, and the line when pieces go at a limit
+    ["Own ways: %d of at most %d. Outside the map grid: %d."] = "Своих путей: %d из %d возможных. Вне сетки карты: %d.",
+    ["Path pieces in %s: the limit of %d a zone is reached - the %d used longest ago were deleted."] = "Отрезки пути в зоне %s: достигнут предел %d на зону – удалено %d давно не использованных.",
+    ["Path pieces: the limit of %d is reached - the %d used longest ago were deleted."] = "Отрезки пути: достигнут предел %d – удалено %d давно не использованных.",
     ["Ways with unknown map size: %d."] = "Путей с неизвестным размером карты: %d.",
     ["Way collector on."] = "Сбор путей включён.",
     ["Way collector off."] = "Сбор путей выключен.",

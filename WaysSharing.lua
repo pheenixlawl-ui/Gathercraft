@@ -108,7 +108,9 @@ function W.Command(rest)
                 elseif not W.InGrid(k,w,h) then outside=outside+1 end
             end
         end
-        ns.Print((L["Own ways: %d. Outside the map grid: %d."]):format(total,outside))
+        -- (0.2.7 wege1) the limit of the own pieces beside their number (Paths.lua: the longest unused go there)
+        local limit=ns.PathsLimits and ns.PathsLimits() or 0
+        ns.Print((L["Own ways: %d of at most %d. Outside the map grid: %d."]):format(total,limit,outside))
         if unknown>0 then ns.Print((L["Ways with unknown map size: %d."]):format(unknown)) end
     end
 end

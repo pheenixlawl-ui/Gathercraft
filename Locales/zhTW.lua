@@ -806,6 +806,9 @@ ns.Locales.zhTW = {
     ["Share ridden ways is off"] = "「分享走過的路徑」已關閉",
     ["less than 10 minutes since the first notice"] = "距首次提示不到 10 分鐘",
     ["less than 5 minutes since the login"] = "距登入不到 5 分鐘",
+    -- (0.2.7 wege1) no ways sent in an instance; the game's answer to a failed send
+    ["you are in an instance or a battleground"] = "你在副本或戰場中",
+    ["Failed sends this session: %d, the game's last answer: %s."] = "本次工作階段傳送失敗：%d 次，遊戲最後的回應：%s。",
     -- (0.2.5 S4a-2) /gcr ways ping (F4.4 §3)
     ["Ways ping sent. Another character with this build in the public Sync channel sees it in /gcr ways (pings seen)."] = "路徑 ping 已傳送。公共 Sync 頻道中使用此版本的其他角色可在 /gcr ways（收到的 ping）中看到。",
     ["Ways ping not sent: the game refused it (%s)."] = "路徑 ping 未傳送：遊戲拒絕了它（%s）。",
@@ -823,7 +826,10 @@ ns.Locales.zhTW = {
     ["  %d. %s, %s, channel %s / %s, GathercraftSync now %s: %s; fields 5-9: %s"] = "  %d. %s, %s, 頻道 %s / %s, GathercraftSync 目前 %s: %s; 欄位 5-9: %s",
     ["not readable"] = "不可讀",
     ["  /gcr ways heard   - the last five P/W messages heard (kept in memory only)"] = "  /gcr ways heard   - 最近收到的五則 P/W 訊息（僅在記憶體中）",
-    ["Own ways: %d. Outside the map grid: %d."] = "自己的路徑：%d。地圖格線外：%d。",
+    -- (0.2.7 wege1) the limit of the own pieces, and the line when pieces go at a limit
+    ["Own ways: %d of at most %d. Outside the map grid: %d."] = "自己的路徑：%d（上限 %d）。地圖格線外：%d。",
+    ["Path pieces in %s: the limit of %d a zone is reached - the %d used longest ago were deleted."] = "%s 的路徑段：已達每個區域 %d 的上限，已刪除最久未用的 %d 段。",
+    ["Path pieces: the limit of %d is reached - the %d used longest ago were deleted."] = "路徑段：已達 %d 的上限，已刪除最久未用的 %d 段。",
     ["Ways with unknown map size: %d."] = "地圖大小未知的路徑：%d。",
     ["Way collector on."] = "路徑收集已開啟。",
     ["Way collector off."] = "路徑收集已關閉。",
