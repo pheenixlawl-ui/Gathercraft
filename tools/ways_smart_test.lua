@@ -2079,6 +2079,56 @@ return function(part, env)
             all11[#all11 + 1] = m11
             local _, n11 = keysOf(all11)
             assert(n11 == 49 and not broken, ("... and all 49 go once (%d)"):format(n11))
+            -- 12. (Codex' check of 0.2.7-teilen8, M1) ... and when the list only grows: 19 put together, all that may
+            -- go; 30 more wait in rest (touched). They may go again and are put back while the message waits - none
+            -- of its 19 keys changes (a piece ridden today elsewhere makes the sender look through rest again). The
+            -- 19 are not "all" any more: before, 19 + 30 went. Now the list's count of changes is compared once
+            -- more right before the message is handed on: it is put together anew, nothing booked.
+            local t12, hold12 = apart(49), {}
+            setup({ [1434] = t12 }, TODAY)
+            for kk in pairs(t12) do confirm(1434, kk, { B, C }) end
+            for i = 19, 48 do
+                local kk = key(1 + 4 * (i % 50), 2 + math.floor(i / 50), 5)
+                touched[kk], hold12[#hold12 + 1] = true, kk
+            end
+            look()
+            work()
+            q = S.queue[1]
+            assert(q and q.later and q.steps == 19 and #passOf(1434).rest == 30, "test setup: 19 put together, 30 in rest")
+            for _, kk in ipairs(hold12) do touched[kk] = nil end
+            ns.db.paths.zones[1434].e[key(400, 30, 5)] = pack(100, 0, TODAY)
+            ns.db.paths.zones[1434].n = 50
+            work()
+            assert(mayGo() == 49 and #passOf(1434).rest == 0, ("test setup: 49 of the list may go, none in rest (%d, %d)"):format(mayGo(), #passOf(1434).rest))
+            broken = nil
+            local m12 = send()
+            assert(m12 and m12.later and m12.steps >= 20 and not broken, ("the list grew while the message of 19 waited: %s steps went (%s)"):format(tostring(m12 and m12.steps), tostring(broken)))
+            assert(ns.db.waysDay.steps == m12.steps, "... and only what went is booked")
+            local all12 = sendAll()
+            all12[#all12 + 1] = m12
+            local _, n12 = keysOf(all12, true)
+            assert(n12 == 49 and not broken, ("... and all 49 go once (%d)"):format(n12))
+            -- ... a message of 19 that IS all of the list goes as it is, also after the list was looked at again
+            local t12b = apart(19)
+            setup({ [1434] = t12b }, TODAY)
+            for kk in pairs(t12b) do confirm(1434, kk, { B, C }) end
+            look()
+            work()
+            assert(S.queue[1] and S.queue[1].later and S.queue[1].steps == 19, "test setup: the 19 of the list put together")
+            broken = nil
+            m = send()
+            assert(m and m.later and m.steps == 19 and not broken, "19 that are all of the list: they go")
+            -- 13. (Codex' check of 0.2.7-teilen8, P5) The minimum after a part is cut again by three quarters. 24
+            -- pieces; the 22nd has a saved cost below 100 (damaged data: the recorder writes 100 at the least) - the
+            -- encoder refuses it. No W of the 24; cut to 18 the message would be smaller than 20 while 21 good pieces
+            -- are there. The first 20 go.
+            local t13 = apart(24)
+            t13[key(1 + 4 * 21, 2, 5)] = pack(99, 0, TODAY - 5)
+            setup({ [1434] = t13 }, TODAY)
+            for kk in pairs(t13) do confirm(1434, kk, { B, C }) end
+            look()
+            local m13 = pump()
+            assert(m13 and m13.later and m13.steps == 20, ("a damaged piece among 24: the first message has %s steps, not 20"):format(tostring(m13 and m13.steps)))
         end)
 
     else
