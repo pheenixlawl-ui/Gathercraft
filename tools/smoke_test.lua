@@ -638,10 +638,25 @@ step("Questie import 0.2.7-questie1: a known spawn point beside a node of the sa
     local yd = 1 / ns.Distance(Z, 0, 0, 1, 0) -- map units of one yard (x)
     local keep = { nodes = ns.db.nodes[Z], state = ns.db.spawnState, zones = ns.db.spawnZones and ns.db.spawnZones[Z] }
     local made = {}
+    -- the known spawn points of the other zones before the step: the test's copies of Starter.lua leave them alone
+    local function OtherZones()
+        local c = {}
+        for m, list in pairs(ns.db.nodes) do
+            if m ~= Z then
+                for _, n in ipairs(list) do if n.source == "questie" then c[m] = (c[m] or 0) + 1 end end
+            end
+        end
+        return c
+    end
+    local others = OtherZones()
     -- one import of the Barrens with a fresh Starter.lua: the zone's nodes before it, its saved state
     local function Import(nodes, state)
-        local env = setmetatable({}, { __index = _G })
-        env.CreateFrame = function(...) local f = CreateFrame(...) made[#made + 1] = f return f end
+        local env, frames = setmetatable({}, { __index = _G }), {}
+        env.CreateFrame = function(...)
+            local f = CreateFrame(...)
+            made[#made + 1], frames[#frames + 1] = f, f
+            return f
+        end
         local chunk = assert(loadfile(ROOT .. "/Starter.lua"))
         setfenv(chunk, env)
         local own = setmetatable({ languageListeners = {} }, { __index = ns })
@@ -650,7 +665,7 @@ step("Questie import 0.2.7-questie1: a known spawn point beside a node of the sa
         ns.db.spawnState = { [Z] = state or {} }
         ns.NotifyNodesChanged("zone", Z)
         own.ImportQuestieZone(Z, true)
-        return own, ns.db.nodes[Z]
+        return own, ns.db.nodes[Z], frames
     end
     local function Find(list, sk)
         for _, n in ipairs(list) do if n.source == "questie" and n.sk == sk then return n end end
@@ -673,8 +688,8 @@ step("Questie import 0.2.7-questie1: a known spawn point beside a node of the sa
         -- its saved state (resting, 3 hits, 5 misses) is not carried over to your node
         local mine = Node(other, P.x + 5 * yd, P.y)
         local now = time()
-        local own
-        own, list = Import({ mine }, {
+        local own, frames
+        own, list, frames = Import({ mine }, {
             [P.sk] = ("%d:%d:%d:%d:%d"):format(now + 600, 2, 3, 5, now - 60),
             [far.sk] = ("%d:%d:%d:%d:%d"):format(0, 0, 4, 1, 0),
         })
@@ -689,9 +704,9 @@ step("Questie import 0.2.7-questie1: a known spawn point beside a node of the sa
             "your node took over the saved state of the point not loaded")
         local f = assert(Find(list, far.sk), "the point far away is not loaded")
         assert(f.hits == 4 and f.misses == 1, "the point far away lost its saved state")
-        -- ... and at the next logout its saved state is gone; the far point's stays
+        -- ... and at the next logout its saved state is gone; the far point's stays (the logout of this copy alone)
         own.db = { nodes = { [Z] = list } }
-        for _, fr in ipairs(made) do
+        for _, fr in ipairs(frames) do
             local fn = fr.__scripts and fr.__scripts.OnEvent
             if fn and eventFrames.PLAYER_LOGOUT and eventFrames.PLAYER_LOGOUT[fr] then fn(fr, "PLAYER_LOGOUT") end
         end
@@ -724,6 +739,10 @@ step("Questie import 0.2.7-questie1: a known spawn point beside a node of the sa
     if ns.db.spawnZones then ns.db.spawnZones[Z] = keep.zones end
     ns.NotifyNodesChanged("zone", Z)
     if not ok then error(err, 0) end
+    local now = OtherZones()
+    for m, c in pairs(others) do
+        assert(now[m] == c, ("test: the known spawn points of zone %d: %s after the step, %d before"):format(m, tostring(now[m]), c))
+    end
 end)
 step("Gather herb (Herbalism + loot)", function()
     fire("UNIT_SPELLCAST_SENT", "player", "Peacebloom", "cast1", 2366)
