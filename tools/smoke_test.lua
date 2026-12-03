@@ -734,12 +734,22 @@ step("Questie import 0.2.7-questie1: a known spawn point beside a node of the sa
         assert(Questie(list) == all, "known spawn points were merged with each other")
         note("MEASURE questie1", ("Barrens: %d known spawn points; %s (%s) beside your %s: %d of that kind within 10 yd not loaded"):format(all, P.oid, P.name, other, gone))
     end)
-    for _, fr in ipairs(made) do if fr.UnregisterAllEvents then fr:UnregisterAllEvents() end fr:SetScript("OnEvent", nil) end
+    -- the copies' frames leave every event (the mock has no UnregisterAllEvents): later steps look for the one loader
+    -- of Starter.lua among the frames of PLAYER_LOGIN and PLAYER_LOGOUT
+    for _, fr in ipairs(made) do
+        for _, set in pairs(eventFrames) do set[fr] = nil end
+        fr:SetScript("OnEvent", nil)
+    end
     ns.db.nodes[Z], ns.db.spawnState = keep.nodes, keep.state
     if ns.db.spawnZones then ns.db.spawnZones[Z] = keep.zones end
     ns.NotifyNodesChanged("zone", Z)
     if not ok then error(err, 0) end
     local now = OtherZones()
+    local loaders = 0
+    for f in pairs(eventFrames["PLAYER_LOGOUT"] or {}) do
+        if eventFrames["PLAYER_LOGIN"] and eventFrames["PLAYER_LOGIN"][f] and not (eventFrames["UNIT_SPELLCAST_CHANNEL_STOP"] or {})[f] then loaders = loaders + 1 end
+    end
+    assert(loaders == 1, ("test: %d loaders of Starter.lua listen to the login after the step, not 1"):format(loaders))
     for m, c in pairs(others) do
         assert(now[m] == c, ("test: the known spawn points of zone %d: %s after the step, %d before"):format(m, tostring(now[m]), c))
     end
