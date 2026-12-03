@@ -791,6 +791,7 @@ ns.Locales.koKR = {
     ["Gathercraft will start sharing your ridden ways from earlier days in 10 minutes. Your character is visible in the channel while it sends. Turn off: Options › Sharing › Share ridden ways."] = "Gathercraft가 10분 후부터 이전 날에 이동한 경로를 공유합니다. 전송하는 동안 캐릭터가 채널에 표시됩니다. 끄기: 옵션 › 공유 › 이동 경로 공유.",
     -- (0.2.5 S4a-2) /gcr ways: the sending and what was heard
     ["Ways sent today: %d of %d steps."] = "오늘 보낸 경로: %d / %d 걸음.",
+    ["  Of them sent first: %d, held back and sent later: %d. Held back and waiting: %d."] = "  그중 먼저 보낸 것: %d, 보류했다가 나중에 보낸 것: %d. 보류되어 대기 중: %d.",
     ["Open passes: none."] = "열린 패스: 없음.",
     ["Open passes: %d (%s)."] = "열린 패스: %d (%s).",
     ["Sending ways: on."] = "경로 보내기: 켜짐.",

@@ -791,6 +791,7 @@ ns.Locales.zhCN = {
     ["Gathercraft will start sharing your ridden ways from earlier days in 10 minutes. Your character is visible in the channel while it sends. Turn off: Options › Sharing › Share ridden ways."] = "Gathercraft 将在 10 分钟后开始分享你之前几天走过的路径。发送时，你的角色在频道中可见。关闭：选项 › 共享 › 分享走过的路径。",
     -- (0.2.5 S4a-2) /gcr ways: the sending and what was heard
     ["Ways sent today: %d of %d steps."] = "今天已发送的路径：%d / %d 步。",
+    ["  Of them sent first: %d, held back and sent later: %d. Held back and waiting: %d."] = "  其中优先发送：%d，暂缓后发送：%d。暂缓并等待中：%d。",
     ["Open passes: none."] = "未完成的轮次：无。",
     ["Open passes: %d (%s)."] = "未完成的轮次：%d（%s）。",
     ["Sending ways: on."] = "发送路径：开启。",

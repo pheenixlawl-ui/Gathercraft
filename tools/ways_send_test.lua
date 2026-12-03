@@ -289,11 +289,12 @@ return function(part, env)
                 w = ways()
                 assert(#w == 4 and w[4].t - t1 >= 60, "the fourth message did not go after the first left the window")
 
-                -- 3. the day's account: 4,800 steps (0.2.6-grenzen1; was 2,400); kept over /reload (S.Reset); another day: anew
+                -- 3. the day's account: 4,800 steps ((0.2.6-teilen1) 2,400 before); kept over /reload (S.Reset); another day: anew
                 out = {}
                 e = {}
                 for x = 0, 19 do e[key(x, 2, 5)] = pack(100, 0, today - 5) end
                 pieces({ [1434] = e })
+                assert(S.LIMITS.daySteps == 4800, "the day's limit: 4,800 steps")
                 db.waysDay = { day = today, steps = 4790 }
                 advance(70)
                 assert(#ways() == 0, "a message over the day's 4,800 steps went")
@@ -337,7 +338,9 @@ return function(part, env)
                 assert(db.waysDay and db.waysDay.steps == 10 and db.waysShared[1434] == today - 1, "the success after the failures")
 
                 -- 5. right before it goes: a piece changed since the message was made, one touched, one gone, one
-                -- of today - the message goes without them; changed, touched and of today into rest, gone not
+                -- of today - the message goes without them; changed and touched into rest, gone not. ((0.2.6-teilen4,
+                -- V2) The one of today not either: written after the pass began, it is the next pass's - from rest it
+                -- went with this pass and with the next one again, the same bytes.)
                 out = {}
                 e = {}
                 for x = 0, 9 do e[key(x, 2, 5)] = pack(100, 0, today - 5) end
@@ -366,8 +369,8 @@ return function(part, env)
                 assert(n == 6 and not rows[key(1, 2, 5)] and not rows[key(2, 2, 5)] and not rows[key(3, 2, 5)] and not rows[key(4, 2, 5)],
                     ("the checked message: %d steps"):format(n))
                 local rest = db.waysPass[1434].rest
-                assert(#rest == 3 and S.InRest(db.waysPass[1434], key(1, 2, 5)) and S.InRest(db.waysPass[1434], key(2, 2, 5))
-                    and S.InRest(db.waysPass[1434], key(4, 2, 5)), ("rest after the check: %d"):format(#rest))
+                assert(#rest == 2 and S.InRest(db.waysPass[1434], key(1, 2, 5)) and S.InRest(db.waysPass[1434], key(2, 2, 5))
+                    and not S.InRest(db.waysPass[1434], key(4, 2, 5)), ("rest after the check: %d"):format(#rest))
                 touched[key(2, 2, 5)] = nil
 
                 -- 6. the generation: a message made before /gcr paths clear (or any change of the switches) never goes

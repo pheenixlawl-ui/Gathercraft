@@ -28,10 +28,56 @@ local Wrap = ns.PerfWrap or function(_, fn) return fn end
 --   At most 3 passes open at once.
 --   Nothing is written into the saved data before a pass begins - with
 --   sharing off, nothing at all ("off = today").
+--
+-- (0.2.6-teilen1) "Schlaues Teilen" (concept of 01.12.2026: F1 §2-§4, F2,
+-- F2.1, F2.2, F2.3): a pass has two phases, saved as waysPass[zone].phase.
+--   Phase 1 goes through the due keys as above and sends the pieces of
+--   step 1: not confirmed here - fewer than two OTHER characters have
+--   reported this very piece (zone, square, direction; booked, within 90
+--   days) - or carrying something the others do not know: walked normally
+--   where they only fell, or a higher step of the cost. A piece of step 2 -
+--   confirmed by two others, nothing better - is put back: its key goes
+--   into waysPass[zone].later (ascending, saved; 2,000 a zone and 10,000 in
+--   all at the most - with the list full the piece is sent in phase 1 as
+--   any other). The cursor passes it. Nothing is ever left out.
+--   Phase 2 begins when the cursor is at the end. It sends exactly the keys
+--   of later, whatever became of their confirmation; a key leaves later
+--   when its message went with success or its piece is gone. The pass is
+--   done - the mark set - when later and rest are empty.
+--   With "Use shared ways" off nothing counts: every piece is step 1. With
+--   it on, only what is booked counts: while a message is being taken in or
+--   the store is not looked through (R.Job(), R.Usable()) the step is not
+--   taken - the piece waits for the next work frame; after 5 s of that,
+--   pieces are step 1 until the store can be read again.
+--   Between the zones: a first phase before any second one. A pass in
+--   phase 2 gives its place to a zone whose first phase is due (it rests:
+--   waysPass[zone].resting, all of it saved) and comes back when no first
+--   phase waits. A message of a second phase goes only when no first
+--   phase's message is made or can be made, and window and day allow it.
+--   A pass without a phase (begun by a build before this one) ends as it
+--   began.
+-- (0.2.6-teilen4; Codex' check of teilen2: B1, V1, V2, V4)
+--   A zone whose size the map does not give now (ns.PathsGrid: nil) is not
+--   worked at all: no key of it can be looked at, so none is taken for
+--   gone, nothing closes, no mark is set. Its pass holds no place meanwhile
+--   (pass.resting with pass.nogrid) and comes back with the size.
+--   A piece written after its pass began (its day after cut - 1) is not
+--   this pass's any more, wherever it is met - at the cursor, in rest, in
+--   later, in a message made: it comes with the next pass, once.
+--   What rest holds takes its step as any piece when it may go again; and
+--   the rest of a pass in its second phase is first work - looked at before
+--   any second phase's message.
+--   (0.2.6-teilen5) Also the rest of a second-phase pass that rests without
+--   a place: only its rest is looked through, the pass rests on.
+--   The state, the own sender code and whether the store can be read are
+--   asked once for a bite of work, not for every key.
 ---------------------------------------------------------------------------
 local S = {}
 ns.WaysSend = S
 local REST_MAX, OPEN_MAX, MSG_STEPS = 500, 3, 240
+-- (0.2.6-teilen1) the keys put back for the second phase: a zone's list and all lists together; the seconds a
+-- piece's step may wait for the store to be readable
+local LATER_ZONE, LATER_ALL, HOLD = 2000, 10000, 5
 local QUEUE_MAX = 10
 -- (part 8) the most keys the cursor looks at in one bite: a zone of thousands of pieces with few of them due
 -- is gone through over several bites, never in one. (0.2.5 a4, R1 M3: 64, not 256 - a frame works in bites up
@@ -39,6 +85,7 @@ local QUEUE_MAX = 10
 -- bites as well)
 local SCAN_MAX = 64
 S.REST_MAX, S.OPEN_MAX, S.MSG_STEPS, S.QUEUE_MAX, S.SCAN_MAX = REST_MAX, OPEN_MAX, MSG_STEPS, QUEUE_MAX, SCAN_MAX
+S.LATER_ZONE, S.LATER_ALL, S.HOLD = LATER_ZONE, LATER_ALL, HOLD
 
 local function Today() return ns.PathsToday() end
 local function Zones()
@@ -67,7 +114,9 @@ local restWalk = {}
 -- (a change of a rest list - keys merged in, sent ones taken out - counted per list: a walk begun before it
 -- begins anew; weak keys: a list that is gone takes its count with it)
 local restVer = setmetatable({}, { __mode = "k" })
-local queue = {} -- the messages made, in the order they are sent: { text, zone, keys, values, steps, fromRest, last, gen, madeAt }
+-- (0.2.6-teilen1) the look through later in the second phase, in bites as rest's: zone -> { at, n, keys, values, ... }
+local laterWalk = {}
+local queue = {} -- the messages made, in the order they are sent: { text, zone, keys, values, steps, fromRest, last, gen, madeAt, later }
 S.queue, S.work = queue, work
 
 local function InRest(pass, key)
@@ -99,6 +148,80 @@ local function DropRest(pass, key)
     end
 end
 S.AddRest, S.DropRest, S.InRest = AddRest, DropRest, InRest
+
+-- (0.2.6-teilen1) later: the keys put back for the second phase (ascending, saved)
+local function InLater(pass, key)
+    local a = pass.later
+    if type(a) ~= "table" then return false end
+    local lo, hi = 1, #a
+    while lo <= hi do
+        local mid = floor((lo + hi) / 2)
+        local k = a[mid]
+        if k == key then return true end
+        if k < key then lo = mid + 1 else hi = mid - 1 end
+    end
+    return false
+end
+local function LaterN(pass)
+    return type(pass.later) == "table" and #pass.later or 0
+end
+-- the keys put back in all passes, the resting ones too
+local function LaterAll()
+    local n = 0
+    for _, pass in pairs((ns.db and type(ns.db.waysPass) == "table" and ns.db.waysPass) or {}) do n = n + LaterN(pass) end
+    return n
+end
+S.InLater, S.LaterAll = InLater, LaterAll
+
+-- (0.2.6-teilen1, F2 §1, F2.2 P2/P3, F2.3 P2/P3) The step of a due piece of one's own, taken when its message is put
+-- together: 1 - it goes in the first phase; 2 - it is put back for the second; nil - it cannot be said now (the
+-- store is being written or not looked through): asked again in the next work frame.
+local R -- (WaysReceive.lua: set below, where the receiving begins)
+local holdSince
+-- ((0.2.6-teilen4, V4) What a step is taken by, asked ONCE for a bite of work - the state, the own sender code, and
+-- whether the store is booked and looked through do not change within a bite: "first" - every piece is step 1;
+-- "hold" - it cannot be said now; or the own sender code (a number): the store may be read.
+local function TierView()
+    local st = W.State()
+    -- "Use shared ways" off (the collector on or off): nothing counts, no waiting
+    if not st.useForeign then
+        holdSince = nil
+        return "first"
+    end
+    -- ((V1) the own sender code not known: the own report in the store could not be told from another
+    -- character's - every piece is step 1)
+    local own = W.SelfID()
+    if type(own) ~= "number" then
+        holdSince = nil
+        return "first"
+    end
+    if R.Job() or not R.Usable() then
+        local now = GetTime()
+        if not holdSince then holdSince = now end
+        -- (rather too much sent than too little)
+        if now - holdSince > HOLD then return "first" end
+        return "hold"
+    end
+    holdSince = nil
+    return own
+end
+local function Tier(zone, key, v, view)
+    if view == nil then view = TierView() end
+    if view == "first" then return 1 end
+    if view == "hold" then return nil end
+    local others, normal, stage = R.Confirmed(zone, key, view)
+    if others < 2 then return 1 end
+    -- the own piece as the wire says it (W.StepValue): walked normally unless every ride fell; the cost's step
+    local fields = floor(v / 16384)
+    local count, cost, falls = fields % 256, floor(fields / 256) % 1024, floor(fields / 262144) % 256
+    local ownNormal = not (falls >= 1 and falls == count)
+    local ownStage = cost < 125 and 0 or cost < 175 and 1 or cost < 250 and 2 or 3
+    -- (i) walked normally where the others only fell - whatever the cost; (ii) a higher step of the cost
+    if ownNormal and not normal then return 1 end
+    if ownStage > stage then return 1 end
+    return 2
+end
+S.Tier = Tier
 
 -- (0.2.5 a4, R1 M3) Keys put into rest (or ahead) in one bite are gathered in ADD and merged in at its end, in one
 -- pass from the back: every key of the list moves once a bite - not once for every smaller key put in before it
@@ -164,6 +287,9 @@ local function Check(zone, pass, mark, key, v, w, h, fromRest, today)
     if not W.InGrid(key, w, h) then return false, "grid" end
     local day = v % 16384
     if fromRest then
+        -- ((0.2.6-teilen4, V2) written after this pass began: not this pass's any more - the next pass takes it
+        -- (its day is after this pass's mark). Sent from here and again there, it went twice, the same bytes.)
+        if day > pass.cut - 1 then return false, "next" end
         if day > today - 1 or W.WasTouched(zone, key) then return false, "left" end
         return true
     end
@@ -269,10 +395,16 @@ local function Encoding(m, n)
     local keys, values, edges = m.keys, m.values, {}
     for i = 1, n do local k = keys[i] edges[k] = values[k] end
     m.n, m.enc = n, W.EncodeBegin(m.zone, edges, true)
-    if not m.enc then m.phase = "none" end
+    if not m.enc then
+        m.phase = "none"
+        -- ((0.2.7-teilen8, Codex B1 of teilen7) Why, asked here and now: the zone's size is gone. Before, the work
+        -- asked a step later, of the size of then - back in between, the reason was lost: the zone was taken for
+        -- done for the day, or the cursor passed the pieces of a message being made anew.)
+        if not ns.PathsGrid(m.zone) then m.nogrid = true end
+    end
 end
-local function MakeBegin(m)
-    m.phase = "first"
+local function MakeBegin(m, min)
+    m.phase, m.min = "first", min
     Encoding(m, #m.keys)
     return m
 end
@@ -286,6 +418,7 @@ local function MakeStep(m, budget)
         return used
     end
     local n = m.n
+    local n0 = n
     if m.phase == "first" then
         if not e.failed and e.more then
             local rows = {}
@@ -293,6 +426,11 @@ local function MakeStep(m, budget)
             local p = 0
             while p < n and rows[m.keys[p + 1]] do p = p + 1 end
             n = p
+            -- ((0.2.7-teilen8, Codex N1 of teilen7) A second phase's message (m.min: ROOM_SMALL) is not made smaller
+            -- than that by its bytes: the chains cross the keys' order (ways down the map), the first W holds only
+            -- a few of the keys in order whole - then the first m.min keys in a W of their own. Any 20 steps fit
+            -- into one W: 124 bytes at the most, each a chain of its own.)
+            if m.min and p < m.min and n0 >= m.min then p, n = -1, m.min end
             if p > 0 and e.firstN == p then
                 m.n, m.text, m.phase = p, e.packets[1], "made"
                 return used
@@ -301,6 +439,7 @@ local function MakeStep(m, budget)
         m.phase = "shrink"
     else
         n = floor(n * 3 / 4)
+        if m.min and n < m.min and n0 > m.min then n = m.min end -- ((teilen8) ... nor by a part cut again)
     end
     if n <= 0 then
         m.phase = "none"
@@ -337,8 +476,110 @@ local function NewJob(zone, keys, values, gen, fromRest, last, rebuild)
 end
 S.NewJob = NewJob
 
+-- (0.2.6-teilen1) The second phase's look through later: as the look through rest - SCAN_MAX keys a bite, the keys
+-- that may go gathered over the bites; a key whose piece is gone leaves the list; one touched in this session or
+-- written today waits in it. Returns a message or a job; or nil and "more" / "make"; or nil, nil: none may go now.
+-- (0.2.7-teilen6, Codex N1 of 0.2.6-teilen2; F2.2 P1) Not without room to send: a message of a second phase is put
+-- together only when it could go right now. The look through the list begins only with room for a step at all (the
+-- window not full of messages or steps, the day's account not full). Of the keys gathered (up to 240; a message
+-- holds what its bytes allow, often 50 to 80) only as many are handed on as the window and the day have room for
+-- now: the message made of them cannot be larger. The others stay in the list and are gathered again. Fewer than
+-- ROOM_SMALL steps of room, and not all gathered fit: nothing is made (no scraps of messages at the window's edge).
+-- Then nil, "room": nothing moves, the pieces stay in the list. Before, the message was made at once and waited in
+-- the queue. (Room: below the window and the day's account.)
+local ROOM_SMALL = 20
+local Room
+local ADD2 = {}
+local function LaterNext(zone, pass, z, mark, w, h, gen, today, defer, bites)
+    local later = pass.later
+    if type(later) ~= "table" or #later == 0 then return end
+    if Room(1, today) == 0 then return nil, "room" end
+    local lw = laterWalk[zone]
+    local ver = restVer[later] or 0
+    if not lw or lw.list ~= later then
+        lw = { at = 1, n = 0, keys = {}, values = {}, list = later, ver = ver }
+        laterWalk[zone] = lw
+    end
+    if lw.ver ~= ver then
+        for j = lw.n, 1, -1 do lw.values[lw.keys[j]] = nil lw.keys[j] = nil end
+        lw.at, lw.n, lw.ready, lw.ver = 1, 0, nil, ver
+    end
+    if (lw.quiet ~= today or lw.qn ~= (z and z.n) or lw.qe ~= (z and z.e)) and not lw.ready then
+        local keys, values = lw.keys, lw.values
+        local i, looked, gone = lw.at, 0, 0
+        while i <= #later and lw.n < MSG_STEPS and looked < SCAN_MAX do
+            looked = looked + 1
+            local key = later[i]
+            local v = z and z.e[key]
+            local ok, why = Check(zone, pass, mark, key, v, w, h, true, today)
+            -- (gone, outside the zone's known size, or - V2 - the next pass's: it leaves the list)
+            if why == "gone" or why == "grid" or why == "next" then
+                later[i] = false
+                gone = gone + 1
+            elseif ok then
+                lw.n = lw.n + 1
+                keys[lw.n], values[key] = key, v
+            end
+            i = i + 1
+        end
+        if gone > 0 then
+            local o, m = 0, #later
+            for j = 1, m do
+                local k = later[j]
+                later[j] = nil
+                if k then o = o + 1 later[o] = k end
+            end
+            i = i - gone
+        end
+        lw.at = i
+        if lw.n > 0 and (lw.n >= MSG_STEPS or i > #later) then
+            lw.ready = true
+            lw.whole = i > #later -- (the look went through all of the list: what is gathered is all that may go now)
+        elseif i <= #later then
+            return nil, "more"
+        else
+            lw.at, lw.quiet, lw.qn, lw.qe = 1, today, z and z.n, z and z.e
+        end
+    end
+    if not lw.ready then return end
+    local fit = Room(lw.n, today)
+    if fit == 0 then return nil, "room" end
+    if defer then return nil, "make" end
+    local keys, values = lw.keys, lw.values
+    -- ((N1) only what fits now: the keys after it stay in the list - gathered again when this message went)
+    -- ((0.2.7-teilen7, Codex R2-M2 of teilen6) all: these keys are all of the list that may go now - a message of
+    -- them may be smaller than ROOM_SMALL. Of any other message "at least ROOM_SMALL steps" holds to the end: when
+    -- keys fall out of it before it goes (ridden again, taken out, touched) and fewer are left, it is not sent -
+    -- its pieces stay in the list and are gathered anew, others moving up (TooSmall, below).)
+    local all = fit == lw.n and lw.whole == true
+    for j = lw.n, fit + 1, -1 do values[keys[j]] = nil keys[j] = nil end
+    lw.keys, lw.values = {}, {}
+    lw.at, lw.n, lw.ready, lw.whole = 1, 0, nil, nil
+    if bites then
+        local j = NewJob(zone, keys, values, gen, false, nil)
+        j.later, j.all, j.allVer = true, all, ver
+        return j
+    end
+    local mk, mv = {}, {}
+    for j = 1, #keys do
+        local k = keys[j]
+        local v = z and z.e[k]
+        if v ~= nil and v == values[k] and not W.WasTouched(zone, k) and v % 16384 <= today - 1 and InLater(pass, k) then
+            mk[#mk + 1], mv[k] = k, v
+        end
+    end
+    if #mk > 0 and not (not all and #mk < #keys and #mk < ROOM_SMALL) then
+        local msg = Make(zone, mk, mv, gen, false, nil)
+        if msg then msg.later, msg.all, msg.allVer = true, all and msg.steps == #mk or nil, ver end
+        return msg, msg == nil and "more" or nil
+    end
+    return nil, "more"
+end
+
 -- (0.2.5 a5, R2-M2) bites: the work frame's call - a message to make is handed back as a job (NewJob), not made here
-function S.Next(zone, gen, today, defer, bites)
+-- (0.2.6-teilen1) firstOnly: only work of a first phase is wanted (a second phase's message waits to go): the look
+-- through later is not begun
+function S.Next(zone, gen, today, defer, bites, firstOnly)
     local zones = Zones()
     local z = zones and zones[zone]
     local passes = Passes(false)
@@ -347,6 +588,11 @@ function S.Next(zone, gen, today, defer, bites)
     local marks = Marks(false)
     local mark = marks and marks[zone]
     local w, h = ns.PathsGrid(zone)
+    -- ((0.2.6-teilen4, B1) the zone's size is not known now: no key can be looked at - nothing is taken for gone or
+    -- for outside, nothing moves, nothing closes)
+    if not w then return nil, "nogrid" end
+    local phased = pass.phase ~= nil
+    local view -- (the bite's view for the steps: asked when the first step is taken, V4)
     -- 1. rest first: its keys that are gone leave it; the ones sendable now go out - also keys after the cursor
     -- (R1 M2: a full rest goes before a blocked cursor). One after the cursor that went is noted in pass.ahead
     -- when it is sent: the cursor's look passes it, so it goes once (500 of them at the most: then it waits)
@@ -372,18 +618,46 @@ function S.Next(zone, gen, today, defer, bites)
         if (rw.quiet ~= today or rw.qn ~= (z and z.n) or rw.qe ~= (z and z.e)) and not rw.ready then
             local keys, values = rw.keys, rw.values
             local i, looked, gone = rw.at, 0, 0
+            -- ((0.2.6-teilen4, V1) a key of rest that may go again takes its step as any piece: step 2 - it is put
+            -- back (out of rest, into later; with the list full it goes now); the store not readable - the look
+            -- stops before it and goes on in the next work frame)
+            local nBack, backRoom, hold = 0, 0, false
+            if phased then
+                backRoom = LATER_ZONE - LaterN(pass)
+                local all = LATER_ALL - LaterAll()
+                if all < backRoom then backRoom = all end
+            end
             while i <= #rest and rw.n < MSG_STEPS and looked < SCAN_MAX do
                 looked = looked + 1
                 local key = rest[i]
                 local v = z and z.e[key]
                 local ok, why = Check(zone, pass, mark, key, v, w, h, true, today)
-                if why == "gone" or why == "grid" then
+                -- (gone, outside the zone's known size, or - V2 - the next pass's: it leaves rest)
+                if why == "gone" or why == "grid" or why == "next" then
                     rest[i] = false -- (taken out below, in one pass)
                     gone = gone + 1
                 elseif ok and (key <= pass.cursor or rw.big < AheadRoom(pass)) then
-                    rw.n = rw.n + 1
-                    keys[rw.n], values[key] = key, v
-                    if key > pass.cursor then rw.big = rw.big + 1 end
+                    local tier = 1
+                    if phased then
+                        if view == nil then view = TierView() end
+                        tier = Tier(zone, key, v, view)
+                        looked = looked + 3 -- (a step taken is a look at the store: fewer keys in this bite)
+                        if tier == nil then
+                            hold = true
+                            break
+                        end
+                        if tier == 2 and nBack >= backRoom then tier = 1 end
+                    end
+                    if tier == 2 then
+                        nBack = nBack + 1
+                        ADD2[nBack] = key
+                        rest[i] = false
+                        gone = gone + 1
+                    else
+                        rw.n = rw.n + 1
+                        keys[rw.n], values[key] = key, v
+                        if key > pass.cursor then rw.big = rw.big + 1 end
+                    end
                 end
                 i = i + 1
             end
@@ -396,7 +670,12 @@ function S.Next(zone, gen, today, defer, bites)
                 end
                 i = i - gone -- (every key taken out was before i)
             end
+            if nBack > 0 then
+                if type(pass.later) ~= "table" then pass.later = {} end
+                MergeInto(pass.later, ADD2, nBack)
+            end
             rw.at = i
+            if hold then return nil, "hold" end
             if rw.n > 0 and (rw.n >= MSG_STEPS or i > #rest) then
                 rw.ready = true
             elseif i <= #rest then
@@ -429,6 +708,15 @@ function S.Next(zone, gen, today, defer, bites)
             return nil, "more"
         end
     end
+    -- (0.2.6-teilen1) the second phase: the cursor is at the end - the keys put back, in the order of later
+    if pass.phase == 2 then
+        if not firstOnly then
+            local msg, why = LaterNext(zone, pass, z, mark, w, h, gen, today, defer, bites)
+            if msg or why then return msg, why end
+        end
+        if #pass.rest == 0 and LaterN(pass) == 0 then return nil, "done" end
+        return nil, "empty"
+    end
     -- 2. then the keys after the cursor, while rest has room
     if not z then
         -- (the zone has no pieces any more)
@@ -444,6 +732,20 @@ function S.Next(zone, gen, today, defer, bites)
     wk.scan = nil
     local i, keys, values, passedTo
     local nAdd = 0 -- (R1 M3: the keys this bite puts into rest, in ADD, merged in before it returns)
+    -- (0.2.6-teilen1) the keys this bite puts back (ADD2, merged into later before it returns); the room the lists have
+    local nLater, laterRoom = 0, 0
+    if phased then
+        laterRoom = LATER_ZONE - LaterN(pass)
+        local all = LATER_ALL - LaterAll()
+        if all < laterRoom then laterRoom = all end
+    end
+    local function PutBack()
+        if nLater > 0 then
+            if type(pass.later) ~= "table" then pass.later = {} end
+            MergeInto(pass.later, ADD2, nLater)
+            nLater = 0
+        end
+    end
     if sc and sc.cursor == pass.cursor then
         i, keys, values, passedTo = sc.i, sc.keys, sc.values, sc.passedTo
         -- (0.2.5 a4, R1 M4) the keys gathered in an earlier bite are looked at again before they are encoded, as
@@ -455,6 +757,8 @@ function S.Next(zone, gen, today, defer, bites)
             local v = z.e[k]
             if v ~= nil and v == values[k] and not W.WasTouched(zone, k) and v % 16384 <= today - 1 then
                 kept[#kept + 1], kv[k] = k, v
+            elseif v ~= nil and v % 16384 > pass.cut - 1 then
+                -- ((0.2.6-teilen4, V2) written after the pass began: the next pass's - left out, not into rest)
             elseif v ~= nil and not InRest(pass, k) then
                 if not W.WasTouched(zone, k) and v % 16384 <= today - 1 and restWalk[zone] then restWalk[zone].quiet = nil end
                 if #pass.rest + nAdd >= REST_MAX then
@@ -479,6 +783,7 @@ function S.Next(zone, gen, today, defer, bites)
     while i <= n and #keys < MSG_STEPS do
         if looked >= SCAN_MAX then
             MergeInto(pass.rest, ADD, nAdd)
+            PutBack()
             if #keys == 0 then
                 pass.cursor = passedTo
                 if PruneAhead(pass) then restWalk[zone] = nil end
@@ -493,7 +798,37 @@ function S.Next(zone, gen, today, defer, bites)
         local ok, why = Check(zone, pass, mark, key, v, w, h, false, today)
         if ok then
             -- (a key in rest goes from there, never also from the cursor; one that went from rest already: passed)
-            if not InRest(pass, key) and not InAhead(pass, key) then keys[#keys + 1], values[key] = key, v end
+            -- ((0.2.6-teilen1) one put back already - a look again after a send that failed, a new session - is passed)
+            if not InRest(pass, key) and not InAhead(pass, key) and not (phased and InLater(pass, key)) then
+                local tier = 1
+                if phased then
+                    if view == nil then view = TierView() end
+                    tier = Tier(zone, key, v, view)
+                    looked = looked + 3 -- ((V4) a step taken is a look at the store: fewer keys in this bite)
+                    if tier == nil then
+                        -- (the store cannot be read now: the look stops before this key and goes on in the next
+                        -- work frame - what was gathered waits, the cursor may pass what was looked at)
+                        MergeInto(pass.rest, ADD, nAdd)
+                        PutBack()
+                        if #keys == 0 then
+                            pass.cursor = passedTo
+                            if PruneAhead(pass) then restWalk[zone] = nil end
+                        else
+                            wk.scan = { cursor = pass.cursor, i = i, keys = keys, values = values, passedTo = passedTo }
+                        end
+                        return nil, "hold"
+                    end
+                    if tier == 2 then
+                        if nLater < laterRoom then
+                            nLater = nLater + 1
+                            ADD2[nLater] = key
+                        else
+                            tier = 1 -- (the list is full: sent now, as any other piece)
+                        end
+                    end
+                end
+                if tier == 1 then keys[#keys + 1], values[key] = key, v end
+            end
         elseif why == "left" then
             -- (rest is full: the cursor stops before it; one that went from rest already is passed)
             if not InRest(pass, key) and not InAhead(pass, key) then
@@ -506,6 +841,7 @@ function S.Next(zone, gen, today, defer, bites)
         i = i + 1
     end
     MergeInto(pass.rest, ADD, nAdd)
+    PutBack()
     if #keys > 0 then
         if defer then
             -- (gathered whole: made at the start of the next frame)
@@ -519,6 +855,12 @@ function S.Next(zone, gen, today, defer, bites)
     pass.cursor = passedTo
     if PruneAhead(pass) then restWalk[zone] = nil end
     if i > n then
+        -- ((0.2.6-teilen1) the first phase is over; pieces were put back: the second begins - the batch puts the
+        -- passes in order anew. None put back: the pass ends as it always did.)
+        if pass.phase == 1 and LaterN(pass) > 0 then
+            pass.phase = 2
+            return nil, "phase"
+        end
         if #pass.rest == 0 then return nil, "done" end
         return nil, "empty"
     end
@@ -532,7 +874,7 @@ function S.Close(zone)
     if not pass then return end
     Marks(true)[zone] = pass.cut - 1
     passes[zone] = nil
-    work[zone], restWalk[zone] = nil, nil
+    work[zone], restWalk[zone], laterWalk[zone] = nil, nil, nil
 end
 
 -- A message is done: sent with success (ok), or not (back into the queue, nothing moves)
@@ -541,6 +883,22 @@ function S.Sent(msg)
     local pass = passes and passes[msg.zone]
     if not pass then return end
     restWalk[msg.zone] = nil -- (R1 M3: rest or the cursor moved - the look through rest begins a round anew)
+    if msg.later then
+        -- ((0.2.6-teilen1) a message of the second phase: its keys leave later, in one go over it)
+        local later = pass.later
+        if type(later) == "table" then
+            local sent, o = {}, 0
+            for _, key in ipairs(msg.keys) do sent[key] = true end
+            for i = 1, #later do
+                local key = later[i]
+                later[i] = nil
+                if not sent[key] then o = o + 1 later[o] = key end
+            end
+            restVer[later] = (restVer[later] or 0) + 1
+        end
+        laterWalk[msg.zone] = nil
+        return
+    end
     if msg.fromRest then
         -- (the keys sent leave rest, in one go over it)
         local sent, rest, o = {}, pass.rest, 0
@@ -581,32 +939,110 @@ local function Longest(marks)
 end
 S.Longest = Longest -- (the tests)
 
--- The passes of a batch: open ones first, then zones with due pieces as new ones (3 open at the most); both in turn
--- by how long they waited (Longest)
+-- (0.2.6-teilen1) The order the zones take turns in: the fair order of 0.2.6-m4b (S.Longest: the zone that waited
+-- longest first; since the merge with 0.2.6 it is always there - without it, the map number). The phases only ask
+-- "who is first", and for the pass that gives its place "who waited shortest": the last in that order.
+local function Turn(marks)
+    return S.Longest and S.Longest(marks) or nil
+end
+
+-- The passes of a batch: open ones first, then zones with due pieces as new ones (3 open at the most)
+-- (0.2.6-teilen1, F2.1 M2) Active passes: 3 at the most, as before. A zone whose first phase is due and that finds no
+-- place takes the place of an active pass in its SECOND phase - the one that waited shortest: it rests
+-- (pass.resting, saved with its phase, cursor and later) and holds no place. A pass in its first phase (or one
+-- without phases) never gives its place. Resting passes come back when no first phase waits for a place, the one
+-- that waited longest first. The list: the active passes, first phases before second ones, each in turn.
 function S.Begin(today)
     local zones = Zones()
     if not zones then return end
     local list = {}
     local passes = Passes(false)
-    local open = 0
-    for zone in pairs(passes or {}) do open = open + 1 end
+    local marks = Marks(false)
+    -- ((0.2.6-teilen4, B1) A zone whose size the map does not give now cannot be worked: its pass is set aside - it
+    -- rests (pass.nogrid says why), holds no place and is not in the list; a zone without a pass gets none. With the
+    -- size back the pass takes a free place again, a pass in its first phase before any new zone. S.gridWaits: a
+    -- zone waits for its size - the batch looks again now and then (Work).)
+    S.gridWaits = false
+    local open, back = 0, {}
+    for zone, pass in pairs(passes or {}) do
+        if not ns.PathsGrid(zone) then
+            pass.resting, pass.nogrid = true, true
+            S.gridWaits = true
+        elseif pass.nogrid then
+            pass.nogrid = nil
+            if pass.phase ~= 2 then back[#back + 1] = zone end
+        elseif pass.resting and pass.phase ~= 2 then
+            back[#back + 1] = zone
+        end
+        if not pass.resting then open = open + 1 end
+    end
+    table.sort(back, Turn(marks))
+    for _, zone in ipairs(back) do
+        if open >= OPEN_MAX then break end
+        passes[zone].resting = nil
+        open = open + 1
+    end
     local candidates = {}
     for zone in pairs(zones) do
-        if not (passes and passes[zone]) then candidates[#candidates + 1] = zone end
+        if not (passes and passes[zone]) then
+            if ns.PathsGrid(zone) then
+                candidates[#candidates + 1] = zone
+            elseif not (marks and marks[zone] and marks[zone] >= today - 1) then
+                -- (pieces may be due there: looked at again when the size is known)
+                S.gridWaits = true
+            end
+        end
     end
-    local marks = Marks(false)
-    table.sort(candidates, Longest(marks))
+    table.sort(candidates, Turn(marks))
+    local waiting = false
     for _, zone in ipairs(candidates) do
-        if open >= OPEN_MAX then break end
         -- (a zone marked up to yesterday has nothing due; one with nothing due closes at once)
         local mark = marks and marks[zone]
         if not (mark and mark >= today - 1) then
-            Passes(true)[zone] = { cut = today, cursor = -1, rest = {} }
+            if open >= OPEN_MAX then
+                -- the active pass in its second phase that waited shortest gives its place
+                local second = {}
+                for z2, pass in pairs(passes or {}) do
+                    if pass.phase == 2 and not pass.resting then second[#second + 1] = z2 end
+                end
+                if #second > 0 then
+                    table.sort(second, Turn(marks))
+                    passes[second[#second]].resting = true
+                    open = open - 1
+                end
+            end
+            if open >= OPEN_MAX then
+                waiting = true
+                break
+            end
+            passes = Passes(true)
+            passes[zone] = { cut = today, cursor = -1, rest = {}, phase = 1 }
             open = open + 1
         end
     end
-    for zone in pairs(Passes(false) or {}) do list[#list + 1] = zone end
-    table.sort(list, Longest(marks))
+    passes = Passes(false)
+    if not waiting and passes then
+        local resting = {}
+        for zone, pass in pairs(passes) do
+            if pass.resting and not pass.nogrid then resting[#resting + 1] = zone end
+        end
+        table.sort(resting, Turn(marks))
+        for _, zone in ipairs(resting) do
+            if open >= OPEN_MAX then break end
+            passes[zone].resting = nil
+            open = open + 1
+        end
+    end
+    local first, second = {}, {}
+    for zone, pass in pairs(passes or {}) do
+        if not pass.resting then
+            if pass.phase == 2 then second[#second + 1] = zone else first[#first + 1] = zone end
+        end
+    end
+    table.sort(first, Turn(marks))
+    table.sort(second, Turn(marks))
+    for _, zone in ipairs(first) do list[#list + 1] = zone end
+    for _, zone in ipairs(second) do list[#list + 1] = zone end
     return list
 end
 
@@ -620,7 +1056,7 @@ S.Wrap = Wrap
 --   the prefix GathercraftW into the public Sync channel - never the guild,
 --   never under Gathercraft.
 --   Limits per client: in the last 60 s (sliding, GetTime) 3 messages and
---   240 steps at the most; 4,800 steps a day (waysDay = {day, steps}, saved
+--   240 steps at the most; 4,800 steps a day (waysDay = {day, steps, later}, saved
 --   - over /reload). A message goes only when it fits into both; it never
 --   has more than 240 steps. At most 10 messages made and waiting.
 --   Success is only the success value of the result (Enum, where there is
@@ -635,7 +1071,8 @@ S.Wrap = Wrap
 --   moved for it). A piece that fails goes into rest, the message is made
 --   anew without it.
 ---------------------------------------------------------------------------
--- (0.2.6-grenzen1, 02.12.2026) the day's steps 4,800 (were 2,400); the window unchanged
+-- (0.2.6-teilen1) the day: 4,800 steps (2,400 before); the window as it was - no more in the channel a minute, only
+-- for longer a day
 local WINDOW, WINDOW_MSGS, WINDOW_STEPS, DAY_STEPS = 60, 3, 240, 4800
 local RETRY_WAIT, FAIL_PAUSE, FAIL_MAX = 30, 600, 3
 local PREFIX = "GathercraftW"
@@ -675,12 +1112,26 @@ local function Fits(msg, now, today)
     local msgs, steps = Window(now)
     return msgs < WINDOW_MSGS and steps + msg.steps <= WINDOW_STEPS and DaySteps(today) + msg.steps <= DAY_STEPS
 end
+-- ((0.2.7-teilen6, N1) How many of n steps a message of a second phase may have right now - asked before it is put
+-- together (LaterNext): n when all fit into the window and the day; fewer when only so many fit and they are
+-- ROOM_SMALL at the least; 0 when the window is full of messages or the room is smaller than that.
+-- The time: the game's, as the coordinator's takes have it (S.now: the tests' coordinator).)
+Room = function(n, today)
+    local msgs, steps = Window((S.now or GetTime)())
+    if msgs >= WINDOW_MSGS then return 0 end
+    local room, day = WINDOW_STEPS - steps, DAY_STEPS - DaySteps(today)
+    if day < room then room = day end
+    if room >= n then return n end
+    if room >= ROOM_SMALL then return room end
+    return 0
+end
 
 local function Drop(why)
     for i = #queue, 1, -1 do queue[i] = nil end
     for _, wk in pairs(work) do wk.scan = nil end -- (a message being gathered is gathered anew)
     -- (R1 M3: the profile, the own paths, the switches changed - what was touched may be no longer: rest anew)
     for k in pairs(restWalk) do restWalk[k] = nil end
+    for k in pairs(laterWalk) do laterWalk[k] = nil end
     pending, job = nil, nil
     run.list, run.zi = nil, 1
     if why then stats.dropped = stats.dropped + 1 end
@@ -708,7 +1159,9 @@ local function Recheck(msg, today)
             if v ~= nil and not W.WasTouched(msg.zone, key) and day <= today - 1 and restWalk[msg.zone] then
                 restWalk[msg.zone].quiet = nil
             end
-            if v ~= nil and not InRest(pass, key) then
+            -- ((0.2.6-teilen1) of a second phase's message it stays in later, where it waits: nothing into rest)
+            -- ((0.2.6-teilen4, V2) one written after the pass began is the next pass's: not into rest either)
+            if v ~= nil and not msg.later and day <= pass.cut - 1 and not InRest(pass, key) then
                 if #pass.rest + nAdd >= REST_MAX then
                     -- (rest full: the message is not sent; the pass makes it anew later)
                     MergeInto(pass.rest, ADD, nAdd)
@@ -752,9 +1205,10 @@ local function JobStep(j, budget, today)
             local k = keys[i]
             local v = z and z.e[k]
             local day = v and v % 16384
-            if v ~= nil and v == values[k] and not W.WasTouched(zone, k) and day <= today - 1 and (not j.fromRest or InRest(pass, k)) then
+            if v ~= nil and v == values[k] and not W.WasTouched(zone, k) and day <= today - 1 and (not j.fromRest or InRest(pass, k))
+                and (not j.later or InLater(pass, k)) then
                 kept[#kept + 1], kv[k] = k, v
-            elseif v ~= nil and not j.fromRest then
+            elseif v ~= nil and not j.fromRest and not j.later and day <= pass.cut - 1 then
                 -- (touched, of today or changed: into rest - one only changed may go from rest at once: the look
                 -- through rest is not left alone for the day)
                 if not W.WasTouched(zone, k) and day <= today - 1 and restWalk[zone] then restWalk[zone].quiet = nil end
@@ -774,10 +1228,11 @@ local function JobStep(j, budget, today)
         local used = i - j.ci + 1
         j.ci = i
         if i > #keys then
+            if #kept < #keys then j.lost = true end -- ((R2-M2) keys fell out: fewer than were handed to it)
             if #kept == 0 then
                 j.done, j.why = true, "empty"
             else
-                j.m, j.phase = MakeBegin({ zone = zone, keys = kept, values = kv }), "make"
+                j.m, j.phase = MakeBegin({ zone = zone, keys = kept, values = kv }, j.later and ROOM_SMALL or nil), "make"
             end
         end
         return used
@@ -789,7 +1244,7 @@ local function JobStep(j, budget, today)
         if m.phase == "made" then
             j.phase = "final"
         elseif m.phase == "none" then
-            j.done, j.why = true, "none"
+            j.done, j.why = true, m.nogrid and "nogrid" or "none"
         end
         return used
     end
@@ -806,11 +1261,35 @@ local function JobStep(j, budget, today)
         end
     end
     j.msg = Message(m, j.gen, j.fromRest, j.last)
+    -- ((0.2.7-teilen8, Codex N1 of teilen7) all: only when the message holds every key that was left to it - one cut
+    -- to the first W of them holds a part. (Before, it kept the mark of the list looked through: made anew after
+    -- keys fell out it went with fewer than ROOM_SMALL steps while more might have gone.) And only of the list as
+    -- it was looked through (allVer, the list's count of changes): pieces put back into it since may go as well.)
+    j.msg.later, j.msg.all, j.msg.allVer = j.later, j.all and m.n == #m.keys or nil, j.allVer
     j.msg.madeAt = GetTime()
     j.done = true
     return m.n
 end
 S.JobStep = JobStep -- (the tests)
+
+-- (0.2.6-teilen1, F2.2 P1) Does work of a first phase wait - a message of one being made, or a pass in its first
+-- phase (or one without phases) that this batch has not gone through yet? Also while the batch is not set up for
+-- the day (a new day's zones get their passes there). A second phase's message does not go while it does.
+function S.FirstWaits(today)
+    if job and not job.later then return true end
+    if run.day ~= today or not run.list then return true end
+    local passes = Passes(false)
+    for i = run.zi, #run.list do
+        local entry = run.list[i]
+        if not run.seen[entry] then
+            -- ((0.2.6-teilen4, V1) a negative entry: the look through the rest of a pass in its second phase)
+            if entry < 0 then return true end
+            local pass = passes and passes[entry]
+            if pass and pass.phase ~= 2 then return true end
+        end
+    end
+    return false
+end
 
 -- For the coordinator: the text of the next ways message to send now, or nil (S.Take: timed, below)
 local function Take(now)
@@ -824,10 +1303,37 @@ local function Take(now)
     end
     local today = Today()
     while queue[1] do
+        -- ((0.2.7-teilen7, Codex R2-M1 of teilen6) A message made while its zone had a size does not go when the size
+        -- is gone: it is taken out of the line, nothing is booked and nothing moves - its pieces are where they were
+        -- (after the cursor, in rest, in later) and are put together again when the size is back. The batch is set
+        -- up anew: S.Begin sets the zone's pass aside.
+        while queue[1] and not ns.PathsGrid(queue[1].zone) do
+            local zone = table.remove(queue, 1).zone
+            restWalk[zone], laterWalk[zone] = nil, nil -- (the looks through its lists begin anew)
+            S.gridWaits, run.list = true, nil
+        end
         local msg = queue[1]
+        if not msg then return end
         if msg.gen ~= st.generation then Drop(true) return end
         -- (0.2.5 a5, R2-M2) not in the frame that made it: that frame's time is the work frame's
         if msg.madeAt == now then return end
+        -- ((0.2.6-teilen1, F2.2 P1) a message of a second phase goes only when no first phase has a message made or
+        -- to make - also one whose making has not begun: it waits here, first in line, and is not thrown away)
+        if msg.later and S.FirstWaits(today) then return end
+        -- ((0.2.7-teilen9, Codex M1 of teilen8) A second phase's message smaller than ROOM_SMALL went as "all that
+        -- may go" - of the list as it was looked through. Pieces put back into the list since (its count of changes
+        -- moved) may go as well: the message is taken out of the line, nothing is booked, and the list is looked
+        -- through anew - at least ROOM_SMALL steps or all of it, as it is now. (One comparison; the list is not
+        -- gone through here.)
+        if msg.later and msg.steps < ROOM_SMALL then
+            local pass = (Passes(false) or {})[msg.zone]
+            local later = pass and pass.later
+            if type(later) == "table" and (restVer[later] or 0) ~= msg.allVer then
+                table.remove(queue, 1)
+                laterWalk[msg.zone] = nil
+                return
+            end
+        end
         if not Fits(msg, now, today) then return end
         local fresh, why, keys, values = Recheck(msg, today)
         if fresh then
@@ -841,12 +1347,13 @@ local function Take(now)
             -- (R2-M2: made anew by the work frame, as a job in bites - its keys looked at again first, R2-M3)
             table.remove(queue, 1)
             job = NewJob(msg.zone, keys, values, msg.gen, msg.fromRest, msg.last, true)
+            job.later, job.all, job.allVer = msg.later, msg.all, msg.allVer
             return
         end
         table.remove(queue, 1)
         if why == "full" then
             run.seen[msg.zone], run.list = true, nil
-        elseif not msg.fromRest then
+        elseif not msg.fromRest and not msg.later then
             S.Sent(msg)
         end
     end
@@ -858,7 +1365,14 @@ local function Result(ok, now)
     pending = nil
     if not msg then return end
     if ok then
-        table.remove(queue, 1)
+        -- ((0.2.6-teilen1) the message that went, wherever it stands in line: a first phase's message made while
+        -- this one was with the coordinator stands before it)
+        for i = 1, #queue do
+            if queue[i] == msg then
+                table.remove(queue, i)
+                break
+            end
+        end
         local today = Today()
         local d = ns.db.waysDay
         if type(d) ~= "table" or d.day ~= today then
@@ -866,6 +1380,8 @@ local function Result(ok, now)
             ns.db.waysDay = d
         end
         d.steps = d.steps + msg.steps
+        -- (the steps of second phases, for /gcr ways: "held back and sent later")
+        if msg.later then d.later = (type(d.later) == "number" and d.later or 0) + msg.steps end
         Window(now)
         windowT[#windowT + 1], windowN[#windowN + 1] = now, msg.steps
         S.Sent(msg)
@@ -918,7 +1434,7 @@ end
 -- The prefix is registered only once Share, Use or the collector is on; the game has no unregistering:
 -- after all three are switched off the handler drops everything.
 ---------------------------------------------------------------------------
-local R = ns.WaysReceive
+R = ns.WaysReceive
 local heard = { ways = 0, pings = 0, echo = 0, misaddressed = 0, other = 0, unknown = 0 }
 -- (0.2.5 a4, R1 M1) Where a P or W came from, by the event's own channel fields (the 7th, its number; the 8th,
 -- its name): "sync" when they say GathercraftSync as it is now - its number, or its name (also as
@@ -1265,15 +1781,41 @@ local function Work(budget)
         local used = JobStep(j, budget, Today())
         if j.done then
             job = nil
-            if j.msg then
-                queue[#queue + 1] = j.msg
+            local small = j.msg and j.msg.later and (j.lost or j.rebuild) and j.msg.steps < ROOM_SMALL
+            if small and j.msg.all then
+                -- ((0.2.7-teilen8) "all" holds of the list as it was looked through: pieces put back since may go too
+                local pass = (Passes(false) or {})[j.zone]
+                local later = pass and pass.later
+                small = type(later) == "table" and (restVer[later] or 0) ~= j.msg.allVer
+            end
+            if small then
+                -- ((0.2.7-teilen7, Codex R2-M2 of teilen6) A second phase's message that lost keys before it went
+                -- and has fewer than ROOM_SMALL steps left, while more of the list may go: not sent ("at least 20
+                -- steps or all"). Its pieces are in the list still; the look through it begins anew and hands on
+                -- as many as fit now - others move up, or it waits for room.
+                laterWalk[j.zone] = nil
+            elseif j.msg then
+                -- ((0.2.6-teilen1) a first phase's message stands before a second phase's that waits)
+                if not j.msg.later and queue[1] and queue[1].later and queue[1] ~= pending then
+                    table.insert(queue, 1, j.msg)
+                else
+                    queue[#queue + 1] = j.msg
+                end
             elseif j.why == "full" then
                 -- (rest full: nothing moves, the zone waits for the next batch - as the take does)
                 run.seen[j.zone], run.list = true, nil
+            elseif j.why == "nogrid" then
+                -- ((0.2.6-teilen4, B1) no W of them because the zone's size is gone: nothing moves, nothing is passed)
+                -- ((0.2.7-teilen7, R2-M1) ... and the zone is not done for the day: the batch is set up anew - S.Begin
+                -- sets its pass aside until the size is back)
+                -- ((0.2.7-teilen8, Codex B1 of teilen7) the reason is the job's own, noted when its encoding failed
+                -- (Encoding) - also of a message made anew; the looks through the zone's lists begin anew)
+                restWalk[j.zone], laterWalk[j.zone] = nil, nil
+                S.gridWaits, run.list = true, nil
             elseif j.why == "empty" or (j.why == "none" and j.rebuild) then
                 -- (none of its keys may go now: they are in rest, or gone - the cursor may go past them; of a message
-                -- from rest they stay in rest)
-                if not j.fromRest then S.Sent(j) end
+                -- from rest they stay in rest; (0.2.6-teilen1) of a second phase's they stay in later)
+                if not j.fromRest and not j.later then S.Sent(j) end
             elseif j.why == "none" then
                 -- (no W of them: nothing more of this zone now, as before)
                 run.seen[j.zone] = true
@@ -1282,34 +1824,89 @@ local function Work(budget)
         end
         return used
     end
-    if queue[1] then return 0 end
+    -- ((0.2.6-teilen1, F2.2 P1) one message waits at the most - but a second phase's message that waits does not
+    -- hold a first phase's work: that is looked for and made on (firstOnly), and goes before it)
+    local parked = queue[1] ~= nil and queue[1].later == true and #queue == 1 and not pending
+    if queue[1] and not parked then return 0 end
     local today = Today()
     if run.day ~= today then
         -- another day: a new batch (the passes go on at their cursors)
         run.day, run.list, run.zi = today, nil, 1
         for k in pairs(run.seen) do run.seen[k] = nil end
     end
+    -- ((0.2.6-teilen1, F2.3 P3) a piece's step waited for the store in this frame: asked again in the next one)
+    if run.holdAt == GetTime() then return 0 end
     if not run.list then
         local list = S.Begin(today) or {}
-        run.list, run.zi = {}, 1
+        run.list, run.zi, run.beganAt = {}, 1, GetTime()
+        -- ((0.2.6-teilen4, V1) The order of the work: the passes in their first phase; then the REST of the passes
+        -- in their second phase - a piece of rest that may go again is first work (an entry -zone: only the look
+        -- through rest); then the second phases.
+        local passes = Passes(false) or {}
+        local nFirst = 0
         for _, zone in ipairs(list) do
+            if passes[zone] and passes[zone].phase ~= 2 then
+                nFirst = nFirst + 1
+                if not run.seen[zone] then run.list[#run.list + 1] = zone end
+            end
+        end
+        for i = nFirst + 1, #list do
+            local zone = list[i]
+            if passes[zone] and #passes[zone].rest > 0 and not run.seen[-zone] then run.list[#run.list + 1] = -zone end
+        end
+        -- ((0.2.6-teilen5) ... and the rest of a pass in its second phase that RESTS (it gave its place): what may
+        -- go again there is first work as well. Only its rest is looked through - the pass keeps resting, its
+        -- pieces put back wait for a place. (A pass set aside for its zone's size is not looked at.)
+        local more = {}
+        for zone, pass in pairs(passes) do
+            if pass.resting and not pass.nogrid and pass.phase == 2 and #pass.rest > 0 and not run.seen[-zone] then more[#more + 1] = zone end
+        end
+        table.sort(more, Turn(Marks(false)))
+        for _, zone in ipairs(more) do run.list[#run.list + 1] = -zone end
+        for i = nFirst + 1, #list do
+            local zone = list[i]
             if not run.seen[zone] then run.list[#run.list + 1] = zone end
         end
     end
-    local zone = run.list[run.zi]
-    if not zone then return 0 end
+    local entry = run.list[run.zi]
+    if not entry then
+        -- ((0.2.6-teilen4, B1) a zone waits for its size: the batch looks again every ten seconds)
+        if S.gridWaits and GetTime() - (run.beganAt or 0) >= 10 then run.list = nil end
+        return 0
+    end
+    local zone, restOnly = entry, false
+    if entry < 0 then zone, restOnly = -entry, true end
     local zones = Zones()
     local z = zones and zones[zone]
-    if z then
+    local passNow = (Passes(false) or {})[zone]
+    -- ((0.2.6-teilen1) the second phase goes by the saved list alone: the zone's keys are not put in order for it)
+    if z and not (passNow and passNow.phase == 2) then
         local used = Prepare(zone, z, budget)
         if used > 0 then return used end
     end
-    local msg, why = S.Next(zone, st.generation, today, false, true)
+    local msg, why = S.Next(zone, st.generation, today, false, true, parked or restOnly)
     if msg then
         job = msg -- (R2-M2: made in the next bites)
         return 1
     end
     if why == "more" then return 1 end -- (the look goes on in the next bite)
+    if why == "hold" then
+        -- (the store cannot be read now: this zone again in the next work frame)
+        run.holdAt = GetTime()
+        return 0
+    end
+    if why == "room" then
+        -- ((0.2.7-teilen6, N1) a second phase's pieces wait for room in the window or the day: nothing is put
+        -- together, the zone keeps its turn - asked again in the next work frame. (A zone that waits for its size
+        -- is still looked for every ten seconds, as at the list's end.)
+        if S.gridWaits and GetTime() - (run.beganAt or 0) >= 10 then run.list = nil end
+        return 0
+    end
+    if why == "phase" then
+        -- (the zone's first phase is over: the passes in order anew - first phases before second ones)
+        run.list = nil
+        return 1
+    end
     if why == "done" then
         S.Close(zone)
         -- (a place is free: another zone may begin in this batch)
@@ -1321,8 +1918,19 @@ local function Work(budget)
         run.list = nil
         return 1
     end
+    -- ((0.2.6-teilen1) a second phase's message waits and this zone is in its second phase: nothing of a first
+    -- phase here - the zone goes on when that message went)
+    if parked and not restOnly and passNow and passNow.phase == 2 then return 0 end
+    if why == "nogrid" then
+        -- ((0.2.7-teilen7, Codex R2-M1 of teilen6) The zone's size went after the batch was set up: the zone is not
+        -- done for the day (before: marked as seen - with the size back it was not worked until the next day, and
+        -- the look every ten seconds never began). The batch is set up anew: S.Begin sets its pass aside - cursor,
+        -- lists and mark as they are - and says that a zone waits (S.gridWaits); with the size back it is worked.
+        S.gridWaits, run.list = true, nil
+        return 1
+    end
     -- nothing more of this zone now ("empty", "wait", "none"): the next one; this zone again next batch
-    run.seen[zone] = true
+    run.seen[entry] = true
     run.zi = run.zi + 1
     return 1
 end
@@ -1337,6 +1945,8 @@ function S.Reset()
     fails, retryAt, pauseUntil = 0, -math.huge, -math.huge
     for k in pairs(work) do work[k] = nil end
     for k in pairs(restWalk) do restWalk[k] = nil end
+    for k in pairs(laterWalk) do laterWalk[k] = nil end
+    holdSince, run.holdAt = nil, nil
     -- (nothing that came waits to be looked at)
     for _, list in pairs(line) do
         for i = 1, QUEUE do list[i] = nil end
@@ -1452,6 +2062,17 @@ end
 function S.Status()
     local L = ns.L
     ns.Print((L["Ways sent today: %d of %d steps."]):format(DaySteps(Today()), DAY_STEPS))
+    -- ((0.2.6-teilen1) of them: sent in a first phase (steps of a build before this one count here) and in a
+    -- second; and the pieces put back that wait for their second phase. (0.2.6-teilen4, V3) The line names the
+    -- phases of the sending - not what a piece is worth: one sent first because the list was full, or by a build
+    -- before this one, is not "new or better".)
+    do
+        local d = ns.db.waysDay
+        local all = DaySteps(Today())
+        local second = (type(d) == "table" and d.day == Today() and type(d.later) == "number") and d.later or 0
+        if second > all then second = all end
+        ns.Print((L["  Of them sent first: %d, held back and sent later: %d. Held back and waiting: %d."]):format(all - second, second, LaterAll()))
+    end
     local passes = Passes(false)
     local zones = {}
     for zone in pairs(passes or {}) do zones[#zones + 1] = zone end

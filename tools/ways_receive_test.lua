@@ -464,6 +464,134 @@ return function(part, env)
             for k in pairs(sync.counts) do sync.counts[k] = counts[k] end
         end
         if not ok then error(err, 0) end
+    elseif part == "jitter" then
+        -- (0.2.6-teilen2, Nachtrag 1 to "Schlaues Teilen") The sender may send 240 steps in any 60 s of its own clock.
+        -- The receiver counts a sender's steps in 60 s by when they COME: with the channel's delay a little shorter
+        -- for a later message, one window of the receiver holds the 240 steps of one window of the sender and one more
+        -- full message of the next - 320. That message must be taken in: the sender has booked it as sent, its pieces
+        -- would be missing here until they are ridden again. A sender that really floods is still held.
+        run(function()
+            local X = "Jitter-Forever"
+            local x = id(X)
+            local function minute()
+                local a, sum = R.Account(x), 0
+                if not a then return 0 end
+                for i = 1, #a.t do if GetTime() - a.t[i] < 60 then sum = sum + a.n[i] end end
+                return sum
+            end
+            local function send(text, who)
+                local zero = drops()
+                event(text, who or X)
+                settle()
+                return dropped(zero)
+            end
+            assert(S.LIMITS.windowSteps == 240 and S.LIMITS.window == 60, "test setup: the sender's window - 240 steps in 60 s")
+            -- 1. the sender's first window: three messages of 80 steps, a second apart (240). Its second window begins
+            -- 60 s after the first message - whose first message comes here 59.9 s after it: 320 steps in the
+            -- receiver's 60 s. All of it is taken in.
+            advance(1.5)
+            for i = 1, 3 do
+                assert(send(row(1434, 0, i, 80)) == "", "the first window, message " .. i)
+                advance(1)
+            end
+            assert(minute() == 240, "test setup: 240 steps of the first window: " .. minute())
+            advance(56.9) -- (59.9 s after the first message came)
+            local said = send(row(1434, 0, 4, 80))
+            assert(said == "" and minute() == 320, ("the next window's first message, 59.9 s after the first: %s (%d steps in the receiver's 60 s)"):format(said == "" and "taken in" or "dropped - " .. said, minute()))
+            assert(R.Read(1434, key(0, 4, 5)) and R.Read(1434, key(79, 4, 5)), "its pieces are stored")
+            -- ... and the rest of the second window, as the sender sends it (a second apart): taken in as well
+            advance(1.1)
+            assert(send(row(1434, 0, 5, 80)) == "" and send(row(1434, 0, 6, 80)) == "", "the second window's other messages")
+            -- the same with two full messages: 240 steps, and 59.9 s later 240 more would be 480 - only what two of the
+            -- sender's windows can bring into 60 s here is let in beyond the 240: a full message of 80, not one of 240
+            fresh()
+            advance(61)
+            assert(send(row(1435, 0, 1, 240)) == "", "240 steps")
+            advance(59.9)
+            assert(send(row(1435, 0, 2, 160)) == "" and minute() == 400, "160 more inside the 60 s: 400 - " .. minute())
+            -- ((0.2.6-teilen3) ... and 80 more: 480 - the limit; the 481st step is dropped. The largest case, 240 and
+            -- 240: part "edge")
+            assert(send(row(1435, 0, 3, 80)) == "" and minute() == 480, "80 more: 480 - " .. minute())
+            assert(send(row(1435, 0, 4, 1)) == "quota 1", "the 481st step in 60 s is dropped")
+            -- 2. a sender that floods: 500 steps in 30 s - 240, 15 s later 160 (400), another 15 s later 100: dropped;
+            -- and it stays dropped until the first 240 are 60 s old
+            fresh()
+            advance(61)
+            assert(send(row(1436, 0, 1, 240)) == "", "the flood: 240")
+            advance(15)
+            assert(send(row(1436, 0, 2, 160)) == "" and minute() == 400, "the flood: 400 after 15 s")
+            advance(15)
+            local decodes, begin = 0, W.DecodeBegin
+            W.DecodeBegin = function(...) decodes = decodes + 1 return begin(...) end
+            said = send(row(1436, 0, 3, 100))
+            W.DecodeBegin = begin
+            -- ((0.2.6-teilen3) 400 of 480 used: the message is looked at, and its 100 steps do not fit)
+            assert(said == "quota 1" and minute() == 400 and not R.Read(1436, key(0, 3, 5)),
+                ("500 steps in 30 s: the last 100 are %s"):format(said == "" and "taken in" or "dropped"))
+            advance(29.9)
+            assert(send(row(1436, 0, 3, 100)) == "quota 1", "59.9 s after the 240: still held")
+            advance(0.2)
+            assert(send(row(1436, 0, 3, 100)) == "" and minute() == 260, "60.1 s after the 240: " .. minute())
+            -- the other limits are as they were
+            assert(R.LIMITS.minuteSteps == 480 and R.LIMITS.minute == 60 and R.LIMITS.daySteps == 6000 and R.LIMITS.accounts == 200,
+                "the receiver's limits: 480 steps a sender in 60 s; 6,000 a day and 200 senders as they were")
+        end)
+    elseif part == "edge" then
+        -- (0.2.6-teilen3, Nachtrag 1b) The largest case of the same: a message may have 240 steps - the sender's whole
+        -- window. Two of them go 60 s apart by the sender's clock; the second comes a little early: 480 steps in the
+        -- receiver's 60 s. It must be taken in - exactly 480 still is; the 481st step is not. A flood is still held.
+        run(function()
+            local X = "Edge-Forever"
+            local x = id(X)
+            local function minute()
+                local a, sum = R.Account(x), 0
+                if not a then return 0 end
+                for i = 1, #a.t do if GetTime() - a.t[i] < 60 then sum = sum + a.n[i] end end
+                return sum
+            end
+            local function send(text, who)
+                local zero = drops()
+                event(text, who or X)
+                settle()
+                return dropped(zero)
+            end
+            assert(S.MSG_STEPS == 240 and S.LIMITS.windowSteps == 240, "test setup: a message and the sender's window hold 240 steps")
+            -- 1. 240 steps, and 59.9 s later 240 more
+            advance(1.5)
+            assert(send(row(1434, 0, 1, 240)) == "" and minute() == 240, "the first message of 240 steps")
+            advance(59.9)
+            local said = send(row(1434, 0, 2, 240))
+            assert(said == "" and minute() == 480, ("the second message of 240 steps, 59.9 s after the first: %s (%d steps in the receiver's 60 s)"):format(said == "" and "taken in" or "dropped - " .. said, minute()))
+            assert(R.Read(1434, key(0, 2, 5)) and R.Read(1434, key(239, 2, 5)), "its pieces are stored")
+            -- exactly 480 is taken, the 481st step is not - without a look at its message
+            local decodes, begin = 0, W.DecodeBegin
+            W.DecodeBegin = function(...) decodes = decodes + 1 return begin(...) end
+            said = send(row(1434, 0, 3, 1))
+            W.DecodeBegin = begin
+            assert(said == "quota 1" and decodes == 0 and minute() == 480, ("the 481st step in 60 s: %s, %d looks at the message"):format(said == "" and "taken in" or "dropped", decodes))
+            -- (479 and a message of two: looked at, and it does not fit; 479 and one: it does - 480)
+            fresh()
+            advance(61)
+            assert(send(row(1435, 0, 1, 240)) == "" and send(row(1435, 0, 2, 239)) == "" and minute() == 479, "test setup: 479 steps")
+            assert(send(row(1435, 0, 3, 2)) == "quota 1" and minute() == 479, "two steps beside 479: over")
+            assert(send(row(1435, 0, 3, 1)) == "" and minute() == 480, "one step beside 479: exactly 480 is taken in")
+            -- 2. a sender that floods: 600 steps in 30 s - 240, 15 s later 240 (480), another 15 s later 120: dropped,
+            -- and held until the first 240 are 60 s old
+            fresh()
+            advance(61)
+            assert(send(row(1436, 0, 1, 240)) == "", "the flood: 240")
+            advance(15)
+            assert(send(row(1436, 0, 2, 240)) == "" and minute() == 480, "the flood: 480 after 15 s")
+            advance(15)
+            said = send(row(1436, 0, 3, 120))
+            assert(said == "quota 1" and minute() == 480 and not R.Read(1436, key(0, 3, 5)), "600 steps in 30 s: the last 120 are " .. (said == "" and "taken in" or "dropped"))
+            advance(29.9)
+            assert(send(row(1436, 0, 3, 120)) == "quota 1", "59.9 s after the first 240: still held")
+            advance(0.2)
+            assert(send(row(1436, 0, 3, 120)) == "" and minute() == 360, "60.1 s after the first 240: " .. minute())
+            assert(R.LIMITS.minuteSteps == 480 and R.LIMITS.minute == 60 and R.LIMITS.daySteps == 6000 and R.LIMITS.accounts == 200,
+                "the receiver's limits: 480 steps a sender in 60 s; 6,000 a day and 200 senders as they were")
+        end)
     elseif part == "grenzen" then
         -- (0.2.6-grenzen1, Auftrag grenzen-rueckfall 02.12.2026) The receiver's higher limits: 480 steps per sender in a
         -- sliding 60 s (240 + 240 at the window's edge go through), 6,000 a day - each exactly at the limit and one over;
