@@ -2291,11 +2291,21 @@ return function(part, env)
         local printed = {}
         local answer = 0
         local tries = 0 -- (0.2.7 wege1) ways messages handed to the game
+        -- (0.2.7 wege2, Codex' check of wege1, M1) the answer false marked as one the game does not let be read - only
+        -- the answer of that one send, until its result is booked (S.Result); nothing else is secret meanwhile
+        local secretFalse, secretNow = false, false
+        local keepResult, keepSecret = S.Result, rawget(_G, "issecretvalue")
         local keep = { inst = IsInInstance, send = C_ChatInfo.SendAddonMessage, print = ns.Print, chan = GetChannelName, enabled = sync.enabled,
             public = sync.public, shareOff = db.waysShareOff, useOff = db.waysUseOff, collector = db.waysCollector,
             notices = db.waysShareNotices, paths = db.paths, pass = db.waysPass, shared = db.waysShared, day = db.waysDay }
         local ok, err = pcall(function()
-            C_ChatInfo.SendAddonMessage = function(prefix) if prefix == S.PREFIX then tries = tries + 1 end return answer end
+            C_ChatInfo.SendAddonMessage = function(prefix)
+                if prefix == S.PREFIX then
+                    tries = tries + 1
+                    if secretFalse and answer == false then secretNow = true end
+                end
+                return answer
+            end
             ns.Print = function(t) printed[#printed + 1] = t end
             IsInInstance = function() return false, "none" end
             local function show()
@@ -2391,6 +2401,37 @@ return function(part, env)
             has(L["Failed sends this session: %d, the game's last answer: %s."]:format(S.stats.failed, "AddonMessageThrottle"),
                 "the game's answer to the failed send")
             assert(S.stats.lastResult == "AddonMessageThrottle", "stats.lastResult: " .. tostring(S.stats.lastResult))
+            -- (0.2.7 wege2, Codex' check of wege1, M1) the old boolean answer false that cannot be read: "?" - its
+            -- readability is asked before any compare; a readable false stays "error"
+            S.Result = function(...)
+                keepResult(...)
+                secretNow = false
+            end
+            _G.issecretvalue = function(v)
+                if v == false and secretNow then return true end
+                if keepSecret then return keepSecret(v) end
+                return false
+            end
+            secretFalse, answer = true, false
+            local f2 = S.stats.failed
+            for _ = 1, 60 do
+                if S.stats.failed > f2 then break end
+                advance(1)
+            end
+            secretFalse = false
+            _G.issecretvalue, S.Result = keepSecret, keepResult
+            assert(S.stats.failed == f2 + 1 and not secretNow, "test setup: no failed send with the answer false the game does not let be read")
+            assert(S.stats.lastResult == "?", "an answer false that cannot be read: stats.lastResult is " .. tostring(S.stats.lastResult) .. ", not ?")
+            has(L["Failed sends this session: %d, the game's last answer: %s."]:format(S.stats.failed, "?"), "an answer that cannot be read")
+            -- ... a readable false: "error", as an error caught in the send
+            f2 = S.stats.failed
+            for _ = 1, 60 do
+                if S.stats.failed > f2 then break end
+                advance(1)
+            end
+            assert(S.stats.failed == f2 + 1, "test setup: no failed send with a readable false")
+            assert(S.stats.lastResult == "error", "a readable false: stats.lastResult is " .. tostring(S.stats.lastResult) .. ", not error")
+            answer = Enum.SendAddonMessageResult.AddonMessageThrottle
             for _ = 1, 120 do
                 if S.stats.failed >= before + 3 then break end
                 advance(1)
@@ -2417,6 +2458,7 @@ return function(part, env)
             assert(calls and calls > 0, "/gcr perf: no part WaysSync, or no call booked to it")
         end)
         C_ChatInfo.SendAddonMessage, ns.Print, GetChannelName, IsInInstance = keep.send, keep.print, keep.chan, keep.inst
+        _G.issecretvalue, S.Result = keepSecret, keepResult
         sync.enabled, sync.public = keep.enabled, keep.public
         db.waysShareOff, db.waysUseOff, db.waysCollector, db.waysShareNotices = keep.shareOff, keep.useOff, keep.collector, keep.notices
         db.paths, db.waysPass, db.waysShared, db.waysDay = keep.paths, keep.pass, keep.shared, keep.day
