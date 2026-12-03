@@ -35813,6 +35813,212 @@ step("/gcr mapdiag line: a test line over three points on a frame in the world m
     if keep.shown then WorldMapFrame:Show() else WorldMapFrame:Hide() end
     if not ok then error(err, 0) end
 end)
+-- (0.2.7-linie2, Codex' check of the overlay concept M1/M2 and answer 5) the probe's level of its own: way A - a level
+-- type inserted above the explored areas' (PIN_FRAME_LEVEL_MAP_EXPLORATION) in the map's manager of pin levels, once per
+-- manager; "registered before", "its type missing" and "no method" told apart; way B only on a level no type holds;
+-- else back to the dots (nothing drawn). The pins of every kind on the map counted (their levels, strata, mouse, how
+-- many below or level with the line), and three pieces cut through a clickable pin. The manager here works as the
+-- game's (Blizzard_MapCanvas, MapCanvas_PinFrameLevelsManager.lua of Classic Era): types from 2000 on, in their order.
+step("/gcr mapdiag line layer: a level of its own between the explored areas and the pins (way A once per manager, B only on a free level, else the dots), the pins of every kind counted, three pieces through a clickable pin, fresh pieces (0.2.7 line probe 2)", function()
+    local keep = { shown = WorldMapFrame:IsShown(), getMap = rawget(WorldMapFrame, "GetMapID"), canvas = rawget(WorldMapFrame, "GetCanvas"),
+        scale = rawget(WorldMapFrame, "GetCanvasScale"), enum = rawget(WorldMapFrame, "EnumeratePinsByTemplate"),
+        man = rawget(WorldMapFrame, "GetPinFrameLevelsManager"), pools = rawget(WorldMapFrame, "pinPools"),
+        line = methods.CreateLine, color = methods.SetColorTexture, all = methods.SetAllPoints }
+    local ok, err = pcall(function()
+        local canvas = CreateFrame("Frame", nil, WorldMapFrame)
+        canvas:SetSize(1000, 600) canvas:SetFrameLevel(3) canvas:Show()
+        local mapID = 1448
+        WorldMapFrame.GetCanvas = function() return canvas end
+        WorldMapFrame.GetCanvasScale = function() return 2 end
+        WorldMapFrame.GetMapID = function() return mapID end
+        -- the manager of pin levels, as the game's
+        local function Manager(types)
+            local m = { definitions = {}, minLevel = 2000, maxLevel = 2000, inserts = 0 }
+            m.definitions.PIN_FRAME_LEVEL_DEFAULT = { startLevel = 2000, range = 1 }
+            function m:AddFrameLevel(t, range)
+                range = range or 1
+                if self.definitions[t] then return false end
+                self.definitions[t] = { startLevel = self.maxLevel + 1, range = range }
+                self.maxLevel = self.maxLevel + range
+                return true
+            end
+            function m:InsertFrameLevelAbove(t, rel, range)
+                range = range or 1
+                local r = self.definitions[rel]
+                if self.definitions[t] or not r then return false end
+                local at = r.startLevel + r.range
+                for _, d in pairs(self.definitions) do if d.startLevel >= at then d.startLevel = d.startLevel + range end end
+                self.definitions[t] = { startLevel = at, range = range }
+                self.maxLevel = self.maxLevel + range
+                self.inserts = self.inserts + 1
+                return true
+            end
+            function m:GetValidFrameLevel(t, index)
+                local d = self.definitions[t] or self.definitions.PIN_FRAME_LEVEL_DEFAULT
+                return d.startLevel + math.max(0, math.min((index or 1), d.range) - 1)
+            end
+            for _, t in ipairs(types) do m:AddFrameLevel(t) end
+            return m
+        end
+        local TYPES = { "PIN_FRAME_LEVEL_MAP_EXPLORATION", "PIN_FRAME_LEVEL_MAP_HIGHLIGHT", "PIN_FRAME_LEVEL_QUEST_PIN", "PIN_FRAME_LEVEL_AREA_POI" }
+        local man = Manager(TYPES)
+        WorldMapFrame.GetPinFrameLevelsManager = function() return man end
+        -- the map's pins: the explored areas (one pin), a quest giver (clickable, in the middle), two of HereBeDragons and
+        -- one of an addon that set its level by hand to 2000 (the default) - each as the game's pools keep them
+        local function Pin(level, x, y, mouse)
+            local p = CreateFrame("Frame", nil, canvas)
+            p:SetFrameLevel(level) p:Show()
+            p.normalizedX, p.normalizedY = x, y
+            p:EnableMouse(mouse)
+            return p
+        end
+        local expl = Pin(2001, nil, nil, false)
+        local quest = Pin(2003, 0.45, 0.52, true)
+        local hbdA, hbdB = Pin(2004, 0.2, 0.3, true), Pin(2004, 0.8, 0.7, true)
+        local hand = Pin(2000, 0.6, 0.4, true)
+        local function Pool(list)
+            local active = {}
+            for _, p in ipairs(list) do active[p] = true end
+            return { EnumerateActive = function() return pairs(active) end }
+        end
+        WorldMapFrame.pinPools = { MapExplorationPinTemplate = Pool({ expl }), QuestPinTemplate = Pool({ quest }),
+            HereBeDragonsPinsTemplate = Pool({ hbdA, hbdB }), SomeAddonPinTemplate = Pool({ hand }) }
+        WorldMapFrame.EnumeratePinsByTemplate = function(_, template)
+            if template == "HereBeDragonsPinsTemplate" then return next, { [hbdA] = true, [hbdB] = true } end
+            return next, {}
+        end
+        local lines = {}
+        methods.CreateLine = function(self, _, layer)
+            local o = newObject("Line", nil, self)
+            o.SetStartPoint = function(s, at, rel, x, y) s.__start = { at = at, rel = rel, x = x, y = y } end
+            o.SetEndPoint = function(s, at, rel, x, y) s.__stop = { at = at, rel = rel, x = x, y = y } end
+            o.SetThickness = function(s, w) s.__thick = w end
+            lines[#lines + 1] = o
+            return o
+        end
+        methods.SetColorTexture = function(s, r, g, b, a) s.__rgba = { r, g, b, a or 1 } end
+        methods.SetAllPoints = function(s, rel) s.__all = rel end
+        local function Shown()
+            local n = {}
+            for _, o in ipairs(lines) do if o:IsShown() and o:IsVisible() then n[#n + 1] = o end end
+            return n
+        end
+        local function Said(mark, ...)
+            local out = {}
+            for i = mark + 1, #log do out[#out + 1] = log[i] end
+            out = table.concat(out, "\n")
+            for _, w in ipairs({ ... }) do assert(out:find(w, 1, true), "mapdiag line layer: no '" .. w .. "' in: " .. out) end
+            return out
+        end
+        local function Near(a, b) return math.abs(a - b) < 1e-6 end
+        -- (the maps 1452 and 1448 shown once before: their known spawn points load with them - the map's doing; then a
+        -- drawing with fresh pieces, so the pieces counted here are this step's, not ones a step before made)
+        WorldMapFrame:Hide() WorldMapFrame:Show() advance(1)
+        mapID = 1452 WorldMapFrame:OnMapChanged() advance(1)
+        mapID = 1448 WorldMapFrame:OnMapChanged() advance(1)
+        local db0 = DetestCopy(ns.db)
+        slash("mapdiag line fresh")
+        assert(#Shown() == 2 and Shown()[1]:GetParent():GetFrameLevel() == 4, "fresh: not two new pieces at the canvas' level + 1")
+
+        -- 1. way A: our type right above the explored areas', the frame on its level - over the explored areas' pin, below
+        -- every other kind but the one an addon set to 2000 by hand (named); the three points of linie1 and three pieces
+        -- through the quest giver (the clickable pin nearest the middle that is not the explored areas')
+        local mark = #log
+        slash("mapdiag line layer")
+        local out = Said(mark, "way A", "PIN_FRAME_LEVEL_GATHERCRAFT_LINE", "registered", "MapExplorationPinTemplate", "QuestPinTemplate",
+            "HereBeDragonsPinsTemplate", "SomeAddonPinTemplate", "cut", "map 1448")
+        assert(man.inserts == 1 and man.definitions.PIN_FRAME_LEVEL_GATHERCRAFT_LINE.startLevel == 2002, "way A: not inserted right above the explored areas")
+        local on = Shown()
+        assert(#on == 5, "layer: " .. #on .. " pieces, want 2 of the line and 3 through the pin")
+        local holder = on[1]:GetParent()
+        assert(holder:GetFrameLevel() == 2002 and holder:GetFrameLevel() > expl:GetFrameLevel(), "way A: the frame at level " .. holder:GetFrameLevel())
+        assert(out:find("strata MEDIUM", 1, true), "the frame's strata not said")
+        -- the addon's pin at 2000: said as below or level with the line (by template); the others not
+        assert(out:find("SomeAddonPinTemplate 1", 1, true) and out:find("below or level with the line 1", 1, true), "the pin at 2000 not named as below the line")
+        -- the cut: the pieces' middles at the quest giver's place (450, -312), horizontal, vertical, diagonal
+        local cuts = 0
+        for i = 3, 5 do
+            local o = on[i]
+            local mx, my = (o.__start.x + o.__stop.x) / 2, (o.__start.y + o.__stop.y) / 2
+            if Near(mx, 450) and Near(my, -312) then cuts = cuts + 1 end
+        end
+        assert(cuts == 3, "the three pieces do not cut through the quest giver: " .. cuts)
+        assert(out:find("QuestPinTemplate at level 2003", 1, true) and out:find("mouse yes", 1, true), "the cut pin not described")
+
+        -- 2. again: registered before with this manager - not inserted twice; a map change sets the level again and
+        -- counts the pins anew (their levels as the game gave them again)
+        mark = #log
+        slash("mapdiag line layer")
+        Said(mark, "registered before")
+        assert(man.inserts == 1, "inserted twice")
+        mark = #log
+        mapID = 1452
+        quest:SetFrameLevel(2004) -- (the game applies the shifted levels when it places the pins again)
+        WorldMapFrame:OnMapChanged()
+        Said(mark, "map 1448 -> 1452", "level 2002", "below or level with the line 1")
+
+        -- 3. fresh: new pieces of line in place of the old ones, the old hidden
+        local made = #lines
+        slash("mapdiag line layer fresh")
+        assert(#lines == made + 5 and #Shown() == 5, "fresh: " .. (#lines - made) .. " new pieces, " .. #Shown() .. " shown")
+
+        -- 4. a new manager (a new map frame): registered once more there
+        man = Manager(TYPES)
+        mark = #log
+        slash("mapdiag line layer")
+        Said(mark, "way A", "registered")
+        assert(man.inserts == 1, "a new manager: not registered there")
+
+        -- 5. way B forced: only on a level no type holds - here every level is taken: back to the dots, nothing drawn
+        mark = #log
+        slash("mapdiag line layer b")
+        Said(mark, "way B", "no free level", "dots")
+        assert(#Shown() == 0, "way B without a free level drew a line")
+        -- with a free level above the explored areas (the next type at 2005): way B there
+        local gap = Manager({ "PIN_FRAME_LEVEL_MAP_EXPLORATION" })
+        gap.definitions.PIN_FRAME_LEVEL_MAP_HIGHLIGHT = { startLevel = 2005, range = 1 }
+        gap.maxLevel = 2005
+        man = gap
+        mark = #log
+        slash("mapdiag line layer b")
+        Said(mark, "way B", "level 2002")
+        assert(gap.inserts == 0 and #Shown() == 5 and Shown()[1]:GetParent():GetFrameLevel() == 2002, "way B on the free level 2002")
+
+        -- 6. the explored areas' type missing: said so, the dots (nothing drawn); no InsertFrameLevelAbove: way B, here
+        -- without a free level - the dots too
+        man = Manager({ "PIN_FRAME_LEVEL_QUEST_PIN" })
+        mark = #log
+        slash("mapdiag line layer")
+        Said(mark, "PIN_FRAME_LEVEL_MAP_EXPLORATION missing", "dots")
+        assert(#Shown() == 0 and man.inserts == 0, "the type missing: drew or inserted")
+        man = Manager(TYPES)
+        man.InsertFrameLevelAbove = nil
+        mark = #log
+        slash("mapdiag line layer")
+        Said(mark, "no InsertFrameLevelAbove", "way B", "dots")
+        assert(#Shown() == 0, "no method, no free level: drew")
+        WorldMapFrame.GetPinFrameLevelsManager = nil
+        mark = #log
+        slash("mapdiag line layer")
+        Said(mark, "no manager of pin levels", "dots")
+
+        -- 7. without "layer" the frame stays where linie1 had it (the canvas' level + 1) - for the comparison
+        WorldMapFrame.GetPinFrameLevelsManager = function() return man end
+        slash("mapdiag line cut")
+        on = Shown()
+        assert(#on == 5 and on[1]:GetParent():GetFrameLevel() == 4, "cut without layer: not at the canvas' level + 1")
+        slash("mapdiag line off")
+        assert(#Shown() == 0, "off: pieces still shown")
+        local d = DetestDiff(db0, ns.db, "db")
+        assert(not d, "/gcr mapdiag line layer changed the saved data: " .. tostring(d))
+    end)
+    if ns.MapLineProbe then pcall(ns.MapLineProbe, { "line", "off" }, true) end
+    methods.CreateLine, methods.SetColorTexture, methods.SetAllPoints = keep.line, keep.color, keep.all
+    WorldMapFrame.GetMapID, WorldMapFrame.GetCanvas, WorldMapFrame.GetCanvasScale = keep.getMap, keep.canvas, keep.scale
+    WorldMapFrame.EnumeratePinsByTemplate, WorldMapFrame.GetPinFrameLevelsManager, WorldMapFrame.pinPools = keep.enum, keep.man, keep.pools
+    if keep.shown then WorldMapFrame:Show() else WorldMapFrame:Hide() end
+    if not ok then error(err, 0) end
+end)
 step("Long run (10 min) for leaks", function() slash("run herb") advance(600) slash("stop") end)
 step("Test mock: OnUpdate runs for the same frames in the same order as going over every frame (tools only)", function()
     -- The mock's advance() goes over the frames that have an OnUpdate only
