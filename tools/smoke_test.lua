@@ -20769,7 +20769,12 @@ step("What's new: 0.2.7 after an update, in this language and all translations; 
     local key = src:match('%["0%.2%.7"%] = "([^"]+)"')
     assert(key, "no entry for 0.2.7 in Welcome.lua")
     -- in this order: the smart sharing, the room for the own ways, the Questie doubles
-    local a = key:find("Your ways are shared smartly: ways nobody else has reported yet go first, the ones two other characters already reported follow later.", 1, true)
+    -- (Codex' release check, M1: the first sentence promises nothing the code does not always do - a way two others
+    -- reported still goes first when the own report knows more; so "new information goes first", "can follow")
+    local a = key:find("Your ways are shared smartly: new information goes first, ways already reported by two other characters can follow in a second pass.", 1, true)
+    for _, said in ipairs({ "nobody else has reported", "follow later", "held back", "faster" }) do
+        assert(not key:find(said, 1, true), "what's new 0.2.7 promises: \"" .. said .. "\"")
+    end
     local b = key:find("Room for 60,000 of your own path pieces instead of 30,000, and chat tells you when old ones are deleted.", 1, true)
     local c = key:find("Fewer double pins where the Questie data and a node you know meet.", 1, true)
     assert(a and b and c and a < b and b < c, "what's new 0.2.7: not the three points in their order: " .. key)
@@ -20795,7 +20800,7 @@ step("What's new: 0.2.7 after an update, in this language and all translations; 
     end
     -- README (the release order, Nachtrag 1): the line on top, the new sections, Live now, Next up, the FAQ
     local readme = Read("README.md"):gsub("\r", "")
-    assert(readme:find("\n**New in 0.2.7:** your ways are shared smartly – new ones first · room for 60,000 of your own path pieces · no sending in instances · fewer double pins from the Questie data.\n", 1, true),
+    assert(readme:find("\n**New in 0.2.7:** your ways are shared smartly – new information first · room for 60,000 of your own path pieces · no sending in instances · fewer double pins from the Questie data.\n", 1, true),
         "README: no line New in 0.2.7 under the banner")
     for _, said in ipairs({ "anonymous", "safe", "/1", "behind General", "before General", "up to four", "Ready-made", "grabs /1", "takes /1",
         "no longer grabs", "no longer takes", "2,400" }) do
@@ -20854,16 +20859,22 @@ step("What's new: 0.2.7 after an update, in this language and all translations; 
         assert(not changelog:find(said, 1, true), "CHANGELOG says \"" .. said .. "\"")
     end
     for _, said in ipairs({
-        "**Your ways are shared smartly:**", "with \"Use shared ways\" on, the ways nobody else has reported yet go out first",
-        "Ways that two other characters have already reported are held back and follow once the others are sent.",
+        "**Your ways are shared smartly:**", "with \"Use shared ways\" on, new information goes first.",
+        "Ways already reported by two other characters can follow in a second pass.",
         "Nothing is left out, and the limits stay as they are: at most three short messages a minute and 4,800 steps a day.",
         "**/gcr ways tells you more:**", "(\"Own ways: 29400 of at most 60000\")", "how many sends failed this session and the game's last answer",
         "**Room for twice as many of your own ways:** 60,000 path pieces instead of 30,000 (8,000 a zone, as before).",
         "the tenth used longest ago is deleted as before – and now a chat line tells you",
         "**No ways are sent in instances and battlegrounds.**", "Before, three sends failed there and sending paused for 10 minutes.",
         "**Fewer double pins from the Questie data:**", "your own, a shared one, one that came with the addon or another Questie spot – lies within 10 yards of it",
+        "Fewer pins to draw in the affected zones.",
         "**Every language:** the new texts are translated into all ten languages." }) do
         assert(changelog:find(said, 1, true), "CHANGELOG: nothing about \"" .. said .. "\"")
+    end
+    -- (Codex' release check, M1) no promise on the order the code does not keep in every case, and no speed nobody
+    -- measured at a player's world map
+    for _, said in ipairs({ "nobody else has reported", "are held back and follow", "once the others are sent", "opens faster", "faster" }) do
+        assert(not changelog:find(said, 1, true), "CHANGELOG promises: \"" .. said .. "\"")
     end
     -- the numbers it gives are the code's; the names and lines it quotes are the ones the addon shows
     assert(Read("WaysSend.lua"):find("\nlocal WINDOW, WINDOW_MSGS, WINDOW_STEPS, DAY_STEPS = 60, 3, 240, 4800\n", 1, true), "test setup: 3 messages a minute, 4,800 steps a day")
