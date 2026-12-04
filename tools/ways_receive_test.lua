@@ -3587,7 +3587,7 @@ return function(part, env)
         db.paths = keepMore.paths
         S.Reset()
         if not ok then error(err, 0) end
-    elseif part == "fair" or part == "own" or part == "fit" or part == "waves" or part == "spread" then
+    elseif part == "fair" or part == "own" or part == "fit" or part == "waves" or part == "spread" or part == "ridden" or part == "bites" then
         -- (0.2.8-geteilt1, Sven 04.12.2026: stage 1 of Opus 2's concept "geteilte Wege") Which piece goes at the limits:
         -- the pieces you have yourself first (class 0: your own piece of the same key, or your own way back over the
         -- edge), then by day; between the zones, at the same, the zone with the most pieces of one code (the smallest
@@ -3982,6 +3982,127 @@ return function(part, env)
                     assert(z.n == 8000 and R.stats.evicted == 24000, ("test setup, %s: %d pieces, %d pushed out"):format(p[1], z.n, R.stats.evicted))
                     assert(widest(z) <= MOST, ("%s: a part of the store holds %d pieces"):format(p[1], widest(z)))
                 end
+            elseif part == "ridden" then
+                -- (0.2.8-geteilt2, Codex' B1 of 04.12.2026) A piece of another that you ride yourself later is yours from
+                -- then on - also while the zone's order stands: at the next push-out it goes before an older piece known
+                -- only from another (that one would be lost; yours stays in your own ways). The same key and your way
+                -- back over it (the piece the other way). The real ride, the real recording (Paths.lua): in 1412, east
+                -- from square 100 - your pieces x 100-104 going east
+                local grid = ns.PathsGrid
+                ns.PathsGrid = function(zone) if zone == 1412 then return 512, 64 end return grid(zone) end
+                local P = env.PathsWorld()
+                local ok, err = pcall(function()
+                    local function ride(y)
+                        P.Start(100, y)
+                        P.Go(1, 0, 150)
+                        for tx = 100, 104 do assert(P.Piece(tx, y, 1, 0) == 1, ("test setup: your piece %d,%d going east"):format(tx, y)) end
+                    end
+                    local function has(k) return R.Read(1412, k) ~= nil end
+                    -- 1. six places in the zone: three of another of the day before (row 60), of today F (the piece you
+                    -- ride later), G (your way back later: from 104 going west) and C with two codes; one more pushes out
+                    -- one of the day before (the order is made). Then you ride - and the next two push out F and G, not the
+                    -- two of the day before; the next one then one of those
+                    LIM.zone, LIM.total = 6, 1000
+                    fresh()
+                    for x = 0, 2 do R.Put(1412, key(x, 60, 5), 900, 100, true, today - 1, false) end
+                    local F, G, C = key(102, 50, 5), key(104, 50, 3), key(101, 50, 5)
+                    R.Put(1412, F, 901, 100, true, today, false)
+                    R.Put(1412, G, 901, 100, true, today, false)
+                    R.Put(1412, C, 900, 100, true, today, false)
+                    R.Put(1412, C, 901, 100, true, today, false)
+                    local function old() local c = 0 for x = 0, 2 do if has(key(x, 60, 5)) then c = c + 1 end end return c end
+                    R.Put(1412, key(0, 61, 5), 902, 100, true, today, false)
+                    assert(n(1412) == 6 and R.stats.evicted == 1 and old() == 2 and has(F) and has(G), "test setup: one of the day before went")
+                    ride(50)
+                    R.Put(1412, key(1, 61, 5), 902, 100, true, today, false)
+                    R.Put(1412, key(2, 61, 5), 902, 100, true, today, false)
+                    assert(not has(F) and not has(G) and old() == 2 and has(C) and R.stats.evicted == 3 and R.stats.evictedOwn == 2,
+                        ("ridden by you after the order was made: F %s, G %s, of the day before %d left, yours pushed out %d"):format(
+                        tostring(has(F)), tostring(has(G)), old(), R.stats.evictedOwn))
+                    R.Put(1412, key(3, 61, 5), 902, 100, true, today, false)
+                    assert(old() == 1 and has(C) and R.stats.evictedOwn == 2, "then the oldest of another")
+                    assert(P.Piece(102, 50, 1, 0) == 1 and P.Piece(103, 50, 1, 0) == 1, "your own pieces are still there")
+                    -- 2. Codex' case at the zone's real limit, through the messages: 7,999 of another of the day before and
+                    -- F2 of today; a message pushes out one of the day before (the order is made); you ride F2; the next
+                    -- message pushes out F2 - the 7,998 of another stay
+                    LIM.zone, LIM.total = 8000, 60000
+                    fresh()
+                    for i = 0, 7998 do R.Put(1412, key(i % 500, floor(i / 500), 5), 900, 100, true, today - 1, false) end
+                    local F2 = key(102, 40, 5)
+                    R.Put(1412, F2, 901, 100, true, today, false)
+                    local function olds()
+                        local c = 0
+                        for i = 0, 7998 do if has(key(i % 500, floor(i / 500), 5)) then c = c + 1 end end
+                        return c
+                    end
+                    advance(1.01)
+                    send(row(1412, 0, 62, 1), "Ridden1-Forever")
+                    assert(n(1412) == 8000 and R.stats.evicted == 1 and olds() == 7998 and has(F2), "test setup: the first message pushed out one of the day before")
+                    ride(40)
+                    send(row(1412, 1, 62, 1), "Ridden2-Forever")
+                    assert(not has(F2) and olds() == 7998 and R.stats.evicted == 2 and R.stats.evictedOwn == 1 and n(1412) == 8000,
+                        ("8,000 in the zone: F2 %s, of another %d of 7,998 left, yours pushed out %d"):format(tostring(has(F2)), olds(), R.stats.evictedOwn))
+                end)
+                P.Done()
+                ns.PathsGrid = grid
+                if not ok then error(err, 0) end
+            elseif part == "bites" then
+                -- (0.2.8-geteilt2, Codex' B2 of 04.12.2026) After many of your ways went the order of the pieces to push out
+                -- is no longer right: it is put right in bites, as it was made - no call of the receiver's work does more
+                -- than its budget allows (here 8, a little more for the last step begun). The message is taken in to its
+                -- end and pushes out the right piece: the oldest of another. 8,000 in a zone, all of them yours but one,
+                -- the order made by a message
+                local BUDGET, MOST = 8, 64
+                local function bites(text, who)
+                    local zero = drops()
+                    event(text, who)
+                    local most, slowest, calls = 0, 0, 0
+                    while true do
+                        local t0 = os.clock()
+                        local used = R.Work(BUDGET)
+                        local t = os.clock() - t0
+                        if used == 0 then break end
+                        calls = calls + 1
+                        assert(calls < 5000000, "the receiver's work never ends")
+                        if used > most then most = used end
+                        if t > slowest then slowest = t end
+                    end
+                    assert(dropped(zero) == "", "test setup: dropped " .. dropped(zero))
+                    return most, slowest, calls
+                end
+                local function mine(zone)
+                    local e = {}
+                    for i = 0, 7999 do e[key(i % 500, floor(i / 500), 5)] = ownValue(1, 0) end
+                    ownPaths({ [zone] = e })
+                    return e
+                end
+                local function fill(zone)
+                    LIM.zone, LIM.total = 8000, 60000
+                    fresh()
+                    for i = 0, 7998 do R.Put(zone, key(i % 500, floor(i / 500), 5), 900, 100, true, today, false) end
+                    R.Put(zone, key(0, 30, 5), 900, 100, true, today - 1, false) -- (another's only, of the day before)
+                    advance(1.01)
+                    send(row(zone, 0, 40, 1), "Bites" .. zone .. "-Forever")
+                    assert(n(zone) == 8000 and R.stats.evictedOwn == 1 and R.Read(zone, key(0, 30, 5)), "test setup: one of yours went first")
+                end
+                -- 1. your ways cleared (/gcr paths clear yes)
+                mine(1436)
+                fill(1436)
+                slash("paths clear yes")
+                local most, slowest, calls = bites(row(1436, 1, 40, 1), "BitesA-Forever")
+                note("MEASURE geteilt2 bites:", ("your ways cleared: %d calls of R.Work(%d), the most one did %d, the slowest %.3f ms"):format(calls, BUDGET, most, slowest * 1000))
+                assert(not R.Read(1436, key(0, 30, 5)) and R.stats.evicted == 2 and R.stats.evictedOwn == 1 and n(1436) == 8000,
+                    "your ways cleared: the oldest of another did not go: " .. dump())
+                assert(most <= MOST, ("your ways cleared: one call of R.Work(%d) did %d"):format(BUDGET, most))
+                -- 2. your ways taken out of their table (as Paths.lua's Prune does: the table stays)
+                local e = mine(1437)
+                fill(1437)
+                for k in pairs(e) do e[k] = nil end
+                most, slowest, calls = bites(row(1437, 1, 40, 1), "BitesB-Forever")
+                note("MEASURE geteilt2 bites:", ("your ways taken out: %d calls of R.Work(%d), the most one did %d, the slowest %.3f ms"):format(calls, BUDGET, most, slowest * 1000))
+                assert(not R.Read(1437, key(0, 30, 5)) and R.stats.evicted == 2 and R.stats.evictedOwn == 1 and n(1437) == 8000,
+                    "your ways taken out: the oldest of another did not go: " .. dump())
+                assert(most <= MOST, ("your ways taken out: one call of R.Work(%d) did %d"):format(BUDGET, most))
             end
         end)
     else

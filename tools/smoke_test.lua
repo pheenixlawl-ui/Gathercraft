@@ -43549,9 +43549,11 @@ for _, part in ipairs({ "merge", "window", "quota", "jitter", "edge", "origin", 
 end
 -- (0.2.8-geteilt1) the shared ways at the limits: yours first, the zone with the most pieces of one code (not the
 -- smallest), the mixed key in the zone, 60,000 in all; no piece with two codes goes
-for _, part in ipairs({ "fair", "own", "fit", "waves", "spread" }) do
+-- ((0.2.8-geteilt2) ridden: a piece of another ridden by you later goes first; bites: putting the order right after your
+-- ways went is done in bites)
+for _, part in ipairs({ "fair", "own", "fit", "waves", "spread", "ridden", "bites" }) do
     step("Shared ways 0.2.8: " .. part, function()
-        assert(loadfile(ROOT .. "/tools/ways_receive_test.lua"))()(part, { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note, timers = timers, eventFrames = eventFrames })
+        assert(loadfile(ROOT .. "/tools/ways_receive_test.lua"))()(part, { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note, timers = timers, eventFrames = eventFrames, PathsWorld = PathsWorld })
     end)
 end
 -- (0.2.6-teilen1) "Schlaues Teilen": confirmed pieces are sent after the others; the day's limits 4,800 / 6,000
