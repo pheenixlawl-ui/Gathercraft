@@ -16,6 +16,9 @@ function ns.WaysTouched(mapID, key)
     local zone = all[mapID]
     if not zone then zone = {}; all[mapID] = zone end
     zone[key] = true
+    -- (0.2.8-geteilt2) the shared ways' order of pieces to push out: this piece and the one the other way may be yours now
+    local R = ns.WaysReceive
+    if R and R.Touched then R.Touched(mapID, key) end
 end
 function W.WasTouched(mapID,key)
     local all = session()

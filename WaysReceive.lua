@@ -319,8 +319,10 @@ end
 --          first: such a piece is still taken in and kept while there is room (smart sharing asks how many others
 --          reported a piece of yours, R.Confirmed), but it is worth least. The class is read when the piece comes
 --          into the order (it comes, a later day, the order made); when it comes up it is read again - a piece that
---          is not yours any more goes back into the order as another's. (A piece that became yours since stays an
---          other's until the order is made anew.)
+--          is not yours any more goes back into the order as another's. ((0.2.8-geteilt2, Codex' B1) A piece that
+--          becomes yours since - you ride it, or the piece the other way - is told by Paths.lua (R.Touched): it comes
+--          into the order once more, as yours, before the next piece is pushed out. Your table of the zone replaced
+--          (/gcr paths clear yes, another profile): the order is made anew, in bites (B2).)
 --   the mixed key: key * m * MIX, the low 24 bits - a fixed order of the zone's pieces that looks like chance, the
 --          same after every login (m is the zone's own multiplier, MIX one for all). Not the part's number itself
 --          (key * m): the pieces that stay would gather in the last parts, and a part of thousands is put in order
@@ -353,11 +355,15 @@ local function OwnPieces(zoneID)
 end
 -- Do you have this piece yourself (`own`: OwnPieces of its zone)? The same key, or the piece the other way with a
 -- way back - ridden without a fall, or not every time with one (Ways.lua's Back and HasBack, Paths.lua's fall class)
+-- the piece the other way over the same edge (both ways: Back(Back(key)) is key)
+local function Back(key)
+    local dir = key % 9
+    return ((key - dir) / 9 + ((dir - dir % 3) / 3 - 1) * GRID + dir % 3 - 1) * 9 + 8 - dir
+end
 local function IsOwn(own, key)
     if not own then return false end
     if own[key] ~= nil then return true end
-    local dir = key % 9
-    local v = own[((key - dir) / 9 + ((dir - dir % 3) / 3 - 1) * GRID + dir % 3 - 1) * 9 + 8 - dir]
+    local v = own[Back(key)]
     if type(v) ~= "number" then return false end
     local falls = floor(v / 4294967296) % 256
     if falls == 0 then return true end
@@ -366,6 +372,10 @@ local function IsOwn(own, key)
     return not (falls >= count and count >= 2)
 end
 local units = 0 -- work a bite did beyond its steps (the heaps)
+-- ((0.2.8-geteilt2, Codex' B2) the work Top may do in a bite: it stops at `cap` units when it did some (stirred) -
+-- and the bite ends with the step not done (deferred): the next bite goes on with it)
+local cap, stirred, deferred = math.huge, false, false
+local LATE = 1024 -- (keys told by Paths.lua waiting for the zone's next push-out: more, and the order is made anew)
 -- The heap lies in pages of 1,024 (no table of it grows beyond that): its place i (from 1) is the slot i % 1024 + 1
 -- of the page (i - i % 1024) / 1024 + 1 - the two children of a place, 2i and 2i + 1, lie in the same page.
 local PAGE = 1024
@@ -432,12 +442,18 @@ local function Pop(ix)
 end
 -- ((0.2.8-geteilt1) ones: the zone's pieces with one code now - kept while the order is ready; id: the zone; inv:
 -- the inverse of m * MIX)
+-- ((0.2.8-geteilt2) own: your table of the zone the order knows - another one now (cleared, another profile): the
+-- order is made anew; none before: what comes into it is told (R.Touched); late, nl: the keys told, their number)
 local function Index(zoneID, z)
     local ix = indexes[zoneID]
-    if ix and (ix.z ~= z or (ix.ready and ix.n > 2 * z.n + 64)) then ix = nil end
+    local own = OwnPieces(zoneID)
+    if ix and (ix.z ~= z or (ix.ready and ix.n > 2 * z.n + 64) or (ix.own and ix.own ~= own)) then ix = nil end
     if not ix then
-        ix = { z = z, id = zoneID, heap = {}, n = 0, ones = 0, inv = Inverse(z.m * MIX % KEYS), ready = false, phase = "scan" }
+        ix = { z = z, id = zoneID, heap = {}, n = 0, ones = 0, inv = Inverse(z.m * MIX % KEYS), ready = false, phase = "scan",
+            own = own, late = {}, nl = 0 }
         indexes[zoneID] = ix
+    elseif not ix.own then
+        ix.own = own
     end
     if not ix.ready then building = ix end
     return ix
@@ -499,11 +515,37 @@ local function BuildStep(ix, budget)
     return used + 1
 end
 -- the zone's piece to push out next: its key, its class (0: yours) and class * 2^14 + day - nil when it has none
--- with one code only
+-- with one code only; ((0.2.8-geteilt2) nil, nil, nil, true: the bite's work is done, come again)
 local function Top(ix, z)
-    local first = ix.heap[1]
     local own, read
+    -- ((0.2.8-geteilt2, B1) the pieces that became yours since: into the order as yours, once more - the place they
+    -- had as another's is found out when it comes up: the piece gone, or yours)
+    local late, nl = ix.late, ix.nl
+    while nl > 0 do
+        if stirred and units >= cap then
+            ix.nl = nl
+            return nil, nil, nil, true
+        end
+        stirred = true
+        local key = late[nl]
+        late[nl] = nil
+        nl = nl - 1
+        units = units + 2
+        local meta = Find(z, key)
+        if meta then
+            local _, count, _, _, day = Unpack(meta)
+            if not read then own, read = OwnPieces(ix.id), true end
+            if count == 1 and IsOwn(own, key) then
+                Push(ix, Order(0, day, key * z.m % KEYS * MIX % KEYS))
+                units = units + 4
+            end
+        end
+    end
+    ix.nl = 0
+    local first = ix.heap[1]
     while ix.n > 0 do
+        -- ((B2) a piece that is not yours any more, or one that changed: work - the bite's own when it did some)
+        if stirred and units >= cap then return nil, nil, nil, true end
         local v = first[2]
         local mixed = v % KEYS
         local rank = (v - mixed) / KEYS
@@ -529,6 +571,7 @@ local function Top(ix, z)
         else
             Pop(ix)
         end
+        stirred = true
     end
 end
 local function Evict(s, zoneID, z, key, class, job)
@@ -559,14 +602,18 @@ local function Evict(s, zoneID, z, key, class, job)
     units = units + 4
 end
 -- room for a new piece in this zone: true; false (the piece is dropped); nil (an order of pieces to push out is
--- being made: come again)
+-- being made, or (0.2.8-geteilt2) put right - deferred: come again)
 local function Room(s, zoneID, z, collector, job)
     local zoneLimit = collector and LIMITS.zoneCollector or LIMITS.zone
     local totalLimit = collector and LIMITS.totalCollector or LIMITS.total
     if z and z.n >= zoneLimit then
         local ix = Index(zoneID, z)
         if not ix.ready then return nil end
-        local key, class = Top(ix, z)
+        local key, class, _, later = Top(ix, z)
+        if later then
+            deferred = true
+            return nil
+        end
         if not key then return false end
         Evict(s, zoneID, z, key, class, job)
         return true
@@ -580,7 +627,11 @@ local function Room(s, zoneID, z, collector, job)
                 units = units + 1
                 local ix = Index(id, zz)
                 if not ix.ready then return nil end
-                local key, class, rank = Top(ix, zz)
+                local key, class, rank, later = Top(ix, zz)
+                if later then
+                    deferred = true
+                    return nil
+                end
                 if key and (not bestKey or rank < bestRank or (rank == bestRank and (ix.ones > bestOnes
                     or (ix.ones == bestOnes and id < bestZone)))) then
                     bestZone, bestKey, bestRank, bestOnes, bestClass = id, key, rank, ix.ones, class
@@ -897,12 +948,14 @@ local function JobStep(job, budget, st, today)
     Total()
     local keys, vals, n, zoneID, id, collector = d.keys, d.vals, d.n, d.zone, job.id, st.collector
     local i, used = job.i, 0
-    units = 0
+    units, stirred, deferred = 0, false, false
     while i <= n and used + units < budget do
         local v = vals[i]
+        cap = budget - used
         local what = Merge(s, zoneID, keys[i], id, floor(v / 2), v % 2, today, collector, job)
         if what == "wait" then
-            used = used + BuildStep(building, budget)
+            -- (an order put right: the bite's work is done; an order being made: a bite of it)
+            if not deferred then used = used + BuildStep(building, budget) end
             break
         end
         if what == "new" then
@@ -1390,12 +1443,26 @@ function R.Read(zoneID, key)
     for j = 1, n do list[j] = ids[j] end
     return { ids = list, normal = normal == 1, cost = COSTS[stage + 1], day = day }
 end
+-- ((0.2.8-geteilt2, Codex' B1) Paths.lua: your piece `key` of the zone is new or changed (Ways.lua's
+-- ns.WaysTouched) - it and the piece the other way may be yours now: the zone's order looks at them before it
+-- pushes out its next piece. No order: it reads your pieces when it is made.
+function R.Touched(zoneID, key)
+    local ix = indexes[zoneID]
+    if not ix or type(key) ~= "number" then return end
+    local nl = ix.nl
+    if nl >= LATE then
+        Forget(zoneID)
+        return
+    end
+    ix.late[nl + 1], ix.late[nl + 2] = key, Back(key)
+    ix.nl = nl + 2
+end
 -- (the tests, the measuring) a report put into the store directly, as a message's step is
 function R.Put(zoneID, key, id, cost, normal, day, collector)
     local s = Store(true)
     Total()
     local stage = cost < 125 and 0 or cost < 175 and 1 or cost < 250 and 2 or 3
-    units = 0
+    units, cap, stirred, deferred = 0, math.huge, false, false
     local what
     repeat
         what = Merge(s, zoneID, key, id, stage, normal and 1 or 0, day, collector, nil)
