@@ -2,7 +2,7 @@
   <img src="docs/banner.png" alt="Gathercraft – Gather. Route. Profit." width="100%">
 </p>
 
-**New in 0.2.6:** shared ways guide your route · routes around steep slopes and deep water · the world map opens without freezing · one key for its nodes.
+**New in 0.2.7:** your ways are shared smartly – new ones first · room for 60,000 of your own path pieces · no sending in instances · fewer double pins from the Questie data.
 
 <h3 align="center"><i>Peacebloom fears you now.</i></h3>
 

@@ -35,6 +35,7 @@ local WHATS_NEW = {
     ["0.2.3"] = "Share your ridden ways: /gcr shareways turns them into text you can send through a short form - nothing is sent by itself. Also new: smoother farm runs, your best runs per zone in the run summary, and a light-blue ring when the next node of a run is within search range.",
     ["0.2.4"] = "The route line and the arrow of a farm run follow the ways you have ridden, as a smooth line (switch: Options, Sharing, Paths). The fishing key no longer gets stuck on a lure you can't use yet. After login, the sync channel waits for General or another zone channel before it joins.",
     ["0.2.6"] = "Shared ways guide your route: ways two other characters reported fill the gaps between your own. Routes around steep slopes and deep water where no ridden way is known (estimated, drawn faint). The world map opens without freezing, and one key switches its nodes.",
+    ["0.2.7"] = "Your ways are shared smartly: ways nobody else has reported yet go first, the ones two other characters already reported follow later. Room for 60,000 of your own path pieces instead of 30,000, and chat tells you when old ones are deleted. Fewer double pins where the Questie data and a node you know meet.",
 }
 
 -- What comes next (Sven, 08.11.2026): only what is really planned, no dates;
