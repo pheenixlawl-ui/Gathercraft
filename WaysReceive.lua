@@ -11,7 +11,8 @@ local floor = math.floor
 --   window - independent of the 40 places of the node messages), only counted. A moment later, in the work
 --   frame, with the time it came (R.Offer): wanted at all (Use or the collector on), the sender's account (see
 --   below), the buffer (30 s; 20 W wait at the most - those WaysSend.lua has in line for its look and those in
---   the buffer together, see there). Nothing is decoded in the event: the
+--   the buffer together, see there; (0.2.8-geteilt3) the 30 s rest while the work waits for an order of pieces to
+--   push out, see `held`). Nothing is decoded in the event: the
 --   work frame (WaysSend.lua's S.Frame, within WaysSync's 0.5 ms a frame) decodes a message in bites, all
 --   or nothing, reserves its steps on the sender's account and takes its pieces in, in bites.
 --   Accounts, by the sender's code (24 bits, WaysIdentity.lua), per session of the receiver: 480 steps in
@@ -858,6 +859,22 @@ end
 ---------------------------------------------------------------------------
 local buffer, bufN = {}, 0
 local current -- the message being checked or taken in
+-- ((0.2.8-geteilt3, Codex' R2-H1) the time the message being taken in waited for an order of pieces to push out -
+-- made (the first push-out after a login, after /gcr paths clear yes) or put right: `held` in all, since `holdAt` now.
+-- The buffer's 30 s do not run on in it: a message waiting behind that work is not too old by it - the work is this
+-- computer's, the message is as new as before; the bites stay as they are. Anything else it waits for counts.)
+local held, holdAt = 0, nil
+local function Held()
+    if holdAt then return held + (GetTime() - holdAt) end
+    return held
+end
+local function Hold(on)
+    if on then
+        if not holdAt then holdAt = GetTime() end
+    elseif holdAt then
+        held, holdAt = held + (GetTime() - holdAt), nil
+    end
+end
 local win = { start = -math.huge, count = 0 }
 -- The stamp: a number that changes with every change of W.State()'s generation the receiver comes to see, with
 -- /gcr ways clear and with a login. A message is given the stamp of when it came - the state read anew for the
@@ -914,7 +931,7 @@ function R.Offer(text, id, entry, at, stamp)
     end
     if bufN >= LIMITS.buffer then return Drop("buffer", entry) end
     bufN = bufN + 1
-    buffer[bufN] = { text = text, id = id, at = now, gen = st.generation, entry = entry }
+    buffer[bufN] = { text = text, id = id, at = now, gen = st.generation, entry = entry, held = Held() }
     if entry then entry.result = RESULT.waiting end
 end
 
@@ -927,6 +944,7 @@ end
 local function AbortJob()
     local job = current
     current = nil
+    Hold(false)
     if job.phase == "take" then
         if job.s then Rollback(job) end
         job.acct.reserved = job.acct.reserved - job.count
@@ -969,7 +987,7 @@ local function JobStep(job, budget, st, today)
     end
     Total()
     local keys, vals, n, zoneID, id, collector = d.keys, d.vals, d.n, d.zone, job.id, st.collector
-    local i, used = job.i, 0
+    local i, used, waited = job.i, 0, false
     units, stirred, deferred = 0, false, false
     while i <= n and used + units < budget do
         local v = vals[i]
@@ -978,6 +996,7 @@ local function JobStep(job, budget, st, today)
         if what == "wait" then
             -- (an order put right: the bite's work is done; an order being made: a bite of it)
             if not deferred then used = used + BuildStep(building, budget) end
+            waited = true
             break
         end
         if what == "new" then
@@ -990,6 +1009,9 @@ local function JobStep(job, budget, st, today)
         i, used = i + 1, used + 1
     end
     job.i = i
+    -- ((0.2.8-geteilt3) the 30 s of the messages waiting rest from the bite that waited for an order to the one that
+    -- takes a step again)
+    Hold(waited)
     if i > n then
         current = nil
         Book(job, today)
@@ -1208,7 +1230,7 @@ function R.Work(budget)
     bufN = bufN - 1
     if m.gen ~= gen or not st.receive then
         Drop("aborted", m.entry)
-    elseif GetTime() - m.at > LIMITS.age then
+    elseif GetTime() - m.at - (Held() - m.held) > LIMITS.age then
         Drop("old", m.entry)
     else
         local d, why = W.DecodeBegin(m.text)
@@ -1374,6 +1396,7 @@ function R.Reset()
     if current then AbortJob() end
     for i = bufN, 1, -1 do buffer[i] = nil end
     bufN, current = 0, nil
+    held, holdAt = 0, nil
     accounts, nAccounts = {}, 0
     R.accounts = accounts
     win.start, win.count = -math.huge, 0
