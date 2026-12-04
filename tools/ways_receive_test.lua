@@ -3587,7 +3587,7 @@ return function(part, env)
         db.paths = keepMore.paths
         S.Reset()
         if not ok then error(err, 0) end
-    elseif part == "fair" or part == "own" or part == "fit" or part == "waves" or part == "spread" or part == "ridden" or part == "bites" then
+    elseif part == "fair" or part == "own" or part == "fit" or part == "waves" or part == "spread" or part == "ridden" or part == "bites" or part == "wait" then
         -- (0.2.8-geteilt1, Sven 04.12.2026: stage 1 of Opus 2's concept "geteilte Wege") Which piece goes at the limits:
         -- the pieces you have yourself first (class 0: your own piece of the same key, or your own way back over the
         -- edge), then by day; between the zones, at the same, the zone with the most pieces of one code (the smallest
@@ -3982,6 +3982,120 @@ return function(part, env)
                     assert(z.n == 8000 and R.stats.evicted == 24000, ("test setup, %s: %d pieces, %d pushed out"):format(p[1], z.n, R.stats.evicted))
                     assert(widest(z) <= MOST, ("%s: a part of the store holds %d pieces"):format(p[1], widest(z)))
                 end
+            elseif part == "wait" then
+                -- (0.2.8-geteilt3, Codex' R2-H1 of 04.12.2026) While the orders of the pieces to push out are made anew -
+                -- here after /gcr paths clear yes, 60,000 in the store - the messages waiting behind that work are not too
+                -- old by it. Codex' case through the real work frame: S.Heard (as Sync.lua's handler calls it) and S.Frame,
+                -- 20 frames a second, the game's clock a frame on at each frame. The work frame's clock is a model of the
+                -- game's, the same on every machine: a bite of the receiver 0.35 us for each unit it reports and 2 us more, a
+                -- message looked at in line 20 us (the sender has nothing to do here) - measured in LuaJIT's interpreter
+                -- with Codex' case on this machine: 0.20-0.27 us a unit; the game's Lua 5.1 is slower. 40 zones of 1,500
+                -- pieces, each yours and reported by one other the day before; two messages make the orders; your ways
+                -- cleared; then 16 senders with one W of 240 steps each, a row of 1434 each - 6 at once, 10 two seconds
+                -- later: all 16 are stored, nothing is dropped.
+                -- 2. A message that waits more than 30 s behind other work (no order made then) still goes as too old.
+                local ZONES = {}
+                for z = 1434, 1473 do ZONES[#ZONES + 1] = z end
+                local grid = ns.PathsGrid
+                ns.PathsGrid = function(zone) if zone >= 1434 and zone <= 1473 then return 512, 64 end return grid(zone) end
+                local keepClock, keepTime, keepWork, keepLook = S.clock, GetTime, R.Work, S.Look
+                local ok, err = pcall(function()
+                    LIM.zone, LIM.total = 8000, 60000
+                    local own = {}
+                    for _, z in ipairs(ZONES) do
+                        local e = {}
+                        for i = 0, 1499 do e[key(i % 500, floor(i / 500), 5)] = ownValue(1, 0) end
+                        own[z] = e
+                    end
+                    ownPaths(own)
+                    fresh()
+                    for _, z in ipairs(ZONES) do
+                        for i = 0, 1499 do R.Put(z, key(i % 500, floor(i / 500), 5), 900, 100, true, today - 1, false) end
+                    end
+                    advance(1.01)
+                    send(row(1435, 0, 40, 1), "WaitA-Forever")
+                    advance(1.01)
+                    send(row(1436, 0, 40, 1), "WaitB-Forever")
+                    assert(R.Total() == 60000 and R.stats.evicted == 2 and R.stats.evictedOwn == 2, "test setup: two of yours went")
+                    advance(1.01)
+                    slash("paths clear yes")
+                    local frameT = GetTime()
+                    GetTime = function() return frameT end
+                    local clock = 0
+                    S.clock = function() return clock end
+                    R.Work = function(budget)
+                        local used = keepWork(budget)
+                        clock = clock + used * 0.00035 + 0.002
+                        return used
+                    end
+                    S.Look = function(most)
+                        local n = keepLook(most)
+                        clock = clock + n * 0.02
+                        return n
+                    end
+                    local function heard(text, who) S.Heard(text, "CHANNEL", who, 7, "GathercraftSync") end
+                    local function decided(zero, taken)
+                        local n = R.stats.taken - taken
+                        for k, v in pairs(R.dropped) do n = n + v - (zero[k] or 0) end
+                        return n
+                    end
+                    local zero, taken = drops(), R.stats.taken
+                    local who, at, seen = {}, {}, {}
+                    for i = 1, 16 do who[i] = ("Wait%02d-Forever"):format(i) end
+                    local function msg(i) return row(1434, 0, 19 + i, 240) end
+                    local frames = 0
+                    while true do
+                        frames = frames + 1
+                        assert(frames <= 6000, "the 16 messages are not done after 300 s")
+                        frameT = frameT + 0.05
+                        if frames == 1 or frames == 41 then
+                            for i = frames == 1 and 1 or 7, frames == 1 and 6 or 16 do
+                                heard(msg(i), who[i])
+                                at[i] = frameT
+                            end
+                        end
+                        S.Frame()
+                        for i = 1, 16 do
+                            if at[i] and not seen[i] and R.Read(1434, key(0, 19 + i, 5)) then seen[i] = frameT end
+                        end
+                        if frames > 41 and decided(zero, taken) >= 16 then break end
+                    end
+                    local most, stored, missing = 0, 0, {}
+                    for i = 1, 16 do
+                        local p, q = R.Read(1434, key(0, 19 + i, 5)), R.Read(1434, key(239, 19 + i, 5))
+                        local mine = false
+                        if p and q then
+                            for _, c in ipairs(p.ids) do if c == id(who[i]) then mine = true end end
+                        end
+                        if mine then stored = stored + 1 else missing[#missing + 1] = i end
+                        if seen[i] and seen[i] - at[i] > most then most = seen[i] - at[i] end
+                    end
+                    note("MEASURE geteilt3 wait:", ("%d of 16 stored after %.1f s (%d frames), the longest wait %.1f s, dropped: %s"):format(
+                        stored, frames * 0.05, frames, most, dropped(zero) == "" and "nothing" or dropped(zero)))
+                    assert(stored == 16 and dropped(zero) == "", ("%d of 16 stored (missing %s), dropped: %s"):format(stored,
+                        table.concat(missing, ","), dropped(zero)))
+                    -- 2. two messages in one frame; the second waits while the first is taken in - then 31 s without a frame
+                    -- (a pause of the game): the second is too old, the first is stored
+                    local zero2 = drops()
+                    frameT = frameT + 2
+                    heard(row(1435, 0, 50, 240), "WaitOld1-Forever")
+                    heard(row(1435, 0, 51, 240), "WaitOld2-Forever")
+                    S.Frame()
+                    assert(R.Job() ~= nil and R.Waiting() == 1, "test setup: the first is taken in, the second waits")
+                    frameT = frameT + 31
+                    local guard = 0
+                    repeat
+                        frameT = frameT + 0.05
+                        S.Frame()
+                        guard = guard + 1
+                        assert(guard < 6000, "the two messages are not done")
+                    until R.Job() == nil and R.Waiting() == 0
+                    assert(dropped(zero2) == "old 1" and R.Read(1435, key(0, 50, 5)) and not R.Read(1435, key(0, 51, 5)),
+                        "31 s behind another's work: not too old - dropped: " .. dropped(zero2))
+                end)
+                S.clock, GetTime, R.Work, S.Look = keepClock, keepTime, keepWork, keepLook
+                ns.PathsGrid = grid
+                if not ok then error(err, 0) end
             elseif part == "ridden" then
                 -- (0.2.8-geteilt2, Codex' B1 of 04.12.2026) A piece of another that you ride yourself later is yours from
                 -- then on - also while the zone's order stands: at the next push-out it goes before an older piece known

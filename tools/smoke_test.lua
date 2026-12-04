@@ -43552,7 +43552,7 @@ end
 -- smallest), the mixed key in the zone, 60,000 in all; no piece with two codes goes
 -- ((0.2.8-geteilt2) ridden: a piece of another ridden by you later goes first; bites: putting the order right after your
 -- ways went is done in bites)
-for _, part in ipairs({ "fair", "own", "fit", "waves", "spread", "ridden", "bites" }) do
+for _, part in ipairs({ "fair", "own", "fit", "waves", "spread", "ridden", "bites", "wait" }) do
     step("Shared ways 0.2.8: " .. part, function()
         assert(loadfile(ROOT .. "/tools/ways_receive_test.lua"))()(part, { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note, timers = timers, eventFrames = eventFrames, PathsWorld = PathsWorld })
     end)
