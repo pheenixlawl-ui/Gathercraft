@@ -230,6 +230,17 @@ local function SaveSpawnState()
     -- (0.2.4 a2) the known spawn points left every zone's list (logout):
     -- a farm run would collect everything again
     if ns.NodesTouched then ns.NodesTouched() end
+    -- (0.2.7-questie3; Codex' check of questie2, H1) A zone loaded before that was not imported in this session - the
+    -- login loader works in portions, a logout or /reload can come before its end - has no nodes to build its state
+    -- from: what was saved for it stays as it is. A zone that was imported is built from its nodes alone, as above:
+    -- the state of a point left out beside one of its kind goes. A zone that is not among the zones loaded before
+    -- is never imported at a login: its state is not carried on.
+    local before, zones = ns.db.spawnState, ns.db.spawnZones
+    if type(before) == "table" and type(zones) == "table" then
+        for mapID, saved in pairs(before) do
+            if zones[mapID] and not loaded[mapID] and type(saved) == "table" then state[mapID] = saved end
+        end
+    end
     ns.db.spawnState = state
 end
 
