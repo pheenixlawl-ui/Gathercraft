@@ -353,13 +353,13 @@ local function OwnPieces(zoneID)
     local e = type(z) == "table" and z.e
     if type(e) == "table" then return e end
 end
--- Do you have this piece yourself (`own`: OwnPieces of its zone)? The same key, or the piece the other way with a
--- way back - ridden without a fall, or not every time with one (Ways.lua's Back and HasBack, Paths.lua's fall class)
 -- the piece the other way over the same edge (both ways: Back(Back(key)) is key)
 local function Back(key)
     local dir = key % 9
     return ((key - dir) / 9 + ((dir - dir % 3) / 3 - 1) * GRID + dir % 3 - 1) * 9 + 8 - dir
 end
+-- Do you have this piece yourself (`own`: OwnPieces of its zone)? The same key, or the piece the other way with a
+-- way back - ridden without a fall, or not every time with one (Ways.lua's Back and HasBack, Paths.lua's fall class)
 local function IsOwn(own, key)
     if not own then return false end
     if own[key] ~= nil then return true end
@@ -1465,7 +1465,7 @@ function R.Read(zoneID, key)
     for j = 1, n do list[j] = ids[j] end
     return { ids = list, normal = normal == 1, cost = COSTS[stage + 1], day = day }
 end
--- ((0.2.8-geteilt2, Codex' B1) Paths.lua: your piece `key` of the zone is new or changed (Ways.lua's
+-- ((0.2.8-geteilt2, Codex' B1) Paths.lua: your piece `key` of the zone is new or changed (WaysSharing.lua's
 -- ns.WaysTouched) - it and the piece the other way may be yours now: the zone's order looks at them before it
 -- pushes out its next piece. No order: it reads your pieces when it is made.
 function R.Touched(zoneID, key)
