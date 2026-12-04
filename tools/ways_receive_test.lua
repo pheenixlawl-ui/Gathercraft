@@ -3415,9 +3415,11 @@ return function(part, env)
                         R.Put(1436, at(j % 8000, 1 + floor(j / 8000)), 901, 100, true, today, false)
                     end)
                     assert(R.Total() == 8000 and R.Count() == 8000 and R.stats.evicted == 16000, ("test setup: %s, pushed out %d"):format(name, R.stats.evicted))
-                    -- (what is left is the last 8,000 that came: the oldest day went first, then the smallest key)
-                    assert(R.Read(1436, at(0, 0)) == nil and R.Read(1436, at(0, 1)) == nil and R.Read(1436, at(7999, 2)) ~= nil,
-                        "test setup: " .. name .. ", what was pushed out")
+                    -- (what is left: 8,000 of the pieces of today - the older days went first, then (0.2.8-geteilt1) the
+                    -- smallest mixed key, not the smallest key; the last one that came stays)
+                    local old = 0
+                    for i = 0, 7999 do if R.Read(1436, at(i, 0)) ~= nil then old = old + 1 end end
+                    assert(old == 0 and R.Read(1436, at(7999, 2)) ~= nil, ("test setup: %s, what was pushed out (%d of the older days left)"):format(name, old))
                     hold(widest(db.waysForeign) <= MOST, ("%s, at the limit: a table of the store holds %d entries"):format(name, widest(db.waysForeign)))
                     hold(widest(orders()) <= MOST, ("%s, at the limit: a table of an order holds %d entries"):format(name, widest(orders())))
                     report("a full zone (8,000), " .. name, times)
@@ -3692,6 +3694,22 @@ return function(part, env)
                 assert(n(1439) == 0 and n(1434) == 90 and n(1436) == 10, ("the day before first: 1439 %d, 1434 %d"):format(n(1439), n(1434)))
                 R.Put(1436, key(20, 1, 5), 901, 100, true, today, false)
                 assert(n(1434) == 89 and n(1436) == 11, "then the zone with the most pieces of one code: 1434 " .. n(1434))
+                -- 5. the count of pieces with one code after the look of a new day took expired ones out: 1434 has 40 of
+                -- a day 90 days back and 20 of today, 1439 41 of today - one pushed out (the orders are made: 1434 counts
+                -- 59); a day later the look takes 1434's 39 old ones; at the limit then the zone with more is 1439 (41
+                -- against 20), not 1434 by the count of before
+                LIM.zone, LIM.total = 1000, 100
+                fresh()
+                for i = 0, 39 do R.Put(1434, key(i, 1, 5), 900, 100, true, today - 90, false) end
+                for i = 0, 19 do R.Put(1434, key(i, 2, 5), 900, 100, true, today, false) end
+                for i = 0, 40 do R.Put(1439, key(i, 1, 5), 900, 100, true, today, false) end
+                assert(n(1434) == 59 and n(1439) == 41 and R.stats.evicted == 1, ("test setup: one old one out: 1434 %d, 1439 %d"):format(n(1434), n(1439)))
+                today = today + 1
+                settle()
+                assert(R.stats.expired == 39 and n(1434) == 20 and n(1439) == 41, ("test setup: the look of the next day: %d expired, 1434 %d"):format(R.stats.expired, n(1434)))
+                LIM.total = 61
+                R.Put(1436, key(1, 1, 5), 901, 100, true, today, false)
+                assert(n(1434) == 20 and n(1439) == 40, ("after the look: the zone with more pieces of one code (1439) gives: 1434 %d, 1439 %d"):format(n(1434), n(1439)))
             elseif part == "own" then
                 -- your own ways: in 1434 the same keys (x 0-9, row 5, going east; ridden once without a fall); in 1435 the
                 -- way back over the edge (the piece east of it, going west): x 0-4 without a fall, x 5-6 a sure fall (twice,

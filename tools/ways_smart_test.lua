@@ -711,9 +711,9 @@ return function(part, env)
             m = pump()
             assert(m and m.steps == 20, "2,400 sent: more goes (the limit was 2,400)")
             -- (the receiver's limits: its own tests, parts "quota" and "jitter" of the receiving - 6,000 a day per sender,
-            -- 480 in 60 s since 0.2.6-teilen3)
-            assert(R.LIMITS.daySteps == 6000 and R.LIMITS.minuteSteps == 480 and R.LIMITS.accounts == 200 and R.LIMITS.zone == 8000 and R.LIMITS.total == 30000,
-                "the receiver's limits: 6,000 a day and 480 in 60 s per sender; 200 senders, 8,000 a zone and 30,000 in all as they were")
+            -- 480 in 60 s since 0.2.6-teilen3; 60,000 in all since 0.2.8-geteilt1, 30,000 before)
+            assert(R.LIMITS.daySteps == 6000 and R.LIMITS.minuteSteps == 480 and R.LIMITS.accounts == 200 and R.LIMITS.zone == 8000 and R.LIMITS.total == 60000,
+                "the receiver's limits: 6,000 a day and 480 in 60 s per sender; 200 senders, 8,000 a zone as they were and 60,000 in all")
         end)
 
     elseif part == "upgrade" then
@@ -815,7 +815,8 @@ return function(part, env)
 
     elseif part == "frame" then
         -- (F1 §4 "Zeit", Codex round 1 point 5) No frame of WaysSync above 0.5 ms - the work frame and the coordinator's
-        -- take and result together -, also with the foreign store full (30,000 pieces) and a zone of 8,000 own pieces:
+        -- take and result together -, also with the foreign store full (at its limit: 60,000 pieces since 0.2.8-geteilt1,
+        -- 30,000 before) and a zone of 8,000 own pieces:
         -- the look at the store for every due piece, pieces put back by the hundred, the list's merges, the second
         -- phase's look through the list; and with W of other characters coming meanwhile. By the thread's CPU time, the
         -- JIT off (the game's Lua has none), the memory collected before a run and not during its frames - as the
@@ -862,7 +863,7 @@ return function(part, env)
                     for i, k in ipairs(due) do
                         if case == "all due pieces confirmed" or i % 3 == 0 then confirm(1434, k, { B, C }) end
                     end
-                    local fill = 30000 - R.Total()
+                    local fill = R.LIMITS.total - R.Total()
                     local z, x, y = 1435, 0, 2
                     while fill > 0 do
                         R.Put(z, key(x, y, 5), B, 100, true, TODAY)
@@ -872,7 +873,7 @@ return function(part, env)
                         if y == 18 then z, y = z + 1, 2 end
                     end
                     look()
-                    assert(R.Total() == 30000, "test setup: the store full: " .. R.Total())
+                    assert(R.Total() == R.LIMITS.total, "test setup: the store full: " .. R.Total())
                     -- the W that come in the second case: ten of 60 steps each, of ten other characters, into zone 1436
                     local incoming = {}
                     if case ~= "all due pieces confirmed" then
@@ -936,7 +937,7 @@ return function(part, env)
                 end
                 results[#results + 1] = { case = case, cpu = cpuMost, wall = wallMost, over = over, frames = frames, apart = setApart }
                 -- (the numbers first: the mock cuts a note at a fixed length. 8,000 own pieces, 2,000 due and spread, the
-                -- store of 30,000 full, 5 runs)
+                -- store full at its limit, 5 runs)
                 env.note("MEASURE smart frame", ("%s: %.3f ms CPU, %.3f wall, %d over 0.5 ms, %d apart, %d frames"):format(
                     case == "all due pieces confirmed" and "all confirmed" or "third + W", cpuMost, wallMost, over, setApart, frames))
             end
@@ -1494,7 +1495,7 @@ return function(part, env)
 
     elseif part == "dense" then
         -- (Codex' check of 0.2.6-teilen2, V4) The load test with the due pieces side by side: 2,000 due pieces in four
-        -- rows of 500 among 8,000 own pieces, the foreign store full (30,000), and the addon's own functions for the
+        -- rows of 500 among 8,000 own pieces, the foreign store full (at its limit), and the addon's own functions for the
         -- state (W.State), the own sender code (W.SelfID) and the touch (W.WasTouched) - a look at 64 keys in a row
         -- takes the step of every one of them. No frame of WaysSync above 0.5 ms by the thread's CPU time, the JIT off,
         -- the collector held; two series of five runs each case.
@@ -1617,7 +1618,7 @@ return function(part, env)
                         for i, k in ipairs(due) do
                             if case == "all due pieces confirmed" or i % 3 == 0 then confirm(1434, k, { B, C }) end
                         end
-                        local fill = 30000 - R.Total()
+                        local fill = R.LIMITS.total - R.Total()
                         local z, x, y = 1435, 0, 2
                         while fill > 0 do
                             R.Put(z, key(x, y, 5), B, 100, true, TODAY)
@@ -1627,7 +1628,7 @@ return function(part, env)
                             if y == 18 then z, y = z + 1, 2 end
                         end
                         look()
-                        assert(R.Total() == 30000, "test setup: the store full: " .. R.Total())
+                        assert(R.Total() == R.LIMITS.total, "test setup: the store full: " .. R.Total())
                         local incoming = {}
                         if case ~= "all due pieces confirmed" then
                             for i = 1, 10 do
@@ -1688,7 +1689,7 @@ return function(part, env)
                     end
                     results[#results + 1] = { case = case, series = series, cpu = cpuMost, over = over }
                     -- (the numbers first: the mock cuts a note at a fixed length. 2,000 due pieces in four rows of 8,000,
-                    -- the store of 30,000 full, the real state and code, 5 runs)
+                    -- the store full at its limit, the real state and code, 5 runs)
                     env.note("MEASURE smart dense", ("s%d %s: %.3f ms CPU, %.3f wall, %d over 0.5 ms, %d apart, %d frames"):format(
                         series, case == "all due pieces confirmed" and "all confirmed" or "third + W", cpuMost, wallMost, over, apart, frames))
                 end
