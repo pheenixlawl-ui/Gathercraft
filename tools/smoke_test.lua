@@ -952,6 +952,149 @@ step("Questie import 0.2.7-questie2: known spawn points of the same kind within 
     end
     assert(loaders == 1, ("test: %d loaders of Starter.lua listen to the login after the step, not 1"):format(loaders))
 end)
+-- (0.2.7-questie3; Codex' check of questie2, H1 - there since the login loader works in portions) A logout or /reload
+-- while the login loader still has zones to load: SaveSpawnState built the whole saved state from the nodes loaded so
+-- far and so dropped what was saved for the zones still waiting - their hits, misses and rests were gone for good.
+-- Now the saved state of a zone not imported in this session is taken over as it is. A zone that is imported is
+-- built from its nodes as before: the state of a point left out beside one of its kind (questie1, questie2) still
+-- goes at the logout.
+step("Questie import 0.2.7-questie3: a logout while the login loader has zones left keeps their saved state - four zones with three hits each, 4 of 4 after the early logout and after the whole loading; a point left out loses its state only in a zone that was imported", function()
+    local data = assert(GathercraftQuestieData, "no spawn data")
+    -- four zones of the shipped data with a size, a herb kind with two object IDs
+    local ZONES = {}
+    for _, m in ipairs({ 1413, 1448, 1440, 1446, 1425, 1444 }) do
+        if #ZONES < 4 and data.zones[m] and ns.Distance(m, 0, 0, 1, 0) and ns.Distance(m, 0, 0, 1, 0) > 0 then ZONES[#ZONES + 1] = m end
+    end
+    assert(#ZONES == 4, "test setup: four zones with a size wanted, found " .. #ZONES)
+    local byName, a1, a2 = {}, nil, nil
+    local oids = {}
+    for oid, k in pairs(data.kinds) do if k[1] == "h" then oids[#oids + 1] = oid end end
+    table.sort(oids)
+    for _, oid in ipairs(oids) do
+        local name = data.kinds[oid][3]
+        if byName[name] and not a1 then a1, a2 = byName[name], oid end
+        byName[name] = byName[name] or oid
+    end
+    assert(a1 and a2, "test setup: no herb kind with two object IDs")
+    -- every zone: one point (kept) and a second of its kind 5 yd beside it (left out since questie2); both with a saved
+    -- state - three hits for the kept one, seven for the one left out
+    local zones, state, kept, left = {}, {}, {}, {}
+    for _, m in ipairs(ZONES) do
+        local ydx = 1 / ns.Distance(m, 0, 0, 1, 0)
+        local xs, ys, xs2 = 5000, 5000, math.floor((0.5 + 5 * ydx) * 10000 + 0.5)
+        assert(xs2 ~= xs, "test setup: 5 yd are no step of the coordinates in zone " .. m)
+        zones[m] = ("%s,%d,%d;%s,%d,%d"):format(a1:sub(2), xs, ys, a2:sub(2), xs2, ys)
+        kept[m], left[m] = ("%s:%d:%d"):format(a1, xs, ys), ("%s:%d:%d"):format(a2, xs2, ys)
+        state[m] = { [kept[m]] = "0:0:3:0:0", [left[m]] = "0:0:7:0:0" }
+    end
+    local keepNodes, made = {}, {}
+    for _, m in ipairs(ZONES) do
+        keepNodes[m] = ns.db.nodes[m]
+        ns.db.nodes[m] = {}
+        ns.NotifyNodesChanged("zone", m)
+    end
+    -- a fresh Starter.lua with a data base of its own: logged in with the four zones loaded before; the loader's next
+    -- portions wait in `pending` until the test lets them run
+    local function Login()
+        local env, frames, pending = setmetatable({}, { __index = _G }), {}, {}
+        env.CreateFrame = function(...)
+            local f = CreateFrame(...)
+            made[#made + 1], frames[#frames + 1] = f, f
+            return f
+        end
+        env.GathercraftQuestieData = { version = data.version, kinds = data.kinds, zones = zones }
+        env.GathercraftStarterData = false
+        env.WorldMapFrame = false
+        env.C_Timer = setmetatable({ After = function(delay, fn) if delay < 1 then pending[#pending + 1] = fn end end }, { __index = C_Timer })
+        local chunk = assert(loadfile(ROOT .. "/Starter.lua"))
+        setfenv(chunk, env)
+        local own = setmetatable({ languageListeners = {} }, { __index = ns })
+        local copy = {}
+        for _, m in ipairs(ZONES) do copy[m] = { [kept[m]] = state[m][kept[m]], [left[m]] = state[m][left[m]] } end
+        own.db = { nodes = {}, spawnZones = {}, spawnState = copy }
+        for _, m in ipairs(ZONES) do own.db.spawnZones[m] = true end
+        own.NotifyNodesChanged, own.NodesTouched, own.PinsZoneReady = function() end, function() end, function() end
+        own.PerfTimers = false -- (the file's timers are the test's, not Perf.lua's)
+        chunk("Gathercraft", own)
+        local function Fire(event)
+            for _, fr in ipairs(frames) do
+                local fn = fr.__scripts and fr.__scripts.OnEvent
+                if fn and eventFrames[event] and eventFrames[event][fr] then fn(fr, event) end
+            end
+        end
+        Fire("PLAYER_LOGIN")
+        return own, pending, Fire
+    end
+    local function Hits(saved, m, key)
+        local st = saved and saved[m] and saved[m][key]
+        return st and tonumber((st:match("^%d+:%d+:(%d+)")))
+    end
+    local ok, err = pcall(function()
+        -- 1. the early logout: two zones are imported, the portion for the other two waits
+        local own, pending, Fire = Login()
+        local imported, waiting = {}, {}
+        for _, m in ipairs(ZONES) do
+            if own.db.nodes[m] and #own.db.nodes[m] > 0 then imported[#imported + 1] = m else waiting[#waiting + 1] = m end
+        end
+        assert(#imported == 2 and #waiting == 2 and #pending == 1 and own.SpawnZonesLoading(),
+            ("test setup: %d zones imported at the login, %d waiting, %d portions planned"):format(#imported, #waiting, #pending))
+        for _, m in ipairs(imported) do
+            assert(#own.db.nodes[m] == 1 and own.db.nodes[m][1].sk == kept[m] and own.db.nodes[m][1].hits == 3,
+                ("test setup: zone %d has not the one kept point with its three hits"):format(m))
+        end
+        Fire("PLAYER_LOGOUT")
+        local saved, have = own.db.spawnState, 0
+        for _, m in ipairs(ZONES) do if Hits(saved, m, kept[m]) == 3 then have = have + 1 end end
+        assert(have == 4, ("a logout before the loader's next portion: %d of 4 hit counters are left"):format(have))
+        -- a zone that was imported: the point left out has lost its state; a zone still waiting: all as it was saved
+        for _, m in ipairs(imported) do
+            assert(saved[m][left[m]] == nil, ("zone %d was imported: the state of the point left out stayed (%s)"):format(m, tostring(saved[m][left[m]])))
+        end
+        for _, m in ipairs(waiting) do
+            assert(saved[m][left[m]] == "0:0:7:0:0" and saved[m][kept[m]] == "0:0:3:0:0",
+                ("zone %d was not imported yet: its saved state is not as it was (%s, %s)"):format(m, tostring(saved[m][kept[m]]), tostring(saved[m][left[m]])))
+        end
+        -- the known spawn points left the lists (as at every logout)
+        for _, m in ipairs(ZONES) do assert(own.db.nodes[m] == nil, "zone " .. m .. " keeps known spawn points over the logout") end
+        -- 2. the next login reads what the logout saved: all four zones with their three hits
+        local again, pending2, Fire2 = Login()
+        again.db.spawnState = saved -- (the two zones still waiting read their state from what the logout saved)
+        local guard = 0
+        while #pending2 > 0 do
+            guard = guard + 1
+            assert(guard < 10, "the loader never ends")
+            table.remove(pending2, 1)()
+        end
+        assert(not again.SpawnZonesLoading(), "the loader still says it is loading")
+        for _, m in ipairs(ZONES) do
+            local list = again.db.nodes[m]
+            assert(list and #list == 1 and list[1].sk == kept[m] and list[1].hits == 3, ("after the whole loading zone %d has not its point with three hits"):format(m))
+        end
+        -- 3. the logout after the whole loading: 4 of 4, and no state of a point left out
+        Fire2("PLAYER_LOGOUT")
+        local saved2, have2 = again.db.spawnState, 0
+        for _, m in ipairs(ZONES) do
+            if Hits(saved2, m, kept[m]) == 3 then have2 = have2 + 1 end
+            assert(saved2[m] and saved2[m][left[m]] == nil, ("after the whole loading zone %d keeps the state of the point left out"):format(m))
+        end
+        assert(have2 == 4, ("a logout after the whole loading: %d of 4 hit counters are left"):format(have2))
+        -- 4. a zone with a saved state that is no zone loaded before (not in spawnZones): its state is not carried on
+        local third, pending3, Fire3 = Login()
+        third.db.spawnState[987654] = { ["o1:1:1"] = "0:0:9:0:0" }
+        Fire3("PLAYER_LOGOUT")
+        assert(third.db.spawnState[987654] == nil, "the saved state of a zone that is never loaded is carried on for ever")
+        assert(#pending3 == 1, "test setup: the third login's portions")
+    end)
+    for _, fr in ipairs(made) do
+        for _, set in pairs(eventFrames) do set[fr] = nil end
+        fr:SetScript("OnEvent", nil)
+    end
+    for _, m in ipairs(ZONES) do
+        ns.db.nodes[m] = keepNodes[m]
+        ns.NotifyNodesChanged("zone", m)
+    end
+    if not ok then error(err, 0) end
+end)
 step("Gather herb (Herbalism + loot)", function()
     fire("UNIT_SPELLCAST_SENT", "player", "Peacebloom", "cast1", 2366)
     fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast1", 2366)
