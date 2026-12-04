@@ -35,10 +35,13 @@ local floor = math.floor
 --   Joining (F3 §6.3): normal by OR, the cost's highest stage, the latest day, the smallest 2 codes (the
 --   collector: 8) - the same whatever the order, the split into messages or a repeat. The own code never
 --   counts.
---   Limits: 8,000 pieces a zone and 30,000 in all (the collector: 50,000 and 200,000). A new piece at a
---   limit pushes out a piece with one code only - the zone's limit first (a full zone without such a piece
---   drops the new one and pushes out nothing elsewhere), then the limit of all; the oldest day first, then
---   the smallest zone, then the smallest key. Pieces not reported for 90 days expire, in bites - only with
+--   Limits: 8,000 pieces a zone and 60,000 in all (the collector: 50,000 and 200,000; (0.2.8-geteilt1) 30,000 in
+--   all before). A new piece at a limit pushes out a piece with one code only - the zone's limit first (a full zone
+--   without such a piece drops the new one and pushes out nothing elsewhere), then the limit of all. (0.2.8-geteilt1,
+--   Sven 04.12.2026, stage 1 of the concept "geteilte Wege") Which one: the pieces you have yourself first (see
+--   "Pushing out at the limits"), then the oldest day; between the zones, at the same, the zone with the most pieces
+--   of one code (the smallest zone before - zones with small numbers kept almost nothing), then the smallest zone;
+--   in the zone a mixed order of the keys (the smallest key before). Pieces not reported for 90 days expire, in bites - only with
 --   Sync on and Use or the collector on; after every change of the switches, a login and at a new day the
 --   whole store is looked through first: until then nothing is taken in and R.Usable() says no. (0.2.6,
 --   S4a-4: the route's net has its own release, R.Free - see "The reading side for the route's net".)
@@ -62,7 +65,9 @@ local LIMITS = {
     buffer = 20, age = 30,           -- messages waiting, and for how long (s)
     burst = 60,                      -- (0.2.5 a8, R2-M1) P/W told apart in one frame; the ones after: dropped as a burst
     ids = 2, idsCollector = 8,       -- sender codes kept with a piece
-    zone = 8000, total = 30000,      -- pieces
+    -- pieces ((0.2.8-geteilt1) 30,000 in all before; a zone keeps 8,000 - as many as your own ways keep in a zone,
+    -- and about what a zone's net takes: 8,000 squares, 20,000 edges with your own)
+    zone = 8000, total = 60000,
     zoneCollector = 50000, totalCollector = 200000,
     expire = 90,                     -- days
 }
@@ -73,7 +78,7 @@ local sym = W.Symbols
 local digit = {}
 for n = 0, 63 do digit[sym[n]:byte()] = n end
 
-local stats = { taken = 0, steps = 0, new = 0, changed = 0, full = 0, evicted = 0, expired = 0 }
+local stats = { taken = 0, steps = 0, new = 0, changed = 0, full = 0, evicted = 0, evictedOwn = 0, expired = 0 }
 local dropped = { other = 0, unknown = 0, identity = 0, unwanted = 0, busy = 0, quota = 0, accounts = 0, invalid = 0,
     buffer = 0, old = 0, aborted = 0, burst = 0 }
 local REASONS = { "busy", "other", "unknown", "identity", "unwanted", "quota", "accounts", "invalid", "buffer", "old", "aborted", "burst" }
@@ -305,10 +310,61 @@ local function Log(job, zoneID, key, meta, more)
 end
 
 ---------------------------------------------------------------------------
--- Pushing out at the limits: per zone the pieces with one code, in order (the oldest day, then the smallest
--- key) - a heap of day * 2^24 + key, made in bites when the zone (or the store) is first full, in memory
--- only. A piece that changed since (a second code, a later day, gone) is found out when it comes up.
+-- Pushing out at the limits: per zone the pieces with one code, in order - a heap, made in bites when the zone (or
+-- the store) is first full, in memory only. A piece that changed since (a second code, a later day, gone) is found
+-- out when it comes up.
+-- (0.2.8-geteilt1) The order: (class * 2^14 + day) * 2^24 + the mixed key.
+--   class  0: a piece you have yourself - your own piece of the same key, or your own way back over that edge (as
+--          Ways.lua's net counts a shared piece "covered by your own": it never uses it); 1: the others. Yours go
+--          first: such a piece is still taken in and kept while there is room (smart sharing asks how many others
+--          reported a piece of yours, R.Confirmed), but it is worth least. The class is read when the piece comes
+--          into the order (it comes, a later day, the order made); when it comes up it is read again - a piece that
+--          is not yours any more goes back into the order as another's. (A piece that became yours since stays an
+--          other's until the order is made anew.)
+--   the mixed key: key * m * MIX, the low 24 bits - a fixed order of the zone's pieces that looks like chance, the
+--          same after every login (m is the zone's own multiplier, MIX one for all). Not the part's number itself
+--          (key * m): the pieces that stay would gather in the last parts, and a part of thousands is put in order
+--          at once when it grows (see the store). The key is got back with the inverse of m * MIX.
+-- Measured for the choice (concept "geteilte Wege", Opus 2, 04.12.2026): the order in which the pieces came
+-- (first in, first out) made 0-9 % more pieces fit at 60,000 in a model, up to 30 % with a store far too small;
+-- it would be lost at every login and needs a list of its own. The mixed order needs nothing kept.
 ---------------------------------------------------------------------------
+local MIX = 10368889 -- (odd: 0x9E3779)
+-- the inverse of an odd number modulo 2^24 (Newton: every round doubles the right bits - 3, 6, 12, 24)
+local function Inverse(a)
+    local x = a
+    for _ = 1, 4 do x = x * ((2 - a * x % KEYS) % KEYS) % KEYS end
+    return x
+end
+-- the place in the order (class 0 or 1, the day, the mixed key)
+local function Order(class, day, mixed)
+    return (class * DAYS + day) * KEYS + mixed
+end
+-- The pieces of your own in the zone - Paths.lua's saved table of the zone ({ [key] = value }), read only, here
+-- without its functions (they may look through the whole saved data first) - nil: none
+local GRID = 1024 -- (squares per row in a key, as in Paths.lua)
+local function OwnPieces(zoneID)
+    local db = ns.db
+    local p = db and db.paths
+    local zones = type(p) == "table" and p.zones
+    local z = type(zones) == "table" and zones[zoneID]
+    local e = type(z) == "table" and z.e
+    if type(e) == "table" then return e end
+end
+-- Do you have this piece yourself (`own`: OwnPieces of its zone)? The same key, or the piece the other way with a
+-- way back - ridden without a fall, or not every time with one (Ways.lua's Back and HasBack, Paths.lua's fall class)
+local function IsOwn(own, key)
+    if not own then return false end
+    if own[key] ~= nil then return true end
+    local dir = key % 9
+    local v = own[((key - dir) / 9 + ((dir - dir % 3) / 3 - 1) * GRID + dir % 3 - 1) * 9 + 8 - dir]
+    if type(v) ~= "number" then return false end
+    local falls = floor(v / 4294967296) % 256
+    if falls == 0 then return true end
+    local count = floor(v / 16384) % 256
+    -- (Paths.lua's FallClass: 2, a sure fall, is ridden twice or more and every time with a fall)
+    return not (falls >= count and count >= 2)
+end
 local units = 0 -- work a bite did beyond its steps (the heaps)
 -- The heap lies in pages of 1,024 (no table of it grows beyond that): its place i (from 1) is the slot i % 1024 + 1
 -- of the page (i - i % 1024) / 1024 + 1 - the two children of a place, 2i and 2i + 1, lie in the same page.
@@ -374,21 +430,32 @@ local function Pop(ix)
     end
     units = units + 4
 end
+-- ((0.2.8-geteilt1) ones: the zone's pieces with one code now - kept while the order is ready; id: the zone; inv:
+-- the inverse of m * MIX)
 local function Index(zoneID, z)
     local ix = indexes[zoneID]
     if ix and (ix.z ~= z or (ix.ready and ix.n > 2 * z.n + 64)) then ix = nil end
     if not ix then
-        ix = { z = z, heap = {}, n = 0, ready = false, phase = "scan" }
+        ix = { z = z, id = zoneID, heap = {}, n = 0, ones = 0, inv = Inverse(z.m * MIX % KEYS), ready = false, phase = "scan" }
         indexes[zoneID] = ix
     end
     if not ix.ready then building = ix end
     return ix
 end
+-- the zone's order is no longer right: made anew when it is needed
+local function Forget(zoneID)
+    local ix = indexes[zoneID]
+    if ix then
+        indexes[zoneID] = nil
+        if building == ix then building = nil end
+    end
+end
 local function BuildStep(ix, budget)
     local used = 0
     if ix.phase == "scan" then
         -- (part by part: ix.b the part being read - ix.t its table, ix.key the last key read of it)
-        local e, pages, n = ix.z.e, ix.heap, ix.n
+        local e, pages, n, ones, m = ix.z.e, ix.heap, ix.n, ix.ones, ix.z.m
+        local own = OwnPieces(ix.id)
         local b, part, key = ix.b, ix.t, ix.key
         while used < budget do
             used = used + 1
@@ -408,14 +475,14 @@ local function BuildStep(ix, budget)
                 else
                     local _, count, _, _, day = Unpack(meta)
                     if count == 1 then
-                        n = n + 1
+                        n, ones = n + 1, ones + 1
                         local o = n % PAGE
-                        PageOf(pages, n, o)[o + 1] = day * KEYS + key
+                        PageOf(pages, n, o)[o + 1] = Order(IsOwn(own, key) and 0 or 1, day, key * m % KEYS * MIX % KEYS)
                     end
                 end
             end
         end
-        ix.n, ix.b, ix.t, ix.key = n, b, part, key
+        ix.n, ix.ones, ix.b, ix.t, ix.key = n, ones, b, part, key
         return used + 1
     end
     local heap, n, at = ix.heap, ix.n, ix.at
@@ -431,22 +498,40 @@ local function BuildStep(ix, budget)
     end
     return used + 1
 end
--- the zone's piece to push out next: its key and day - nil when it has none with one code only
+-- the zone's piece to push out next: its key, its class (0: yours) and class * 2^14 + day - nil when it has none
+-- with one code only
 local function Top(ix, z)
     local first = ix.heap[1]
+    local own, read
     while ix.n > 0 do
         local v = first[2]
-        local key = v % KEYS
-        local day = (v - key) / KEYS
+        local mixed = v % KEYS
+        local rank = (v - mixed) / KEYS
+        local day = rank % DAYS
+        local key = mixed * ix.inv % KEYS
         local meta = Find(z, key)
         if meta then
             local _, count, _, _, d = Unpack(meta)
-            if count == 1 and d == day then return key, day end
+            if count == 1 and d == day then
+                if rank < DAYS then
+                    -- (the first class: still yours? - or back into the order as another's)
+                    if not read then own, read = OwnPieces(ix.id), true end
+                    if IsOwn(own, key) then return key, 0, rank end
+                    Pop(ix)
+                    Push(ix, Order(1, day, mixed))
+                    units = units + 4
+                else
+                    return key, 1, rank
+                end
+            else
+                Pop(ix)
+            end
+        else
+            Pop(ix)
         end
-        Pop(ix)
     end
 end
-local function Evict(s, zoneID, z, key, job)
+local function Evict(s, zoneID, z, key, class, job)
     local meta, b = Find(z, key)
     Log(job, zoneID, key, meta, More(z, b, key))
     Set(z.e, b, key, nil)
@@ -454,8 +539,14 @@ local function Evict(s, zoneID, z, key, job)
     z.n = z.n - 1
     total = total - 1
     local ix = indexes[zoneID]
-    if ix and ix.ready then Pop(ix) end
+    if ix and ix.ready then
+        Pop(ix)
+        ix.ones = ix.ones - 1
+    end
     if job then job.evicted = job.evicted + 1 else stats.evicted = stats.evicted + 1 end
+    if class == 0 then
+        if job then job.evictedOwn = job.evictedOwn + 1 else stats.evictedOwn = stats.evictedOwn + 1 end
+    end
     if z.n <= 0 and next(z.e) == nil then
         -- (a message taken back makes the zone again as it was: with its multiplier)
         if job then
@@ -475,26 +566,29 @@ local function Room(s, zoneID, z, collector, job)
     if z and z.n >= zoneLimit then
         local ix = Index(zoneID, z)
         if not ix.ready then return nil end
-        local key = Top(ix, z)
+        local key, class = Top(ix, z)
         if not key then return false end
-        Evict(s, zoneID, z, key, job)
+        Evict(s, zoneID, z, key, class, job)
         return true
     end
     if Total() >= totalLimit then
-        local bestZone, bestKey, bestDay
+        -- ((0.2.8-geteilt1) each zone's next piece: the lowest class and day; at the same, the zone with the most
+        -- pieces of one code, then the smallest zone)
+        local bestZone, bestKey, bestRank, bestOnes, bestClass
         for id, zz in pairs(s) do
             if Good(zz) then
                 units = units + 1
                 local ix = Index(id, zz)
                 if not ix.ready then return nil end
-                local key, day = Top(ix, zz)
-                if key and (not bestKey or day < bestDay or (day == bestDay and (id < bestZone or (id == bestZone and key < bestKey)))) then
-                    bestZone, bestKey, bestDay = id, key, day
+                local key, class, rank = Top(ix, zz)
+                if key and (not bestKey or rank < bestRank or (rank == bestRank and (ix.ones > bestOnes
+                    or (ix.ones == bestOnes and id < bestZone)))) then
+                    bestZone, bestKey, bestRank, bestOnes, bestClass = id, key, rank, ix.ones, class
                 end
             end
         end
         if not bestKey then return false end
-        Evict(s, bestZone, s[bestZone], bestKey, job)
+        Evict(s, bestZone, s[bestZone], bestKey, bestClass, job)
         return true
     end
     return true
@@ -518,7 +612,8 @@ local function Merge(s, zoneID, key, id, stage, normal, today, collector, job)
         total = total + 1
         local ix = indexes[zoneID]
         if ix and ix.z == z and ix.ready then
-            Push(ix, today * KEYS + key)
+            Push(ix, Order(IsOwn(OwnPieces(zoneID), key) and 0 or 1, today, key * z.m % KEYS * MIX % KEYS))
+            ix.ones = ix.ones + 1
         elseif ix then
             -- (an order not made to its end, or of another table: made anew when it is needed)
             indexes[zoneID] = nil
@@ -581,7 +676,17 @@ local function Merge(s, zoneID, key, id, stage, normal, today, collector, job)
     end
     if n == 1 and day ~= day0 then
         local ix = indexes[zoneID]
-        if ix and ix.z == z and ix.ready then Push(ix, day * KEYS + key) end
+        if ix and ix.z == z and ix.ready then Push(ix, Order(IsOwn(OwnPieces(zoneID), key) and 0 or 1, day, key * z.m % KEYS * MIX % KEYS)) end
+    end
+    -- ((0.2.8-geteilt1) a piece of one code got its second: one less in the zone's count - an order not made to its
+    -- end may have counted it already, it is made anew)
+    if n >= 2 and had < 2 then
+        local ix = indexes[zoneID]
+        if ix and ix.z == z and ix.ready then
+            ix.ones = ix.ones - 1
+        elseif ix then
+            Forget(zoneID)
+        end
     end
     return "changed"
 end
@@ -775,7 +880,7 @@ local function JobStep(job, budget, st, today)
                 Drop(why, job.entry)
             else
                 job.phase, job.i, job.log = "take", 1, {}
-                job.new, job.changed, job.full, job.evicted = 0, 0, 0, 0
+                job.new, job.changed, job.full, job.evicted, job.evictedOwn = 0, 0, 0, 0, 0
             end
         end
         return used + 1
@@ -816,6 +921,7 @@ local function JobStep(job, budget, st, today)
         stats.taken, stats.steps = stats.taken + 1, stats.steps + job.count
         stats.new, stats.changed = stats.new + job.new, stats.changed + job.changed
         stats.full, stats.evicted = stats.full + job.full, stats.evicted + job.evicted
+        stats.evictedOwn = stats.evictedOwn + job.evictedOwn
         if job.entry then job.entry.result = RESULT.taken end
         Tidy()
         -- ((S4a-4, N1) booked: the net hears of the message's pieces that count for it - once, all of them;
@@ -917,6 +1023,9 @@ local function PassStep(budget, st, today, db)
                 if n == 0 then
                     s[zoneID] = nil
                     indexes[zoneID] = nil
+                elseif run.gone > 0 then
+                    -- ((0.2.8-geteilt1) pieces went: the order's count of pieces with one code is made anew with it)
+                    Forget(zoneID)
                 end
                 NextZone(run)
             else
@@ -1205,21 +1314,24 @@ function R.Reset()
     epoch, lastGen, stampAt = epoch + 1, nil, nil
 end
 
--- the pieces stored, those the net could use (two codes or more), the zones
+-- the pieces stored, those the net could use (two codes or more), the zones; (0.2.8-geteilt1) those with one code,
+-- and those you have yourself (see IsOwn)
 function R.Count()
-    local pieces, capable, zones = 0, 0, 0
+    local pieces, capable, zones, yours = 0, 0, 0, 0
     local s = Store()
     if s then
-        for _, z in pairs(s) do
+        for zoneID, z in pairs(s) do
             if Good(z) then
                 zones = zones + 1
+                local own = OwnPieces(zoneID)
                 for _, part in pairs(z.e) do
                     if type(part) == "table" then
-                        for _, meta in pairs(part) do
+                        for key, meta in pairs(part) do
                             if type(meta) == "number" then
                                 pieces = pieces + 1
                                 local _, n = Unpack(meta)
                                 if n >= 2 then capable = capable + 1 end
+                                if own and type(key) == "number" and IsOwn(own, key) then yours = yours + 1 end
                             end
                         end
                     end
@@ -1227,17 +1339,20 @@ function R.Count()
             end
         end
     end
-    return pieces, capable, zones
+    return pieces, capable, zones, pieces - capable, yours
 end
 
 -- /gcr ways: the foreign pieces, the accounts, what was taken in and what was dropped, by its reason
 function R.Status()
     local L = ns.L
-    local pieces, capable = R.Count()
+    local pieces, capable, _, ones, yours = R.Count()
     ns.Print((L["Shared ways: %d, of them usable for the net (reported by 2 or more characters): %d. Sender accounts in this session: %d of %d."]):format(
         pieces, capable, nAccounts, LIMITS.accounts))
     ns.Print((L["Ways taken in: %d messages (%d steps), %d waiting. Pieces not stored at the limits: %d, pushed out: %d, expired: %d."]):format(
         stats.taken, stats.steps, bufN + (current and 1 or 0), stats.full, stats.evicted, stats.expired))
+    -- (0.2.8-geteilt1) the pieces of one code, those you have yourself, and what the limits cost - those of yours first
+    ns.Print((L["Shared ways reported by one character only: %d. You have %d of the shared ways yourself (they are pushed out first). At the limits: %d pushed out (%d of them yours), %d not stored."]):format(
+        ones, yours, stats.evicted, stats.evictedOwn, stats.full))
     ns.Print((L["Ways dropped: %d busy, %d other channel, %d unknown origin, %d own name not known, %d not wanted, %d over a sender's limit, %d sender accounts full, %d invalid, %d buffer full, %d too old, %d aborted."]):format(
         dropped.busy, dropped.other, dropped.unknown, dropped.identity, dropped.unwanted, dropped.quota, dropped.accounts,
         dropped.invalid, dropped.buffer, dropped.old, dropped.aborted))

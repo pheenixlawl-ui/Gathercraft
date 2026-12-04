@@ -839,6 +839,7 @@ ns.Locales.zhTW = {
     ["  /gcr ways clear   - delete the shared ways taken in from others"] = "  /gcr ways clear   - 刪除從他人處採用的共享路徑",
     ["Shared ways: %d, of them usable for the net (reported by 2 or more characters): %d. Sender accounts in this session: %d of %d."] = "共享路徑：%d，其中可用於路網（由 2 個或更多角色回報）：%d。本次工作階段的傳送者帳戶：%d / %d。",
     ["Ways taken in: %d messages (%d steps), %d waiting. Pieces not stored at the limits: %d, pushed out: %d, expired: %d."] = "已採用路徑：%d 則訊息（%d 步），%d 則等待中。因上限未儲存的路段：%d，被擠出：%d，已過期：%d。",
+    ["Shared ways reported by one character only: %d. You have %d of the shared ways yourself (they are pushed out first). At the limits: %d pushed out (%d of them yours), %d not stored."] = "僅由一個角色回報的共享路徑：%d。共享路徑中有 %d 條你自己也有（它們最先被擠出）。上限處：擠出 %d（其中你自己的 %d），未儲存 %d。",
     ["Ways dropped: %d busy, %d other channel, %d unknown origin, %d own name not known, %d not wanted, %d over a sender's limit, %d sender accounts full, %d invalid, %d buffer full, %d too old, %d aborted."] = "已捨棄路徑：%d 則因忙碌，%d 則來自其他頻道，%d 則來源不明，%d 則因自己的名字未知，%d 則不需要，%d 則超出傳送者上限，%d 則因傳送者帳戶已滿，%d 則無效，%d 則因緩衝區已滿，%d 則過舊，%d 則已中止。",
     ["Ways invalid: %d no sender code (id), %d protected text (secret), %d no map grid (grid), %d not decodable (decode)."] = "無效路徑：無發送者代碼 %d (id)，受保護文字 %d (secret)，無地圖網格 %d (grid)，無法解碼 %d (decode)。",
     ["     text: %d characters, begins %s"] = "     文字：%d 個字元，開頭 %s",
