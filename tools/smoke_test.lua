@@ -593,15 +593,49 @@ step("Questie zone import (Mulgore)", function()
     assert(n > 200, "only " .. n .. " questie nodes")
     note("questie nodes", n, "pins", pinCount)
 end)
+-- (0.2.7-questie2) The reference of one Questie import, written apart from Starter.lua: the zone's points in the data's
+-- order; a point stays out where a node of the same kind - the same type and English name (the spawn data's name of the
+-- object; a node of an object the data does not know: its own name), any object ID - is within 10 yd: a node there
+-- before the import or a point loaded before it (not one left out: a chain of points 8 yd apart keeps every other one).
+-- Gives the set of the loaded points' spawn keys and their number.
+local function QuestieReference(Z, packed, kinds, nodes)
+    local TYPES = { h = "herb", o = "ore", c = "chest" }
+    local byKind, set, count = {}, {}, 0
+    local function Add(key, x, y)
+        byKind[key] = byKind[key] or {}
+        table.insert(byKind[key], { x, y })
+    end
+    for _, n in ipairs(nodes or {}) do
+        local k = n.id and kinds[n.id]
+        Add(n.type .. ":" .. tostring(k and k[3] or n.name):lower(), n.x, n.y)
+    end
+    for id, xs, ys in packed:gmatch("(%d+),(%d+),(%d+)") do
+        local k = kinds["o" .. id]
+        if k then
+            local x, y = tonumber(xs) / 10000, tonumber(ys) / 10000
+            local key = TYPES[k[1]] .. ":" .. tostring(k[3]):lower()
+            local near = false
+            for _, p in ipairs(byKind[key] or {}) do
+                if ns.Distance(Z, x, y, p[1], p[2]) <= 10 then near = true break end
+            end
+            if not near then
+                Add(key, x, y)
+                set["o" .. id .. ":" .. xs .. ":" .. ys] = true
+                count = count + 1
+            end
+        end
+    end
+    return set, count
+end
 -- (0.2.7-questie1, Sven 03.12.2026; Opus 2's count of the Questie doubles, proposal 1) A known spawn point is not loaded
 -- where a node of the SAME KIND is within 10 yd - the same type and the same CanonicalName (the English name of the
 -- spawn data), whatever its object ID: in the Barrens Questie gives generic IDs (o1617 Silverleaf ...) where the game's
--- nodes have others (o3725 ...). As before only the nodes there before the import count (your own, shared, starter):
--- two known spawn points are never merged with each other. The point that is not loaded keeps nothing: its saved state
+-- nodes have others (o3725 ...). The nodes there before the import count (your own, shared, starter) and, since
+-- 0.2.7-questie2 (next step), the known points loaded before it as well. The point that is not loaded keeps nothing: its saved state
 -- (resting, hits, misses) is not carried over to the node beside it - that node learns on its own - and it is gone
 -- from the saved state at the next logout. Run on a fresh copy of Starter.lua (its own list of imported zones) on the
 -- real data of the Barrens, with the zone's nodes, its saved state and the spawn zones put back afterwards.
-step("Questie import 0.2.7-questie1: a known spawn point beside a node of the same kind (another object ID) within 10 yd is not loaded - at 15 yd, of another kind or type it is; known points stay apart; its saved state goes, the node's stays", function()
+step("Questie import 0.2.7-questie1: a known spawn point beside a node of the same kind (another object ID) within 10 yd is not loaded - at 15 yd, of another kind or type it is; the others as the reference (questie2); its saved state goes, the node's stays", function()
     local Z = 1413
     local data = assert(GathercraftQuestieData, "no spawn data")
     local kinds = data.kinds
@@ -621,15 +655,17 @@ step("Questie import 0.2.7-questie1: a known spawn point beside a node of the sa
         table.insert(idsOf[key], oid)
     end
     for _, ids in pairs(idsOf) do table.sort(ids) end
-    -- the first herb whose kind has another object ID, and one of another kind far from it
+    -- the first herb whose kind has another object ID (and that is loaded in the empty zone: no point of its kind
+    -- within 10 yd before it - 0.2.7-questie2), and one far from it
     local P, other, far
+    local loaded0 = QuestieReference(Z, data.zones[Z], kinds, {})
     for _, p in ipairs(points) do
-        if not P and p.type == "herb" and #idsOf[p.type .. ":" .. p.name] >= 2 and p.x > 0.05 and p.x < 0.95 then P = p end
+        if not P and p.type == "herb" and #idsOf[p.type .. ":" .. p.name] >= 2 and p.x > 0.05 and p.x < 0.95 and loaded0[p.sk] then P = p end
     end
     assert(P, "test setup: no herb of the Barrens with a second object ID")
     for _, oid in ipairs(idsOf[P.type .. ":" .. P.name]) do if oid ~= P.oid then other = other or oid end end
     for _, p in ipairs(points) do
-        if not far and p.type == "herb" and (math.abs(p.x - P.x) > 0.05 or math.abs(p.y - P.y) > 0.05) then far = p end
+        if not far and p.type == "herb" and (math.abs(p.x - P.x) > 0.05 or math.abs(p.y - P.y) > 0.05) and loaded0[p.sk] then far = p end
     end
     local herbOther -- a herb of another kind
     for key, ids in pairs(idsOf) do
@@ -694,12 +730,14 @@ step("Questie import 0.2.7-questie1: a known spawn point beside a node of the sa
             [far.sk] = ("%d:%d:%d:%d:%d"):format(0, 0, 4, 1, 0),
         })
         assert(not Find(list, P.sk), ("%s (%s) 5 yd beside your %s of the same kind: loaded all the same"):format(P.oid, P.name, other))
-        -- (every point of that kind within 10 yd of your node stays out - Questie may have one of each ID there)
-        local gone = 0
-        for _, p in ipairs(points) do
-            if p.type == P.type and p.name == P.name and ns.Distance(Z, p.x, p.y, mine.x, mine.y) <= 10 then gone = gone + 1 end
-        end
-        assert(Questie(list) == all - gone, ("the other points: %d of %d (%d of that kind within 10 yd)"):format(Questie(list), all - gone, gone))
+        -- (every point of that kind within 10 yd of your node stays out - Questie may have one of each ID there; the
+        -- others come in as the reference says: since 0.2.7-questie2 a point beside one left out may come in instead)
+        local want, wantN = QuestieReference(Z, data.zones[Z], kinds, { mine })
+        local gone = all - wantN
+        local wrong
+        for _, n in ipairs(list) do if n.source == "questie" and not want[n.sk] then wrong = wrong or n.sk end end
+        assert(Questie(list) == wantN and not wrong, ("the other points: %d, the reference %d (%s loaded, not in the reference)"):format(
+            Questie(list), wantN, tostring(wrong)))
         assert(mine.hits == 1 and mine.misses == 0 and not mine.emptyUntil and not mine.emptyStreak and not mine.emptyAt and mine.count == 4,
             "your node took over the saved state of the point not loaded")
         local f = assert(Find(list, far.sk), "the point far away is not loaded")
@@ -729,10 +767,7 @@ step("Questie import 0.2.7-questie1: a known spawn point beside a node of the sa
         local named = { id = "o999999", type = P.type, name = P.name, x = P.x + 5 * yd, y = P.y, count = 1, last = now }
         _, list = Import({ named })
         assert(not Find(list, P.sk), "your node of an unknown object with the kind's name 5 yd away: loaded")
-        -- 6. known points stay apart: with nothing beside them, as many as before
-        _, list = Import({})
-        assert(Questie(list) == all, "known spawn points were merged with each other")
-        note("MEASURE questie1", ("Barrens: %d known spawn points; %s (%s) beside your %s: %d of that kind within 10 yd not loaded"):format(all, P.oid, P.name, other, gone))
+        note("MEASURE questie1", ("Barrens: %d known spawn points; %s (%s) beside your %s: %d fewer"):format(all, P.oid, P.name, other, gone))
     end)
     -- the copies' frames leave every event (the mock has no UnregisterAllEvents): later steps look for the one loader
     -- of Starter.lua among the frames of PLAYER_LOGIN and PLAYER_LOGOUT
@@ -753,6 +788,312 @@ step("Questie import 0.2.7-questie1: a known spawn point beside a node of the sa
     for m, c in pairs(others) do
         assert(now[m] == c, ("test: the known spawn points of zone %d: %s after the step, %d before"):format(m, tostring(now[m]), c))
     end
+end)
+-- (0.2.7-questie2, Sven 04.12.2026; Opus 2's side finding of the UI preview) Known spawn points are merged with each
+-- other as well: a point is not loaded where a known point of the same kind (type and English name, any object ID)
+-- loaded before it in the data's order is within 10 yd - up to 0.2.7-a3 only the nodes there before the import
+-- counted, and a new character got Questie's doubles (the Barrens 23, Felwood 35 of the same object ID alone). The
+-- rest as with questie1: another kind, another type with the same name, 15 yd stay; a merged point keeps nothing, its
+-- saved state goes at the next logout. Built zone first (chain, chests, saved state), then the Barrens and Felwood
+-- against the reference (QuestieReference above). A fresh Starter.lua per import; nodes, saved state and spawn
+-- zones of both zones put back afterwards.
+step("Questie import 0.2.7-questie2: known spawn points of the same kind within 10 yd are merged with each other in the data's order - another kind, type or 15 yd stays, chests alike; a merged point's saved state goes at the logout; the Barrens and Felwood as the reference", function()
+    local data = assert(GathercraftQuestieData, "no spawn data")
+    local TYPES = { h = "herb", o = "ore", c = "chest" }
+    local Z, ZONES = 1413, { 1413, 1448 }
+    local idsOf = {}
+    for oid, k in pairs(data.kinds) do
+        local key = TYPES[k[1]] .. ":" .. k[3]
+        idsOf[key] = idsOf[key] or {}
+        table.insert(idsOf[key], oid)
+    end
+    local keys = {}
+    for key, ids in pairs(idsOf) do
+        table.sort(ids)
+        keys[#keys + 1] = key
+    end
+    table.sort(keys)
+    -- a herb kind and a chest kind with two object IDs, another herb kind and another chest kind
+    local herbA, herbB, chestA, chestB
+    for _, key in ipairs(keys) do
+        local t, ids = key:match("^(%a+):"), idsOf[key]
+        if t == "herb" and #ids >= 2 and not herbA then herbA = key
+        elseif t == "herb" and not herbB and key ~= herbA then herbB = key
+        elseif t == "chest" and #ids >= 2 and not chestA then chestA = key
+        elseif t == "chest" and not chestB and key ~= chestA then chestB = key end
+    end
+    assert(herbA and herbB and chestA and chestB, "test setup: kinds missing")
+    local a1, a2 = idsOf[herbA][1], idsOf[herbA][2]
+    local c1, c2 = idsOf[chestA][1], idsOf[chestA][2]
+    local nameA = data.kinds[a1][3]
+    -- an ore with the herb's English name: only in the built zone's data (no such ore is shipped)
+    local kinds = setmetatable({ o999001 = { "o", 0, nameA } }, { __index = data.kinds })
+    local keep, made = { state = ns.db.spawnState }, {}
+    for _, m in ipairs(ZONES) do
+        keep[m] = { nodes = ns.db.nodes[m], zones = ns.db.spawnZones and ns.db.spawnZones[m] }
+    end
+    -- one import of a zone with a fresh Starter.lua; with zones: that spawn data in place of the shipped one
+    local function Import(m, state, zones)
+        local env, frames = setmetatable({}, { __index = _G }), {}
+        env.CreateFrame = function(...)
+            local f = CreateFrame(...)
+            made[#made + 1], frames[#frames + 1] = f, f
+            return f
+        end
+        if zones then env.GathercraftQuestieData = { version = data.version, kinds = kinds, zones = zones } end
+        local chunk = assert(loadfile(ROOT .. "/Starter.lua"))
+        setfenv(chunk, env)
+        local own = setmetatable({ languageListeners = {} }, { __index = ns })
+        chunk("Gathercraft", own)
+        ns.db.nodes[m] = {}
+        ns.db.spawnState = { [m] = state or {} }
+        ns.NotifyNodesChanged("zone", m)
+        own.ImportQuestieZone(m, true)
+        return own, ns.db.nodes[m], frames
+    end
+    local function Loaded(list)
+        local set, c = {}, 0
+        for _, n in ipairs(list) do
+            if n.source == "questie" then set[n.sk], c = n, c + 1 end
+        end
+        return set, c
+    end
+    local ok, err = pcall(function()
+        -- 1. a built zone in the Barrens' middle: the points in this order (yards from the first)
+        local ydx, ydy = 1 / ns.Distance(Z, 0, 0, 1, 0), 1 / ns.Distance(Z, 0, 0, 0, 1)
+        local pts = {
+            { "p1", a1, 0, 0, true },          -- the first of its kind: loaded
+            { "p2", a2, 5, 0, false },         -- the same kind, another object ID, 5 yd: merged
+            { "p3", a1, 0, 5, false },         -- the same object ID, 5 yd: merged
+            { "p4", idsOf[herbB][1], 3, 0, true }, -- another herb, 3 yd: loaded
+            { "p5", "o999001", 0, 4, true },   -- an ore of the herb's name, 4 yd: loaded
+            { "p6", a1, 15, 0, true },         -- 15 yd: loaded
+            { "p7", a2, 23, 0, false },        -- 8 yd beside p6: merged
+            { "p8", a1, 31, 0, true },         -- 8 yd beside p7, 16 beside p6: loaded (p7 is not)
+            { "c1", c1, 0, 100, true },        -- a chest: loaded
+            { "c2", c2, 6, 100, false },       -- the same kind of chest, another object ID, 6 yd: merged
+            { "c3", c1, 0, 106, false },       -- the same chest, 6 yd: merged
+            { "c4", idsOf[chestB][1], 2, 100, true }, -- another chest, 2 yd: loaded
+        }
+        local packed, sk = {}, {}
+        for _, p in ipairs(pts) do
+            local xs = math.floor((0.5 + p[3] * ydx) * 10000 + 0.5)
+            local ys = math.floor((0.5 + p[4] * ydy) * 10000 + 0.5)
+            packed[#packed + 1] = ("%s,%d,%d"):format(p[2]:sub(2), xs, ys)
+            sk[p[1]] = ("%s:%d:%d"):format(p[2], xs, ys)
+        end
+        packed = table.concat(packed, ";")
+        -- saved state: p1 (kept) 2 hits; p2 (merged) 7 hits, 3 misses, resting
+        local now = time()
+        local own, list, frames = Import(Z, {
+            [sk.p1] = "0:0:2:0:0",
+            [sk.p2] = ("%d:%d:%d:%d:%d"):format(now + 600, 1, 7, 3, now - 60),
+        }, { [Z] = packed })
+        local set, c = Loaded(list)
+        for _, p in ipairs(pts) do
+            assert((set[sk[p[1]]] ~= nil) == p[5], ("the built zone: %s (%s, %s) %s"):format(p[1], p[2], kinds[p[2]][3],
+                p[5] and "not loaded" or "loaded all the same"))
+        end
+        local want, wantN = QuestieReference(Z, packed, kinds, {})
+        assert(c == wantN, ("the built zone: %d loaded, the reference %d"):format(c, wantN))
+        for s in pairs(set) do assert(want[s], "the built zone: " .. s .. " is not in the reference") end
+        -- the kept point keeps its own saved state and takes nothing of the merged one's
+        local p1 = set[sk.p1]
+        assert(p1.hits == 2 and not p1.misses and not p1.emptyUntil and not p1.emptyStreak and not p1.emptyAt,
+            ("p1 took over the merged point's saved state: hits %s, misses %s, resting %s"):format(tostring(p1.hits), tostring(p1.misses), tostring(p1.emptyUntil)))
+        -- at the logout (this copy's frames alone) the merged point's saved state is gone, the kept one's stays
+        own.db = { nodes = { [Z] = list } }
+        for _, fr in ipairs(frames) do
+            local fn = fr.__scripts and fr.__scripts.OnEvent
+            if fn and eventFrames.PLAYER_LOGOUT and eventFrames.PLAYER_LOGOUT[fr] then fn(fr, "PLAYER_LOGOUT") end
+        end
+        local saved = own.db.spawnState
+        own.db = nil
+        assert(saved and saved[Z] and saved[Z][sk.p1] and not saved[Z][sk.p2], ("the saved state at the logout: p1 %s, p2 (merged) %s"):format(
+            tostring(saved and saved[Z] and saved[Z][sk.p1]), tostring(saved and saved[Z] and saved[Z][sk.p2])))
+        -- 2. the Barrens and Felwood: the loaded points are the reference's, and no two of a kind within 10 yd
+        local measure = {}
+        for _, m in ipairs(ZONES) do
+            local raw = 0
+            for id in data.zones[m]:gmatch("(%d+),%d+,%d+") do if data.kinds["o" .. id] then raw = raw + 1 end end
+            local _, mlist = Import(m)
+            local mset, mc = Loaded(mlist)
+            local mwant, mwantN = QuestieReference(m, data.zones[m], data.kinds, {})
+            assert(mwantN < raw, ("test setup: zone %d has no doubles (%d of %d)"):format(m, mwantN, raw))
+            assert(mc == mwantN, ("zone %d: %d known spawn points loaded, the reference %d (of %d in the data)"):format(m, mc, mwantN, raw))
+            for s in pairs(mset) do assert(mwant[s], ("zone %d: %s is not in the reference"):format(m, s)) end
+            local byKind = {}
+            for _, n in pairs(mset) do
+                local key = n.type .. ":" .. data.kinds[n.id][3]:lower()
+                for _, o in ipairs(byKind[key] or {}) do
+                    assert(ns.Distance(m, n.x, n.y, o.x, o.y) > 10, ("zone %d: %s and %s of a kind within 10 yd"):format(m, n.sk, o.sk))
+                end
+                byKind[key] = byKind[key] or {}
+                table.insert(byKind[key], n)
+            end
+            measure[#measure + 1] = ("zone %d: %d of %d"):format(m, mc, raw)
+        end
+        note("MEASURE questie2", table.concat(measure, ", "))
+    end)
+    for _, fr in ipairs(made) do
+        for _, set in pairs(eventFrames) do set[fr] = nil end
+        fr:SetScript("OnEvent", nil)
+    end
+    ns.db.spawnState = keep.state
+    for _, m in ipairs(ZONES) do
+        ns.db.nodes[m] = keep[m].nodes
+        if ns.db.spawnZones then ns.db.spawnZones[m] = keep[m].zones end
+        ns.NotifyNodesChanged("zone", m)
+    end
+    if not ok then error(err, 0) end
+    local loaders = 0
+    for f in pairs(eventFrames["PLAYER_LOGOUT"] or {}) do
+        if eventFrames["PLAYER_LOGIN"] and eventFrames["PLAYER_LOGIN"][f] and not (eventFrames["UNIT_SPELLCAST_CHANNEL_STOP"] or {})[f] then loaders = loaders + 1 end
+    end
+    assert(loaders == 1, ("test: %d loaders of Starter.lua listen to the login after the step, not 1"):format(loaders))
+end)
+-- (0.2.7-questie3; Codex' check of questie2, H1 - there since the login loader works in portions) A logout or /reload
+-- while the login loader still has zones to load: SaveSpawnState built the whole saved state from the nodes loaded so
+-- far and so dropped what was saved for the zones still waiting - their hits, misses and rests were gone for good.
+-- Now the saved state of a zone not imported in this session is taken over as it is. A zone that is imported is
+-- built from its nodes as before: the state of a point left out beside one of its kind (questie1, questie2) still
+-- goes at the logout.
+step("Questie import 0.2.7-questie3: a logout while the login loader has zones left keeps their saved state - four zones with three hits each, 4 of 4 after the early logout and after the whole loading; a point left out loses its state only in a zone that was imported", function()
+    local data = assert(GathercraftQuestieData, "no spawn data")
+    -- four zones of the shipped data with a size, a herb kind with two object IDs
+    local ZONES = {}
+    for _, m in ipairs({ 1413, 1448, 1440, 1446, 1425, 1444 }) do
+        if #ZONES < 4 and data.zones[m] and ns.Distance(m, 0, 0, 1, 0) and ns.Distance(m, 0, 0, 1, 0) > 0 then ZONES[#ZONES + 1] = m end
+    end
+    assert(#ZONES == 4, "test setup: four zones with a size wanted, found " .. #ZONES)
+    local byName, a1, a2 = {}, nil, nil
+    local oids = {}
+    for oid, k in pairs(data.kinds) do if k[1] == "h" then oids[#oids + 1] = oid end end
+    table.sort(oids)
+    for _, oid in ipairs(oids) do
+        local name = data.kinds[oid][3]
+        if byName[name] and not a1 then a1, a2 = byName[name], oid end
+        byName[name] = byName[name] or oid
+    end
+    assert(a1 and a2, "test setup: no herb kind with two object IDs")
+    -- every zone: one point (kept) and a second of its kind 5 yd beside it (left out since questie2); both with a saved
+    -- state - three hits for the kept one, seven for the one left out
+    local zones, state, kept, left = {}, {}, {}, {}
+    for _, m in ipairs(ZONES) do
+        local ydx = 1 / ns.Distance(m, 0, 0, 1, 0)
+        local xs, ys, xs2 = 5000, 5000, math.floor((0.5 + 5 * ydx) * 10000 + 0.5)
+        assert(xs2 ~= xs, "test setup: 5 yd are no step of the coordinates in zone " .. m)
+        zones[m] = ("%s,%d,%d;%s,%d,%d"):format(a1:sub(2), xs, ys, a2:sub(2), xs2, ys)
+        kept[m], left[m] = ("%s:%d:%d"):format(a1, xs, ys), ("%s:%d:%d"):format(a2, xs2, ys)
+        state[m] = { [kept[m]] = "0:0:3:0:0", [left[m]] = "0:0:7:0:0" }
+    end
+    local keepNodes, made = {}, {}
+    for _, m in ipairs(ZONES) do
+        keepNodes[m] = ns.db.nodes[m]
+        ns.db.nodes[m] = {}
+        ns.NotifyNodesChanged("zone", m)
+    end
+    -- a fresh Starter.lua with a data base of its own: logged in with the four zones loaded before; the loader's next
+    -- portions wait in `pending` until the test lets them run
+    local function Login()
+        local env, frames, pending = setmetatable({}, { __index = _G }), {}, {}
+        env.CreateFrame = function(...)
+            local f = CreateFrame(...)
+            made[#made + 1], frames[#frames + 1] = f, f
+            return f
+        end
+        env.GathercraftQuestieData = { version = data.version, kinds = data.kinds, zones = zones }
+        env.GathercraftStarterData = false
+        env.WorldMapFrame = false
+        env.C_Timer = setmetatable({ After = function(delay, fn) if delay < 1 then pending[#pending + 1] = fn end end }, { __index = C_Timer })
+        local chunk = assert(loadfile(ROOT .. "/Starter.lua"))
+        setfenv(chunk, env)
+        local own = setmetatable({ languageListeners = {} }, { __index = ns })
+        local copy = {}
+        for _, m in ipairs(ZONES) do copy[m] = { [kept[m]] = state[m][kept[m]], [left[m]] = state[m][left[m]] } end
+        own.db = { nodes = {}, spawnZones = {}, spawnState = copy }
+        for _, m in ipairs(ZONES) do own.db.spawnZones[m] = true end
+        own.NotifyNodesChanged, own.NodesTouched, own.PinsZoneReady = function() end, function() end, function() end
+        own.PerfTimers = false -- (the file's timers are the test's, not Perf.lua's)
+        chunk("Gathercraft", own)
+        local function Fire(event)
+            for _, fr in ipairs(frames) do
+                local fn = fr.__scripts and fr.__scripts.OnEvent
+                if fn and eventFrames[event] and eventFrames[event][fr] then fn(fr, event) end
+            end
+        end
+        Fire("PLAYER_LOGIN")
+        return own, pending, Fire
+    end
+    local function Hits(saved, m, key)
+        local st = saved and saved[m] and saved[m][key]
+        return st and tonumber((st:match("^%d+:%d+:(%d+)")))
+    end
+    local ok, err = pcall(function()
+        -- 1. the early logout: two zones are imported, the portion for the other two waits
+        local own, pending, Fire = Login()
+        local imported, waiting = {}, {}
+        for _, m in ipairs(ZONES) do
+            if own.db.nodes[m] and #own.db.nodes[m] > 0 then imported[#imported + 1] = m else waiting[#waiting + 1] = m end
+        end
+        assert(#imported == 2 and #waiting == 2 and #pending == 1 and own.SpawnZonesLoading(),
+            ("test setup: %d zones imported at the login, %d waiting, %d portions planned"):format(#imported, #waiting, #pending))
+        for _, m in ipairs(imported) do
+            assert(#own.db.nodes[m] == 1 and own.db.nodes[m][1].sk == kept[m] and own.db.nodes[m][1].hits == 3,
+                ("test setup: zone %d has not the one kept point with its three hits"):format(m))
+        end
+        Fire("PLAYER_LOGOUT")
+        local saved, have = own.db.spawnState, 0
+        for _, m in ipairs(ZONES) do if Hits(saved, m, kept[m]) == 3 then have = have + 1 end end
+        assert(have == 4, ("a logout before the loader's next portion: %d of 4 hit counters are left"):format(have))
+        -- a zone that was imported: the point left out has lost its state; a zone still waiting: all as it was saved
+        for _, m in ipairs(imported) do
+            assert(saved[m][left[m]] == nil, ("zone %d was imported: the state of the point left out stayed (%s)"):format(m, tostring(saved[m][left[m]])))
+        end
+        for _, m in ipairs(waiting) do
+            assert(saved[m][left[m]] == "0:0:7:0:0" and saved[m][kept[m]] == "0:0:3:0:0",
+                ("zone %d was not imported yet: its saved state is not as it was (%s, %s)"):format(m, tostring(saved[m][kept[m]]), tostring(saved[m][left[m]])))
+        end
+        -- the known spawn points left the lists (as at every logout)
+        for _, m in ipairs(ZONES) do assert(own.db.nodes[m] == nil, "zone " .. m .. " keeps known spawn points over the logout") end
+        -- 2. the next login reads what the logout saved: all four zones with their three hits
+        local again, pending2, Fire2 = Login()
+        again.db.spawnState = saved -- (the two zones still waiting read their state from what the logout saved)
+        local guard = 0
+        while #pending2 > 0 do
+            guard = guard + 1
+            assert(guard < 10, "the loader never ends")
+            table.remove(pending2, 1)()
+        end
+        assert(not again.SpawnZonesLoading(), "the loader still says it is loading")
+        for _, m in ipairs(ZONES) do
+            local list = again.db.nodes[m]
+            assert(list and #list == 1 and list[1].sk == kept[m] and list[1].hits == 3, ("after the whole loading zone %d has not its point with three hits"):format(m))
+        end
+        -- 3. the logout after the whole loading: 4 of 4, and no state of a point left out
+        Fire2("PLAYER_LOGOUT")
+        local saved2, have2 = again.db.spawnState, 0
+        for _, m in ipairs(ZONES) do
+            if Hits(saved2, m, kept[m]) == 3 then have2 = have2 + 1 end
+            assert(saved2[m] and saved2[m][left[m]] == nil, ("after the whole loading zone %d keeps the state of the point left out"):format(m))
+        end
+        assert(have2 == 4, ("a logout after the whole loading: %d of 4 hit counters are left"):format(have2))
+        -- 4. a zone with a saved state that is no zone loaded before (not in spawnZones): its state is not carried on
+        local third, pending3, Fire3 = Login()
+        third.db.spawnState[987654] = { ["o1:1:1"] = "0:0:9:0:0" }
+        Fire3("PLAYER_LOGOUT")
+        assert(third.db.spawnState[987654] == nil, "the saved state of a zone that is never loaded is carried on for ever")
+        assert(#pending3 == 1, "test setup: the third login's portions")
+    end)
+    for _, fr in ipairs(made) do
+        for _, set in pairs(eventFrames) do set[fr] = nil end
+        fr:SetScript("OnEvent", nil)
+    end
+    for _, m in ipairs(ZONES) do
+        ns.db.nodes[m] = keepNodes[m]
+        ns.NotifyNodesChanged("zone", m)
+    end
+    if not ok then error(err, 0) end
 end)
 step("Gather herb (Herbalism + loot)", function()
     fire("UNIT_SPELLCAST_SENT", "player", "Peacebloom", "cast1", 2366)
@@ -6472,7 +6813,7 @@ step("Skill plan 2.0: texts in every language, the release 0.2.0 - its what's ne
     -- which stays for players who skip a version. The changelog holds the
     -- current version only: the 0.2.0 section is in the history (tag v0.2.0).
     -- the changelog is 0.2.6's (0.2.4's is in the history, tag v0.2.4); the TOC says the build's version
-    assert(version == "0.2.7-a3", "TOC version: " .. tostring(version))
+    assert(version == "0.2.7-questie3", "TOC version: " .. tostring(version))
     version = "0.2.0"
     -- the two files of building block 2 load last: they read the data files only after login
     assert(toc:gsub("\r", ""):match("\nStarter%.lua\nSpawnCounts%.lua\nItemTooltip%.lua\n?$"), "the TOC does not end with Starter.lua, SpawnCounts.lua, ItemTooltip.lua")
@@ -20421,7 +20762,7 @@ step("What's new: 0.2.6 after an update, in this language and all translations; 
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- the release 0.2.6 (Sven, 02.12.2026; 0.2.5 was never released: its points are in 0.2.6's changelog); a 0.2.7 test
     -- build: the TOC says its mark (own step), the window checked is 0.2.6's
-    assert(version == "0.2.7-a3", "TOC version: " .. tostring(version))
+    assert(version == "0.2.7-questie3", "TOC version: " .. tostring(version))
     version = "0.2.6"
     assert(toc:match("## Interface: (%d+)") == "16001", "TOC interface changed")
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
@@ -29243,7 +29584,7 @@ step("Farm for plan: every text in nine languages with the same placeholders, th
     -- The order's part 6; concept test 10 (long names in all 11 language
     -- codes). Since the release 0.2.0 the changelog and "What's new" name it.
     local toc = assert(io.open(ROOT .. "/Gathercraft.toc")):read("*a")
-    assert(toc:match("## Version: ([%w%.%-]+)") == "0.2.7-a3", "TOC version: " .. tostring(toc:match("## Version: ([%w%.%-]+)"))) -- (0.2.2, 0.2.3, 0.2.4)
+    assert(toc:match("## Version: ([%w%.%-]+)") == "0.2.7-questie3", "TOC version: " .. tostring(toc:match("## Version: ([%w%.%-]+)"))) -- (0.2.2, 0.2.3, 0.2.4)
     local function Read(name) return assert(io.open(ROOT .. "/" .. name)):read("*a") end
     local farm = Read("PlanFarm.lua")
     -- ---- the texts: every L["..."] of PlanFarm.lua, the reasons it looks up, and the three in Route.lua and UI.lua
@@ -32130,7 +32471,7 @@ end)
 step("Version 0.2.1: the TOC says it, /gcr shows it, the What's new window of 0.2.1 once after 0.2.0, 0.2.1-a1 or 0.1.23 (0.2.1)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- the TOC says the build's version (own step); the window checked is 0.2.1's
-    assert(version == "0.2.7-a3", "TOC version: " .. tostring(version))
+    assert(version == "0.2.7-questie3", "TOC version: " .. tostring(version))
     version = "0.2.1"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.1, none for the test build
@@ -33498,7 +33839,7 @@ end)
 step("Version 0.2.2: the TOC says it, /gcr shows it, the What's new window of 0.2.2 once after 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.2)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.7 test build: the TOC says its mark (own step); the window checked is 0.2.2's
-    assert(version == "0.2.7-a3", "TOC version: " .. tostring(version))
+    assert(version == "0.2.7-questie3", "TOC version: " .. tostring(version))
     version = "0.2.2"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.2, none for a test build
@@ -33540,7 +33881,7 @@ end)
 step("Version 0.2.3: the TOC says it, /gcr shows it, the What's new window of 0.2.3 once after 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.3)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.7 test build: the TOC says its mark (own step); the window checked is 0.2.3's
-    assert(version == "0.2.7-a3", "TOC version: " .. tostring(version))
+    assert(version == "0.2.7-questie3", "TOC version: " .. tostring(version))
     version = "0.2.3"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.3, none for a test build; 0.2.2's stays
@@ -33609,7 +33950,7 @@ end)
 step("Version 0.2.4: the TOC says it, /gcr shows it, the What's new window of 0.2.4 once after 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.4)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.7 test build: the TOC says its mark (own step); the window checked is 0.2.4's
-    assert(version == "0.2.7-a3", "TOC version: " .. tostring(version))
+    assert(version == "0.2.7-questie3", "TOC version: " .. tostring(version))
     version = "0.2.4"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.4, none for a test build; 0.2.3's and 0.2.2's stay
@@ -33716,7 +34057,7 @@ end)
 step("Version 0.2.6: the TOC says it, /gcr shows it, the What's new window of 0.2.6 once after 0.2.6-m7, 0.2.6-grenzen2, 0.2.6-grenzen1, 0.2.6-kanal2, 0.2.6-m6, 0.2.6-m5, 0.2.6-kanal1, 0.2.6-m4c, 0.2.6-m4b, 0.2.6-m4, 0.2.6-syncfix1, 0.2.6-syncdiag, 0.2.6-t2e, 0.2.6-t2d, 0.2.6-t2c, 0.2.6-karte1, 0.2.6-m3, 0.2.6-t2b, 0.2.6-m2, 0.2.6-t2a, 0.2.6-luft2, 0.2.6-m1c, 0.2.6-terrain2, 0.2.6-m1b, 0.2.6-m1, 0.2.6-luft1, 0.2.6-terrain1, 0.2.6-pins6, 0.2.6-pins5, 0.2.6-pins4, 0.2.6-pins3, 0.2.6-pins2, 0.2.6-pins1, 0.2.6-s4a4-4, 0.2.6-s4a4-3, 0.2.6-s4a4-2, 0.2.6-a1, 0.2.5-a10, 0.2.5-a9, 0.2.5-a8, 0.2.5-a7, 0.2.5-a6, 0.2.5-a5, 0.2.5-a4, 0.2.5-a3, 0.2.5-a2, 0.2.5-a1, 0.2.4, 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0, 0.1.23", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.7 test build: the TOC says its mark (own step); the window checked is 0.2.6's
-    assert(version == "0.2.7-a3", "TOC version: " .. tostring(version))
+    assert(version == "0.2.7-questie3", "TOC version: " .. tostring(version))
     version = "0.2.6"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.6, none for 0.2.5 (never released) or a test build; 0.2.4's, 0.2.3's and 0.2.2's stay
@@ -33763,13 +34104,15 @@ end)
 -- (0.2.7-teilen9: Codex' M1 of 0.2.7-teilen8 - a small message is compared with its list before it goes; a test for the minimum after three quarters)
 -- (0.2.7-a2: smart sharing (0.2.7-teilen9) merged into dev-0.2.7)
 -- (0.2.7-a3: dev-0.2.7-wege (0.2.7-wege1, 0.2.7-wege2: own ways up to 60,000, no ways sent in an instance, the game's answer in /gcr ways) and dev-0.2.7-questie (0.2.7-questie1: a Questie point is not loaded beside an own node of the same kind) merged into dev-0.2.7)
-step("Version 0.2.7-a3: the TOC says it, /gcr shows it, no What's new window after 0.2.7-a2, 0.2.7-wege2, 0.2.7-wege1, 0.2.7-questie1, 0.2.7-teilen9, 0.2.7-teilen8, 0.2.7-teilen7, 0.2.7-teilen6, 0.2.7-a1, 0.2.6, 0.2.6-m7, 0.2.6-m6, 0.2.5-a10, 0.2.4 or 0.2.3 (0.2.7 base)", function()
+-- (0.2.7-questie2 (Opus 2): dev-0.2.7-questie2 on 0.2.7-a3 - known spawn points of the same kind within 10 yd are merged with each other on import)
+-- (0.2.7-questie3 (Fable): Codex' H1 of questie2 - the saved state of zones the login loader has not reached survives a logout)
+step("Version 0.2.7-questie3: the TOC says it, /gcr shows it, no What's new window after 0.2.7-questie2, 0.2.7-a3, 0.2.7-a2, 0.2.7-wege2, 0.2.7-wege1, 0.2.7-questie1, 0.2.7-teilen9, 0.2.7-teilen8, 0.2.7-teilen7, 0.2.7-teilen6, 0.2.7-a1, 0.2.6, 0.2.6-m7, 0.2.6-m6, 0.2.5-a10, 0.2.4 or 0.2.3 (0.2.7 base)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
-    assert(version == "0.2.7-a3", "TOC version: " .. tostring(version))
+    assert(version == "0.2.7-questie3", "TOC version: " .. tostring(version))
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has no entry for it nor for 0.2.7 yet; 0.2.6's stays
     local welcome = Read("Welcome.lua")
-    for _, mark in ipairs({ "0.2.7-a3", "0.2.7-a2", "0.2.7-wege2", "0.2.7-wege1", "0.2.7-questie1", "0.2.7-teilen9", "0.2.7-teilen8", "0.2.7-teilen7", "0.2.7-teilen6", "0.2.7-a1", "0.2.7" }) do
+    for _, mark in ipairs({ "0.2.7-questie3", "0.2.7-questie2", "0.2.7-a3", "0.2.7-a2", "0.2.7-wege2", "0.2.7-wege1", "0.2.7-questie1", "0.2.7-teilen9", "0.2.7-teilen8", "0.2.7-teilen7", "0.2.7-teilen6", "0.2.7-a1", "0.2.7" }) do
         assert(not welcome:find('["' .. mark .. '"]', 1, true), "Welcome.lua has a What's new entry for " .. mark)
     end
     assert(welcome:find('["0.2.6"]', 1, true), "the What's new of 0.2.6 is gone")
@@ -33782,14 +34125,14 @@ step("Version 0.2.7-a3: the TOC says it, /gcr shows it, no What's new window aft
     local ok, err = pcall(function()
         C_AddOns.GetAddOnMetadata = function(_, field) if field == "Version" then return version end end
         ns.freshInstall = false
-        for _, before in ipairs({ "0.2.7-a2", "0.2.7-wege2", "0.2.7-wege1", "0.2.7-questie1", "0.2.7-teilen9", "0.2.7-teilen8", "0.2.7-teilen7", "0.2.7-teilen6", "0.2.7-a1", "0.2.6", "0.2.6-m7", "0.2.6-m6", "0.2.5-a10", "0.2.4", "0.2.3" }) do
+        for _, before in ipairs({ "0.2.7-questie2", "0.2.7-a3", "0.2.7-a2", "0.2.7-wege2", "0.2.7-wege1", "0.2.7-questie1", "0.2.7-teilen9", "0.2.7-teilen8", "0.2.7-teilen7", "0.2.7-teilen6", "0.2.7-a1", "0.2.6", "0.2.6-m7", "0.2.6-m6", "0.2.5-a10", "0.2.4", "0.2.3" }) do
             local win = _G.GathercraftWhatsNew
             if win then win:Hide() end
             ns.db.lastVersion = before
             ns.WelcomeOnLogin()
             win = _G.GathercraftWhatsNew
             assert(not (win and win:IsShown()), "a What's new window after " .. before)
-            assert(ns.db.lastVersion == "0.2.7-a3", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
+            assert(ns.db.lastVersion == "0.2.7-questie3", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
         end
     end)
     local win = _G.GathercraftWhatsNew

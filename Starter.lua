@@ -94,10 +94,11 @@ end
 -- (0.2.7-questie1, Sven 03.12.2026) A known spawn point is not loaded where a node of the same kind is within
 -- MERGE_RADIUS: the same type and the same CanonicalName (the spawn data's English name; a node of an object the data
 -- does not know: its own name), whatever its object ID - Questie gives some places generic IDs (o1617 Silverleaf)
--- where the game's nodes have others (o3725). Only the nodes there before the import count (your own, shared,
--- starter), as with the same object ID: known points are never merged with each other. A point not loaded keeps
--- nothing - its saved state (resting, hits, misses) is not carried over to the node beside it, and SaveSpawnState
--- (it saves only the points loaded) lets it go at the next logout.
+-- where the game's nodes have others (o3725). The nodes there before the import count (your own, shared, starter)
+-- and (0.2.7-questie2, Sven 04.12.2026) the known points loaded before it in the data's order: Questie has doubles
+-- of a kind within 10 yd (the Barrens, Felwood), a new character got them all. A point left out does not count for
+-- the next one. A point not loaded keeps nothing - its saved state (resting, hits, misses) is not carried over to
+-- the node beside it, and SaveSpawnState (it saves only the points loaded) lets it go at the next logout.
 local function KindKey(nodeType, id, name)
     local c = ns.CanonicalName and ns.CanonicalName(id, name) or name
     return (nodeType or "?") .. ":" .. (c and tostring(c):lower() or "?")
@@ -143,14 +144,14 @@ local function ImportQuestieZone(mapID, quiet, hold)
 
     ns.db.nodes[mapID] = ns.db.nodes[mapID] or {}
     local list, added = ns.db.nodes[mapID], 0
-    local byKind = KindIndex(list) -- (0.2.7-questie1) the nodes there before the import, by kind
+    local byKind = KindIndex(list) -- (0.2.7-questie1) the nodes there before the import, by kind (questie2: and the new ones)
     for id, xs, ys in packed:gmatch("(%d+),(%d+),(%d+)") do
         local oid = "o" .. id
         local kind = data.kinds[oid]
         if kind then
             local x, y = tonumber(xs) / 10000, tonumber(ys) / 10000
-            if not ns.FindNode(mapID, oid, x, y, MERGE_RADIUS)
-                and not NearKind(mapID, byKind[KindKey(TYPES[kind[1]], oid, kind[3])], x, y) then
+            local kk = KindKey(TYPES[kind[1]], oid, kind[3])
+            if not ns.FindNode(mapID, oid, x, y, MERGE_RADIUS) and not NearKind(mapID, byKind[kk], x, y) then
                 local key = SpawnKey(oid, xs, ys)
                 local n = {
                     id = oid, type = TYPES[kind[1]], name = LocalKindName(oid, kind), x = x, y = y,
@@ -175,6 +176,9 @@ local function ImportQuestieZone(mapID, quiet, hold)
                     if reachMiss and reachMiss > 0 then n.reachMiss = reachMiss end
                 end
                 table.insert(list, n)
+                -- (0.2.7-questie2) the next points of its kind see it (FindNode's index is the one of before the import)
+                byKind[kk] = byKind[kk] or {}
+                table.insert(byKind[kk], n)
                 added = added + 1
             end
         end
@@ -226,6 +230,17 @@ local function SaveSpawnState()
     -- (0.2.4 a2) the known spawn points left every zone's list (logout):
     -- a farm run would collect everything again
     if ns.NodesTouched then ns.NodesTouched() end
+    -- (0.2.7-questie3; Codex' check of questie2, H1) A zone loaded before that was not imported in this session - the
+    -- login loader works in portions, a logout or /reload can come before its end - has no nodes to build its state
+    -- from: what was saved for it stays as it is. A zone that was imported is built from its nodes alone, as above:
+    -- the state of a point left out beside one of its kind goes. A zone that is not among the zones loaded before
+    -- is never imported at a login: its state is not carried on.
+    local before, zones = ns.db.spawnState, ns.db.spawnZones
+    if type(before) == "table" and type(zones) == "table" then
+        for mapID, saved in pairs(before) do
+            if zones[mapID] and not loaded[mapID] and type(saved) == "table" then state[mapID] = saved end
+        end
+    end
     ns.db.spawnState = state
 end
 
