@@ -442,18 +442,14 @@ local function Pop(ix)
 end
 -- ((0.2.8-geteilt1) ones: the zone's pieces with one code now - kept while the order is ready; id: the zone; inv:
 -- the inverse of m * MIX)
--- ((0.2.8-geteilt2) own: your table of the zone the order knows - another one now (cleared, another profile): the
--- order is made anew; none before: what comes into it is told (R.Touched); late, nl: the keys told, their number)
+-- ((0.2.8-geteilt2) own: your table of the zone the order knows (see Top); late, nl: the keys told, their number)
 local function Index(zoneID, z)
     local ix = indexes[zoneID]
-    local own = OwnPieces(zoneID)
-    if ix and (ix.z ~= z or (ix.ready and ix.n > 2 * z.n + 64) or (ix.own and ix.own ~= own)) then ix = nil end
+    if ix and (ix.z ~= z or (ix.ready and ix.n > 2 * z.n + 64)) then ix = nil end
     if not ix then
         ix = { z = z, id = zoneID, heap = {}, n = 0, ones = 0, inv = Inverse(z.m * MIX % KEYS), ready = false, phase = "scan",
-            own = own, late = {}, nl = 0 }
+            own = OwnPieces(zoneID), late = {}, nl = 0 }
         indexes[zoneID] = ix
-    elseif not ix.own then
-        ix.own = own
     end
     if not ix.ready then building = ix end
     return ix
@@ -514,8 +510,21 @@ local function BuildStep(ix, budget)
     end
     return used + 1
 end
+-- ((0.2.8-geteilt2) your table of the zone - false: another one than the order was made with (/gcr paths clear yes,
+-- a zone of yours emptied: Paths.lua makes a new one): the order is made anew, in bites - not put right piece by
+-- piece (Codex' B2). Read where a piece of yours is looked at: only then can it matter - the pieces of yours come
+-- first in the order. No table before: the one now is the order's (what came into it since was told, R.Touched).
+local function Mine(ix)
+    local own = OwnPieces(ix.id)
+    if own ~= ix.own then
+        if ix.own then return false end
+        ix.own = own
+    end
+    return own
+end
 -- the zone's piece to push out next: its key, its class (0: yours) and class * 2^14 + day - nil when it has none
--- with one code only; ((0.2.8-geteilt2) nil, nil, nil, true: the bite's work is done, come again)
+-- with one code only; ((0.2.8-geteilt2) nil, nil, nil, true: the bite's work is done, come again - "anew": the
+-- order is to be made anew, see Mine)
 local function Top(ix, z)
     local own, read
     -- ((0.2.8-geteilt2, B1) the pieces that became yours since: into the order as yours, once more - the place they
@@ -534,7 +543,11 @@ local function Top(ix, z)
         local meta = Find(z, key)
         if meta then
             local _, count, _, _, day = Unpack(meta)
-            if not read then own, read = OwnPieces(ix.id), true end
+            if not read then own, read = Mine(ix), true end
+            if own == false then
+                ix.nl = nl
+                return nil, nil, nil, "anew"
+            end
             if count == 1 and IsOwn(own, key) then
                 Push(ix, Order(0, day, key * z.m % KEYS * MIX % KEYS))
                 units = units + 4
@@ -557,7 +570,8 @@ local function Top(ix, z)
             if count == 1 and d == day then
                 if rank < DAYS then
                     -- (the first class: still yours? - or back into the order as another's)
-                    if not read then own, read = OwnPieces(ix.id), true end
+                    if not read then own, read = Mine(ix), true end
+                    if own == false then return nil, nil, nil, "anew" end
                     if IsOwn(own, key) then return key, 0, rank end
                     Pop(ix)
                     Push(ix, Order(1, day, mixed))
@@ -610,7 +624,11 @@ local function Room(s, zoneID, z, collector, job)
         local ix = Index(zoneID, z)
         if not ix.ready then return nil end
         local key, class, _, later = Top(ix, z)
-        if later then
+        if later == "anew" then
+            Forget(zoneID)
+            Index(zoneID, z)
+            return nil
+        elseif later then
             deferred = true
             return nil
         end
@@ -628,7 +646,11 @@ local function Room(s, zoneID, z, collector, job)
                 local ix = Index(id, zz)
                 if not ix.ready then return nil end
                 local key, class, rank, later = Top(ix, zz)
-                if later then
+                if later == "anew" then
+                    Forget(id)
+                    Index(id, zz)
+                    return nil
+                elseif later then
                     deferred = true
                     return nil
                 end
