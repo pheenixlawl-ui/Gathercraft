@@ -43506,6 +43506,13 @@ for _, part in ipairs({ "merge", "window", "quota", "jitter", "edge", "origin", 
         assert(loadfile(ROOT .. "/tools/ways_receive_test.lua"))()(part, { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note, timers = timers, eventFrames = eventFrames })
     end)
 end
+-- (0.2.8-geteilt1) the shared ways at the limits: yours first, the zone with the most pieces of one code (not the
+-- smallest), the mixed key in the zone, 60,000 in all; no piece with two codes goes
+for _, part in ipairs({ "fair", "own", "fit", "waves", "spread" }) do
+    step("Shared ways 0.2.8: " .. part, function()
+        assert(loadfile(ROOT .. "/tools/ways_receive_test.lua"))()(part, { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note, timers = timers, eventFrames = eventFrames })
+    end)
+end
 -- (0.2.6-teilen1) "Schlaues Teilen": confirmed pieces are sent after the others; the day's limits 4,800 / 6,000
 for _, part in ipairs({ "tiers", "phases", "restart", "limits", "order", "reader", "day", "upgrade", "status", "frame", "roundtrip", "grid", "rest", "reride", "room", "dense" }) do
     step("Smart sharing: " .. part, function()
