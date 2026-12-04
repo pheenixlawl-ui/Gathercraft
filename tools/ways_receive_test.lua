@@ -4053,14 +4053,21 @@ return function(part, env)
                 -- end and pushes out the right piece: the oldest of another. 8,000 in a zone, all of them yours but one,
                 -- the order made by a message
                 local BUDGET, MOST = 8, 64
+                -- (the time of a call: the wall clock, Windows' fine counter - a note only)
+                local ffi = require("ffi")
+                pcall(ffi.cdef, "int QueryPerformanceCounter(int64_t *); int QueryPerformanceFrequency(int64_t *);")
+                local qc = ffi.new("int64_t[1]")
+                ffi.C.QueryPerformanceFrequency(qc)
+                local freq = tonumber(qc[0])
+                local function wall() ffi.C.QueryPerformanceCounter(qc) return tonumber(qc[0]) / freq end
                 local function bites(text, who)
                     local zero = drops()
                     event(text, who)
                     local most, slowest, calls = 0, 0, 0
                     while true do
-                        local t0 = os.clock()
+                        local t0 = wall()
                         local used = R.Work(BUDGET)
-                        local t = os.clock() - t0
+                        local t = wall() - t0
                         if used == 0 then break end
                         calls = calls + 1
                         assert(calls < 5000000, "the receiver's work never ends")
@@ -4094,6 +4101,8 @@ return function(part, env)
                 assert(not R.Read(1436, key(0, 30, 5)) and R.stats.evicted == 2 and R.stats.evictedOwn == 1 and n(1436) == 8000,
                     "your ways cleared: the oldest of another did not go: " .. dump())
                 assert(most <= MOST, ("your ways cleared: one call of R.Work(%d) did %d"):format(BUDGET, most))
+                -- (made anew - about 3 a piece: read, put in order - not put right piece by piece, about 10 a piece)
+                assert(calls <= 4000, ("your ways cleared: the order was not made anew (%d calls)"):format(calls))
                 -- 2. your ways taken out of their table (as Paths.lua's Prune does: the table stays)
                 local e = mine(1437)
                 fill(1437)
@@ -4103,6 +4112,32 @@ return function(part, env)
                 assert(not R.Read(1437, key(0, 30, 5)) and R.stats.evicted == 2 and R.stats.evictedOwn == 1 and n(1437) == 8000,
                     "your ways taken out: the oldest of another did not go: " .. dump())
                 assert(most <= MOST, ("your ways taken out: one call of R.Work(%d) did %d"):format(BUDGET, most))
+                -- 3. a long ride: 500 pieces of the zone told as yours (through Paths.lua's hook) after the order was made -
+                -- looked at in bites as well; one of them goes
+                -- (one piece of yours there already, not shared: Paths.lua keeps no zone without pieces)
+                local e3 = { [key(0, 63, 5)] = ownValue(1, 0) }
+                ownPaths({ [1438] = e3 })
+                LIM.zone, LIM.total = 8000, 60000
+                fresh()
+                for i = 0, 7999 do R.Put(1438, key(i % 500, floor(i / 500), 5), 900, 100, true, today, false) end
+                advance(1.01)
+                send(row(1438, 0, 40, 1), "Bites1438-Forever")
+                assert(n(1438) == 8000 and R.stats.evicted == 1 and R.stats.evictedOwn == 0, "test setup: the order made")
+                local told = {}
+                for i = 0, 499 do
+                    local k = key(i, 10, 5)
+                    if R.Read(1438, k) then
+                        e3[k] = ownValue(1, 0)
+                        told[k] = true
+                        ns.WaysTouched(1438, k)
+                    end
+                end
+                most, slowest, calls = bites(row(1438, 1, 40, 1), "BitesC-Forever")
+                note("MEASURE geteilt2 bites:", ("500 told: %d calls of R.Work(%d), the most one did %d, the slowest %.3f ms"):format(calls, BUDGET, most, slowest * 1000))
+                local went = 0
+                for k in pairs(told) do if not R.Read(1438, k) then went = went + 1 end end
+                assert(went == 1 and R.stats.evicted == 2 and R.stats.evictedOwn == 1 and n(1438) == 8000, ("500 told: %d of them went, pushed out %d (yours %d), the zone %d"):format(went, R.stats.evicted, R.stats.evictedOwn, n(1438)))
+                assert(most <= MOST, ("500 told: one call of R.Work(%d) did %d"):format(BUDGET, most))
             end
         end)
     else
