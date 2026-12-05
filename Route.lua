@@ -993,10 +993,14 @@ end
 --   P(t) = A * (1 - e^(-t / fill))
 -- Filled well within a round: shorter. Still filling after a whole round:
 -- longer. One step at a time, so the next passes show whether it was right.
+-- (0.2.8-perf3) whether there is anything to fit: the round's passes, enough of them - asked by the fit itself and
+-- by /gcr perf on's stand-in for it, which counts a size reckoned only when the fit really runs
+local function LoopAdaptDue(run)
+    return TUNE.loopAdapt and run.loopTrim and #run.loopStats.rev >= TUNE.loopAdaptMin
+end
 local function LoopAdapt(run)
-    if not TUNE.loopAdapt or not run.loopTrim then return end
+    if not LoopAdaptDue(run) then return end
     local st = run.loopStats
-    if #st.rev < TUNE.loopAdaptMin then return end
     -- the passes by time since the one before (log scale bins)
     local bins = {}
     for _, r in ipairs(st.rev) do
@@ -3076,8 +3080,11 @@ do
 
     -- (perf2, Codex' M2 of perf1) a Loop round's size reckoned anew - outside Plan, before the plan that follows a
     -- change: the fit over the passes, and the round ordered anew (LoopSetSize, its closed 2-opt) when it changes
+    -- (perf3, Codex' R2-M2 of perf2) only a fit that runs: the check that returns at once - a Loop just started, too
+    -- few passes yet - reckons nothing and is not counted (it said "reckoned 1 times ... 0.00 ms", and it would pull
+    -- the mean of a real fit down)
     local function MeasuredAdapt(run)
-        if P.depth > 0 then return real.LoopAdapt(run) end
+        if P.depth > 0 or not LoopAdaptDue(run) then return real.LoopAdapt(run) end
         P.depth = 1
         local d0 = P.drawAcc
         local t0 = Clock()
@@ -3125,6 +3132,7 @@ do
         LoopAdapt = real.LoopAdapt
         if ns.PreviewRoute == MeasuredPreview then ns.PreviewRoute = real.Preview end
         if P.watch then P.watch:Hide() end
+        P.job, P.jobWhy = nil, nil -- (perf3, Codex: the last measured job, and its run, are let go)
     end
     local function Start()
         Stop()
@@ -3254,10 +3262,14 @@ local function RequestPlan(kind, mapID, node)
         -- (0.2.8-perf1/perf2) what asked for it, for /gcr perf on: a harvest, or the node list. The recorder tells of
         -- the node first ("update" or "add") and of the harvest after it: a harvest that comes while the timer waits
         -- names its plan (below) - Codex' M1 of perf1: seven harvests, none under "harvest"
-        run.planWhy = kind == "harvest" and "harvest" or "nodes"
-        C_Timer.After(0.3, function() Plan(true, run.planWhy) end) -- quick: no hitch while you loot
-    elseif run and kind == "harvest" then
-        run.planWhy = "harvest"
+        -- (perf3, Codex' R2-M1 of perf2) each timer its own cause: a plan at once (a skip, a goal changed) takes the
+        -- mark off while this timer still waits, and the next change starts a second one - with one field of the run
+        -- for both, a harvest named both. run.planReq is the timer started last, the one a harvest belongs to.
+        local req = { why = kind == "harvest" and "harvest" or "nodes" }
+        run.planReq = req
+        C_Timer.After(0.3, function() Plan(true, req.why) end) -- quick: no hitch while you loot
+    elseif run and kind == "harvest" and run.planReq then
+        run.planReq.why = "harvest"
     end
 end
 
