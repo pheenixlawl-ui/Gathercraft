@@ -378,11 +378,16 @@ return function(part, H)
         if RR.workSpent > stat.frameMax then stat.frameMax = RR.workSpent end
         stat.frames = stat.frames + 1
     end
-    -- one frame: what happens before our step (fn), our step (as the driver calls it), the check
-    local function Frame(fn, where)
+    -- one frame: what happens before our step (fn), our step (as the driver calls it), what comes after it (after), the
+    -- check
+    -- ((0.2.8-linie4, Codex' M1 of linie3) our step only while its driver is shown, as the game calls OnUpdate: a step
+    -- called by the test in every frame would hide a driver that went off too early)
+    local function Driven() return env.open and O.driver and O.driver:IsShown() end
+    local function Frame(fn, where, after)
         env.T = env.T + 1 / 60
         if fn then fn() end
-        if env.open then O.Step() end
+        if Driven() then O.Step() end
+        if after then after() end
         Check(where)
     end
     local function Frames(n, fn, where)
@@ -661,7 +666,8 @@ return function(part, H)
             -- round without the low pin: the line comes back; a pass that fits into the priority never hides it.
             env.cost.level = 0.002 -- (each pin's level read: 2 µs - 800 pins are 1.6 ms, more than the priority)
             env.slow.BigPinTemplate = true -- (in the order the pins came: the low one last)
-            local function Run(lowLast, what)
+            -- (busy: in the first `busy` frames the dots' drawer took 1.61 ms before our step - Codex' M2 of linie3)
+            local function Run(lowLast, what, busy)
                 Reset()
                 W.pinPools = {}
                 for i = 1, 400 do W:AcquirePin("BigPinTemplate", "PIN_FRAME_LEVEL_HBD") end
@@ -672,7 +678,8 @@ return function(part, H)
                 local hidden, dotsAt
                 for f = 1, 40 do
                     Frame(function()
-                        RR.workFrame, RR.workSpent, RR.workBegun = env.T, 1.2, true -- (the head took 1.2 ms of this frame)
+                        -- (the head took 1.2 ms of this frame)
+                        RR.workFrame, RR.workSpent, RR.workBegun = env.T, (busy and f <= busy) and 1.61 or 1.2, true
                         if f == 1 then
                             -- the request: 400 more of the template before our step - the low one the last of them
                             for i = 1, 399 do W:AcquirePin("BigPinTemplate", "PIN_FRAME_LEVEL_HBD") end
@@ -695,6 +702,56 @@ return function(part, H)
             hidden, dotsAt = Run(false, "no low pin")
             assert(not dotsAt and Shown("route") == 20, "no low pin: not the line at the end")
             note(("overlay prio, no low pin: the line hidden from frame %s, back at the end"):format(tostring(hidden)))
+            -- (0.2.8-linie4, Codex' M2 of linie3) the account taken before our step: 1.61 ms of the dots' drawer (a profile
+            -- of its own tests) in the first 10 frames - the check waits for a frame with room, the account never over
+            -- 2 ms (Check, every frame), the line off over the new symbol all the while, the dots once there is room; the
+            -- same without the low pin: the line back
+            stat.frameMax = 0
+            hidden, dotsAt = Run(true, "the low pin last, 1.61 ms before", 10)
+            assert(dotsAt and stat.frameMax <= 2 + 1e-9, ("1.61 ms before: the dots in frame %s, frame max %.3f ms"):format(tostring(dotsAt), stat.frameMax))
+            note(("overlay prio, 1.61 ms before our step in frames 1-10: the line hidden in frame %s, the dots in frame %d, frame max %.3f ms"):format(tostring(hidden), dotsAt, stat.frameMax))
+            stat.frameMax = 0
+            hidden, dotsAt = Run(false, "no low pin, 1.61 ms before", 10)
+            assert(not dotsAt and Shown("route") == 20 and stat.frameMax <= 2 + 1e-9, "no low pin, 1.61 ms before: not the line at the end")
+            -- the other order: our step first, then the dots' drawer (RR.Work - called by the drawing, then by its driver)
+            -- with dots of 0.3 ms: the account within 2 ms in every frame, the head's line off over the new symbol, then
+            -- the dots (the route over its share: its dots by RR)
+            local P = LibStub("HereBeDragons-Pins-2.0")
+            local add = P.AddWorldMapIconWorld
+            local okB, errB = pcall(function()
+                Reset()
+                W.pinPools = {}
+                for i = 1, 400 do W:AcquirePin("BigPinTemplate", "PIN_FRAME_LEVEL_HBD") end
+                assert(O.Take("route", Route(1099)) == "dots", "order B: the route of 1,099 not the dots")
+                O.Take("head", Head(200, 200, 600, 300))
+                Until(function() return O.view.ready end, 20, nil, "order B start")
+                Frames(3, nil, "order B")
+                assert(Shown("head") == 1, "order B: no head at first")
+                P.AddWorldMapIconWorld = function(self, ...) Spend(0.3) return add(self, ...) end
+                RR.qArgs = { size = 4, rgb = RGB, instance = 1 }
+                stat.frameMax = 0
+                local dotsB, placed
+                for f = 1, 40 do
+                    Frame(function()
+                        if f == 1 then
+                            for i = 1, 60 do RR.Queue(100 + i * 10, 300) end
+                            for i = 1, 399 do W:AcquirePin("BigPinTemplate", "PIN_FRAME_LEVEL_HBD") end
+                            W:AcquirePin("BigPinTemplate", nil, 2005)
+                        end
+                    end, "order B frame " .. f, function()
+                        if f == 1 or (RR.driver and RR.driver:IsShown()) then RR.Work() end
+                    end)
+                    assert(Shown("head") == 0, "order B: the head's line shown over the new symbol in frame " .. f)
+                    if O.view.dots and not dotsB then dotsB = f end
+                end
+                placed = Dots("route")
+                assert(dotsB and placed == 60, ("order B: the dots in frame %s, %d of 60 dots placed"):format(tostring(dotsB), placed))
+                note(("overlay prio, our step before the dots' drawer: the dots in frame %d, frame max %.3f ms"):format(dotsB, stat.frameMax))
+            end)
+            P.AddWorldMapIconWorld = add
+            RR.QueueOff()
+            P:RemoveAllWorldMapIcons(REF.route)
+            if not okB then error(errB, 0) end
             -- a small template: a pass fits the priority - the line never goes
             Reset()
             W.pinPools = {}
@@ -861,6 +918,38 @@ return function(part, H)
             assert(Shown("route") == 1098 and O.groups.route.altVisible == 0 and O.groups.route.made == 1098, "1,098 again: " .. Shown("route"))
             note("overlay groups: 1,098 -> dots -> 1,098, the giving back late: done in " .. waited .. " frames")
             env.cost.hide = 0
+            -- (h) (0.2.8-linie4, Codex' M1 of linie3) 575 shown, a new symbol at 2005: the view on the dots in the frame
+            -- of our step; the old pieces given back to the last one (0.015 ms each, about a hundred a frame) by the
+            -- driver alone (Frame: only a driver shown runs), never shown meanwhile; the driver off after the last one
+            env.cost.line = 0.0005
+            O.Take("route", Route(575, 45))
+            Until(function() return O.groups.route.state == "done" and Ret("route") == 0 end, 60, nil, "M1 575")
+            Frame()
+            assert(Shown("route") == 575, "M1: not the 575 at first (" .. Shown("route") .. ")")
+            env.cost.hide = 0.015
+            local low
+            Frame(function() low = W:AcquirePin("SomeAddonPinTemplate", nil, 2005) end, "M1 the new symbol")
+            assert(O.view.dots and Shown("route") == 0, "M1: the line shown over the new symbol")
+            local left = Ret("route")
+            assert(left > 0, "M1 test setup: all given back in the frame of the fall back")
+            local n = Until(function() return Ret("route") == 0 end, 240, nil, "M1 giving back")
+            local g = O.groups.route
+            assert(#g.free == g.made and g.altVisible == 0, ("M1: %d of %d lines free, %d old shown"):format(#g.free, g.made, g.altVisible))
+            Frame(nil, "M1 after the last")
+            assert(not O.driver:IsShown(), "M1: the driver still on with nothing left to give back")
+            note(("overlay groups: a new symbol over 575 - %d left after the frame of the fall back, all given back in %d more frames, the driver off then"):format(left, n))
+            env.cost.hide, env.cost.line = 0, 0
+            W:RemovePin(low)
+            -- (i) (Codex' probe of V2 of linie3) a dot of the route already on the world map, the line takes the group: in
+            -- the call no dot and the line, never both (with RouteDotsOff left out the dot and 5 pieces stood together)
+            Reset()
+            local P = LibStub("HereBeDragons-Pins-2.0")
+            P:AddWorldMapIconWorld(REF.route, CreateFrame("Frame"), 1, 500, 500)
+            assert(Dots("route") == 1, "V2 probe setup: no dot of the route")
+            assert(O.Take("route", Route(5, 7)) == "line" and Dots("route") == 0, "V2 probe: the route's dot still on the map (" .. Dots("route") .. ")")
+            Until(function() return O.groups.route.state == "done" end, 20, nil, "V2 probe")
+            Frame()
+            assert(Shown("route") == 5 and Dots("route") == 0, "V2 probe: " .. Shown("route") .. " pieces, " .. Dots("route") .. " dots")
         ---------------------------------------------------------------------------------------------------------------
         elseif part == "ways" then
             -- V2.2a, R4-M1, R5-M1 (a way unit is a canvas unit: map 1400, canvas 5000 x 3333; tolerance 1 at k_ref 1)
@@ -995,6 +1084,40 @@ return function(part, H)
             Closed(function(w) w.pos = 50 end, true, "50 yd")
             Closed(function(w) w.pos = 20 end, false, "20 yd")
             Closed(function() end, false, "nothing")
+            -- (0.2.8-linie4, Codex' M4 of linie3) the window grown small in the dots: 201 pale stretches inside it are
+            -- 403 pieces - the dots; the style anew (srev) without them is one piece - the line again, the dots off only
+            -- then; the same way handed again unchanged stays on the dots without a new count; so does a way that moved
+            -- less than 50 yd - 50 yd on, a narrower window: decided anew
+            local function Pales(from, n)
+                local t = {}
+                for i = 0, n - 1 do t[#t + 1] = { from + i * 4, from + 2 + i * 4 } end
+                return t
+            end
+            O.Clear("ways")
+            d = Way({ { 0, 0 }, { 1000, 0 } }, { pos = 0, seg = 1, srev = 1, pale = Pales(5, 201) })
+            assert(#O.WaysList(d.way, 0) - 1 == 403, "M4 test setup: not 403 pieces")
+            assert(O.Take("ways", d) == "dots", "M4: 403 pieces not the dots")
+            ser = Ser("ways")
+            Frames(2, function() assert(O.Take("ways", d) == "dots", "M4: unchanged, not the dots") end, "M4 unchanged")
+            assert(Ser("ways") == ser, "M4: unchanged, counted anew")
+            d.way.srev, d.way.style = 2, { a = {}, b = {}, n = 0 }
+            assert(#O.WaysList(d.way, 0) - 1 == 1, "M4 test setup: not one piece after the new style")
+            local got = O.Take("ways", d)
+            Frames(4, nil, "M4 the new style")
+            assert(got == "line" and Shown("ways") == 1, ("M4: the new style of one piece - %s, %d pieces shown"):format(got, Shown("ways")))
+            -- the window: the borders of the pale stretches every 2 yd on 5-807, the way's point at 1,000; from 10 yd 401
+            -- pieces - the dots; 10 yd on: not counted anew (as the dots' drawer, which asks again only at 50 yd); 50 yd
+            -- on, from 60 yd: 376 pieces - the line
+            O.Clear("ways")
+            d = Way({ { 0, 0 }, { 1000, 0 }, { 2000, 0 } }, { pos = 10, seg = 1, srev = 1, pale = Pales(5, 201) })
+            assert(O.Take("ways", d) == "dots", "M4: the window of 403 pieces not the dots")
+            ser = Ser("ways")
+            d.way.pos = 20
+            assert(O.Take("ways", d) == "dots" and Ser("ways") == ser, "M4: 10 yd on, counted anew")
+            d.way.pos = 60
+            got = O.Take("ways", d)
+            Frames(3, nil, "M4 the narrower window")
+            assert(got == "line" and Shown("ways") > 0, ("M4: 50 yd on, a window of %d pieces - %s"):format(#O.WaysList(d.way, 60) - 1, got))
             -- the round's part ahead changed while closed, the round the same: carried forward before the first frame,
             -- the round's build goes on
             local round = Route(40)
@@ -1039,7 +1162,7 @@ return function(part, H)
                 O.Take("ways", d)
                 local k1 = collectgarbage("count")
                 env.T = env.T + 1 / 60
-                O.Step()
+                if Driven() then O.Step() end
                 local k2 = collectgarbage("count")
                 gt, gs = gt + k1 - k0, gs + k2 - k1
             end
@@ -1100,6 +1223,26 @@ return function(part, H)
             Frame()
             assert(Shown("ways") > 0, "over the largest zoom: hidden at the end")
             env.cost.line, env.ui, env.scale = 0, 1, 1
+            O.ClearAll()
+            Reset()
+            -- (0.2.8-linie4, Codex' M3 of linie3) a way handed at k_ref 1.3, zoomed to 3.0 before the first unit of its
+            -- geometry: within a pixel already in the first frame a piece of it is shown (Check: every point against
+            -- its piece shown, the group's error at the zoom now)
+            env.maxZoom = 1
+            O.Take("route", Route(3))
+            Until(function() return O.view.ready end, 10, nil, "M3 view")
+            assert(Near(O.view.kref, 1.3), ("M3 test setup: k_ref %.3f, want 1.3"):format(O.view.kref))
+            d = Way({ { 0, 0 }, { 10, 0.6 }, { 20, 0 }, { 40, 0 } }, { pos = 0, seg = 1 })
+            O.Take("ways", d)
+            assert(O.groups.ways.geo and O.groups.ways.set == 0, "M3 test setup: the geometry done in the Take")
+            local firstAt
+            for f = 1, 20 do
+                Frame(function() if f == 1 then env.scale = 3 O.Zoomed() end end, "M3 zoomed to 3.0, frame " .. f)
+                if Shown("ways") > 0 then firstAt = f break end
+            end
+            assert(firstAt, "M3: the way not shown in 20 frames")
+            note(("overlay zoom: a way handed at k_ref 1.3, zoomed to 3.0 before its geometry - shown in frame %d within a pixel (error %.3f px)"):format(firstAt, O.groups.ways.e * 3))
+            env.scale, env.maxZoom = 1, 2
             O.ClearAll()
             Reset()
             -- the form: a narrow U of 1 pixel steps; pale and solid in a dense row (their borders kept)
@@ -1343,7 +1486,7 @@ return function(part, H)
                 -- one frame of the game: RR's driver (the dots that wait), our step; the check; dots of a group drawn as
                 -- a line never (want: no dot of route/head while the line takes them)
                 local function F(where, noDots)
-                    Frame(function() RR.Work() end, where)
+                    Frame(function() if RR.driver and RR.driver:IsShown() then RR.Work() end end, where)
                     if noDots then
                         assert(Dots("route") == 0 and Dots("head") == 0, where .. ": dots of the route (" .. Dots("route") .. ") or head (" .. Dots("head") .. ") on the map while the line takes them")
                     end
