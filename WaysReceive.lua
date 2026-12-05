@@ -863,17 +863,25 @@ local current -- the message being checked or taken in
 -- made (the first push-out after a login, after /gcr paths clear yes) or put right: `held` in all, since `holdAt` now.
 -- The buffer's 30 s do not run on in it: a message waiting behind that work is not too old by it - the work is this
 -- computer's, the message is as new as before; the bites stay as they are. Anything else it waits for counts.)
-local held, holdAt = 0, nil
+-- ((0.2.8-geteilt4, Codex' R3-H1) Only the work's own time rests: the time from one bite of the waiting work to the
+-- next, when that next one comes within HOLD_GAP. A longer time without a bite is a break of the frames - a loading
+-- screen, the game paused, a long hitch - and ages the messages as any other wait: else 31 s of a pause counted as
+-- the work's, and a message too old by then was taken in and pushed out pieces.)
+local HOLD_GAP = 1
+local held, holdAt = 0, nil -- holdAt: the last bite while the work waits (nil: it does not wait)
+local function Credit(now)
+    local gap = now - holdAt
+    if gap <= HOLD_GAP then return gap end
+    return 0
+end
 local function Held()
-    if holdAt then return held + (GetTime() - holdAt) end
+    if holdAt then return held + Credit(GetTime()) end
     return held
 end
 local function Hold(on)
-    if on then
-        if not holdAt then holdAt = GetTime() end
-    elseif holdAt then
-        held, holdAt = held + (GetTime() - holdAt), nil
-    end
+    local now = GetTime()
+    if holdAt then held = held + Credit(now) end
+    holdAt = on and now or nil
 end
 local win = { start = -math.huge, count = 0 }
 -- The stamp: a number that changes with every change of W.State()'s generation the receiver comes to see, with
@@ -1010,7 +1018,7 @@ local function JobStep(job, budget, st, today)
     end
     job.i = i
     -- ((0.2.8-geteilt3) the 30 s of the messages waiting rest from the bite that waited for an order to the one that
-    -- takes a step again)
+    -- takes a step again - (geteilt4) bite by bite, not over a break of the frames: see HOLD_GAP)
     Hold(waited)
     if i > n then
         current = nil
@@ -1230,7 +1238,8 @@ function R.Work(budget)
     bufN = bufN - 1
     if m.gen ~= gen or not st.receive then
         Drop("aborted", m.entry)
-    elseif GetTime() - m.at - (Held() - m.held) > LIMITS.age then
+    -- ((geteilt4) a message that came between two bites of a break: what Held() gave then is not counted after it)
+    elseif GetTime() - m.at - math.max(0, Held() - m.held) > LIMITS.age then
         Drop("old", m.entry)
     else
         local d, why = W.DecodeBegin(m.text)
