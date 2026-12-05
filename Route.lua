@@ -2500,7 +2500,8 @@ local function StopRun(silent, summary)
 end
 
 -- (Re-)plans the run from the player's current position
-Plan = function(quick)
+-- (0.2.8-perf1) why: what caused it, a word of the caller - read only by /gcr perf on's stand-in for Plan (below)
+Plan = function(quick, why)
     local run = ns.run
     if not run then return end
     -- (0.2.4 a2 part B) this plan's mark: the bites of an older plan are dropped
@@ -2855,7 +2856,7 @@ end
 -- (0.2.4 a2 part B) a plan's own work counts for the planning work of its frame
 do
     local body = Plan
-    Plan = function(quick)
+    Plan = function(quick, why)
         Refine.depth = Refine.depth + 1
         local t0 = Refine.depth == 1 and Refine.Clock()
         local ok, err = pcall(body, quick)
