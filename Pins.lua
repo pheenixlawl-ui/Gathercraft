@@ -3123,6 +3123,7 @@ local function DiagHelp()
     print("  /gcr mapdiag noown      - your own nodes off the map")
     print("  /gcr mapdiag off        - everything as set again")
     print("  /gcr mapdiag terrain    - the terrain data of the route: your zone's mask, the zone unpacked, its bytes and load time")
+    print("  /gcr mapdiag line       - a test line over three points of the map: CreateLine or a turned texture, its time, below or over the pins; add tex, top or many; layer (a level of its own above the explored areas, b: way B), cut, fresh; line status, line off")
     print("  They go together, also in one command: /gcr mapdiag nomask noring. Minimap, run target, settings, sync and data stay as they are.")
 end
 
@@ -3130,6 +3131,8 @@ ns.MapDiagCommand = function(rest)
     local words = {}
     for w in (rest or ""):lower():gmatch("%S+") do words[#words + 1] = w end
     if #words == 1 and words[1] == "status" then return DiagStatus() end
+    -- (0.2.7) the overlay line's probe, below
+    if words[1] == "line" then return ns.MapLineProbe(words) end
     -- (0.2.6 T1) the terrain of the route: data, your zone's mask, what is unpacked (Terrain.lua); changes nothing
     if #words == 1 and words[1] == "terrain" then
         if ns.TerrainDiag then ns.TerrainDiag() end
@@ -3137,6 +3140,7 @@ ns.MapDiagCommand = function(rest)
     end
     if #words == 1 and words[1] == "off" then
         DiagOff()
+        if ns.MapLineProbe then ns.MapLineProbe({ "line", "off" }, true) end
         ns.Print("mapdiag off: the world map pins are as set.")
         return
     end
@@ -3146,6 +3150,467 @@ ns.MapDiagCommand = function(rest)
     for _, w in ipairs(words) do DiagSet(w) end
     ns.Print("mapdiag on: " .. DiagState() .. " - /gcr mapdiag status counts, /gcr mapdiag off undoes it.")
 end
+
+-- /gcr mapdiag line (0.2.7, Sven's order 2 of 02.12.2026; the m4c report's sketch 3): the world map line is to become
+-- an overlay of its own - pieces of line on a frame in the map's canvas, not a HereBeDragons pin for every dot. Before
+-- it is built, this probe says in the game whether it can be: a test line over three points of the map the world map
+-- shows, with CreateLine where the client has it, else (and with "tex" always) a texture turned along the piece. It
+-- says what the drawing cost, the frame level of its frame against the map's pins ("top": over them), what a change
+-- of the map does (the frame still in the canvas; drawn anew for the map then shown) and counts the zooms (the width
+-- set anew, the places stay); "many": 575 pieces, as many as the real line has, placed twice. For a look and a
+-- measurement only: nothing is saved, the route line and the pins are not touched; off, /gcr mapdiag off or a /reload
+-- take it away. Its texts stay English, as mapdiag's do. (A function of its own: Pins.lua's main chunk is at Lua's
+-- 200 locals.)
+-- linie2 (0.2.7, Codex' check of the overlay concept of 03.12.2026, M1/M2 and answer 5): the explored areas of the map
+-- are a pin of their own (MapExplorationPinTemplate) on its type's level, over 2000, and covered linie1's frame at the
+-- canvas' level + 1 everywhere. "layer" puts the frame on a level of its own right above the explored areas' type:
+-- way A inserts PIN_FRAME_LEVEL_GATHERCRAFT_LINE above PIN_FRAME_LEVEL_MAP_EXPLORATION in the map's manager of pin
+-- levels (once per manager; "registered before", the type missing and the method missing are told apart); way B ("b":
+-- forced) takes the level above the explored areas only if no type and no pin holds it; else back to the dots - nothing
+-- drawn. The pins of every kind on the map are counted (levels, strata, mouse, how many below or level with the line),
+-- "cut" (with "layer" always) draws three pieces through the clickable pin nearest the middle, "fresh" new pieces of
+-- line in place of the ones made before.
+ns.MapLineProbe = (function()
+    local LP = { lines = {}, texs = {}, cuts = { line = {}, texture = {} }, on = false, zooms = 0, zoomMax = 0 }
+    local PX = 4 -- the line's width on the screen
+    local CUT = 24 -- half the length of a cutting piece on the screen
+    local POINTS = { { 0.25, 0.25 }, { 0.5, 0.6 }, { 0.75, 0.35 } }
+    local MANY = 575
+    local TYPE, EXPL = "PIN_FRAME_LEVEL_GATHERCRAFT_LINE", "PIN_FRAME_LEVEL_MAP_EXPLORATION"
+    local EXPL_PIN, HBD_PIN = "MapExplorationPinTemplate", "HereBeDragonsPinsTemplate"
+    local function Canvas()
+        local f = WorldMapFrame
+        if not f then return nil end
+        local ok, c = pcall(function() return f.GetCanvas and f:GetCanvas() end)
+        return (ok and c) or f
+    end
+    local function Zoom()
+        local f = WorldMapFrame
+        local ok, s = pcall(function() return f.GetCanvasScale and f:GetCanvasScale() end)
+        return (ok and type(s) == "number" and s > 0) and s or 1
+    end
+    local function MapID()
+        local ok, m = pcall(function() return WorldMapFrame:GetMapID() end)
+        return ok and m or nil
+    end
+    -- the frame levels of the map's HereBeDragons pins (ours and other addons'): lowest, highest, how many
+    local function PinLevels()
+        local lo, hi, n = nil, nil, 0
+        pcall(function()
+            for pin in WorldMapFrame:EnumeratePinsByTemplate("HereBeDragonsPinsTemplate") do
+                local l = pin:GetFrameLevel()
+                n = n + 1
+                if not lo or l < lo then lo = l end
+                if not hi or l > hi then hi = l end
+            end
+        end)
+        return lo, hi, n
+    end
+    -- every pin the map has made and keeps active, of every kind: fn(template, pin) (an error in one pin skips it)
+    local function EachPin(fn)
+        local pools = WorldMapFrame and WorldMapFrame.pinPools
+        if type(pools) ~= "table" then return false end
+        for template, pool in pairs(pools) do
+            pcall(function()
+                for pin in pool:EnumerateActive() do pcall(fn, template, pin) end
+            end)
+        end
+        return true
+    end
+    -- the type of the manager that holds a level (its definitions and the topmost one), nil: none
+    local function HeldBy(man, defs, level)
+        for t, d in pairs(defs) do
+            if type(d) == "table" and type(d.startLevel) == "number" and level >= d.startLevel and level < d.startLevel + (d.range or 1) then return t end
+        end
+        local top = man.topMostDefinition
+        if type(top) == "table" and type(top.startLevel) == "number" and level >= top.startLevel and level < top.startLevel + (top.range or 1) then
+            return "the topmost definition"
+        end
+        return nil
+    end
+    -- the level of our own (way A, else B), or nil and why not; says how in LP.layerSay
+    local function LayerLevel()
+        local f, man = WorldMapFrame, nil
+        if f and type(f.GetPinFrameLevelsManager) == "function" then
+            local ok, m = pcall(f.GetPinFrameLevelsManager, f)
+            if ok and type(m) == "table" then man = m end
+        end
+        if not man then return nil, "no manager of pin levels (WorldMapFrame:GetPinFrameLevelsManager)" end
+        local defs = type(man.definitions) == "table" and man.definitions or nil
+        local ex = defs and defs[EXPL]
+        if defs and not ex then return nil, EXPL .. " missing in the manager: no type to put the line above (way B needs it too)" end
+        local say
+        if not LP.forceB then
+            if defs and defs[TYPE] then
+                say = (LP.regMan == man) and "registered before with this manager" or "registered before in this manager (not by this probe's call)"
+                LP.regMan = man
+            elseif type(man.InsertFrameLevelAbove) ~= "function" then
+                say = "no InsertFrameLevelAbove in the manager"
+            else
+                local ok, r = pcall(man.InsertFrameLevelAbove, man, TYPE, EXPL)
+                if ok and r ~= false and (not defs or defs[TYPE]) then
+                    LP.regMan = man
+                    say = "registered right above " .. EXPL .. (defs and "" or " (not checked: the manager shows no definitions)")
+                else
+                    say = "InsertFrameLevelAbove failed (" .. (ok and ("gave " .. tostring(r)) or tostring(r)) .. ")"
+                end
+            end
+            if LP.regMan == man then
+                local ok, l = pcall(function() return man:GetValidFrameLevel(TYPE) end)
+                if not (ok and type(l) == "number") then l = defs and defs[TYPE] and defs[TYPE].startLevel end
+                if type(l) == "number" then
+                    return l, ("way A: %s %s - level %d (pins of the types moved up take their new levels when the map places them again: change the map and back)"):format(TYPE, say, l)
+                end
+                say = say .. ", but the manager gives no level for it"
+            end
+        end
+        local why = LP.forceB and "way B forced" or ("way B (" .. say .. ")")
+        if not (ex and type(ex.startLevel) == "number") then return nil, why .. ": no definitions to find a free level in" end
+        local level = ex.startLevel + (ex.range or 1)
+        local held = HeldBy(man, defs, level)
+        if not held then
+            EachPin(function(t, pin) if not held and pin:GetFrameLevel() == level then held = "a pin of " .. t end end)
+        end
+        if held then return nil, ("%s: no free level - %d above the explored areas is held by %s"):format(why, level, held) end
+        return level, ("%s: level %d above the explored areas, no type and no pin on it"):format(why, level)
+    end
+    -- the clickable pin to cut through: shown, taking the mouse, of another kind than the explored areas and
+    -- HereBeDragons' (else one of HereBeDragons'), nearest the middle of the map
+    local function CutPin()
+        local best, bt, bd, hb, ht, hd
+        EachPin(function(t, pin)
+            local x, y = pin.normalizedX, pin.normalizedY
+            if t == EXPL_PIN or type(x) ~= "number" or type(y) ~= "number" then return end
+            if not (pin:IsShown() and pin:IsMouseEnabled()) then return end
+            local d = (x - 0.5) ^ 2 + (y - 0.5) ^ 2
+            if t == HBD_PIN then
+                if not hd or d < hd then hb, ht, hd = pin, t, d end
+            elseif not bd or d < bd then
+                best, bt, bd = pin, t, d
+            end
+        end)
+        if best then return best, bt end
+        return hb, ht
+    end
+    -- the pins of every kind, counted against our frame's level (nil: not drawn): lines for the chat, a head and one a kind
+    local function Inventory(level)
+        local by, names = {}, {}
+        local any = EachPin(function(t, pin)
+            local e = by[t]
+            if not e then
+                e = { n = 0, shown = 0, mouse = 0, below = 0 }
+                by[t] = e
+                names[#names + 1] = t
+            end
+            e.n = e.n + 1
+            local l = pin:GetFrameLevel()
+            if not e.lo or l < e.lo then e.lo = l end
+            if not e.hi or l > e.hi then e.hi = l end
+            if pin:IsShown() then e.shown = e.shown + 1 end
+            if pin:IsMouseEnabled() then e.mouse = e.mouse + 1 end
+            local s = pin:GetFrameStrata()
+            if e.strata == nil then e.strata = s elseif e.strata ~= s then e.strata = "mixed" end
+            if level and l <= level then e.below = e.below + 1 end
+        end)
+        if not any then return { "no pinPools on the world map to count" } end
+        table.sort(names)
+        local parts, under = {}, {}
+        for _, t in ipairs(names) do
+            local e = by[t]
+            local lv = (e.lo == e.hi) and ("level " .. tostring(e.lo)) or ("levels " .. tostring(e.lo) .. "-" .. tostring(e.hi))
+            parts[#parts + 1] = ("  %s %d (shown %d, %s, strata %s, mouse %d%s)"):format(t, e.n, e.shown, lv, tostring(e.strata), e.mouse,
+                level and (", below or level with the line " .. e.below) or "")
+            if level and e.below > 0 and t ~= EXPL_PIN then under[#under + 1] = t end
+        end
+        local head
+        if level and LP.holder then
+            head = ("our frame at level %d, strata %s"):format(LP.holder:GetFrameLevel(), tostring(LP.holder:GetFrameStrata()))
+        else
+            head = "our frame not drawn"
+        end
+        local tail = level and ("; below or level with the line besides the explored areas: " .. (#under > 0 and table.concat(under, ", ") or "none")) or ""
+        table.insert(parts, 1, ("%s; %d kinds of pins%s:"):format(head, #names, tail))
+        return parts
+    end
+    local function HideAll()
+        for _, list in ipairs({ LP.lines, LP.texs, LP.cuts.line, LP.cuts.texture }) do
+            for i = 1, #list do list[i]:Hide() end
+        end
+    end
+    -- a piece: a line where CreateLine gives one, else a texture; LP.lineState says which ("yes", "missing", "gave
+    -- nothing usable")
+    local function NewLine(holder)
+        if type(holder.CreateLine) ~= "function" then LP.lineState = "missing" return nil end
+        local ok, l = pcall(holder.CreateLine, holder, nil, "ARTWORK")
+        if ok and l and l.SetStartPoint and l.SetEndPoint and l.SetThickness then LP.lineState = "yes" return l end
+        LP.lineState = "gave nothing usable"
+        return nil
+    end
+    local function Width() return PX / Zoom() end
+    -- the points as offsets from the canvas' top left (map fractions times its size, y down)
+    local function Place(piece, kind, ax, ay, bx, by, width, alpha)
+        if kind == "line" then
+            piece:SetStartPoint("TOPLEFT", LP.holder, ax, ay)
+            piece:SetEndPoint("TOPLEFT", LP.holder, bx, by)
+            piece:SetThickness(width)
+        else
+            local dx, dy = bx - ax, by - ay
+            piece:ClearAllPoints()
+            piece:SetSize(math.sqrt(dx * dx + dy * dy), width)
+            piece:SetPoint("CENTER", LP.holder, "TOPLEFT", (ax + bx) / 2, (ay + by) / 2)
+            piece:SetRotation(math.atan2(dy, dx))
+        end
+        piece:SetColorTexture(1, 0.82, 0, alpha)
+        piece:Show()
+    end
+    local function Points()
+        if not LP.many then return POINTS end
+        -- 12 rows of 48 points, back and forth over the map: 576 points, 575 pieces
+        local pts = {}
+        for r = 0, 11 do
+            for c = 0, 47 do
+                local f = c / 47
+                if r % 2 == 1 then f = 1 - f end
+                pts[#pts + 1] = { 0.1 + 0.8 * f, 0.1 + 0.8 * r / 11 }
+            end
+        end
+        return pts
+    end
+    -- draws the line on the canvas now; gives the pieces' kind and how many
+    local function Draw()
+        local canvas = Canvas()
+        local holder = LP.holder
+        if not holder then
+            holder = CreateFrame("Frame", nil, canvas)
+            LP.holder = holder
+        elseif holder:GetParent() ~= canvas then
+            holder:SetParent(canvas)
+        end
+        holder:ClearAllPoints()
+        holder:SetAllPoints(canvas)
+        local lo, hi = PinLevels()
+        local base = canvas:GetFrameLevel()
+        local level = base + 1
+        LP.dots, LP.layerSay = nil, nil
+        if LP.layer then
+            local l, say = LayerLevel()
+            LP.layerSay = say
+            if not l then
+                -- back to the dots: nothing of the line drawn
+                HideAll()
+                holder:Hide()
+                LP.dots, LP.kind, LP.n, LP.points, LP.map, LP.w, LP.h, LP.cutPin = true, "dots", 0, 0, MapID(), canvas:GetWidth(), canvas:GetHeight(), nil
+                return "dots", 0
+            end
+            level = l
+        elseif LP.top then
+            level = math.max(hi or base, base) + 10
+        end
+        holder:SetFrameLevel(level)
+        holder:Show()
+        local kind = "texture"
+        if not LP.tex then
+            -- (the client does not change in a session: the line made before is used again)
+            local probe = LP.lines[1] or NewLine(holder)
+            if probe then
+                LP.lines[1], LP.lineState = probe, "yes"
+                kind = "line"
+            end
+        end
+        local pool, other = (kind == "line") and LP.lines or LP.texs, (kind == "line") and LP.texs or LP.lines
+        local pts, w, h, width = Points(), canvas:GetWidth(), canvas:GetHeight(), Width()
+        local n = #pts - 1
+        for i = 1, n do
+            local piece = pool[i]
+            if not piece then
+                piece = (kind == "line") and NewLine(holder) or holder:CreateTexture(nil, "ARTWORK")
+                pool[i] = piece
+            end
+            local a, b = pts[i], pts[i + 1]
+            -- (the three points: the second piece faint, as an estimated stretch is drawn)
+            Place(piece, kind, a[1] * w, -a[2] * h, b[1] * w, -b[2] * h, width, (not LP.many and i == 2) and 0.4 or 1)
+        end
+        for i = n + 1, #pool do pool[i]:Hide() end
+        for i = 1, #other do other[i]:Hide() end
+        -- the cut: across, down and slant through the clickable pin nearest the middle (made after the line's pieces)
+        local cuts, otherCuts = LP.cuts[kind], LP.cuts[(kind == "line") and "texture" or "line"]
+        for i = 1, #otherCuts do otherCuts[i]:Hide() end
+        local nc = 0
+        LP.cutPin, LP.cutTemplate = nil, nil
+        if LP.cut or LP.layer then
+            local pin, t = CutPin()
+            if pin then
+                LP.cutPin, LP.cutTemplate = pin, t
+                local px, py, d = pin.normalizedX * w, -pin.normalizedY * h, CUT / Zoom()
+                local segs = { { px - d, py, px + d, py }, { px, py - d, px, py + d }, { px - d, py - d, px + d, py + d } }
+                for i, s in ipairs(segs) do
+                    local piece = cuts[i]
+                    if not piece then
+                        piece = (kind == "line") and NewLine(holder) or holder:CreateTexture(nil, "ARTWORK")
+                        cuts[i] = piece
+                    end
+                    Place(piece, kind, s[1], s[2], s[3], s[4], width, 1)
+                end
+                nc = #segs
+            end
+        end
+        for i = nc + 1, #cuts do cuts[i]:Hide() end
+        LP.kind, LP.n, LP.nc, LP.points, LP.map, LP.w, LP.h = kind, n, nc, #pts, MapID(), w, h
+        return kind, n
+    end
+    -- the lines of "layer" and "cut": the level's way, the pins counted, the pin cut through
+    local function LayerLines()
+        if LP.layer then
+            ns.Print("mapdiag line layer: " .. tostring(LP.layerSay) .. (LP.dots and " - back to the dots: nothing drawn." or "."))
+        end
+        if LP.layer or LP.cut then
+            for i, t in ipairs(Inventory((not LP.dots) and LP.holder and LP.holder:GetFrameLevel() or nil)) do
+                ns.Print((i == 1) and ("mapdiag line pins: " .. t) or t)
+            end
+        end
+        if LP.dots or not (LP.layer or LP.cut) then return end
+        local pin = LP.cutPin
+        if not pin then
+            ns.Print("mapdiag line cut: no clickable pin on this map - nothing cut.")
+            return
+        end
+        local mouse = pin:IsMouseEnabled()
+        ns.Print(("mapdiag line cut: three pieces (across, down, slant) through a pin of %s at level %d (strata %s, mouse %s, at %.2f, %.2f), our frame at level %d - hover it and click it: it should lie over the line and answer.")
+            :format(tostring(LP.cutTemplate), pin:GetFrameLevel(), tostring(pin:GetFrameStrata()), mouse and "yes" or "no",
+            pin.normalizedX, pin.normalizedY, LP.holder:GetFrameLevel()))
+    end
+    local function Where()
+        local lo, hi, n = PinLevels()
+        local level = LP.holder:GetFrameLevel()
+        local side
+        if not lo then side = "no pins of HereBeDragons on the map to compare"
+        elseif level < lo then side = "below the pins"
+        elseif level > hi then side = "over the pins"
+        else side = "among the pins" end
+        return ("our frame at level %d, the map's pins (all addons) %s-%s in %d: %s"):format(level, tostring(lo or "-"), tostring(hi or "-"), n, side)
+    end
+    local function Report(ms)
+        local how = (LP.kind == "line") and "lines (CreateLine)" or "a turned texture each"
+        ns.Print(("mapdiag line: CreateLine: %s - %d pieces over %d points as %s, drawn in %.2f ms; map %s, canvas %d x %d, zoom %.2f, width %d px (%.2f in the canvas); %s.")
+            :format((LP.lineState == "yes") and "yes" or ("no (" .. tostring(LP.lineState or "not tried: tex") .. ")"), LP.n, LP.points, how, ms,
+            tostring(LP.map), LP.w, LP.h, Zoom(), PX, Width(), Where()))
+    end
+    local function Hooks()
+        if LP.hooked or not (WorldMapFrame and hooksecurefunc) then return end
+        LP.hooked = true
+        if WorldMapFrame.OnMapChanged then
+            hooksecurefunc(WorldMapFrame, "OnMapChanged", function()
+                if not LP.on or not LP.holder then return end
+                local was, now = LP.map, MapID()
+                if was == now then return end
+                local canvas = Canvas()
+                local inCanvas = LP.holder:GetParent() == canvas
+                local shown = LP.holder:IsShown()
+                local t0 = debugprofilestop()
+                Draw()
+                ns.Print(("mapdiag line: map %s -> %s: our frame %s (%s), canvas now %d x %d; drawn anew for this map in %.2f ms.")
+                    :format(tostring(was), tostring(now), inCanvas and "still in the canvas" or "no longer in the canvas",
+                    shown and "shown" or "hidden", LP.w, LP.h, debugprofilestop() - t0))
+                LayerLines()
+            end)
+        end
+        if WorldMapFrame.OnCanvasScaleChanged then
+            hooksecurefunc(WorldMapFrame, "OnCanvasScaleChanged", function()
+                if not LP.on or not LP.holder then return end
+                local t0, width = debugprofilestop(), Width()
+                local pool = (LP.kind == "line") and LP.lines or LP.texs
+                for i = 1, LP.n or 0 do
+                    local piece = pool[i]
+                    if piece then
+                        if LP.kind == "line" then piece:SetThickness(width) else piece:SetHeight(width) end
+                    end
+                end
+                local cuts = LP.cuts[LP.kind]
+                for i = 1, (cuts and LP.nc) or 0 do
+                    if LP.kind == "line" then cuts[i]:SetThickness(width) else cuts[i]:SetHeight(width) end
+                end
+                local ms = debugprofilestop() - t0
+                LP.zooms = LP.zooms + 1
+                if ms > LP.zoomMax then LP.zoomMax = ms end
+            end)
+        end
+    end
+    local function Off()
+        LP.on = false
+        if LP.holder then LP.holder:Hide() end
+    end
+    -- words: "line" and its own ones (tex, top, many / off / status); quiet: no line in chat (/gcr mapdiag off, tests)
+    return function(words, quiet)
+        local w2 = words[2]
+        if w2 == "off" and #words == 2 then
+            Off()
+            if not quiet then ns.Print("mapdiag line off: the test line is gone.") end
+            return
+        end
+        if w2 == "status" and #words == 2 then
+            if not (LP.on and LP.holder) then
+                ns.Print("mapdiag line: no test line - /gcr mapdiag line draws one.")
+                return
+            end
+            ns.Print(("mapdiag line status: %d pieces as %s on map %s, zooms %d (width set anew in at most %.3f ms), %s; the frame %s.")
+                :format(LP.n, LP.kind, tostring(LP.map), LP.zooms, LP.zoomMax, Where(), LP.holder:IsVisible() and "visible" or "not visible (map closed?)"))
+            return
+        end
+        local opts = {}
+        local WORDS = { tex = true, top = true, many = true, layer = true, b = true, cut = true, fresh = true }
+        for i = 2, #words do
+            local o = words[i]
+            if not WORDS[o] then
+                ns.Print("mapdiag line: unknown word '" .. tostring(o) .. "' - /gcr mapdiag line [tex] [top] [many] [layer [b]] [cut] [fresh], line status, line off.")
+                return
+            end
+            opts[o] = true
+        end
+        if opts.b and not opts.layer then
+            ns.Print("mapdiag line: 'b' (way B forced) goes with 'layer' - /gcr mapdiag line layer b.")
+            return
+        end
+        if not (WorldMapFrame and WorldMapFrame:IsShown()) then
+            ns.Print("mapdiag line: the world map is closed - open it on a zone, then /gcr mapdiag line again.")
+            return
+        end
+        LP.tex, LP.top, LP.many = opts.tex, opts.top and not opts.layer, opts.many
+        LP.layer, LP.forceB, LP.cut = opts.layer, opts.b, opts.cut
+        if LP.tex then LP.lineState = nil end
+        if opts.fresh then
+            -- new pieces for this drawing: the ones made before hidden and let go
+            HideAll()
+            LP.lines, LP.texs, LP.cuts = {}, {}, { line = {}, texture = {} }
+        end
+        Hooks()
+        LP.on = true
+        local t0 = debugprofilestop()
+        Draw()
+        local ms = debugprofilestop() - t0
+        if LP.dots then
+            LayerLines()
+            ns.Print("mapdiag line: /gcr mapdiag line layer b forces way B, /gcr mapdiag line (without layer) draws at the canvas' level + 1; /gcr mapdiag line off.")
+            return
+        end
+        Report(ms)
+        LayerLines()
+        if opts.fresh then ns.Print("mapdiag line fresh: new pieces of line for this drawing (the ones made before hidden).") end
+        if LP.many then
+            -- the same pieces placed again (a redraw of the line as it will be at a change of the map), and the width
+            -- set anew on all of them (as at a zoom)
+            local t1 = debugprofilestop()
+            Draw()
+            local again = debugprofilestop() - t1
+            local t2, width = debugprofilestop(), Width()
+            local pool = (LP.kind == "line") and LP.lines or LP.texs
+            for i = 1, LP.n do
+                if LP.kind == "line" then pool[i]:SetThickness(width) else pool[i]:SetHeight(width) end
+            end
+            ns.Print(("mapdiag line many: %d pieces placed again in %.2f ms, their width set anew in %.3f ms (the first drawing above: made and placed)."):format(LP.n, again, debugprofilestop() - t2))
+        end
+        ns.Print("mapdiag line: change the map or zoom - a line in chat says what happened; /gcr mapdiag line status, /gcr mapdiag line off.")
+    end
+end)()
 -- (/gcr perf on: the event scripts above, measured while it is on)
 modWatch:SetScript("OnEvent", Wrap("Pins", modWatch:GetScript("OnEvent")))
 loader:SetScript("OnEvent", Wrap("Pins", loader:GetScript("OnEvent")))
