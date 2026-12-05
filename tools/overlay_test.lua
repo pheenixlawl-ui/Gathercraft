@@ -1,0 +1,1483 @@
+-- (0.2.8-linie3) The tests of the overlay line on the world map (RouteOverlay.lua), one part a smoke step. The contract
+-- is the concept "Overlay-Linie auf der Weltkarte", Fassung 1.5 (02-Uebergabe/2026-12-05_claude-code_konzept_overlay-
+-- linie_fassung1-5.md); the parts follow its acceptance (section 8) and its cases V2.8 and V4.6.
+--   The map here is a mock of its own, after Blizzard's code of Classic Era (Blizzard_MapCanvas): the manager of pin
+--   levels (MapCanvas_PinFrameLevelsManager.lua, as it is), the pools of pins with their active sets, AcquirePin (the
+--   pool, pin.pinTemplate, Show, OnAcquired, the level applied), ReapplyPinFrameLevels, a scroll container with its
+--   largest zoom. Lines (CreateLine) keep their anchors, width, colour.
+--   Every frame is checked at what is to be seen: the lines shown (their frames shown) with their anchors, the
+--   HereBeDragons dots of each group, no piece of an old series, a group never in two looks, no piece over 1 pixel.
+--   The clock is the test's own (each call to the map costs what the part says) - the real one where a part says so.
+local floor, sqrt, max, min, abs = math.floor, math.sqrt, math.max, math.min, math.abs
+
+-- Blizzard's MapCanvasPinFrameLevelsManagerMixin (Classic Era), as it is
+local function NewManager()
+    local MAX_FRAME_LEVEL, MIN_FRAME_LEVEL = 9000, 0
+    local m = { inserts = 0 }
+    m.definitions = { PIN_FRAME_LEVEL_DEFAULT = { startLevel = 2000, range = 1 } }
+    m.topMostDefinition = m.definitions.PIN_FRAME_LEVEL_DEFAULT
+    m.minLevel, m.maxLevel = 2000, 2000
+    function m:AddDefinition(t, range, targetLevel, comparisonMod)
+        if targetLevel > self:GetFrameLevelStart("PIN_FRAME_LEVEL_DEFAULT") then
+            if self.maxLevel + range > MAX_FRAME_LEVEL then return false end
+            for _, d in pairs(self.definitions) do
+                if d.startLevel > targetLevel + comparisonMod then d.startLevel = d.startLevel + range end
+            end
+            self.maxLevel = self.maxLevel + range
+        else
+            if self.minLevel - range < MIN_FRAME_LEVEL then return false end
+            for _, d in pairs(self.definitions) do
+                if d.startLevel < targetLevel + comparisonMod then d.startLevel = d.startLevel - range end
+            end
+            self.minLevel = self.minLevel - range
+        end
+        self.definitions[t] = { startLevel = targetLevel, range = range }
+        if self.topMostDefinition.startLevel < targetLevel then self.topMostDefinition = self.definitions[t] end
+        return true
+    end
+    function m:AddFrameLevel(t, range)
+        if self.definitions[t] or t == "PIN_FRAME_LEVEL_TOPMOST" then return false end
+        return self:AddDefinition(t, range or 1, self.maxLevel + 1, 0)
+    end
+    function m:InsertFrameLevelAbove(t, rel, range)
+        local r = self.definitions[rel]
+        if not r or self.definitions[t] or t == "PIN_FRAME_LEVEL_TOPMOST" then return false end
+        range = range or 1
+        local target, mod
+        if r.startLevel < self:GetFrameLevelStart("PIN_FRAME_LEVEL_DEFAULT") then
+            target, mod = r.startLevel + r.range - range, range - r.range + 1
+        else
+            target, mod = r.startLevel + r.range, -1
+        end
+        local ok = self:AddDefinition(t, range, target, mod)
+        if ok then self.inserts = self.inserts + 1 end
+        return ok
+    end
+    function m:InsertFrameLevelBelow(t, rel, range)
+        local r = self.definitions[rel]
+        if not r or self.definitions[t] or t == "PIN_FRAME_LEVEL_TOPMOST" then return false end
+        range = range or 1
+        local target, mod
+        if r.startLevel <= self:GetFrameLevelStart("PIN_FRAME_LEVEL_DEFAULT") then
+            target, mod = r.startLevel - range, range
+        else
+            target, mod = r.startLevel, -1
+        end
+        return self:AddDefinition(t, range, target, mod)
+    end
+    function m:SetOverride(t, o)
+        local d = self.definitions[t]
+        if not d or not self.definitions[o] or d.overrideType == o then return false end
+        d.overrideType = o
+        return true
+    end
+    function m:ClearOverride(t)
+        local d = self.definitions[t]
+        if not d or not d.overrideType then return false end
+        d.overrideType = nil
+        return true
+    end
+    function m:GetFrameLevelStart(t)
+        local d = self.definitions[t] or self.definitions.PIN_FRAME_LEVEL_DEFAULT
+        if d.overrideType then d = self.definitions[d.overrideType] end
+        return d.startLevel
+    end
+    function m:GetValidFrameLevel(t, index)
+        local d
+        if t == "PIN_FRAME_LEVEL_TOPMOST" then d = self.topMostDefinition
+        else
+            d = self.definitions[t] or self.definitions.PIN_FRAME_LEVEL_DEFAULT
+            if d.overrideType then d = self.definitions[d.overrideType] end
+        end
+        return d.startLevel + max(1, min(index or 1, d.range)) - 1
+    end
+    return m
+end
+-- the types in the order Forever's map has them (the inventory of 04.12.: exploration 2002, the Plunderstorm circle
+-- 2003, fog 2006, quest blob 2007, scenario blob 2008, highlight 2009, HereBeDragons 2023, quest pins 2740-, group
+-- members 2920) and in Blizzard's order of Classic Era's world map
+local FOREVER = { { "PIN_FRAME_LEVEL_EVENT_OVERLAY" }, { "PIN_FRAME_LEVEL_MAP_EXPLORATION" }, { "PIN_FRAME_LEVEL_PLUNDERSTORM_CIRCLE" },
+    { "PIN_FRAME_LEVEL_FLIGHT_POINT_LINE" }, { "PIN_FRAME_LEVEL_DIG_SITE" }, { "PIN_FRAME_LEVEL_FOG_OF_WAR" }, { "PIN_FRAME_LEVEL_QUEST_BLOB" },
+    { "PIN_FRAME_LEVEL_SCENARIO_BLOB" }, { "PIN_FRAME_LEVEL_MAP_HIGHLIGHT" }, { "PIN_FRAME_LEVEL_DUNGEON_ENTRANCE" }, { "PIN_FRAME_LEVEL_BATTLEFIELD_FLAG" },
+    { "PIN_FRAME_LEVEL_FLIGHT_POINT" }, { "PIN_FRAME_LEVEL_AREA_POI" }, { "PIN_FRAME_LEVEL_VIGNETTE", 200 }, { "PIN_FRAME_LEVEL_HBD" },
+    { "PIN_FRAME_LEVEL_QUEST_PIN", 180 }, { "PIN_FRAME_LEVEL_GROUP_MEMBER" } }
+local BLIZZARD = { { "PIN_FRAME_LEVEL_MAP_EXPLORATION" }, { "PIN_FRAME_LEVEL_EVENT_OVERLAY" }, { "PIN_FRAME_LEVEL_GOSSIP" },
+    { "PIN_FRAME_LEVEL_FOG_OF_WAR" }, { "PIN_FRAME_LEVEL_QUEST_BLOB" }, { "PIN_FRAME_LEVEL_SCENARIO_BLOB" }, { "PIN_FRAME_LEVEL_MAP_HIGHLIGHT" },
+    { "PIN_FRAME_LEVEL_DUNGEON_ENTRANCE" }, { "PIN_FRAME_LEVEL_FLIGHT_POINT" }, { "PIN_FRAME_LEVEL_AREA_POI" }, { "PIN_FRAME_LEVEL_QUEST_PIN", 200 },
+    { "PIN_FRAME_LEVEL_GROUP_MEMBER" } }
+local SURFACE_TYPES = { PIN_FRAME_LEVEL_MAP_EXPLORATION = "MapExplorationPinTemplate", PIN_FRAME_LEVEL_FOG_OF_WAR = "FogOfWarPinTemplate",
+    PIN_FRAME_LEVEL_QUEST_BLOB = "QuestBlobPinTemplate", PIN_FRAME_LEVEL_SCENARIO_BLOB = "ScenarioBlobPinTemplate",
+    PIN_FRAME_LEVEL_MAP_HIGHLIGHT = "MapHighlightPinTemplate" }
+local function Manager(order)
+    local m = NewManager()
+    for _, t in ipairs(order) do m:AddFrameLevel(t[1], t[2]) end
+    return m
+end
+
+return function(part, H)
+    local ns, methods, slash, log, fire, advance, note = H.ns, H.methods, H.slash, H.log, H.fire, H.advance, H.note
+    local O = ns.RouteOverlay
+    assert(O and ns.MapLineLevel, "no overlay line (RouteOverlay.lua: ns.RouteOverlay, ns.MapLineLevel)")
+    local RR = ns.RouteRound
+    local REF = { route = "GathercraftRoute", head = "GathercraftRouteHead", ways = "GathercraftRouteWays" }
+    local LINES = _G.GC_OV_LINES or {}
+    _G.GC_OV_LINES = LINES
+
+    -------------------------------------------------------------------------------------------------------------------
+    -- the environment of a part: the map, its manager, its pools, the clock, the frames
+    -------------------------------------------------------------------------------------------------------------------
+    local env = { T = 7000000, clk = 0, fake = true, open = true, map = 1400, W = 5000, Hh = 3333, scale = 1, ui = 1, physH = 768,
+        maxZoom = 1, minZoom = 1, cost = { line = 0, hide = 0, level = 0, copy = 0, tick = 0, profile = nil }, calls = 0, frameSums = {} }
+    _G.GC_OV_ENV = env
+    local W = WorldMapFrame
+    local FIELDS = { "GetCanvas", "GetCanvasScale", "GetMapID", "GetPinFrameLevelsManager", "pinPools", "AcquirePin", "ReapplyPinFrameLevels",
+        "OnMapChanged", "OnCanvasScaleChanged", "OnCanvasSizeChanged", "ScrollContainer", "IsShown", "RemovePin" }
+    local keep = { fields = {}, getTime = GetTime, dps = debugprofilestop, phys = GetPhysicalScreenSize, line = methods.CreateLine,
+        color = methods.SetColorTexture, all = methods.SetAllPoints, wheel = methods.EnableMouseWheel, setLevel = methods.SetFrameLevel,
+        off = ns.db.routeOverlayOff, redraw = ns.RedrawRouteLine }
+    for _, k in ipairs(FIELDS) do keep.fields[k] = rawget(W, k) end
+    local function Spend(ms) if env.fake then env.clk = env.clk + ms end end
+    -- the real clock: QueryPerformanceCounter where the runner has it (os.clock is 1 ms on Windows)
+    local Real = keep.dps
+    do
+        local okFfi, ffi = pcall(require, "ffi")
+        if okFfi then
+            pcall(ffi.cdef, "int QueryPerformanceCounter(int64_t *c); int QueryPerformanceFrequency(int64_t *f);")
+            local c, f = ffi.new("int64_t[1]"), ffi.new("int64_t[1]")
+            if pcall(function() return ffi.C.QueryPerformanceFrequency(f) end) and tonumber(f[0]) > 0 then
+                local freq = tonumber(f[0])
+                Real = function() ffi.C.QueryPerformanceCounter(c) return tonumber(c[0]) * 1000 / freq end
+                env.qpc = true
+            end
+        end
+    end
+    debugprofilestop = function()
+        if env.fake then env.clk = env.clk + env.cost.tick return env.clk end
+        return Real()
+    end
+    GetTime = function() return env.T end
+    GetPhysicalScreenSize = function() return 1920, env.physH end
+    -- a piece of line: its anchors, width, colour; each call to it costs env.cost.line (or the profile's cost)
+    local function Call()
+        env.calls = env.calls + 1
+        local p = env.cost.profile
+        Spend(p and p(env.calls) or env.cost.line)
+    end
+    -- (a line made in an earlier part is used again by the overlay: its calls go to the part now - GC_OV_CALL/HIDE)
+    GC_OV_CALL = Call
+    GC_OV_HIDE = function() Spend(env.cost.hide) end
+    methods.CreateLine = function(self, _, layer)
+        local o = H.newObject("Line", nil, self)
+        -- (the anchors kept in one table each: the game makes no garbage here, the garbage checks count the overlay's)
+        o.SetStartPoint = function(s, at, rel, x, y)
+            GC_OV_CALL()
+            local t = s.__start or {}
+            t.at, t.rel, t.x, t.y = at, rel, x, y
+            s.__start = t
+        end
+        o.SetEndPoint = function(s, at, rel, x, y)
+            local t = s.__stop or {}
+            t.at, t.rel, t.x, t.y = at, rel, x, y
+            s.__stop = t
+        end
+        o.SetThickness = function(s, w) s.__thick = w end
+        o.SetColorTexture = function(s, r, g, b, a) s.__rgba = { r, g, b, a } end
+        o.Hide = function(s) GC_OV_HIDE() methods.Hide(s) end
+        o.ClearAllPoints = function(s) s.__start, s.__stop = nil, nil end
+        LINES[#LINES + 1] = o
+        env.made = (env.made or 0) + 1
+        return o
+    end
+    methods.SetAllPoints = function(s, rel) s.__all = rel end
+    methods.EnableMouseWheel = function(s, on) s.__wheel = on and true or false end
+    -- (a child frame of a parent on another level: the game places a frame of its own level - the mock's SetFrameLevel
+    -- as it is; env.childPlus: a frame below the holder gets its parent's level + 1 at the least)
+    methods.SetFrameLevel = function(s, l)
+        if env.childPlus and O.holder and s:GetParent() == O.holder then l = max(l, O.holder:GetFrameLevel() + 1) end
+        s.__level = l
+    end
+    local canvas = CreateFrame("Frame", nil, W)
+    canvas:SetSize(env.W, env.Hh) canvas:SetFrameLevel(3) canvas:Show()
+    canvas.GetEffectiveScale = function() return env.ui * env.scale end
+    env.canvas = canvas
+    W.GetCanvas = function() return canvas end
+    W.GetCanvasScale = function() return env.scale end
+    W.GetMapID = function() return env.map end
+    W.IsShown = function() return env.open end
+    W.ScrollContainer = { Child = canvas, GetScaleForMaxZoom = function() return env.maxZoom end, GetScaleForMinZoom = function() return env.minZoom end }
+    local man = Manager(FOREVER)
+    env.man = man
+    W.GetPinFrameLevelsManager = function() return env.man end
+    -- the pools: each template's active set as Blizzard's pools keep it (activeObjects[pin] = true); env.slow[tpl]: a pool
+    -- whose active set is read only through EnumerateActive, each entry costing env.cost.copy (the dear copy, R4-M2)
+    W.pinPools = {}
+    env.slow = {}
+    local function Pool(tpl)
+        local pool = W.pinPools[tpl]
+        if pool then return pool end
+        if env.slow[tpl] then
+            -- (the active set read only through EnumerateActive, in the order the pins came, each entry env.cost.copy)
+            local act = {}
+            pool = { act = act, order = {} }
+            function pool:EnumerateActive()
+                local i, order = 0, self.order
+                return function()
+                    repeat i = i + 1 until order[i] == nil or act[order[i]]
+                    if order[i] ~= nil then Spend(env.cost.copy) end
+                    return order[i]
+                end
+            end
+        else
+            pool = { activeObjects = {} }
+            pool.act = pool.activeObjects
+            function pool:EnumerateActive() return pairs(self.activeObjects) end
+        end
+        pool.free = {}
+        function pool:Acquire()
+            local pin = table.remove(self.free)
+            local new = false
+            if not pin then
+                pin = CreateFrame("Frame", nil, canvas)
+                pin.GetFrameLevel = function(s) Spend(env.cost.level) return s.__level or 1 end
+                pin:EnableMouse(false)
+                new = true
+            end
+            self.act[pin] = true
+            if self.order then self.order[#self.order + 1] = pin end
+            return pin, new
+        end
+        function pool:Release(pin)
+            self.act[pin] = nil
+            pin:Hide()
+            self.free[#self.free + 1] = pin
+            if self.order then for i = #self.order, 1, -1 do if self.order[i] == pin then table.remove(self.order, i) end end end
+        end
+        W.pinPools[tpl] = pool
+        return pool
+    end
+    -- AcquirePin as Blizzard's: the pool, pin.pinTemplate, Show, OnAcquired (its level type), the level applied
+    env.acquire = function(self, tpl, levelType, level)
+        local pin = Pool(tpl):Acquire()
+        pin.pinTemplate, pin.owningMap = tpl, self
+        pin:Show()
+        pin.levelType = levelType
+        pin.ApplyFrameLevel = function(p) p:SetFrameLevel(env.man:GetValidFrameLevel(p.levelType or "PIN_FRAME_LEVEL_DEFAULT")) end
+        pin:ApplyFrameLevel()
+        if level then pin:SetFrameLevel(level) end -- (an addon that sets its pin's level by hand)
+        return pin
+    end
+    W.AcquirePin = env.acquire
+    W.RemovePin = function(self, pin) W.pinPools[pin.pinTemplate]:Release(pin) end
+    W.ReapplyPinFrameLevels = function(self)
+        for _, pool in pairs(W.pinPools) do for pin in pairs(pool.act) do pin:ApplyFrameLevel() end end
+    end
+    W.OnMapChanged = function() end
+    W.OnCanvasScaleChanged = function() end
+    W.OnCanvasSizeChanged = function() end
+    ns.db.routeOverlayOff = nil
+    ns.RedrawRouteLine = function() env.redraws = (env.redraws or 0) + 1 end
+
+    local function Restore()
+        for _, k in ipairs(FIELDS) do rawset(W, k, keep.fields[k]) end
+        GetTime, debugprofilestop, GetPhysicalScreenSize = keep.getTime, keep.dps, keep.phys
+        methods.CreateLine, methods.SetColorTexture, methods.SetAllPoints = keep.line, keep.color, keep.all
+        methods.EnableMouseWheel, methods.SetFrameLevel = keep.wheel, keep.setLevel
+        ns.db.routeOverlayOff = keep.off
+        ns.RedrawRouteLine = keep.redraw
+        GC_OV_CALL, GC_OV_HIDE = function() end, function() end
+    end
+    -- the overlay as after a login: nothing drawn, every old piece given back, the counts anew
+    local function Reset()
+        O.ClearAll()
+        O.Closed()
+        for _, n in ipairs(O.ORDER) do O.Work(O.groups[n], nil) end
+        O.stats, O.needRedraw, O.widthJob, O.levelDirty, O.prioHidden = {}, nil, nil, nil, false
+        RR.workFrame, RR.workSpent, RR.workBegun, RR.costMax = nil, 0, false, 0
+    end
+
+    -------------------------------------------------------------------------------------------------------------------
+    -- what is to be seen
+    -------------------------------------------------------------------------------------------------------------------
+    local function ToCanvas(wx, wy) return (wx - (env.map - 1400) * 6000) / 5000 * canvas:GetWidth(), -(wy / 3333) * canvas:GetHeight() end
+    local function K() return env.ui * env.scale * env.physH / 768 end
+    local function Visible(name)
+        local out = {}
+        if not env.open then return out end
+        for _, o in ipairs(LINES) do
+            if o.gcOwner == name and o:IsShown() and o:IsVisible() then out[#out + 1] = o end
+        end
+        return out
+    end
+    local function Dots(name)
+        local n = 0
+        for _ in pairs(HBD_WORLD.reg[REF[name]] or {}) do n = n + 1 end
+        return n
+    end
+    local function Count(name)
+        local n = 0
+        for _, o in ipairs(LINES) do if o.gcOwner == name then n = n + 1 end end
+        return n
+    end
+    local function PieceOf(g, o)
+        for i, x in ipairs(g.objs) do if x == o then return g.pieces[i], i end end
+    end
+    local function Near(a, b, eps) return abs(a - b) <= (eps or 1e-6) end
+    local stat = { frames = 0, worstPx = 0, frameMax = 0, lineFrames = 0 }
+    -- every frame: no piece of an old series, one look per group, every shown piece within a pixel (at its anchors)
+    local function Check(where)
+        where = where or ""
+        local k = K()
+        for _, name in ipairs(O.ORDER) do
+            local g = O.groups[name]
+            local vis = Visible(name)
+            if #vis > 0 then
+                assert(Dots(name) == 0, where .. ": " .. name .. " shown as line and as " .. Dots(name) .. " dots")
+                assert(O.view and not O.view.dots, where .. ": " .. name .. " shown as line in a view on the dots")
+            end
+            for _, o in ipairs(vis) do
+                assert(o.gcSerial == g.serial, where .. ": a piece of an old series of " .. name .. " shown (" .. tostring(o.gcSerial) .. " / " .. g.serial .. ")")
+                local p = PieceOf(g, o)
+                assert(p, where .. ": a piece of " .. name .. " shown that is not its series'")
+                local s, e = o.__start, o.__stop
+                assert(s and e, where .. ": a piece of " .. name .. " shown without its anchors")
+                if name == "ways" and g.pts then
+                    local rest = g.rec and g.rec.rest or -math.huge
+                    assert(p.a1 > rest + 1e-9, where .. ": a piece of the way shown that ends at " .. p.a1 .. ", behind the rest " .. rest)
+                    for i = p.i0 + 1, p.i1 - 1 do
+                        local q = g.pts[i]
+                        if q.arc > rest then
+                            local d = O.SegDist(q.x, q.y, s.x, s.y, e.x, e.y) * k
+                            if d > stat.worstPx then stat.worstPx = d end
+                            assert(d <= 1 + 1e-6, where .. (": a point of the way %.3f px from its piece shown"):format(d))
+                        end
+                    end
+                    if p.a0 < rest then
+                        local wx, wy = O.WaysAt(g.data.way.points, rest)
+                        local x, y = ToCanvas(wx, wy)
+                        assert(Near(s.x, x, 1e-6) and Near(s.y, y, 1e-6), where .. ": the cut piece of the way does not begin at the rest")
+                    else
+                        assert(Near(s.x, p.ax) and Near(s.y, p.ay), where .. ": a piece of the way shown at another start")
+                    end
+                else
+                    assert(Near(s.x, p.ax) and Near(s.y, p.ay) and Near(e.x, p.bx) and Near(e.y, p.by), where .. ": a piece of " .. name .. " shown at other anchors")
+                end
+                assert(o.__thick and o.__thick > 0, where .. ": a piece without its width")
+            end
+            if #vis > 0 then
+                assert(g.e * k <= 1 + 1e-9, where .. (": %s's error %.3f px at the zoom now"):format(name, g.e * k))
+                stat.lineFrames = stat.lineFrames + 1
+            end
+            assert(g.made <= O.SHARE[name], where .. ": " .. name .. " made " .. g.made .. " lines, over its share")
+        end
+        local all = 0
+        for _, n in ipairs(O.ORDER) do all = all + O.groups[n].made end
+        assert(all <= 1500, where .. ": " .. all .. " lines made")
+        if env.fake then
+            assert(RR.workSpent <= RR.BUDGET + 1e-9, where .. (": the frame's account %.3f ms"):format(RR.workSpent))
+        end
+        if RR.workSpent > stat.frameMax then stat.frameMax = RR.workSpent end
+        stat.frames = stat.frames + 1
+    end
+    -- one frame: what happens before our step (fn), our step (as the driver calls it), the check
+    local function Frame(fn, where)
+        env.T = env.T + 1 / 60
+        if fn then fn() end
+        if env.open then O.Step() end
+        Check(where)
+    end
+    local function Frames(n, fn, where)
+        for i = 1, n do Frame(fn and function() fn(i) end, (where or "frame") .. " " .. i) end
+    end
+    local function Until(cond, limit, fn, where)
+        for i = 1, limit or 600 do
+            if cond() then return i - 1 end
+            Frame(fn and function() fn(i) end, (where or "until") .. " " .. i)
+        end
+        assert(cond(), (where or "until") .. ": not reached in " .. (limit or 600) .. " frames")
+        return limit
+    end
+    local function Close() env.open = false O.Closed() Check("closed") end
+    local function Open(takes)
+        env.open = true
+        env.T = env.T + 1 / 60
+        -- (Route.lua's redraw at the map's OnShow: every group handed again)
+        for _, t in ipairs(takes or {}) do O.Take(t[1], t[2]) end
+        if not takes then O.EnsureView() end
+        Check("opened")
+    end
+    local function Said(fn, ...)
+        local mark = #log
+        fn()
+        local out = {}
+        for i = mark + 1, #log do out[#out + 1] = log[i] end
+        out = table.concat(out, "\n")
+        for _, w in ipairs({ ... }) do assert(out:find(w, 1, true), "no '" .. w .. "' in: " .. out) end
+        return out
+    end
+    local function Status(...)
+        local out = table.concat(O.StatusLines(), "\n")
+        for _, w in ipairs({ ... }) do assert(out:find(w, 1, true), "status: no '" .. w .. "' in: " .. out) end
+        return out
+    end
+
+    -------------------------------------------------------------------------------------------------------------------
+    -- data as Route.lua hands it
+    -------------------------------------------------------------------------------------------------------------------
+    local RGB = { 0.2, 0.8, 1 }
+    -- a route over n connections: n + 1 targets in a zig-zag over the map (world yards on map 1400)
+    local function Route(n, shift)
+        local pts = {}
+        for i = 1, n + 1 do
+            local row = floor((i - 1) / 40)
+            local col = (i - 1) % 40
+            if row % 2 == 1 then col = 39 - col end
+            pts[i] = { wx = 100 + col * 120 + (shift or 0), wy = 100 + row * 50 + (i % 3) * 7 }
+        end
+        return { points = pts, instance = 1, rgb = RGB, size = 4, style = "line", alpha = 0.9 }
+    end
+    local function Head(px, py, tx, ty) return { px = px, py = py, tx = tx, ty = ty, instance = 1, rgb = RGB, size = 4, style = "line", alpha = 0.9 } end
+    -- a way of S1 from world points (yards); opts: pos, seg, pub, srev, style {a, b}
+    local function Way(pts, opts)
+        opts = opts or {}
+        local b = { n = #pts, wx = {}, wy = {}, cum = { 0 } }
+        for i, p in ipairs(pts) do
+            b.wx[i], b.wy[i] = p[1], p[2]
+            if i > 1 then b.cum[i] = b.cum[i - 1] + sqrt((p[1] - pts[i - 1][1]) ^ 2 + (p[2] - pts[i - 1][2]) ^ 2) end
+        end
+        b.len = b.cum[b.n]
+        local st = { a = {}, b = {}, n = 0 }
+        for _, r in ipairs(opts.pale or {}) do st.n = st.n + 1 st.a[st.n], st.b[st.n] = r[1], r[2] end
+        local way = { points = b, style = st, pos = opts.pos or 0, seg = opts.seg or 1, pub = opts.pub or 1, srev = opts.srev or 1 }
+        return { way = way, near = 4, instance = 1, rgb = RGB, size = 4, style = "line", alpha = 0.9, pale = 0.35 }
+    end
+    local function Ser(name) return O.groups[name].serial end
+    local function Shown(name) return #Visible(name) end
+    local function Ret(name) local n = 0 for _, r in ipairs(O.groups[name].returns) do n = n + #r.list - r.i + 1 end return n end
+
+    local ok, err = pcall(function()
+        Reset()
+        -- the level registered with this part's manager first (as at the login)
+        if part ~= "level" then assert(ns.MapLineLevel(W), "no level") end
+        if part == "time" then jit.off() end
+
+        ---------------------------------------------------------------------------------------------------------------
+        if part == "level" then
+            -- V1.1/V1.2: each case apart, its own words; V1.3 at the login; V1.6 the holder and every group frame at L,
+            -- L_draw read back; V1.8 no mouse
+            local function Case(m, want, what)
+                env.man = m
+                Reset()
+                local l, case = ns.MapLineLevel(W)
+                assert(case == want, what .. ": the case " .. tostring(case) .. ", want " .. want)
+                return l
+            end
+            env.man = nil
+            local l, case = ns.MapLineLevel(W)
+            assert(not l and case == "nomanager", "no manager: " .. tostring(case))
+            assert(O.Take("route", Route(3)) == "dots", "no manager: not the dots")
+            Status("method missing: no GetPinFrameLevelsManager")
+            local m = Manager(FOREVER)
+            m.InsertFrameLevelAbove = nil
+            Case(m, "nomethod", "no InsertFrameLevelAbove")
+            assert(O.Take("route", Route(3)) == "dots", "no method: not the dots")
+            Status("no InsertFrameLevelAbove")
+            m = Manager({ { "PIN_FRAME_LEVEL_MAP_EXPLORATION" }, { "PIN_FRAME_LEVEL_QUEST_PIN" } })
+            Case(m, "noanchor", "no highlight")
+            assert(m.GetValidFrameLevel(m, "PIN_FRAME_LEVEL_MAP_HIGHLIGHT") == 2000, "the mock's manager is not the game's")
+            assert(O.Take("route", Route(3)) == "dots" and not m.definitions[O.TYPE], "no highlight: drew or inserted")
+            Status("PIN_FRAME_LEVEL_MAP_HIGHLIGHT missing")
+            m = Manager(FOREVER)
+            m.maxLevel = 9000 -- (no room left above: the game's insert gives false)
+            Case(m, "failed", "insert false")
+            assert(O.Take("route", Route(3)) == "dots", "insert false: not the dots")
+            Status("InsertFrameLevelAbove gave false")
+            m = Manager(FOREVER)
+            m:AddFrameLevel(O.TYPE)
+            local theirs = m.definitions[O.TYPE].startLevel
+            Case(m, "taken", "taken")
+            assert(O.Take("route", Route(3)) == "dots" and m.definitions[O.TYPE].startLevel == theirs and m.inserts == 0, "taken: not the dots, or used")
+            Status("taken, not by us")
+            -- registered: right above the highlight (Forever's 2009 -> 2010), above every surface, below every symbol
+            for _, order in ipairs({ FOREVER, BLIZZARD }) do
+                m = Manager(order)
+                local hl = m.definitions.PIN_FRAME_LEVEL_MAP_HIGHLIGHT.startLevel
+                l = Case(m, "registered", "registered")
+                assert(l == hl + 1 and m.inserts == 1, "not right above the highlight: " .. tostring(l) .. " / " .. hl)
+                if order == FOREVER then assert(l == 2010, "Forever: not 2010 but " .. l) end
+                for t, d in pairs(m.definitions) do
+                    if SURFACE_TYPES[t] then assert(d.startLevel < l, t .. " not below the line")
+                    elseif t ~= O.TYPE and t ~= "PIN_FRAME_LEVEL_DEFAULT" and d.startLevel > 2000 and t ~= "PIN_FRAME_LEVEL_EVENT_OVERLAY"
+                        and t ~= "PIN_FRAME_LEVEL_PLUNDERSTORM_CIRCLE" and t ~= "PIN_FRAME_LEVEL_FLIGHT_POINT_LINE" and t ~= "PIN_FRAME_LEVEL_DIG_SITE"
+                        and t ~= "PIN_FRAME_LEVEL_GOSSIP" then
+                        assert(d.startLevel > l, t .. " (a symbol) not above the line: " .. d.startLevel)
+                    end
+                end
+                -- once per manager: again "ours", not inserted twice
+                local l2, c2 = ns.MapLineLevel(W)
+                assert(l2 == l and c2 == "ours" and m.inserts == 1, "the second time: " .. tostring(c2) .. ", inserts " .. m.inserts)
+            end
+            -- V1.3: at the login, with the map's manager
+            env.man = Manager(FOREVER)
+            fire("PLAYER_LOGIN")
+            assert(env.man.definitions[O.TYPE] and env.man.inserts == 1, "not registered at the login")
+            fire("PLAYER_LOGIN")
+            assert(env.man.inserts == 1, "the login again inserted again")
+            -- V1.6/V1.8: the holder and the group frames at L, no mouse, no wheel; L_draw the largest read back
+            O.Take("route", Route(3))
+            Frames(2)
+            local L = env.man.definitions[O.TYPE].startLevel
+            assert(O.holder:GetFrameLevel() == L and O.holder.__mouse == false and O.holder.__wheel == false, "the holder: level or mouse")
+            for _, n in ipairs(O.ORDER) do
+                local f = O.groups[n].frame
+                assert(f and f:GetFrameLevel() == L and f.__mouse == false and f.__wheel == false, n .. "'s frame: level or mouse")
+            end
+            assert(Shown("route") == 3, "registered: the route not drawn (" .. Shown("route") .. ")")
+            Status("registered before by us", "level 2010", "drawn at 2010")
+            -- env.childPlus: a group frame lands at L + 1 - L_draw measures it
+            Reset()
+            env.childPlus = true
+            env.man = Manager(FOREVER)
+            O.Take("route", Route(3))
+            Frames(2)
+            assert(O.groups.route.frame:GetFrameLevel() == 2011, "the mock did not put the group frame at L + 1")
+            Status("registered now, right above PIN_FRAME_LEVEL_MAP_HIGHLIGHT", "drawn at 2011")
+            env.childPlus = nil
+        ---------------------------------------------------------------------------------------------------------------
+        elseif part == "scan" then
+            -- V1.4/V1.5/V1.7: the pins of every kind against the line - the surfaces allowed, every other active pin
+            -- above (strata, level; a tie is too low), at the start of a view, after AcquirePin, after a manager's hook,
+            -- every second
+            local function Fill()
+                W.pinPools = {}
+                for t, tpl in pairs(SURFACE_TYPES) do W:AcquirePin(tpl, t) end
+                for i = 1, 30 do W:AcquirePin("HereBeDragonsPinsTemplate", "PIN_FRAME_LEVEL_HBD") end
+                for i = 1, 9 do W:AcquirePin("QuestPinTemplate", "PIN_FRAME_LEVEL_QUEST_PIN").__mouse = true end
+                W:AcquirePin("GroupMembersPinTemplate", "PIN_FRAME_LEVEL_GROUP_MEMBER")
+            end
+            local function View(what)
+                Reset()
+                O.Take("route", Route(5))
+                O.Take("head", Head(200, 200, 600, 300))
+                Frames(3, nil, what)
+            end
+            -- the surfaces below the line (the highlight at 2009 too), every symbol above: the line
+            Fill()
+            assert(W.pinPools.MapHighlightPinTemplate.activeObjects[next(W.pinPools.MapHighlightPinTemplate.activeObjects)] and true, "no highlight pin")
+            View("all above")
+            assert(Shown("route") == 5 and Shown("head") == 1 and not O.view.dots, "every pin in its place: not the line")
+            -- a symbol pin without mouse, shown, at 2005 (below the line): the dots for the view
+            local low = W:AcquirePin("SomeAddonPinTemplate", nil, 2005)
+            View("a pin at 2005")
+            assert(O.view.dots and O.view.why == "low" and Shown("route") == 0 and env.redraws, "a pin at 2005: not the dots")
+            Status("too low: SomeAddonPinTemplate at level 2005")
+            -- hidden, but active (it would show at a zoom): the dots too
+            low:Hide()
+            View("a hidden pin at 2005")
+            assert(O.view.dots and Shown("route") == 0, "a hidden active pin at 2005: not the dots")
+            W:RemovePin(low)
+            -- a tie: a pin at exactly L_draw
+            local tie = W:AcquirePin("SomeAddonPinTemplate", nil, 2010)
+            View("a pin at L_draw")
+            assert(O.view.dots, "a pin level with the line: not the dots")
+            W:RemovePin(tie)
+            -- L_draw is the frame that draws: a group frame at L + 1 (env.childPlus) - a pin at 2011 is a tie
+            env.childPlus = true
+            tie = W:AcquirePin("SomeAddonPinTemplate", nil, 2011)
+            View("a pin at 2011, the frames at 2011")
+            assert(O.view.dots, "L_draw: the frame drawing at 2011 not measured")
+            env.childPlus = nil
+            View("a pin at 2011, the frames at 2010")
+            assert(not O.view.dots and Shown("route") == 5, "a pin at 2011 over frames at 2010: not the line")
+            W:RemovePin(tie)
+            -- a higher strata is safe, a lower one never
+            local hi = W:AcquirePin("SomeAddonPinTemplate", nil, 5)
+            hi:SetFrameStrata("HIGH")
+            View("a pin in HIGH")
+            assert(not O.view.dots, "a pin of a higher strata: the dots")
+            hi:SetFrameStrata("LOW")
+            hi:SetFrameLevel(4000)
+            View("a pin in LOW")
+            assert(O.view.dots, "a pin of a lower strata: not the dots")
+            W:RemovePin(hi)
+            hi:SetFrameStrata(nil)
+            -- AcquirePin after the first check: the holder off at the latest in the next step, the dots once the pass is
+            -- done; never both looks (Check every frame)
+            View("before the new pin")
+            assert(Shown("route") == 5, "no line before the new pin")
+            Frame(function() W:AcquirePin("SomeAddonPinTemplate", nil, 2005) end, "the new pin")
+            assert(Shown("route") == 0 and O.view.dots, "a new pin at 2005: the line still shown after our step")
+            -- an addon sets a pin's level by hand (no hook): the dots after 1 s and its portions at the latest
+            W:RemovePin(select(1, next(W.pinPools.SomeAddonPinTemplate.activeObjects)))
+            View("before the level by hand")
+            assert(Shown("route") == 5, "no line before the level by hand")
+            local pin = next(W.pinPools.HereBeDragonsPinsTemplate.activeObjects)
+            pin:SetFrameLevel(2005)
+            local n = Until(function() return O.view.dots end, 90, nil, "the level by hand")
+            assert(n <= 62, "the level set by hand found after " .. n .. " frames")
+            pin:ApplyFrameLevel()
+            -- the line turned on with the map open, the pins on their old levels (before our type): their real levels
+            -- count - a symbol on 2010 (our level now) is a tie; placed anew by the map, the line comes with the next view
+            env.man = Manager(FOREVER)
+            W.pinPools = {}
+            Fill()
+            W:AcquirePin("DungeonEntrancePinTemplate", "PIN_FRAME_LEVEL_DUNGEON_ENTRANCE") -- (at 2010 before our type)
+            View("turned on with old levels")
+            assert(O.view.dots, "old levels: a symbol level with the line not seen")
+            W:ReapplyPinFrameLevels()
+            env.map = 1401
+            View("the next view")
+            assert(not O.view.dots, "the next view: the dots")
+            env.map = 1400
+            View("back")
+            assert(not O.view.dots and Shown("route") == 5, "placed anew: not the line")
+            -- a manager's hook (an addon's type below ours): L and L_draw anew, the whole check
+            local was = O.holder:GetFrameLevel()
+            Frame(function()
+                env.man:InsertFrameLevelBelow("PIN_FRAME_LEVEL_SOME_ADDON", O.TYPE)
+                W:ReapplyPinFrameLevels() -- (the map places its pins on the new levels)
+            end, "a type below ours")
+            assert(O.holder:GetFrameLevel() == was + 1 and O.groups.route.frame:GetFrameLevel() == was + 1, "after the hook: L not anew")
+            assert(not O.view.dots and Shown("route") == 5, "after the hook: not the line")
+            -- ReapplyPinFrameLevels hooked as well
+            Frame(function() W:ReapplyPinFrameLevels() end, "reapply")
+            assert(Shown("route") == 5, "reapply: not the line")
+            -- V1.7: a frame of an addon right on the canvas (no pin): no dots, named in the status
+            local foreign = CreateFrame("Frame", nil, canvas)
+            foreign:SetFrameLevel(2005)
+            canvas.GetChildren = function()
+                local t = {}
+                for _, f in ipairs({ foreign, O.holder }) do t[#t + 1] = f end
+                return unpack(t)
+            end
+            View("a frame on the canvas")
+            assert(not O.view.dots and Shown("route") == 5, "a frame on the canvas: the dots")
+            Status("no pin, at or below the line: 1")
+            canvas.GetChildren = nil
+        ---------------------------------------------------------------------------------------------------------------
+        elseif part == "prio" then
+            -- V1.5a (R3-M1): the low pin last in a big template, more than the priority holds; the rest of the account
+            -- small (the head took nearly all); then more of the same template. From the frame after the request no line
+            -- over the symbol; the account within 2 ms; the check done once they stop; then the dots. The other way
+            -- round without the low pin: the line comes back; a pass that fits into the priority never hides it.
+            env.cost.level = 0.002 -- (each pin's level read: 2 µs - 800 pins are 1.6 ms, more than the priority)
+            env.slow.BigPinTemplate = true -- (in the order the pins came: the low one last)
+            local function Run(lowLast, what)
+                Reset()
+                W.pinPools = {}
+                for i = 1, 400 do W:AcquirePin("BigPinTemplate", "PIN_FRAME_LEVEL_HBD") end
+                O.Take("route", Route(20))
+                Until(function() return O.view.ready end, 20, nil, what .. " start")
+                Frames(3, nil, what)
+                assert(Shown("route") == 20, what .. ": no line at first")
+                local hidden, dotsAt
+                for f = 1, 40 do
+                    Frame(function()
+                        RR.workFrame, RR.workSpent, RR.workBegun = env.T, 1.2, true -- (the head took 1.2 ms of this frame)
+                        if f == 1 then
+                            -- the request: 400 more of the template before our step - the low one the last of them
+                            for i = 1, 399 do W:AcquirePin("BigPinTemplate", "PIN_FRAME_LEVEL_HBD") end
+                            if lowLast then W:AcquirePin("BigPinTemplate", nil, 2005) else W:AcquirePin("BigPinTemplate", "PIN_FRAME_LEVEL_HBD") end
+                        elseif f <= 4 then
+                            W:AcquirePin("BigPinTemplate", "PIN_FRAME_LEVEL_HBD") -- (more of them come)
+                        end
+                    end, what .. " frame " .. f)
+                    if Shown("route") == 0 and not hidden then hidden = f end
+                    if O.view.dots and not dotsAt then dotsAt = f end
+                    if lowLast then assert(Shown("route") == 0, what .. ": the line shown over the new symbol in frame " .. f) end
+                end
+                return hidden, dotsAt
+            end
+            local hidden, dotsAt = Run(true, "the low pin last")
+            assert(dotsAt, "the low pin last: never the dots")
+            note(("overlay prio: the line hidden in frame %s, the dots in frame %d, frame max %.3f ms, priority max %.3f ms"):format(tostring(hidden), dotsAt, stat.frameMax, O.stats.prioMax or 0))
+            -- the other way round: no low pin - the line comes back
+            stat.frameMax = 0
+            hidden, dotsAt = Run(false, "no low pin")
+            assert(not dotsAt and Shown("route") == 20, "no low pin: not the line at the end")
+            note(("overlay prio, no low pin: the line hidden from frame %s, back at the end"):format(tostring(hidden)))
+            -- a small template: a pass fits the priority - the line never goes
+            Reset()
+            W.pinPools = {}
+            for i = 1, 20 do W:AcquirePin("BigPinTemplate", "PIN_FRAME_LEVEL_HBD") end
+            O.Take("route", Route(20))
+            Until(function() return O.view.ready end, 10)
+            Frames(2)
+            for f = 1, 10 do
+                Frame(function() W:AcquirePin("BigPinTemplate", "PIN_FRAME_LEVEL_HBD") end, "small " .. f)
+                assert(Shown("route") == 20, "a pass that fits the priority hid the line in frame " .. f)
+            end
+            env.cost.level = 0
+        ---------------------------------------------------------------------------------------------------------------
+        elseif part == "copy" then
+            -- V1.5a (R4-M2): the dear copy - copying the active set costs 0.01 ms an entry, the comparisons nothing; no pin
+            -- too low. The clock read every 64 entries and after the last part.
+            env.cost.copy = 0.01
+            local function Slow(tpl, n)
+                env.slow[tpl] = true
+                W.pinPools[tpl] = nil
+                for i = 1, n do W:AcquirePin(tpl, "PIN_FRAME_LEVEL_HBD") end
+            end
+            -- (1) a copy bigger than the whole priority: aborted, the holder off in the same step, the dots, the status
+            W.pinPools = {}
+            O.Take("route", Route(10))
+            Until(function() return O.view.ready end, 5)
+            Frames(2)
+            assert(Shown("route") == 10, "copy 1: no line before")
+            Frame(function() Slow("HugePinTemplate", 200) W:AcquirePin("HugePinTemplate", "PIN_FRAME_LEVEL_HBD") end, "copy 1")
+            assert(O.view.dots and O.view.why == "big" and Shown("route") == 0, "copy 1: not the dots ('big')")
+            assert(O.stats.prioMax <= O.PRIORITY + 64 * 0.01 + 1e-9, ("copy 1: the priority %.3f ms"):format(O.stats.prioMax))
+            Status("template too big to check: HugePinTemplate (64 entries")
+            note(("overlay copy 1: priority %.3f ms, last block %.3f ms"):format(O.stats.prioMax, O.stats.lastBlock or 0))
+            -- (2) a copy that fits the priority but begins late (another template not clear before it): aborted, the
+            -- holder off; first in the next frame - done there (its last part over the threshold: it counts); the line
+            -- again, no dots. A: 30 entries, B: 80 entries of 0.00625 ms (0.5 ms)
+            Reset()
+            W.pinPools, env.slow = {}, {}
+            env.cost.copy = 0.00625
+            Slow("APinTemplate", 30)
+            Slow("BPinTemplate", 80)
+            O.Take("route", Route(10))
+            Until(function() return O.view.ready end, 10, nil, "copy 2 start")
+            Frames(2)
+            assert(Shown("route") == 10, "copy 2: no line before")
+            local abort0 = O.stats.copyAbort or 0
+            Frame(function()
+                W:AcquirePin("APinTemplate", "PIN_FRAME_LEVEL_HBD") -- (A first: 31 x 0.00625 = 0.19 ms)
+                W:AcquirePin("BPinTemplate", "PIN_FRAME_LEVEL_HBD")
+            end, "copy 2")
+            assert((O.stats.copyAbort or 0) == abort0 + 1 and Shown("route") == 0 and not O.view.dots, "copy 2: not aborted with the holder off")
+            Frame(nil, "copy 2 next")
+            assert(Shown("route") == 10 and not O.view.dots, "copy 2: the next frame did not finish the copy")
+            note(("overlay copy 2: last block %.4f ms, the copy %.3f ms"):format(O.stats.lastBlock or 0, O.stats.copy or 0))
+            -- (3) with an inflow: more of the same template while it is copied - each copy done in two frames or the dots;
+            -- after the inflow the check ends with the line or the dots; the holder never off for good
+            local offRun, worst = 0, 0
+            for f = 1, 30 do
+                Frame(function() if f <= 10 then for i = 1, 5 do W:AcquirePin("BPinTemplate", "PIN_FRAME_LEVEL_HBD") end end end, "inflow " .. f)
+                if Shown("route") == 0 and not O.view.dots then offRun = offRun + 1 else offRun = 0 end
+                if offRun > worst then worst = offRun end
+            end
+            assert(O.view.dots or Shown("route") == 10, "inflow: neither the line nor the dots at the end")
+            assert(worst <= 12, "inflow: the holder off " .. worst .. " frames in a row")
+            -- (4) the last block incomplete: 100 entries (64 + 36) - the clock read after it too
+            Reset()
+            W.pinPools, env.slow = {}, {}
+            env.cost.copy = 0.004
+            Slow("CPinTemplate", 100)
+            O.Take("route", Route(10))
+            Until(function() return O.view.ready end, 10)
+            assert(Near(O.stats.lastBlock, 36 * 0.004, 1e-6), ("the last incomplete block not timed: %.4f"):format(O.stats.lastBlock or -1))
+            assert(O.stats.prioMax <= O.PRIORITY + 64 * 0.004 + 1e-9, "the priority over the threshold + one block")
+            note(("overlay copy: copy %.4f ms, comparisons %.4f ms, frame max %.3f ms, last block %.4f ms"):format(O.stats.copy or 0, O.stats.cmp or 0, stat.frameMax, O.stats.lastBlock or 0))
+        ---------------------------------------------------------------------------------------------------------------
+        elseif part == "groups" then
+            -- V2.2-V2.6 and V2.8: half-done drawings at a map change, a closing, a new route, a new head, a new size, a
+            -- switch line <-> dots with a giving back late on purpose
+            env.cost.line = 0.012 -- (a piece ~0.012 ms: ~120 a frame)
+            local route = Route(575)
+            -- (a) 100 of 575, closed, opened: on at 101, all 575 at the end with their anchors
+            O.Take("route", route)
+            Until(function() return O.groups.route.set >= 100 end, 30, nil, "to 100")
+            local set = O.groups.route.set
+            local first = {}
+            for i = 1, set do first[i] = O.groups.route.objs[i] end
+            local ser = Ser("route")
+            Close()
+            Frames(3, nil, "closed")
+            assert(O.groups.route.set == set, "closed: work went on")
+            Open({ { "route", route } })
+            assert(Ser("route") == ser, "opened: drawn anew")
+            Until(function() return O.groups.route.state == "done" end, 30, nil, "to 575")
+            for i = 1, set do assert(O.groups.route.objs[i] == first[i], "opened: piece " .. i .. " placed anew") end
+            Frame()
+            assert(Shown("route") == 575 and O.groups.route.set == 575, "not all 575 shown: " .. Shown("route"))
+            note("overlay groups: 100/575 closed at " .. set .. ", on at " .. (set + 1) .. ", all 575 shown")
+            -- each straight connection is one piece (V4.5)
+            for i = 1, 575 do
+                local p = O.groups.route.pieces[i]
+                local ax, ay = ToCanvas(route.points[i].wx, route.points[i].wy)
+                local bx, by = ToCanvas(route.points[i + 1].wx, route.points[i + 1].wy)
+                assert(Near(p.ax, ax) and Near(p.ay, ay) and Near(p.bx, bx) and Near(p.by, by), "connection " .. i .. " not one piece")
+            end
+            -- (b) map A -> B -> A while half done
+            local r2 = Route(575, 30)
+            O.Take("route", r2)
+            Frames(2)
+            env.map = 1401 O.Stale() Frames(2, nil, "map B")
+            env.map = 1400 O.Stale()
+            Until(function() return O.groups.route.state == "done" end, 30, nil, "A again")
+            Frame()
+            assert(Shown("route") == 575, "A -> B -> A: not all shown")
+            -- (c) closed, the route changed, opened: only the new route
+            local r3 = Route(300, 60)
+            O.Take("route", Route(575, 90))
+            Frames(2)
+            Close()
+            Open({ { "route", r3 } })
+            Until(function() return O.groups.route.state == "done" end, 30, nil, "new route")
+            Frame()
+            assert(Shown("route") == 300, "a route changed while closed: " .. Shown("route") .. " shown")
+            -- (d) closed, the head moved, opened: the head anew, the route goes on
+            O.Take("route", route)
+            O.Take("head", Head(150, 150, 300, 160))
+            Frames(2)
+            local rs, hs = Ser("route"), Ser("head")
+            Close()
+            Open({ { "head", Head(170, 150, 300, 160) }, { "route", route } })
+            assert(Ser("route") == rs and Ser("head") == hs + 1, "head moved while closed: route " .. (Ser("route") - rs) .. ", head " .. (Ser("head") - hs))
+            assert(Shown("head") == 1, "the new head not shown at once")
+            Until(function() return O.groups.route.state == "done" end, 30)
+            -- (e) another size without a zoom: a new view, drawn anew
+            rs = Ser("route")
+            canvas:SetSize(6000, 4000)
+            Frame(function() O.Stale() end, "size")
+            assert(Ser("route") == rs + 1, "a new size: not drawn anew")
+            Until(function() return O.groups.route.state == "done" end, 30)
+            canvas:SetSize(env.W, env.Hh)
+            O.Stale()
+            Until(function() return O.groups.route.state == "done" end, 30)
+            -- (f) a new head while the route is half done: the head at once
+            O.Take("route", r2)
+            Frame()
+            hs = Ser("head")
+            O.Take("head", Head(160, 150, 320, 170))
+            assert(Ser("head") == hs + 1 and Shown("head") == 1, "a new head: not at once")
+            Until(function() return O.groups.route.state == "done" end, 30)
+            -- (g) the full route: 1,098 lines -> the dots (1,099) -> 1,098 again, the giving back late on purpose (each
+            -- Hide dear): the old anchors never shown, the build waits for the giving back and ends, never more than
+            -- 1,098 lines of the route and 1,500 in all
+            env.cost.line = 0.0005
+            local full = Route(1098)
+            O.Take("route", full)
+            Until(function() return O.groups.route.state == "done" end, 60, nil, "1098")
+            Frame()
+            assert(Shown("route") == 1098 and O.groups.route.made == 1098, "1,098: " .. Shown("route"))
+            assert(O.Take("route", Route(1099)) == "dots", "1,099 connections: not the dots")
+            assert(Shown("route") == 0, "the dots: the frame still shown")
+            env.cost.hide = 0.02 -- (a giving back of 0.02 ms an object: ~75 a frame)
+            assert(O.Take("route", Route(1098, 15)) == "line", "1,098 again: not the line")
+            local waited = Until(function() return O.groups.route.state == "done" and Ret("route") == 0 end, 200, nil, "1098 again")
+            Frame()
+            assert(Shown("route") == 1098 and O.groups.route.altVisible == 0 and O.groups.route.made == 1098, "1,098 again: " .. Shown("route"))
+            note("overlay groups: 1,098 -> dots -> 1,098, the giving back late: done in " .. waited .. " frames")
+            env.cost.hide = 0
+        ---------------------------------------------------------------------------------------------------------------
+        elseif part == "ways" then
+            -- V2.2a, R4-M1, R5-M1 (a way unit is a canvas unit: map 1400, canvas 5000 x 3333; tolerance 1 at k_ref 1)
+            env.scale, env.maxZoom = 1 / 1.3, 1
+            assert(Near(O.PixelsPerUnit(), 1 / 1.3) and Near(max(1, 1.3 * O.PixelsPerUnit()), 1), "the test's zoom")
+            local function Y(y) return y end
+            -- Codex' case (R4-M1): straight, points at 0 and 100 yd, the line 0-94; closed at 0, opened at 40 on the
+            -- same segment: one piece 44-94, the same series, the same end, nothing on 0-44
+            local d = Way({ { 0, 0 }, { 100, 0 } }, { pos = 0, seg = 1 })
+            O.Take("ways", d)
+            Frames(2)
+            assert(Shown("ways") == 1, "the way: not one piece")
+            local o = Visible("ways")[1]
+            assert(Near(o.__start.x, 4) and Near(o.__stop.x, 94), ("the way: %.2f-%.2f, want 4-94"):format(o.__start.x, o.__stop.x))
+            local ser = Ser("ways")
+            Close()
+            d.way.pos = 40
+            Open({ { "ways", d } })
+            o = Visible("ways")[1]
+            assert(Ser("ways") == ser and Shown("ways") == 1 and Near(o.__start.x, 44) and Near(o.__stop.x, 94), "reopened at 40: not 44-94 of the same series")
+            -- the same with the map open: 0 -> 10 -> 25 -> 40, the start follows pos + 4, no new drawing
+            O.Clear("ways")
+            d = Way({ { 0, 0 }, { 100, 0 } }, { pos = 0, seg = 1 })
+            O.Take("ways", d)
+            ser = Ser("ways")
+            for _, pos in ipairs({ 10, 25, 40 }) do
+                d.way.pos = pos
+                Frame(function() O.Take("ways", d) end, "ride " .. pos)
+                o = Visible("ways")[1]
+                assert(Ser("ways") == ser and Near(o.__start.x, pos + 4), "riding at " .. pos .. ": not carried forward")
+            end
+            -- riding back: the rest stays at 44, nothing comes back
+            d.way.pos = 30
+            Frame(function() O.Take("ways", d) end, "back")
+            assert(Near(Visible("ways")[1].__start.x, 44) and Ser("ways") == ser, "riding back: the ridden part again")
+            -- a piece still waiting: the build half done, the cut piece set after the carrying forward - begins at rest;
+            -- one that ends before rest set and never shown
+            O.Clear("ways")
+            local pts = {}
+            for i = 0, 40 do pts[#pts + 1] = { i * 10, (i % 2 == 0) and 0 or 5 } end -- (a zig-zag: every point kept)
+            d = Way(pts, { pos = 0, seg = 1 })
+            env.cost.line = 0.4 -- (a few pieces a frame)
+            O.Take("ways", d)
+            local g = O.groups.ways
+            Frame()
+            assert(g.state == "build" and g.set < 20, "the way: built in one go (" .. g.set .. ")")
+            d.way.pos = g.pieces[g.set + 2].a0 + 2 -- (the rest inside a piece not set yet)
+            O.Take("ways", d)
+            Until(function() return g.state == "done" end, 60, nil, "waiting pieces")
+            Frame()
+            for i, p in ipairs(g.pieces) do
+                if p.a1 <= g.rec.rest then assert(not g.objs[i]:IsShown(), "a piece before the rest shown") end
+            end
+            env.cost.line = 0
+            -- the tolerance: a thinned piece whose cut would take a point over 1/k_ref -> a new drawing; the other way
+            -- round (it holds) -> none
+            O.Clear("ways")
+            d = Way({ { 0, 0 }, { 40, 0 }, { 50, 0.95 }, { 70, -0.95 }, { 100, 0 }, { 110, 0 } }, { pos = 0, seg = 1 })
+            O.Take("ways", d)
+            Frames(2)
+            ser = Ser("ways")
+            assert(Shown("ways") == 1, "the tolerance: not one piece")
+            d.way.pos = 50
+            Frame(function() O.Take("ways", d) end, "the cut over the tolerance")
+            assert(Ser("ways") > ser, "the cut over the tolerance: no new drawing")
+            assert(Shown("ways") >= 1, "after the new drawing: nothing shown")
+            O.Clear("ways")
+            d = Way({ { 0, 0 }, { 40, 0 }, { 50, 0.95 }, { 70, -0.95 }, { 100, 0 }, { 110, 0 } }, { pos = 0, seg = 1 })
+            O.Take("ways", d)
+            Frames(2)
+            ser = Ser("ways")
+            d.way.pos = 30
+            Frame(function() O.Take("ways", d) end, "the cut within the tolerance")
+            assert(Ser("ways") == ser and Shown("ways") == 1, "the cut within the tolerance: drawn anew")
+            -- R5-M1: Codex' bent way, you stand at 40 - exactly one new drawing, then the frame shown with exactly two
+            -- pieces (43.897435, 0.9) -> (50, -0.9) -> (94, 0); more ticks at the same place: the same series
+            O.Clear("ways")
+            local tol0 = O.stats.tolRedraw or 0
+            d = Way({ { 0, 0 }, { 40, 0 }, { 43.897435, 0.9 }, { 50, -0.9 }, { 94, 0 }, { 100, 0 } }, { pos = 40, seg = 2 })
+            O.Take("ways", d)
+            Frames(2, function() O.Take("ways", d) end, "R5-M1")
+            assert((O.stats.tolRedraw or 0) == tol0 + 1, "R5-M1: " .. ((O.stats.tolRedraw or 0) - tol0) .. " new drawings, want one")
+            local vis = Visible("ways")
+            table.sort(vis, function(a, b) return a.__start.x < b.__start.x end)
+            assert(#vis == 2 and O.groups.ways.frame:IsShown(), "R5-M1: " .. #vis .. " pieces shown")
+            local function At(o2, x1, y1, x2, y2)
+                return Near(o2.__start.x, x1, 1e-4) and Near(o2.__start.y, -y1, 1e-4) and Near(o2.__stop.x, x2, 1e-4) and Near(o2.__stop.y, -y2, 1e-4)
+            end
+            assert(At(vis[1], 43.897435, 0.9, 50, -0.9) and At(vis[2], 50, -0.9, 94, 0), "R5-M1: not the two pieces of Codex' counter check")
+            ser = Ser("ways")
+            Frames(5, function() O.Take("ways", d) end, "R5-M1 still")
+            assert(Ser("ways") == ser and Shown("ways") == 2, "R5-M1: standing still drew anew")
+            -- on to 45: the first piece cut to 49, it stands for no point - no new drawing
+            d.way.pos = 45
+            Frame(function() O.Take("ways", d) end, "R5-M1 45")
+            assert(Ser("ways") == ser and (O.stats.tolRedraw or 0) == tol0 + 1, "R5-M1 at 45: drawn anew")
+            -- a way whose cut fails again after riding on: each new drawing at the rest then, shown done
+            O.Clear("ways")
+            pts = {}
+            for i = 0, 60 do pts[#pts + 1] = { 40 + i * 2, (i % 2 == 0) and 0.6 or -0.6 } end
+            d = Way(pts, { pos = 40, seg = 1 })
+            tol0 = O.stats.tolRedraw or 0
+            for pos = 40, 100, 3 do
+                d.way.pos = pos
+                local s0, t0 = Ser("ways"), O.stats.tolRedraw or 0
+                Frame(function() O.Take("ways", d) end, "zig-zag " .. pos)
+                Frame(nil, "zig-zag " .. pos .. " b")
+                assert(Shown("ways") > 0 and O.groups.ways.frame:IsShown(), "zig-zag at " .. pos .. ": the way hidden")
+                -- (a new drawing for the tolerance begins at the rest then: its first point the way's at rest)
+                if (O.stats.tolRedraw or 0) > t0 then
+                    assert(Ser("ways") > s0 and Near(O.groups.ways.pieces[1].a0, O.groups.ways.rec.rest, 1e-9),
+                        "zig-zag at " .. pos .. ": a new drawing for the tolerance not at the rest")
+                end
+            end
+            note("overlay ways: zig-zag 40-100 yd, " .. ((O.stats.tolRedraw or 0) - tol0) .. " new drawings at the rest, worst " .. ("%.3f"):format(stat.worstPx) .. " px")
+            -- changed while closed: srev, seg, 50 yd - drawn anew, nothing of the old way in the first frame; a small step
+            -- - carried forward, the same series; nothing changed - nothing
+            local function Closed(change, anew, what)
+                O.Clear("ways")
+                d = Way({ { 0, 0 }, { 100, 0 }, { 200, 0 } }, { pos = 0, seg = 1, srev = 3 })
+                O.Take("ways", d)
+                Frames(2)
+                local s = Ser("ways")
+                Close()
+                change(d.way)
+                Open({ { "ways", d } })
+                assert((Ser("ways") > s) == anew, what .. ": " .. (anew and "not drawn anew" or "drawn anew"))
+                for _, o2 in ipairs(Visible("ways")) do assert(o2.gcSerial == Ser("ways"), what .. ": an old piece in the first frame") end
+            end
+            Closed(function(w) w.srev = 4 end, true, "srev 3 -> 4")
+            Closed(function(w) w.seg = 2 end, true, "seg 1 -> 2")
+            Closed(function(w) w.pos = 50 end, true, "50 yd")
+            Closed(function(w) w.pos = 20 end, false, "20 yd")
+            Closed(function() end, false, "nothing")
+            -- the round's part ahead changed while closed, the round the same: carried forward before the first frame,
+            -- the round's build goes on
+            local round = Route(40)
+            round.round = true
+            local ahead = {}
+            for i = 1, 10 do ahead[i] = true end
+            round.ahead = ahead
+            env.cost.line = 0.4
+            O.Take("route", round)
+            Frames(2)
+            local rs, set = Ser("route"), O.groups.route.set
+            assert(set < 41, "the round built in one go")
+            Close()
+            local ahead2 = {}
+            for i = 5, 20 do ahead2[i] = true end
+            round.ahead = ahead2
+            Open({ { "route", round } })
+            assert(Ser("route") == rs, "the round: drawn anew for its part ahead")
+            for i = 1, O.groups.route.set do
+                local p = O.groups.route.pieces[i]
+                assert(O.groups.route.objs[i]:IsShown() == (ahead2[p.seg] == true), "the round: piece " .. i .. " not as the new part ahead")
+            end
+            Until(function() return O.groups.route.state == "done" end, 100)
+            Frame()
+            assert(Shown("route") == 16, "the round: " .. Shown("route") .. " shown, want the 16 ahead")
+            env.cost.line = 0
+            -- the way handed at every head tick and carried forward (Route.lua fills one table anew): no garbage - 300 ticks
+            -- along a long way, the map open, the line drawn, 200 pins on the map (five passes of the check, one a
+            -- second); the first ticks warm (JIT off: its traces count as memory)
+            O.Clear("ways")
+            for i = 1, 200 do W:AcquirePin("HereBeDragonsPinsTemplate", "PIN_FRAME_LEVEL_HBD") end
+            local pts = {}
+            for i = 0, 60 do pts[#pts + 1] = { i * 20, (i % 2) * 3 } end
+            d = Way(pts, { pos = 0, seg = 1 })
+            O.Take("ways", d)
+            Frames(3)
+            ser = Ser("ways")
+            local gt, gs, gq = 0, 0, 0
+            local function Tick(k)
+                d.way.pos = k * 0.1
+                local k0 = collectgarbage("count")
+                O.Take("ways", d)
+                local k1 = collectgarbage("count")
+                env.T = env.T + 1 / 60
+                O.Step()
+                local k2 = collectgarbage("count")
+                gt, gs = gt + k1 - k0, gs + k2 - k1
+            end
+            jit.off()
+            for k = 1, 20 do Tick(k) end
+            collectgarbage("collect")
+            collectgarbage("stop")
+            local kb = collectgarbage("count")
+            for k = 21, 320 do Tick(k) end
+            local made = collectgarbage("count") - kb
+            collectgarbage("restart")
+            jit.on()
+            Check("after the ticks")
+            assert(Ser("ways") == ser, "the ticks: the way drawn anew")
+            assert(made <= 0.2, ("the way handed at 300 head ticks: %.3f KB of garbage (Take %.3f, the step %.3f)"):format(made, gt, gs))
+            assert((O.stats.views or 0) > 0 and O.view.ready and not O.view.dots, "the ticks: not the line")
+            note(("overlay ways: 300 head ticks carried forward, %.3f KB of garbage"):format(made))
+        ---------------------------------------------------------------------------------------------------------------
+        elseif part == "zoom" then
+            -- V4: thinned against the map's largest zoom; the error checked every frame; shares
+            -- Codex' three points (0,0), (10, 0.99), (20, 0) at the zoom 1, largest 1.29: the middle stays; 1 -> 1.29
+            env.maxZoom = 1.29
+            local d = Way({ { 0, 0 }, { 10, 0.99 }, { 20, 0 }, { 40, 0 } }, { pos = 0, seg = 1 })
+            O.Take("ways", d)
+            Frames(2)
+            assert(O.groups.ways.pts and #O.Thin(O.groups.ways.pts, 1 / O.view.kref) >= 3, "Codex' middle point thinned away")
+            for _, s in ipairs({ 1.10, 1.20, 1.29 }) do
+                env.scale = s
+                Frame(function() O.Zoomed() end, "zoom " .. s)
+            end
+            assert((O.stats.zoomRedraw or 0) == 0, "zoom within the largest: drawn anew")
+            -- the largest zoom 2.0 and a gliding zoom in small steps: within a pixel in every frame, no new drawing
+            O.ClearAll()
+            env.scale, env.maxZoom = 1, 2
+            Reset()
+            local pts = {}
+            for i = 0, 200 do pts[#pts + 1] = { i * 1.5, math.sin(i / 7) * 6 } end
+            d = Way(pts, { pos = 0, seg = 1 })
+            O.Take("ways", d)
+            Frames(2)
+            for s = 1, 2.0001, 0.01 do
+                env.scale = s
+                Frame(function() O.Zoomed() end, ("glide %.2f"):format(s))
+            end
+            assert((O.stats.zoomRedraw or 0) == 0 and Shown("ways") > 0, "gliding zoom: drawn anew or hidden")
+            note(("overlay zoom: gliding 1 -> 2, worst %.3f px, %d pieces for %d points"):format(stat.worstPx, #O.groups.ways.pieces, #O.groups.ways.pts))
+            -- a new drawing by another UI scale, zoomed on while it is built, also over Blizzard's largest (an addon):
+            -- within the pixel in every frame, no old piece shown
+            env.cost.line = 0.3
+            env.ui = 1.6
+            Frame(function() fire("UI_SCALE_CHANGED") end, "ui scale")
+            assert((O.stats.zoomRedraw or 0) >= 1, "another UI scale: not drawn anew")
+            for _, s in ipairs({ 2.0, 2.2, 2.5, 3.0 }) do
+                env.scale = s
+                Frame(function() O.Zoomed() end, "over the largest " .. s)
+            end
+            Until(function() return O.groups.ways.state == "done" end, 100, nil, "after the zoom")
+            Frame()
+            assert(Shown("ways") > 0, "over the largest zoom: hidden at the end")
+            env.cost.line, env.ui, env.scale = 0, 1, 1
+            O.ClearAll()
+            Reset()
+            -- the form: a narrow U of 1 pixel steps; pale and solid in a dense row (their borders kept)
+            pts = {}
+            for i = 0, 30 do pts[#pts + 1] = { 100 + i, 0 } end
+            for i = 1, 3 do pts[#pts + 1] = { 130, i } end
+            for i = 1, 30 do pts[#pts + 1] = { 130 - i, 3 } end
+            d = Way(pts, { pos = 0, seg = 1 })
+            O.Take("ways", d)
+            Frames(2)
+            assert(Shown("ways") >= 3, "the narrow U: " .. Shown("ways") .. " pieces")
+            O.Clear("ways")
+            local pale = {}
+            for i = 0, 9 do pale[#pale + 1] = { 5 + i * 8, 9 + i * 8 } end
+            d = Way({ { 100, 0 }, { 200, 0 } }, { pos = 0, seg = 1, pale = pale })
+            O.Take("ways", d)
+            Frames(2)
+            local g = O.groups.ways
+            local borders = 0
+            for _, p in ipairs(g.pts) do if p.border then borders = borders + 1 end end
+            assert(borders == 20, "pale and solid: " .. borders .. " borders counted, want 20")
+            local alphas = {}
+            for _, o in ipairs(Visible("ways")) do alphas[o.__rgba[4]] = true end
+            assert(alphas[0.35] and alphas[0.9], "pale and solid: not both looks")
+            -- the shares: a route of 1,098 connections a line, 1,099 all dots
+            O.ClearAll()
+            assert(O.Take("route", Route(1098)) == "line", "1,098 connections: not the line")
+            assert(O.Take("route", Route(1099)) == "dots", "1,099 connections: not the dots")
+            -- the way without a pale part: 400 points = 399 pieces a line, 401 = 400 a line, 402 = 401 the dots - the
+            -- count the drawer's own (O.WaysList); with one inner border: 400 + 1 a line, 401 + 1 the dots
+            -- (n points in the count: the start at pos 0.5, n - 2 points of the way, the end - the way's last point 6.5 yd
+            -- after its point n - 1, the window up to seg + 48 = its last point)
+            local function Long(n, pale2)
+                local p2 = {}
+                for i = 1, n - 1 do p2[i] = { i, (i % 2) * 0.01 } end
+                p2[n] = { n - 1 + 6.5, 0 }
+                return Way(p2, { pos = 0.5, seg = n - 48, pale = pale2 })
+            end
+            for _, c in ipairs({ { 400, nil, "line" }, { 401, nil, "line" }, { 402, nil, "dots" }, { 400, { { 100.5, 500 } }, "line" }, { 401, { { 100.5, 500 } }, "dots" } }) do
+                O.Clear("ways")
+                local w = Long(c[1], c[2])
+                local list = O.WaysList(w.way, w.way.pos)
+                local got = O.Take("ways", w)
+                assert(got == c[3], ("%d points%s: %s (%d pieces in the count)"):format(c[1], c[2] and " + a border" or "", got, #list - 1))
+            end
+            O.ClearAll()
+        ---------------------------------------------------------------------------------------------------------------
+        elseif part == "time" then
+            -- V3: one account of 2 ms; with the real clock 575 and 1,500 pieces cold and warm, the zoom + a new head + a
+            -- map change in one frame; the eight profiles (the costs of 3a's drawing test) on the test's clock; under a
+            -- zoom that never stops the head and the world map line both go on. The times (first drawing, redraw, width,
+            -- portions) for the report.
+            local T = {}
+            -- (a) the profiles: each piece's first call costs what the profile says, each read of the clock its tick
+            local PROFILES = {
+                { "even", function() return 0.02 end, 0 },
+                { "53rd", function(i) return i % 53 == 0 and 0.25 or 0.02 end, 0 },
+                { "100th", function(i) return i % 100 == 0 and 0.25 or 0.02 end, 0 },
+                { "4th", function(i) return i == 4 and 1.55 or 0.02 end, 0.001 },
+                { "310", function(i) return (i - 1) % 310 < 4 and 0.8 or 0.02 end, 0.001 },
+                { "65-85", function(i) return i >= 65 and i <= 85 and 0.8 or 0.02 end, 0.001 },
+                { "50er", function(i) return (i - 1) % 50 == 0 and 0.85 or 0.0975 end, 0 },
+                { "4x0.297", function(i) return (i - 1) % 5 < 4 and 0.297 or 0.820 end, 0 },
+            }
+            for _, pr in ipairs(PROFILES) do
+                Reset()
+                stat.frameMax = 0
+                env.calls, env.cost.profile, env.cost.tick = 0, pr[2], pr[3]
+                O.Take("route", Route(575, #T))
+                local n = Until(function() return O.groups.route.state == "done" end, 2000, nil, "profile " .. pr[1])
+                T[#T + 1] = ("%s %d frames, frame max %.3f ms"):format(pr[1], n, stat.frameMax)
+                assert(stat.frameMax <= 2 + 1e-9, "profile " .. pr[1] .. (": a frame of %.3f ms"):format(stat.frameMax))
+            end
+            env.cost.profile, env.cost.tick = nil, 0
+            note("overlay time, the profiles: " .. table.concat(T, "; "))
+            -- (b) the real clock: 575 and 1,500 (1,098 + 400 + 2) cold (new lines) and warm (lines given back before); the
+            -- test process' garbage collector stopped meanwhile (a step of it in a long run's heap took 7 ms of a frame:
+            -- the collector of the whole test run, not our work - our garbage is checked by itself in "ways")
+            collectgarbage("collect")
+            collectgarbage("stop")
+            env.fake = false
+            local times = {}
+            local function Measure(what, takes)
+                Reset()
+                stat.frameMax = 0
+                local made0 = env.made or 0
+                local t0 = Real()
+                for _, t in ipairs(takes) do O.Take(t[1], t[2]) end
+                local n = Until(function()
+                    for _, t in ipairs(takes) do if O.groups[t[1]].state ~= "done" then return false end end
+                    return true
+                end, 3000, nil, what)
+                local s = O.stats.route
+                times[#times + 1] = ("%s: %d frames, %d new lines, route %.3f ms work (%d pieces), frame max %.3f ms"):format(what, n, (env.made or 0) - made0,
+                    s and s.ms or 0, s and s.n or 0, stat.frameMax)
+                assert(stat.frameMax <= 2.25, what .. (": a frame of %.3f ms with the real clock"):format(stat.frameMax))
+            end
+            local wayPts = {}
+            for i = 0, 400 do wayPts[#wayPts + 1] = { 100 + i * 3, (i % 2) * 40 } end
+            local function Full(shift)
+                local w = Way(wayPts, { pos = 100, seg = 1 })
+                w.way.seg = #wayPts -- (all 401 points in the window)
+                return { { "head", Head(80, 80, 100, 100) }, { "ways", w }, { "route", Route(1098, shift) } }
+            end
+            assert(env.qpc, "no fine real clock (QueryPerformanceCounter) in this runner")
+            local function Cold() Reset() for _, g in pairs(O.groups) do g.free, g.made = {}, 0 end end -- (no line made before)
+            Cold()
+            Measure("575 cold", { { "route", Route(575) } })
+            Measure("575 warm", { { "route", Route(575, 3) } })
+            Cold()
+            Measure("1,500 cold", Full(0))
+            Measure("1,500 warm", Full(5))
+            -- (c) the drawing without the account, as linie1 measured it: placed in one go, cold and warm, the width alone
+            local function OneGo(shift)
+                Reset()
+                O.EnsureView()
+                O.Take("route", Route(575, shift))
+                local g = O.groups.route
+                local t0 = Real()
+                O.Work(g, nil)
+                return Real() - t0
+            end
+            Cold()
+            local cold = OneGo(0)
+            local warm = OneGo(7)
+            local g = O.groups.route
+            local t0 = Real()
+            for _, o in ipairs(g.objs) do o:SetThickness(3) end
+            local width = Real() - t0
+            Frame()
+            env.scale = 1.2
+            Frame(function() O.Zoomed() end, "width")
+            Until(function() return O.widthJob == nil end, 20)
+            times[#times + 1] = ("575 in one go: cold %.3f ms, warm %.3f ms, the width alone %.3f ms; the width in portions %.3f ms in %d frames (largest %.3f ms)"):format(
+                cold, warm, width, O.stats.width.ms, O.stats.width.frames, O.stats.width.biggest)
+            -- (d) a zoom, a new head and a map change in one frame
+            env.scale = 1
+            Reset()
+            stat.frameMax = 0
+            for _, t in ipairs(Full(9)) do O.Take(t[1], t[2]) end
+            Frames(3)
+            Frame(function()
+                env.scale = 1.1
+                O.Zoomed()
+                O.Take("head", Head(90, 80, 100, 100))
+                env.map = 1401
+                O.Stale()
+            end, "all in one frame")
+            env.map = 1400
+            O.Stale()
+            Until(function() return O.groups.route.state == "done" and O.groups.ways.state == "done" end, 3000)
+            times[#times + 1] = ("zoom + head + map change in one frame: frame max %.3f ms"):format(stat.frameMax)
+            assert(stat.frameMax <= 2.25, ("zoom + head + map change: a frame of %.3f ms"):format(stat.frameMax))
+            -- (e) a zoom that never stops: the head (its tick) and the world map line both go on
+            Reset()
+            env.maxZoom = 2
+            O.Take("route", Route(1098, 11))
+            local heads, set0 = 0, O.groups.route.set
+            for f = 1, 60 do
+                Frame(function()
+                    env.scale = 1 + (f % 20) / 20
+                    O.Zoomed()
+                    if f % 6 == 0 then O.Take("head", Head(80 + f, 80, 100, 100)) heads = heads + 1 end
+                end, "zoom on and on " .. f)
+            end
+            assert(O.groups.route.set > set0 + 100 and Shown("head") == 1, "zoom on and on: the line " .. (O.groups.route.set - set0) .. " pieces on")
+            times[#times + 1] = ("a zoom every frame for 60 frames: the route %d pieces on, the head drawn %d times"):format(O.groups.route.set - set0, heads)
+            -- (f) the check of Forever's pins (the inventory of 04.12.: 499 HereBeDragons, 68 Questie, 9 quest pins, the
+            -- surfaces, the group): a whole pass - the copies and the comparisons - with the real clock; the hook's own work
+            Reset()
+            W.pinPools = {}
+            for t, tpl in pairs(SURFACE_TYPES) do W:AcquirePin(tpl, t) end
+            for i = 1, 499 do W:AcquirePin("HereBeDragonsPinsTemplate", "PIN_FRAME_LEVEL_HBD") end
+            for i = 1, 68 do W:AcquirePin("QuestieFramePinTemplate", "PIN_FRAME_LEVEL_HBD") end
+            for i = 1, 9 do W:AcquirePin("QuestPinTemplate", "PIN_FRAME_LEVEL_QUEST_PIN") end
+            W:AcquirePin("GroupMembersPinTemplate", "PIN_FRAME_LEVEL_GROUP_MEMBER")
+            O.Take("route", Route(10))
+            Until(function() return O.view.ready end, 20)
+            local best = math.huge
+            for r = 1, 20 do
+                O.stats.prioMax = 0
+                O.QueueAll()
+                Frame(nil, "the whole check " .. r)
+                if O.stats.prioMax < best then best = O.stats.prioMax end
+            end
+            assert(not O.view.dots, "Forever's pins: the dots")
+            -- the hook's own cost: AcquirePin and RemovePin of a warm pool, the hooked function against the one before
+            -- the hook (the same pins, no frame made), best of 5 rounds of 2,000 each
+            assert(W.AcquirePin ~= env.acquire, "test setup: AcquirePin not hooked")
+            local N = 2000
+            local function Cycle(fn)
+                local best = math.huge
+                for r = 1, 5 do
+                    local t1 = Real()
+                    for i = 1, N do W:RemovePin(fn(W, "HereBeDragonsPinsTemplate", "PIN_FRAME_LEVEL_HBD")) end
+                    local t = (Real() - t1) / N
+                    if t < best then best = t end
+                end
+                return best
+            end
+            Cycle(env.acquire)
+            local without = Cycle(env.acquire)
+            local with = Cycle(W.AcquirePin)
+            Frame()
+            times[#times + 1] = ("the whole check of 585 pins (copies and comparisons): %.4f ms at best of 20 (priority 0.5 ms); AcquirePin + RemovePin of a warm pool %.2f us with our hook, %.2f us without"):format(
+                best, with * 1000, without * 1000)
+            env.fake = true
+            for _, t in ipairs(times) do note("overlay time: " .. t) end
+            H.times = times
+        ---------------------------------------------------------------------------------------------------------------
+        elseif part == "route" then
+            -- V2.5 through Route.lua: route and head on the open world map as the overlay's line, no dot of theirs on
+            -- it; the minimap's dots as 0.2.7; the hidden switch off = the dots of 0.2.7 (the same count); dots that wait
+            -- in the RR queue never come once the line takes over; the fall back to the dots in the frame of the cause,
+            -- every dot of 0.2.7 again; a loop's round with its part ahead carried on without a new drawing. Every
+            -- frame: one look per group (Check), RR's driver and our step in it
+            local HBD = LibStub("HereBeDragons-2.0")
+            local kr = { run = ns.run, pos = rawget(HBD, "GetPlayerWorldPosition"), len = ns.db.routeLineLength, hid = ns.db.routeLineHidden,
+                mini = ns.db.routeLineMiniHidden, tick = env.cost.tick }
+            -- (the minimap's icons of the route by the library's calls: added in world coordinates, off one or all)
+            local P = LibStub("HereBeDragons-Pins-2.0")
+            local kp = { add = P.AddMinimapIconWorld, rem = P.RemoveMinimapIcon, all = P.RemoveAllMinimapIcons }
+            local miniReg = {}
+            P.AddMinimapIconWorld = function(self, ref, icon, ...)
+                miniReg[ref] = miniReg[ref] or {}
+                miniReg[ref][icon] = true
+                return kp.add(self, ref, icon, ...)
+            end
+            P.RemoveMinimapIcon = function(self, ref, icon, ...) if miniReg[ref] then miniReg[ref][icon] = nil end return kp.rem(self, ref, icon, ...) end
+            P.RemoveAllMinimapIcons = function(self, ref, ...) miniReg[ref] = {} return kp.all(self, ref, ...) end
+            local ok2, err2 = pcall(function()
+                ns.RedrawRouteLine = keep.redraw
+                ns.db.routeLineLength, ns.db.routeLineHidden, ns.db.routeLineMiniHidden = "all", nil, nil
+                local path = Route(30).points
+                local len = 0
+                for i = 2, #path do len = len + sqrt((path[i].wx - path[i - 1].wx) ^ 2 + (path[i].wy - path[i - 1].wy) ^ 2) end
+                ns.run = { path = path, length = len, instance = 1, targetPoint = path[1] }
+                HBD.GetPlayerWorldPosition = function() return path[1].wx + 30, path[1].wy + 40, 1 end
+                local function Mini() local n = 0 for _ in pairs(miniReg[REF.route] or {}) do n = n + 1 end return n end
+                local function Waiting() return RR.qi <= #RR.q end
+                -- one frame of the game: RR's driver (the dots that wait), our step; the check; dots of a group drawn as
+                -- a line never (want: no dot of route/head while the line takes them)
+                local function F(where, noDots)
+                    Frame(function() RR.Work() end, where)
+                    if noDots then
+                        assert(Dots("route") == 0 and Dots("head") == 0, where .. ": dots of the route (" .. Dots("route") .. ") or head (" .. Dots("head") .. ") on the map while the line takes them")
+                    end
+                end
+                local function Ready()
+                    local r, h = O.groups.route, O.groups.head
+                    return O.view and O.view.ready and not O.view.dots and r.mode == "line" and r.state == "done" and h.mode == "line" and h.state == "done"
+                end
+                local function UntilLine(where)
+                    for i = 1, 120 do
+                        if Ready() and not Waiting() then return i - 1 end
+                        F(where .. " " .. i, true)
+                    end
+                    error(where .. ": the line not drawn in 120 frames")
+                end
+                local function UntilDots(where)
+                    for i = 1, 120 do
+                        if not Waiting() then return i - 1 end
+                        F(where .. " " .. i)
+                    end
+                    error(where .. ": the dots not placed in 120 frames")
+                end
+
+                -- 1. the dots of 0.2.7 (no overlay at all): their counts on the world map and the minimap
+                ns.RouteOverlay = nil
+                keep.redraw()
+                UntilDots("0.2.7")
+                local ref = { route = Dots("route"), head = Dots("head"), mini = Mini() }
+                ns.RouteOverlay = O
+                assert(ref.route > 20 and ref.head > 0 and ref.mini > 0, ("test setup: the dots of 0.2.7 %d / %d / %d"):format(ref.route, ref.head, ref.mini))
+
+                -- 2. with the overlay: route and head as a line, not one dot of theirs on the world map; the minimap's as before
+                keep.redraw()
+                assert(Dots("route") == 0 and Dots("head") == 0, "drawn with the overlay: the dots of 0.2.7 still on the world map")
+                local n = UntilLine("the line")
+                assert(Shown("route") == 30 and Shown("head") == 1, ("the line: %d pieces of the route, %d of the head (want 30, 1)"):format(Shown("route"), Shown("head")))
+                assert(Mini() == ref.mini, "the minimap's dots: " .. Mini() .. ", want " .. ref.mini)
+                note(("overlay route: the line through Route.lua in %d frames (30 + 1 pieces), the minimap's %d dots as 0.2.7"):format(n, ref.mini))
+
+                -- 3. the hidden switch off: the dots of 0.2.7, the same number; on: the line again
+                slash("mapdiag line overlay off")
+                assert(Shown("route") == 0 and Shown("head") == 0, "overlay off: the line still shown")
+                UntilDots("overlay off")
+                assert(Dots("route") == ref.route and Dots("head") == ref.head and Mini() == ref.mini,
+                    ("overlay off: %d / %d / %d dots, want the 0.2.7 %d / %d / %d"):format(Dots("route"), Dots("head"), Mini(), ref.route, ref.head, ref.mini))
+                slash("mapdiag line overlay on")
+                assert(Dots("route") == 0 and Dots("head") == 0, "overlay on: the dots still on the world map")
+                UntilLine("overlay on")
+                assert(Shown("route") == 30 and Shown("head") == 1, "overlay on: not the line")
+
+                -- 4. dots that wait in RR's queue (dear calls: a few a frame), then the line: not one of them comes later
+                env.cost.tick = 0.05
+                slash("mapdiag line overlay off")
+                assert(Waiting() and Dots("route") > 0 and Dots("route") < ref.route, "test setup: the dots not in portions (" .. Dots("route") .. ")")
+                slash("mapdiag line overlay on")
+                assert(not Waiting() and Dots("route") == 0, "the line takes over: dots still waiting (" .. tostring(Waiting()) .. ") or on the map (" .. Dots("route") .. ")")
+                UntilLine("after the portions")
+                for i = 1, 10 do F("after the portions, more frames " .. i, true) end
+                env.cost.tick = kr.tick
+
+                -- 5. the fall back: a symbol pin below the line comes - in the frame of our step the line is off and the
+                -- dots of 0.2.7 begin; every one of them in their portions; one look in every frame (Check)
+                local s0 = Ser("route")
+                local low
+                Frame(function() low = W:AcquirePin("SomeAddonPinTemplate", nil, 2005) end, "the pin below the line")
+                assert(O.view.dots and Shown("route") == 0 and Shown("head") == 0, "a pin below the line: the line still shown after our step")
+                assert(Dots("route") > 0 and Dots("head") == ref.head, "the fall back: the dots of 0.2.7 not begun in the same frame (" .. Dots("route") .. " / " .. Dots("head") .. ")")
+                UntilDots("the fall back")
+                assert(Dots("route") == ref.route and Mini() == ref.mini, "the fall back: " .. Dots("route") .. " dots, want " .. ref.route)
+                assert(Ser("route") > s0, "the fall back: the line's series not ended")
+                -- the pin gone, the map shown anew (Route.lua draws at its OnShow): the line, no dot
+                W:RemovePin(low)
+                Close()
+                env.open = true
+                keep.redraw()
+                UntilLine("shown anew")
+                assert(Shown("route") == 30 and Dots("route") == 0, "shown anew: not the line")
+
+                -- 6. a loop's round (the whole round, its part ahead shown): the line of the round, the pieces ahead shown;
+                -- the next target - the part ahead carried on, no new drawing
+                local loop, idx, points = {}, {}, {}
+                for i = 1, 6 do
+                    local a = 2 * math.pi * i / 6
+                    loop[i], idx["n" .. i] = "n" .. i, i
+                    points[i] = { node = "n" .. i, wx = 2000 + 600 * math.cos(a), wy = 1500 + 600 * math.sin(a) }
+                end
+                local run = { loopMode = true, loop = loop, loopIndex = idx, points = points, instance = 1 }
+                run.path = { points[2], points[3], points[4] }
+                run.length, run.targetPoint = 1200, points[2]
+                ns.run = run
+                HBD.GetPlayerWorldPosition = function() return points[2].wx - 100, points[2].wy, 1 end
+                keep.redraw()
+                UntilLine("the round")
+                local g = O.groups.route
+                assert(#g.pieces == 6 and Shown("route") == 2, ("the round: %d pieces, %d shown (want 6, 2 ahead)"):format(#g.pieces, Shown("route")))
+                s0 = Ser("route")
+                run.path = { points[3], points[4] }
+                run.targetPoint = points[3]
+                HBD.GetPlayerWorldPosition = function() return points[3].wx - 100, points[3].wy, 1 end
+                keep.redraw()
+                F("the next target", true)
+                assert(Ser("route") == s0 and Shown("route") == 1, ("the next target: series %d (was %d), %d shown (want 1)"):format(Ser("route"), s0, Shown("route")))
+            end)
+            -- (the fake run's line off every map before the run of the tests comes back)
+            ns.db.routeLineLength = "off"
+            pcall(keep.redraw)
+            ns.run, ns.db.routeLineLength, ns.db.routeLineHidden, ns.db.routeLineMiniHidden = kr.run, kr.len, kr.hid, kr.mini
+            rawset(HBD, "GetPlayerWorldPosition", kr.pos)
+            P.AddMinimapIconWorld, P.RemoveMinimapIcon, P.RemoveAllMinimapIcons = kp.add, kp.rem, kp.all
+            env.cost.tick = kr.tick
+            ns.RouteOverlay = O
+            if not ok2 then error(err2, 0) end
+        ---------------------------------------------------------------------------------------------------------------
+        elseif part == "status" then
+            -- /gcr mapdiag line status: the overlay's level, view, pins, groups, times; the hidden switch
+            W.pinPools = {}
+            W:AcquirePin("HereBeDragonsPinsTemplate", "PIN_FRAME_LEVEL_HBD")
+            W:AcquirePin("MapExplorationPinTemplate", "PIN_FRAME_LEVEL_MAP_EXPLORATION")
+            O.Take("route", Route(5))
+            Frames(2)
+            env.maxZoom, env.minZoom = 2.5, 0.8
+            local out = Said(function() slash("mapdiag line status") end, "overlay line: on", "level 2010", "view: map 1400", "min 0.8", "max 2.5",
+                "HereBeDragonsPinsTemplate 1", "MapExplorationPinTemplate 1", "a surface", "group route: line, done", "times:")
+            slash("mapdiag line overlay off")
+            assert(ns.db.routeOverlayOff == true, "line overlay off: not saved")
+            assert(O.Take("route", Route(5)) == "dots" and Shown("route") == 0, "overlay off: not the dots")
+            Said(function() slash("mapdiag line status") end, "OFF")
+            slash("mapdiag line overlay on")
+            assert(ns.db.routeOverlayOff == nil, "line overlay on: not cleared")
+        end
+    end)
+    if part == "time" then collectgarbage("restart") end
+    Reset()
+    Restore()
+    if part == "time" then jit.on() end
+    if not ok then error(err, 0) end
+end

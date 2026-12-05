@@ -205,10 +205,13 @@ function methods:SetTexture(t) self.__tex = t end
 function methods:SetAlpha(a) self.__alpha = a end
 function methods:SetVertexColor(r, g, b) self.__color = { r, g, b } end
 function methods:GetAlpha() return self.__alpha or 1 end
+-- ((0.2.8) one no-op for all of them: a new function at each look was garbage the game does not make - the overlay
+-- line asks the world map for its canvas at every head tick)
+local function noopMethod() return nil end
 FrameMT.__index = function(t, k)
     if methods[k] then return methods[k] end
     if type(k) == "string" and k:match("^%u") then
-        return function() return nil end -- any other API method: harmless no-op
+        return noopMethod -- any other API method: harmless no-op
     end
     return nil
 end
@@ -36387,6 +36390,8 @@ end)
 -- else back to the dots (nothing drawn). The pins of every kind on the map counted (their levels, strata, mouse, how
 -- many below or level with the line), and three pieces cut through a clickable pin. The manager here works as the
 -- game's (Blizzard_MapCanvas, MapCanvas_PinFrameLevelsManager.lua of Classic Era): types from 2000 on, in their order.
+-- (0.2.8) way A is the overlay line's own level (ns.MapLineLevel, RouteOverlay.lua V1.1): its type right above the
+-- highlight's (PIN_FRAME_LEVEL_MAP_HIGHLIGHT), once per manager, the case in its words; way B as linie2.
 step("/gcr mapdiag line layer: a level of its own between the explored areas and the pins (way A once per manager, B only on a free level, else the dots), the pins of every kind counted, three pieces through a clickable pin, fresh pieces (0.2.7 line probe 2)", function()
     local keep = { shown = WorldMapFrame:IsShown(), getMap = rawget(WorldMapFrame, "GetMapID"), canvas = rawget(WorldMapFrame, "GetCanvas"),
         scale = rawget(WorldMapFrame, "GetCanvasScale"), enum = rawget(WorldMapFrame, "EnumeratePinsByTemplate"),
@@ -36493,16 +36498,17 @@ step("/gcr mapdiag line layer: a level of its own between the explored areas and
         -- through the quest giver (the clickable pin nearest the middle that is not the explored areas')
         local mark = #log
         slash("mapdiag line layer")
-        local out = Said(mark, "way A", "PIN_FRAME_LEVEL_GATHERCRAFT_LINE", "registered", "MapExplorationPinTemplate", "QuestPinTemplate",
+        local out = Said(mark, "way A", "PIN_FRAME_LEVEL_GATHERCRAFT_LINE", "registered now, right above PIN_FRAME_LEVEL_MAP_HIGHLIGHT", "MapExplorationPinTemplate", "QuestPinTemplate",
             "HereBeDragonsPinsTemplate", "SomeAddonPinTemplate", "cut", "map 1448")
-        assert(man.inserts == 1 and man.definitions.PIN_FRAME_LEVEL_GATHERCRAFT_LINE.startLevel == 2002, "way A: not inserted right above the explored areas")
+        assert(man.inserts == 1 and man.definitions.PIN_FRAME_LEVEL_GATHERCRAFT_LINE.startLevel == 2003, "way A: not inserted right above the highlight (ns.MapLineLevel)")
         local on = Shown()
         assert(#on == 5, "layer: " .. #on .. " pieces, want 2 of the line and 3 through the pin")
         local holder = on[1]:GetParent()
-        assert(holder:GetFrameLevel() == 2002 and holder:GetFrameLevel() > expl:GetFrameLevel(), "way A: the frame at level " .. holder:GetFrameLevel())
+        assert(holder:GetFrameLevel() == 2003 and holder:GetFrameLevel() > expl:GetFrameLevel(), "way A: the frame at level " .. holder:GetFrameLevel())
         assert(out:find("strata MEDIUM", 1, true), "the frame's strata not said")
-        -- the addon's pin at 2000: said as below or level with the line (by template); the others not
-        assert(out:find("SomeAddonPinTemplate 1", 1, true) and out:find("below or level with the line 1", 1, true), "the pin at 2000 not named as below the line")
+        -- the addon's pin at 2000 and the quest giver still at its old 2003 (the game places it at 2004 with the next
+        -- map): said as below or level with the line (by template); the others not
+        assert(out:find("besides the explored areas: QuestPinTemplate, SomeAddonPinTemplate", 1, true), "the pins at 2000 and 2003 not named as below or level with the line: " .. out)
         -- the cut: the pieces' middles at the quest giver's place (450, -312), horizontal, vertical, diagonal
         local cuts = 0
         for i = 3, 5 do
@@ -36517,13 +36523,13 @@ step("/gcr mapdiag line layer: a level of its own between the explored areas and
         -- counts the pins anew (their levels as the game gave them again)
         mark = #log
         slash("mapdiag line layer")
-        Said(mark, "registered before")
+        Said(mark, "registered before by us")
         assert(man.inserts == 1, "inserted twice")
         mark = #log
         mapID = 1452
         quest:SetFrameLevel(2004) -- (the game applies the shifted levels when it places the pins again)
         WorldMapFrame:OnMapChanged()
-        Said(mark, "map 1448 -> 1452", "level 2002", "below or level with the line 1")
+        Said(mark, "map 1448 -> 1452", "level 2003", "below or level with the line 1")
 
         -- 3. fresh: new pieces of line in place of the old ones, the old hidden
         local made = #lines
@@ -36557,7 +36563,7 @@ step("/gcr mapdiag line layer: a level of its own between the explored areas and
         man = Manager({ "PIN_FRAME_LEVEL_QUEST_PIN" })
         mark = #log
         slash("mapdiag line layer")
-        Said(mark, "PIN_FRAME_LEVEL_MAP_EXPLORATION missing", "dots")
+        Said(mark, "PIN_FRAME_LEVEL_MAP_HIGHLIGHT missing", "PIN_FRAME_LEVEL_MAP_EXPLORATION missing", "dots")
         assert(#Shown() == 0 and man.inserts == 0, "the type missing: drew or inserted")
         man = Manager(TYPES)
         man.InsertFrameLevelAbove = nil
@@ -36568,7 +36574,7 @@ step("/gcr mapdiag line layer: a level of its own between the explored areas and
         WorldMapFrame.GetPinFrameLevelsManager = nil
         mark = #log
         slash("mapdiag line layer")
-        Said(mark, "no manager of pin levels", "dots")
+        Said(mark, "no GetPinFrameLevelsManager", "dots")
 
         -- 7. without "layer" the frame stays where linie1 had it (the canvas' level + 1) - for the comparison
         WorldMapFrame.GetPinFrameLevelsManager = function() return man end
@@ -36587,6 +36593,16 @@ step("/gcr mapdiag line layer: a level of its own between the explored areas and
     if keep.shown then WorldMapFrame:Show() else WorldMapFrame:Hide() end
     if not ok then error(err, 0) end
 end)
+-- (0.2.8-linie3) The overlay line on the world map (RouteOverlay.lua, concept Fassung 1.5): each part of
+-- tools/overlay_test.lua a step - the level (V1.1-V1.3, V1.6, V1.8), the check of the pins (V1.4, V1.5, V1.7), the
+-- priority for new pins (V1.5a, R3-M1), the dear copy (R4-M2), the groups (V2.2-V2.6, V2.8), the way of S1 (V2.2a,
+-- R4-M1, R5-M1), the zoom and the shares (V4), the account and its times (V3), the status for Sven's play test.
+for _, part in ipairs({ "level", "scan", "prio", "copy", "groups", "ways", "zoom", "time", "route", "status" }) do
+    step("Overlay line 0.2.8: " .. part, function()
+        assert(loadfile(ROOT .. "/tools/overlay_test.lua"))()(part, { ns = ns, methods = methods, newObject = newObject, slash = slash,
+            log = log, fire = fire, advance = advance, note = note })
+    end)
+end
 step("Long run (10 min) for leaks", function() slash("run herb") advance(600) slash("stop") end)
 step("Test mock: OnUpdate runs for the same frames in the same order as going over every frame (tools only)", function()
     -- The mock's advance() goes over the frames that have an OnUpdate only
@@ -44403,7 +44419,8 @@ io.write("\n--- errors: " .. #errors .. "\n")
 for _, e in ipairs(errors) do io.write("  " .. e .. "\n") end
 io.write("\n--- notable log lines:\n")
 for _, l in ipairs(log) do
-    if l:find("MEASURE", 1, true) or l:find("questie nodes") or l:find("grey pins") or l:find("recipe sources") or l:find("route line") or l:find("route goal") or l:find("fish next") or l:find("SOUNDFILE") or l:find("RAIDWARN") or l:find("sync sent") or l:find("empty test") or l:find("prices ok") or l:find("scan price") or l:find("TTPRICE") or l:find("advisor") or l:find("target changes") or l:find("JUMP") or l:find("harvest cost") or l:find("slim:") or l:find("learned prices") or l:find("fishing session") or l:find("recipe item") or l:find("craft ") or l:find("recipes") or l:find("profit") or l:find("Price alert") or l:find("scanned") or l:find("Own scan") or l:find("15 minutes") or l:find("shared spawn") or l:find("Shared spawn") or l:find("Loaded") or l:find("took over") or l:find("RECORD") or l:find("No ") or l:find("rror") then
+    -- (0.2.8-linie3) the overlay line's measurements in full (the report takes them from here)
+    if l:sub(1, 8) == "overlay " then io.write("  " .. l .. "\n") elseif l:find("MEASURE", 1, true) or l:find("questie nodes") or l:find("grey pins") or l:find("recipe sources") or l:find("route line") or l:find("route goal") or l:find("fish next") or l:find("SOUNDFILE") or l:find("RAIDWARN") or l:find("sync sent") or l:find("empty test") or l:find("prices ok") or l:find("scan price") or l:find("TTPRICE") or l:find("advisor") or l:find("target changes") or l:find("JUMP") or l:find("harvest cost") or l:find("slim:") or l:find("learned prices") or l:find("fishing session") or l:find("recipe item") or l:find("craft ") or l:find("recipes") or l:find("profit") or l:find("Price alert") or l:find("scanned") or l:find("Own scan") or l:find("15 minutes") or l:find("shared spawn") or l:find("Shared spawn") or l:find("Loaded") or l:find("took over") or l:find("RECORD") or l:find("No ") or l:find("rror") then
         io.write("  " .. l:sub(1, 160) .. "\n")
     end
 end
