@@ -17934,6 +17934,224 @@ step("Route 0.2.4: a plan's 2-opt and Untangle in bites - the target at once (as
     advance(1)
     if not ok then error(err, 0) end
 end)
+-- Order of 05.12.2026 (0.2.8-perf1; the concept "Smart-Neuplanung in Portionen", step 1, as Codex released it): before
+-- the re-plan is cut into pieces, /gcr perf on says in the game where its time goes - per cause of a plan its points,
+-- the time it reckoned and drew, its calls into the map libraries, the improvement after it, and the frame with the
+-- most of it. Off, the functions and the libraries are the ones of before. Frames and clock are the test's, as in the
+-- step of the bites above: GetTime() is the frame, ns.RouteClock the time (each look 0.01 ms later).
+step("/gcr perf on: the re-plan in its parts - per cause (start, arrival, harvest timer, skip, ...) the points, the time reckoned and drawn, the map library calls and their time, the improvement after it apart; line dots of later frames, redraws, the costliest frame and how long the client's frame lasted; off, the functions and libraries of before (0.2.8-perf1)", function()
+    local Z = 1441
+    local R = ns.RouteRefine()
+    local RR = ns.RouteRound
+    local H = libs["HereBeDragons-2.0"]
+    local Pn = libs["HereBeDragons-Pins-2.0"]
+    assert(type(ns.RoutePlanPerf) == "function" and type(ns.RoutePlanPerfState) == "function", "no ns.RoutePlanPerf")
+    local S = ns.RoutePlanPerfState()
+    local saved = { map = player.map, x = player.x, y = player.y, list = ns.db.nodes[Z], clock = ns.RouteClock, getTime = GetTime,
+        refine = ns.RouteTune.refine, addMini = Pn.AddMinimapIconWorld, me = H.GetPlayerWorldPosition, popup = StaticPopup_Show,
+        dialogs = StaticPopupDialogs }
+    local CLK, STEP, FRAME = 0, 0.01, GetTime()
+    local looks, libCalls, selves, dear = 0, 0, {}, 0
+    local function Node(x, y) return { name = "Peacebloom", type = "herb", id = "o1618", x = x, y = y, count = 1, last = time() - 86400 } end
+    local function Printed(mark)
+        local out = {}
+        for i = mark + 1, #log do if log[i]:find("^PRINT") then out[#out + 1] = log[i] end end
+        return out
+    end
+    local function Next() FRAME = FRAME + 0.01 end
+    local function Bites() local n = 0 while R.job and n < 500 do Next() R.Step() n = n + 1 end return n end
+    local function Cause(line, why)
+        local n, rest = line:match("[:|] " .. why .. " (%d+)x: ([^|;]+)")
+        return tonumber(n), rest
+    end
+    local ok, err = pcall(function()
+        local list = {}
+        local seed = 57
+        local function Rand() seed = (seed * 1103515245 + 12345) % 2147483648 return seed / 2147483648 end
+        for _ = 1, 150 do list[#list + 1] = Node(0.1 + 0.8 * Rand(), 0.1 + 0.8 * Rand()) end
+        ns.db.nodes[Z] = list
+        ns.NotifyNodesChanged()
+        player.map, player.x, player.y = Z, 0.5, 0.5
+        ns.RouteTune.refine = true
+        StaticPopupDialogs, StaticPopup_Show = {}, function() end
+        GetTime = function() return FRAME end
+        ns.RouteClock = function() looks = looks + 1 CLK = CLK + STEP return CLK end
+        -- every call into the two libraries, counted by the test itself; who they are called on
+        H.GetPlayerWorldPosition = function(self, ...) selves[self] = true return saved.me(self, ...) end
+        local keep = {}
+        for _, lib in ipairs({ H, Pn }) do
+            for k, v in pairs(lib) do
+                if type(v) == "function" then
+                    keep[#keep + 1] = { lib, k, v }
+                    lib[k] = function(...) libCalls = libCalls + 1 return v(...) end
+                end
+            end
+        end
+        saved.keep = keep
+        local addMini = Pn.AddMinimapIconWorld
+        Pn.AddMinimapIconWorld = function(...)
+            if dear > 0 then dear = dear - 1 CLK = CLK + 5 end -- (one dear call of the library: 5 ms)
+            return addMini(...)
+        end
+
+        -- 1. off: the functions of before, nothing counted
+        local stepFn, workFn = R.Step, RR.Work
+        assert(S.on == false, "test setup: the re-plan is measured before /gcr perf on")
+        ns.StartRun("herb", Z)
+        assert(ns.run and #ns.run.points == 150, "test setup: a run with the 150 points")
+        Bites()
+        Next()
+        ns.RouteReplan()
+        Bites()
+        assert(S.calls == 0 and not next(S.books), "off, the re-plan was measured")
+        assert(not ns.RoutePlanPerf():find("%d+x"), "off, the re-plan's piece has numbers: " .. ns.RoutePlanPerf())
+        ns.StopRun(true)
+
+        -- 2. on: a start, a plan of its own (the goal), a harvest's timer, a skip
+        Next()
+        slash("perf on")
+        assert(S.on == true and R.Step ~= stepFn and RR.Work ~= workFn, "on, the measuring functions do not stand in")
+        Next()
+        ns.StartRun("herb", Z)
+        local run = ns.run
+        assert(run and run.target, "test setup: no run")
+        local startBites = Bites()
+        -- the goal: one plan, the test counts its library calls; one of its minimap dots is dear (5 ms)
+        Next()
+        local goalFrame = FRAME
+        local c0 = libCalls
+        dear = 1
+        selves = {}
+        ns.RouteGoalChanged()
+        local goalCalls = libCalls - c0
+        assert(dear == 0, "test setup: the goal's plan drew no minimap dot")
+        assert(selves[H] and not next(selves, next(selves)), "on, the library is not called on itself")
+        -- the client's frame of that plan lasts 40 ms: the next frame comes then
+        FRAME = goalFrame + 0.04
+        advance(1)
+        local goalBites = Bites()
+        -- a harvest somewhere else: the timer of 0.3 s plans
+        Next()
+        local other
+        for _, p in ipairs(run.points) do if p.node ~= run.target then other = p.node break end end
+        ns.NotifyNodesChanged("harvest", Z, other)
+        assert(run.planPending, "test setup: the harvest asked for no plan")
+        advance(1)
+        assert(not run.planPending, "test setup: the harvest's timer did not plan")
+        Bites()
+        -- a node added: the same timer, another cause
+        Next()
+        list[#list + 1] = Node(0.52, 0.52)
+        ns.NotifyNodesChanged("add", Z, list[#list])
+        advance(1)
+        Bites()
+        Next()
+        ns.SkipNode()
+        Bites()
+        Next()
+        local mark = #log
+        slash("perf off")
+        local said = Printed(mark)
+        local line = said[#said]
+        assert(line and line:find("perf, %d+ s:"), "no result: " .. tostring(line))
+        local plan = line:match("(re%-plan %(mean/longest per plan%): .-; frames of the client: %d+, mean [%d.]+ ms)")
+        assert(plan, "the result has no piece of the re-plan: " .. line)
+        -- before the world map pins' piece and the ways', which end the line
+        local at, a1 = line:find("re-plan (mean/longest per plan)", 1, true), line:find("; pins: ", 1, true) or line:find("world map pins:", 1, true)
+        assert(not a1 or at < a1 or line:find("world map pins in HereBeDragons", 1, true), "the re-plan's piece is not before the pins' own")
+        -- each cause on its own, with its points
+        for _, why in ipairs({ "start", "goal", "harvest", "nodes", "skip" }) do
+            local n, rest = Cause(plan, why)
+            assert(n == 1, ("%s: %s plans in the line, want 1: %s"):format(why, tostring(n), plan))
+            local points, open, path = rest:match("points (%d+), open (%d+), path (%d+)")
+            assert(points, why .. ": no points: " .. rest)
+            points, open, path = tonumber(points), tonumber(open), tonumber(path)
+            assert(points == ((why == "nodes" or why == "skip") and 151 or 150), ("%s: %d points"):format(why, points))
+            assert(open >= 100 and open <= points and path >= 3 and path <= open + 1, ("%s: open %d, path %d of %d points"):format(why, open, path, points))
+            local calc, calcMax, draw, drawMax = rest:match("calc ([%d.]+)/([%d.]+) ms, draw ([%d.]+)/([%d.]+) ms")
+            assert(calc and calc == calcMax and draw == drawMax, why .. ": one plan, mean and longest differ or are missing: " .. rest)
+            assert(tonumber(calc) > 0 and tonumber(draw) > 0, why .. ": no time reckoned or drawn: " .. rest)
+            local calls, callsMax = rest:match("map calls (%d+)/(%d+) %(")
+            assert(calls and calls == callsMax and tonumber(calls) > 0, why .. ": no map calls: " .. rest)
+        end
+        assert(not Cause(plan, "arrival") and not Cause(plan, "replan"), "a cause that did not happen is in the line: " .. plan)
+        -- the start apart from the plans on the way: all its points collected (a library call each)
+        local _, startRest = Cause(plan, "start")
+        assert(tonumber(startRest:match("map calls (%d+)/")) >= 150, "the start's map calls do not hold the collecting: " .. startRest)
+        -- the goal's plan: the library calls as the test counted them, the dear one in the drawing and in the calls' time,
+        -- not in the reckoning
+        local _, goal = Cause(plan, "goal")
+        local calc, draw = goal:match("calc ([%d.]+)/[%d.]+ ms, draw ([%d.]+)/")
+        local calls, callMs = goal:match("map calls (%d+)/%d+ %(([%d.]+)/")
+        assert(tonumber(calls) == goalCalls, ("the goal's plan: %s map calls in the line, the test counted %d"):format(calls, goalCalls))
+        -- (the test's clock goes on with each look at it: the counting of the calls shows as time too)
+        assert(tonumber(draw) >= 5, "the dear call is not in the drawing: " .. goal)
+        assert(tonumber(calc) < 3, "the dear call is in the reckoning: " .. goal)
+        assert(tonumber(callMs) >= 5 and tonumber(callMs) <= tonumber(draw) + tonumber(calc), "the dear call is not in the map calls' time: " .. goal)
+        -- the improvement after a plan, apart from it: its frames as the test stepped them
+        local frames = tonumber(goal:match("improvement (%d+) frames"))
+        assert(goalBites >= 2 and frames and frames >= goalBites and frames <= goalBites + 1,
+            ("the goal's improvement: %s frames in the line, the test stepped %d"):format(tostring(frames), goalBites))
+        assert(startBites >= 2 and tonumber(startRest:match("improvement (%d+) frames")) >= startBites, "the start's improvement: " .. startRest)
+        assert(goal:find("its longest frame 40.0 ms", 1, true), "the client's frame of the goal's plan (40 ms): " .. goal)
+        -- the costliest frame: the goal's, in its parts
+        local sum, why, wc, wd, wi, wl, len = plan:match("costliest frame of this work ([%d.]+) ms %(([%w+ ]+): calc ([%d.]+), draw ([%d.]+), improvement ([%d.]+), line dots ([%d.]+); the client's frame ([%d.]+) ms%)")
+        assert(sum, "no costliest frame: " .. plan)
+        assert(why == "goal" and len == "40.0", ("the costliest frame is %s's, %s ms long: %s"):format(why, len, plan))
+        assert(math.abs(tonumber(sum) - (tonumber(wc) + tonumber(wd) + tonumber(wi) + tonumber(wl))) <= 0.03, "the costliest frame's parts do not add up: " .. plan)
+        assert(math.abs(tonumber(wc) - tonumber(calc)) <= 0.011 and math.abs(tonumber(wd) - tonumber(draw)) <= 0.011, "the costliest frame is not the goal's plan: " .. plan)
+        assert(plan:find("line dots in later frames: %d+ frames [%d.]+ ms %(longest [%d.]+%)"), "no line dots of later frames: " .. plan)
+        assert(plan:find("redraws without a plan: %d+, [%d.]+ ms %(longest [%d.]+%)"), "no redraws: " .. plan)
+        local seen = tonumber(plan:match("frames of the client: (%d+),"))
+        assert(seen and seen >= 3, "the client's frames: " .. plan)
+
+        -- 3. off again: the functions and the libraries of before; a plan is not measured
+        assert(S.on == false and R.Step == stepFn and RR.Work == workFn, "after the minute the measuring functions still stand in")
+        local n0 = S.calls
+        selves = {}
+        Next()
+        ns.RouteReplan()
+        Bites()
+        assert(S.calls == n0, "after the minute the library calls are still counted")
+        assert(selves[H] and not next(selves, next(selves)), "after the minute the library is not the one of before")
+        -- the next minute starts from nothing; one without a plan says so
+        ns.StopRun(true)
+        Next()
+        slash("perf on")
+        Next()
+        mark = #log
+        slash("perf off")
+        said = Printed(mark)
+        assert(said[#said]:find("re-plan (mean/longest per plan): no plan in this time;", 1, true), "a minute without a plan: " .. tostring(said[#said]))
+        -- a plan that fails while measured leaves the measuring whole: the next one is counted
+        slash("perf on")
+        Next()
+        ns.StartRun("herb", Z)
+        Bites()
+        H.GetPlayerWorldPosition = function() error("the test's error") end
+        Next()
+        local fine = pcall(ns.RouteReplan)
+        H.GetPlayerWorldPosition = function(self, ...) selves[self] = true return saved.me(self, ...) end
+        assert(not fine and S.depth == 0 and S.drawDepth == 0, "a failed plan leaves the measuring inside a plan")
+        Next()
+        ns.RouteReplan()
+        mark = #log
+        slash("perf off")
+        said = Printed(mark)
+        assert(Cause(said[#said], "replan") == 2, "the plan after a failed one is not counted: " .. tostring(said[#said]))
+    end)
+    if ns.PerfMeasuring() then ns.PerfCommand("off") end
+    if ns.run then ns.StopRun(true) end
+    for _, k in ipairs(saved.keep or {}) do k[1][k[2]] = k[3] end
+    Pn.AddMinimapIconWorld, H.GetPlayerWorldPosition = saved.addMini, saved.me
+    ns.RouteClock, GetTime, ns.RouteTune.refine = saved.clock, saved.getTime, saved.refine
+    StaticPopup_Show, StaticPopupDialogs = saved.popup, saved.dialogs
+    ns.db.nodes[Z] = saved.list
+    ns.NotifyNodesChanged()
+    player.map, player.x, player.y = saved.map, saved.x, saved.y
+    advance(1)
+    if not ok then error(err, 0) end
+end)
 step("Route 0.2.4: no bite has more than 1.0 ms of planning work - 2-opt's and Untangle's rows, the take-over's lists and Prune's passes go in pieces, a bite may end in the middle of them and the next one goes on there: 2-opt's budget used up beforehand or by itself (Codex' 100 points, seeds 17 and 19), 160 candidates, a run's first plan of 300 points; the time inside Prune, the lists and the lengths is counted, Show's from its first step; in pieces the same paths as in whole rows and passes (0.2.4 r1/r2, Codex H-M1)", function()
     local Z = 1441
     local R = ns.RouteRefine()
