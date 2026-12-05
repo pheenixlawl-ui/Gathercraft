@@ -3123,7 +3123,7 @@ local function DiagHelp()
     print("  /gcr mapdiag noown      - your own nodes off the map")
     print("  /gcr mapdiag off        - everything as set again")
     print("  /gcr mapdiag terrain    - the terrain data of the route: your zone's mask, the zone unpacked, its bytes and load time")
-    print("  /gcr mapdiag line       - a test line over three points of the map: CreateLine or a turned texture, its time, below or over the pins; add tex, top or many; layer (a level of its own above the explored areas, b: way B), cut, fresh; line status, line off")
+    print("  /gcr mapdiag line       - a test line over three points of the map: CreateLine or a turned texture, its time, below or over the pins; add tex, top or many; layer (the route line's level above the highlight, b: way B), cut, fresh; line status (also the route line's level, pins, groups and times), line off; line overlay off|on (the route line on the world map as the dots of 0.2.7, or as a line)")
     print("  They go together, also in one command: /gcr mapdiag nomask noring. Minimap, run target, settings, sync and data stay as they are.")
 end
 
@@ -3235,35 +3235,23 @@ ns.MapLineProbe = (function()
             local ok, m = pcall(f.GetPinFrameLevelsManager, f)
             if ok and type(m) == "table" then man = m end
         end
+        -- (0.2.8) way A is the overlay line's level: ns.MapLineLevel (RouteOverlay.lua, V1.1) - its type right above the
+        -- highlight's, once per manager; the case in its words
+        local say
+        if not LP.forceB then
+            local l, case
+            if ns.MapLineLevel then l, case = ns.MapLineLevel(f) else case = "nooverlay" end
+            local cases = ns.RouteOverlay and ns.RouteOverlay.CASES or {}
+            say = cases[case] or tostring(case)
+            if l then
+                return l, ("way A: %s %s - level %d (pins of the types moved up take their new levels when the map places them again: change the map and back)"):format(TYPE, say, l)
+            end
+            if not man then return nil, say .. " - no manager of pin levels" end
+        end
         if not man then return nil, "no manager of pin levels (WorldMapFrame:GetPinFrameLevelsManager)" end
         local defs = type(man.definitions) == "table" and man.definitions or nil
         local ex = defs and defs[EXPL]
-        if defs and not ex then return nil, EXPL .. " missing in the manager: no type to put the line above (way B needs it too)" end
-        local say
-        if not LP.forceB then
-            if defs and defs[TYPE] then
-                say = (LP.regMan == man) and "registered before with this manager" or "registered before in this manager (not by this probe's call)"
-                LP.regMan = man
-            elseif type(man.InsertFrameLevelAbove) ~= "function" then
-                say = "no InsertFrameLevelAbove in the manager"
-            else
-                local ok, r = pcall(man.InsertFrameLevelAbove, man, TYPE, EXPL)
-                if ok and r ~= false and (not defs or defs[TYPE]) then
-                    LP.regMan = man
-                    say = "registered right above " .. EXPL .. (defs and "" or " (not checked: the manager shows no definitions)")
-                else
-                    say = "InsertFrameLevelAbove failed (" .. (ok and ("gave " .. tostring(r)) or tostring(r)) .. ")"
-                end
-            end
-            if LP.regMan == man then
-                local ok, l = pcall(function() return man:GetValidFrameLevel(TYPE) end)
-                if not (ok and type(l) == "number") then l = defs and defs[TYPE] and defs[TYPE].startLevel end
-                if type(l) == "number" then
-                    return l, ("way A: %s %s - level %d (pins of the types moved up take their new levels when the map places them again: change the map and back)"):format(TYPE, say, l)
-                end
-                say = say .. ", but the manager gives no level for it"
-            end
-        end
+        if defs and not ex then return nil, (say and ("way A: " .. say .. "; ") or "") .. EXPL .. " missing in the manager: no type to put the line above for way B" end
         local why = LP.forceB and "way B forced" or ("way B (" .. say .. ")")
         if not (ex and type(ex.startLevel) == "number") then return nil, why .. ": no definitions to find a free level in" end
         local level = ex.startLevel + (ex.range or 1)
@@ -3548,12 +3536,24 @@ ns.MapLineProbe = (function()
             return
         end
         if w2 == "status" and #words == 2 then
+            -- (0.2.8) the overlay line first: its level, view, the pins counted, its groups, its times
+            if ns.RouteOverlay then
+                for _, l in ipairs(ns.RouteOverlay.StatusLines()) do ns.Print("mapdiag line status: " .. l) end
+            end
             if not (LP.on and LP.holder) then
                 ns.Print("mapdiag line: no test line - /gcr mapdiag line draws one.")
                 return
             end
             ns.Print(("mapdiag line status: %d pieces as %s on map %s, zooms %d (width set anew in at most %.3f ms), %s; the frame %s.")
                 :format(LP.n, LP.kind, tostring(LP.map), LP.zooms, LP.zoomMax, Where(), LP.holder:IsVisible() and "visible" or "not visible (map closed?)"))
+            return
+        end
+        -- (0.2.8) the hidden switch of the overlay line: off - the world map's line as the dots of 0.2.7
+        if w2 == "overlay" and #words == 3 and (words[3] == "off" or words[3] == "on") then
+            ns.db.routeOverlayOff = words[3] == "off" or nil
+            ns.Print("mapdiag line overlay " .. words[3] .. (words[3] == "off" and ": the route line on the world map as dots (as 0.2.7)." or ": the route line on the world map as a line."))
+            if ns.RouteOverlay and words[3] == "off" then ns.RouteOverlay.ClearAll() end
+            if ns.RedrawRouteLine then ns.RedrawRouteLine() end
             return
         end
         local opts = {}

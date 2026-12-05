@@ -35,6 +35,7 @@ UI.lua
 Zones.lua
 Pins.lua
 Route.lua
+RouteOverlay.lua
 Sync.lua
 Skills.lua
 Fishing.lua
