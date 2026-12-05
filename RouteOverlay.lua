@@ -208,6 +208,8 @@ end
 O.ShowCheck = ShowCheck
 
 -- a new series: the frame off in this call, the old pieces into the group's giving back (V2.5, V2.6)
+-- ((0.2.8-linie4, Codex' M1 of linie3) the driver on while the map is open: it gives them back to the last one, also in
+-- a view on the dots)
 local function NewSeries(g)
     g.serial = g.serial + 1
     if g.frame then g.frame:Hide() end
@@ -216,10 +218,17 @@ local function NewSeries(g)
         for _, o in ipairs(list) do if o.gcShown then g.altVisible = g.altVisible + 1 end end
         g.returns[#g.returns + 1] = { list = list, serial = g.serial - 1, i = 1 }
         g.objs = {}
+        if O.Driver then O.Driver() end
     end
     g.pieces, g.i, g.set, g.state, g.e = nil, 1, 0, "empty", 0
     g.stamp, g.dsig = nil, nil
 end
+-- old pieces of some group not given back yet
+local function Pending()
+    for _, n in ipairs(O.ORDER) do if O.groups[n].returns[1] then return true end end
+    return false
+end
+O.Pending = Pending
 -- gives back up to `max` objects (nil: all); true when nothing is left to give back
 local function GiveBack(g, max)
     local done = 0
@@ -539,7 +548,9 @@ local function CutPiece(g, p, rest)
     local wx, wy = WaysAt(b, rest)
     local sx, sy = ToCanvas(wx, wy)
     if not sx then return "hide" end
-    local eps, e = 1 / view.kref, 0
+    -- ((0.2.8-linie4) zoomed over k_ref without a new drawing - the pieces there keep the pixel: the cut keeps it at
+    -- the zoom now as well)
+    local eps, e = 1 / math.max(view.kref, view.now or 0), 0
     for i = p.i0 + 1, p.i1 - 1 do
         local q = g.pts[i]
         if q.arc > rest then
@@ -628,6 +639,13 @@ local function Begin(g, startArc)
     if not pieces then
         g.mode = "dots"
         g.stamp, g.dsig, g.dview = view.stamp, g.want, view
+        if g.name == "ways" then
+            -- ((0.2.8-linie4, Codex' M4 of linie3) what the count was made for: decided anew when the window changed -
+            -- V2.2a's rule, as the dots' drawer of Route.lua places its dots anew)
+            local way, r = g.data.way, g.drec or {}
+            r.pub, r.near, r.srev, r.seg, r.at = way.pub, g.data.near, way.srev, way.seg, way.pos
+            g.drec = r
+        end
         return false
     end
     if g.mode ~= "line" then
@@ -648,6 +666,13 @@ local function Begin(g, startArc)
     return true
 end
 
+-- (0.2.8-linie4, Codex' M4 of linie3) the way on the dots by its count: another style (srev), segment, net way or look,
+-- or 50 yd on since the count - the window may hold fewer pieces now
+local function WaysMoved(g)
+    local r, way = g.drec, g.data.way
+    return not r or way.pub ~= r.pub or g.data.near ~= r.near or way.srev ~= r.srev or way.seg ~= r.seg
+        or way.pos - r.at >= O.WAYS_REDRAW
+end
 -- V2.2a: the ways' record against the way now: "redraw", "carry" or nil (nothing)
 local function WaysRule(g, way)
     local r = g.rec
@@ -908,7 +933,7 @@ local function ViewStart()
     holder:SetAllPoints(canvas)
     if type(holder.CreateLine) ~= "function" then view.dots, view.why = true, "noline" holder:Hide() return end
     SetLevels()
-    view.kref = KRef()
+    view.kref, view.now = KRef()
     view.stamp = ("%s|%.5f"):format(view.key, view.kref)
     holder:Hide()
     for _, n in ipairs(O.ORDER) do if G(n).frame then G(n).frame:Hide() end end
@@ -922,7 +947,8 @@ function O.EnsureView()
     local canvas = Canvas()
     -- (the map and its size compared as they are: no key string at every tick; O.Stale clears the key)
     local map, w, h = MapID(), canvas and canvas:GetWidth() or 0, canvas and canvas:GetHeight() or 0
-    if not view or view.closed or not view.key or view.map ~= map or view.w ~= w or view.h ~= h then
+    if not view or view.closed or not view.key or view.map ~= map or view.w ~= w or view.h ~= h
+        or (view.why == "off" and not Disabled()) then
         local was = view
         ViewStart()
         O.stats.views = (O.stats.views or 0) + 1
@@ -993,7 +1019,8 @@ function O.Apply(g)
     if not g.data then return "wait" end
     -- (the dots are this view's decision: a new view - the map shown again, the cause maybe gone - decides anew; the
     -- line is carried into a view of the same stamp)
-    if g.mode == "dots" and g.dsig == g.want and g.dview == view then return "dots" end
+    -- (the way's count anew when its window changed: a smaller one may fit the share again)
+    if g.mode == "dots" and g.dsig == g.want and g.dview == view and not (g.name == "ways" and WaysMoved(g)) then return "dots" end
     if g.mode == "line" and g.dsig == g.want and g.stamp == view.stamp then
         if g.name == "ways" then
             local rule = WaysRule(g, g.data.way)
@@ -1075,12 +1102,16 @@ function O.Work(g, RR, t0)
 end
 
 -- V4.3: the error of each group against the zoom now; over a pixel: off in this call, drawn anew for it
+-- ((0.2.8-linie4, Codex' M3 of linie3) a geometry not done yet is thinned against k_ref (its error at most 1/k_ref): over
+-- k_ref that is more than a pixel - drawn anew for the zoom now before its first piece is shown, not after it)
 local function ZoomCheck()
     if not (view and view.ready and not view.dots) then return end
     local now = PixelsPerUnit()
+    view.now = now
+    local over = now > view.kref * (1 + 1e-9)
     for _, n in ipairs(O.ORDER) do
         local g = G(n)
-        if g.mode == "line" and g.pieces and g.e * now > 1 + 1e-9 then
+        if g.mode == "line" and ((over and g.geo) or (g.pieces and g.e * now > 1 + 1e-9)) then
             view.kref = math.max(KRef(), view.kref)
             view.stamp = ("%s|%.5f"):format(tostring(view.key), view.kref)
             O.stats.zoomRedraw = (O.stats.zoomRedraw or 0) + 1
@@ -1134,9 +1165,18 @@ end
 -- the step of a frame (V3): the new pins first (priority), the rest of the check, each group's giving back and
 -- building head -> ways -> route, the widths
 function O.Step(sync)
-    if not view or view.closed then return end
+    if not view or view.closed then
+        if O.driver and not sync then O.driver:Hide() end
+        return
+    end
     local RR = Account()
     local t0 = Clock()
+    -- ((0.2.8-linie4) the hidden switch off with the map open: this view on the dots - no more checks of the pins, the
+    -- old pieces given back; on again: a new view, EnsureView)
+    if not view.dots and Disabled() then
+        view.dots, view.why, O.prioHidden = true, "off", false
+        if holder then holder:Hide() end
+    end
     if not view.dots then
         if O.levelDirty then
             -- (a manager's hook or ReapplyPinFrameLevels: L and L_draw anew, then the whole check, V1.5)
@@ -1151,8 +1191,19 @@ function O.Step(sync)
     end
     if not view.dots then
         -- 0. the priority: the templates not clear yet, up to the threshold; still open after it - the holder off now
+        -- ((0.2.8-linie4, Codex' M2 of linie3) within the frame's account: what was spent before our step counts - the
+        -- threshold at most what is left of BUDGET - RESERVE (the reserve for the last block of 64 read past it); nothing
+        -- left: no copy, no comparison in this frame, the line off while a new pin is not checked, the check in a frame
+        -- with room. A copy is "too big" (the dots) only when the whole threshold was there for it)
         local p0 = Clock()
-        local more = ScanWork(p0 + O.PRIORITY, true, true)
+        local prio = math.min(O.PRIORITY, RR.BUDGET - RR.RESERVE - (RR.workSpent + (p0 - t0)))
+        local more
+        if prio > 0 then
+            more = ScanWork(p0 + prio, true, prio >= O.PRIORITY)
+        else
+            more = scan.q[1] ~= nil
+            O.stats.prioWait = (O.stats.prioWait or 0) + 1
+        end
         local pr = Clock() - p0
         O.stats.prio = pr
         if pr > (O.stats.prioMax or 0) then O.stats.prioMax = pr end
@@ -1205,7 +1256,8 @@ function O.Step(sync)
         O.needRedraw = false
         if ns.RedrawRouteLine then ns.RedrawRouteLine() end
     end
-    if O.driver and (view.dots and not O.needRedraw) then O.driver:Hide() end
+    -- ((0.2.8-linie4, Codex' M1 of linie3) on the dots the driver goes off only once every old piece is given back)
+    if O.driver and view.dots and not O.needRedraw and not Pending() then O.driver:Hide() end
 end
 
 -- the frame that runs the step while the map is open
