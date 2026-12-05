@@ -1538,6 +1538,7 @@ function R.Confirmed(zoneID, key, own)
 end
 R.Job = function() return current end
 R.Waiting = function() return bufN end
+R.Holding = function() return holdAt ~= nil end -- ((0.2.8-geteilt4) the tests: the work waits for an order)
 R.Account = function(id) return accounts[id] end
 R.Accounts = function() return nAccounts end
 R.Pass = function() return pass end

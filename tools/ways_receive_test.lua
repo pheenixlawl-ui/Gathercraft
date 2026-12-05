@@ -4001,7 +4001,7 @@ return function(part, env)
                 ns.PathsGrid = function(zone) if zone >= 1434 and zone <= 1473 then return 512, 64 end return grid(zone) end
                 local keepClock, keepTime, keepWork, keepLook = S.clock, GetTime, R.Work, S.Look
                 local ok, err = pcall(function()
-                    local frameT
+                    local frameT, cut
                     -- the store as Codex had it, your ways cleared; then the game's clock and the work frame's are the model's
                     local function cleared()
                         GetTime, S.clock, R.Work, S.Look = keepTime, keepClock, keepWork, keepLook
@@ -4031,6 +4031,8 @@ return function(part, env)
                         R.Work = function(budget)
                             local used = keepWork(budget)
                             clock = clock + used * 0.00035 + 0.002
+                            -- (case 4: the frame ends after the bite that brought the state to pause in)
+                            if cut and cut() then clock = clock + 1 end
                             return used
                         end
                         S.Look = function(most)
@@ -4111,6 +4113,57 @@ return function(part, env)
                     until R.Job() == nil and R.Waiting() == 0
                     assert(dropped(zero2) == "old 1" and R.Read(1435, key(0, 50, 5)) and not R.Read(1435, key(0, 51, 5)),
                         "31 s behind another's work: not too old - dropped: " .. dropped(zero2))
+                    -- 4. (0.2.8-geteilt4, Codex' R3-H1 of 05.12.2026) The rest of the 30 s is for the work's frames, not for a
+                    -- break of them: 31 s without a frame (the game paused) age the messages waiting also while the
+                    -- message being taken in waits for the order. Codex' pair, each time anew: a W of one step, then one
+                    -- of 240 new steps from another sender; the frames run (20 a second) until the first is taken in -
+                    -- a. and does not wait for the order yet, b. and waits for it - then 31 s without a frame, then
+                    -- frames until all is done. In both: the first is stored, the second goes as too old, one piece
+                    -- that was there before is pushed out (by the first's step), all others are read back.
+                    local function goneBefore()
+                        local gone = 0
+                        for _, z in ipairs(ZONES) do
+                            for i = 0, 1499 do
+                                if not R.Read(z, key(i % 500, floor(i / 500), 5)) then gone = gone + 1 end
+                            end
+                        end
+                        return gone
+                    end
+                    local function paused(name, waiting)
+                        cleared()
+                        local zero, evicted, gone0 = drops(), R.stats.evicted, goneBefore()
+                        heard(row(1434, 0, 60, 1), "PauseOne-Forever")
+                        heard(row(1437, 0, 61, 240), "PauseTwo-Forever")
+                        cut = function() return R.Job() ~= nil and R.Holding() == waiting end
+                        local guard = 0
+                        repeat
+                            frameT = frameT + 0.05
+                            S.Frame()
+                            guard = guard + 1
+                            assert(guard < 6000 and (guard == 1 or R.Job() or R.Waiting() > 0), name .. ": the frame to pause in never came")
+                        until cut()
+                        cut = nil
+                        local job = R.Job()
+                        assert(job.id == id("PauseOne-Forever") and R.Waiting() == 1, ("%s: test setup: the first is taken in, the second waits - job of %s (first %s), %d waiting, frame %d"):format(name, tostring(job.id), tostring(id("PauseOne-Forever")), R.Waiting(), guard))
+                        frameT = frameT + 31
+                        guard = 0
+                        repeat
+                            frameT = frameT + 0.05
+                            S.Frame()
+                            guard = guard + 1
+                            assert(guard < 6000, name .. ": the two messages are not done")
+                        until R.Job() == nil and R.Waiting() == 0
+                        local gone = goneBefore() - gone0
+                        local first, last = R.Read(1434, key(0, 60, 5)), R.Read(1437, key(239, 61, 5))
+                        note("MEASURE geteilt4 pause:", ("%s: first %s, second's last piece %s, dropped: %s, pushed out %d, gone of those before %d"):format(
+                            name, first and "stored" or "missing", last and "stored" or "missing", dropped(zero) == "" and "nothing" or dropped(zero),
+                            R.stats.evicted - evicted, gone))
+                        assert(first and not last and dropped(zero) == "old 1" and R.stats.evicted - evicted == 1 and gone == 1,
+                            ("%s: 31 s without a frame are not the work's time - first %s, second %s, dropped: %s, pushed out %d, gone %d"):format(
+                                name, first and "stored" or "missing", last and "stored" or "missing", dropped(zero), R.stats.evicted - evicted, gone))
+                    end
+                    paused("a. the pause before the first waits", false)
+                    paused("b. the pause while the first waits", true)
                 end)
                 S.clock, GetTime, R.Work, S.Look = keepClock, keepTime, keepWork, keepLook
                 ns.PathsGrid = grid
