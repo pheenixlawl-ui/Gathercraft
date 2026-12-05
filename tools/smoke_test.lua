@@ -18152,6 +18152,240 @@ step("/gcr perf on: the re-plan in its parts - per cause (start, arrival, harves
     advance(1)
     if not ok then error(err, 0) end
 end)
+-- Order of 05.12.2026 (0.2.8-perf2; Codex' check of perf1, M1 and M2 and its two low notes). M1: the recorder tells
+-- of a harvested node first ("update", or "add" for a new one) and of the harvest after it - the 0.3 s timer was
+-- under way as "nodes" by then, and seven real harvests gave no plan under "harvest". Here the harvests go through the
+-- real handlers (the cast, the loot window), at known nodes and at new places.
+step("/gcr perf on: real harvests - the cast and the loot window, at known nodes and at new places - are under 'harvest', one timer plan each; a node's change alone stays 'nodes'; a plan that ends early says so and gives no points; the improvement is booked by its job; line dots by frames (0.2.8-perf2, Codex' M1 of perf1)", function()
+    local Z = 1441
+    local R = ns.RouteRefine()
+    local RR = ns.RouteRound
+    local H = libs["HereBeDragons-2.0"]
+    local S = ns.RoutePlanPerfState()
+    local saved = { map = player.map, x = player.x, y = player.y, list = ns.db.nodes[Z], me = H.GetPlayerWorldPosition, popup = StaticPopup_Show,
+        dialogs = StaticPopupDialogs, loot = loot }
+    local function Node(x, y) return { name = "Peacebloom", type = "herb", id = "o1618", x = x, y = y, count = 1, last = time() - 86400 } end
+    local function Printed(mark)
+        local out = {}
+        for i = mark + 1, #log do if log[i]:find("^PRINT") then out[#out + 1] = log[i] end end
+        return out
+    end
+    local function Cause(line, why)
+        local n, rest = line:match("[:|] " .. why .. " (%d+)x: ([^|;]+)")
+        return tonumber(n), rest
+    end
+    local seq = 0
+    local function Harvest(x, y)
+        seq = seq + 1
+        local tag = ("PF2%03d"):format(seq)
+        player.x, player.y = x, y
+        fire("UNIT_SPELLCAST_SENT", "player", "Peacebloom", tag, 2366)
+        fire("UNIT_SPELLCAST_SUCCEEDED", "player", tag, 2366)
+        loot = { { guid = "GameObject-0-1-1-1-1618-" .. tag, item = 2447, qty = 1 } }
+        fire("LOOT_READY") fire("LOOT_OPENED")
+        advance(2)
+    end
+    local ok, err = pcall(function()
+        local list = {}
+        local seed = 23
+        local function Rand() seed = (seed * 1103515245 + 12345) % 2147483648 return seed / 2147483648 end
+        for _ = 1, 150 do list[#list + 1] = Node(0.1 + 0.8 * Rand(), 0.1 + 0.8 * Rand()) end
+        ns.db.nodes[Z] = list
+        ns.NotifyNodesChanged()
+        player.map, player.x, player.y = Z, 0.5, 0.5
+        StaticPopupDialogs, StaticPopup_Show = {}, function() end
+        ns.StartRun("herb", Z) advance(1)
+        local run = ns.run
+        assert(run and #run.points == 150, "test setup: a run with the 150 points")
+        local done0 = #run.harvests
+        slash("perf on")
+        -- seven harvests: four at nodes the run knows (the recorder: "update"), three at new places ("add")
+        local known = { list[10], list[20], list[30], list[40] }
+        local nodes0 = #list
+        for _, n in ipairs(known) do Harvest(n.x, n.y) end
+        assert(#ns.db.nodes[Z] == nodes0, ("test setup: a harvest at a known node added one (%d -> %d)"):format(nodes0, #ns.db.nodes[Z]))
+        Harvest(0.031, 0.031) Harvest(0.969, 0.031) Harvest(0.031, 0.969)
+        assert(#ns.db.nodes[Z] == nodes0 + 3, ("test setup: the three new places gave %d nodes"):format(#ns.db.nodes[Z] - nodes0))
+        assert(#run.harvests - done0 == 7, ("test setup: the run counted %d harvests, want 7"):format(#run.harvests - done0))
+        -- a node's change alone: the same timer, "nodes"
+        list = ns.db.nodes[Z]
+        list[#list + 1] = Node(0.5, 0.05)
+        ns.NotifyNodesChanged("add", Z, list[#list])
+        assert(run.planPending and run.planWhy == "nodes", "a node added does not ask for a plan as 'nodes'")
+        advance(1)
+        -- a plan that ends early: no position for this one
+        H.GetPlayerWorldPosition = function() return nil end
+        ns.RouteReplan()
+        H.GetPlayerWorldPosition = saved.me
+        -- the line dots of later frames: called twice in a frame with nothing waiting
+        advance(2)
+        assert(RR.qi > #RR.q, "test setup: line dots still wait")
+        local dots0 = S.dotsN
+        RR.Work() RR.Work()
+        assert(S.dotsN == dots0, ("calls with nothing waiting counted as %d frames of line dots"):format(S.dotsN - dots0))
+        local mark = #log
+        slash("perf off")
+        local said = Printed(mark)
+        local line = said[#said]
+        local plan = line and line:match("(re%-plan %(mean/longest per plan%): .-; frames of the client: %d+, mean [%d.]+ ms)")
+        assert(plan, "no piece of the re-plan: " .. tostring(line))
+        local n, rest = Cause(plan, "harvest")
+        assert(n == 7, ("%s plans under 'harvest' for seven harvests: %s"):format(tostring(n), plan))
+        assert(Cause(plan, "nodes") == 1, ("%s plans under 'nodes', want 1 (the node added without a harvest): %s"):format(tostring(Cause(plan, "nodes")), plan))
+        -- the three new places: their points collected anew, said with the cause
+        local collected = tonumber(rest:match("points collected anew in (%d+)"))
+        assert(collected and collected >= 3 and collected <= 7, "the harvests at new places do not show as points collected anew: " .. rest)
+        -- the plan that ended early: counted, without points of the plan before it
+        local rn, rrest = Cause(plan, "replan")
+        assert(rn == 1 and rrest:find("1 ended early", 1, true) and not rrest:find("points %d"), "the plan without a position: " .. tostring(rrest))
+        assert(tonumber(plan:match("line dots in later frames: (%d+) frames")) == dots0, "the line dots' frames in the line are not the counted ones: " .. plan)
+
+        -- the improvement belongs to the plan that made its job: a plan that ends early drops the job of the plan
+        -- before - that last step is the goal's, not the early plan's
+        slash("perf on")
+        ns.RouteGoalChanged()
+        assert(R.job, "test setup: the goal's plan made no job")
+        H.GetPlayerWorldPosition = function() return nil end
+        ns.RouteReplan()
+        H.GetPlayerWorldPosition = saved.me
+        assert(R.job, "test setup: the early plan dropped the job at once")
+        advance(1)
+        mark = #log
+        slash("perf off")
+        said = Printed(mark)
+        plan = said[#said]
+        rn, rrest = Cause(plan, "replan")
+        assert(rn == 1 and rrest:find("no improvement", 1, true), "the early plan has an improvement of its own: " .. tostring(rrest))
+        local _, grest = Cause(plan, "goal")
+        assert(grest and grest:find("improvement %d+ frames"), "the goal's job is not booked to the goal: " .. tostring(grest))
+        assert(S.on == false, "test setup: still measuring")
+    end)
+    if ns.PerfMeasuring() then ns.PerfCommand("off") end
+    if ns.run then ns.StopRun(true) end
+    H.GetPlayerWorldPosition = saved.me
+    StaticPopup_Show, StaticPopupDialogs, loot = saved.popup, saved.dialogs, saved.loot
+    ns.db.nodes[Z] = saved.list
+    ns.NotifyNodesChanged()
+    player.map, player.x, player.y = saved.map, saved.x, saved.y
+    advance(1)
+    if not ok then error(err, 0) end
+end)
+-- M2: a Loop round's size is reckoned anew outside Plan (LoopAdapt, in the run's tick), with the round ordered anew
+-- when it changes - before the plan under "loop". Codex' case: a change from 36 points to fewer, a clock that goes on
+-- only in the fit's exponentials (0.01 ms each): 16.40 ms that the line of perf1 showed as 0.00.
+step("/gcr perf on: a Loop round's size reckoned anew is measured - the fit and the new order under 'loop', apart from the plan that follows, in the same frame and in the costliest frame; a check that keeps the size too; a route preview under 'preview' (0.2.8-perf2, Codex' M2 of perf1)", function()
+    local Z = 1467
+    local keep = { nodes = ns.db.nodes[Z], short = ns.db.loopShort, mode = ns.db.routeMode, map = player.map, x = player.x, y = player.y,
+        clock = ns.RouteClock, exp = math.exp, popup = StaticPopup_Show, dialogs = StaticPopupDialogs }
+    local CLK, exps = 0, 0
+    local function vein(x, y) return { id = "o1731", name = "Copper Vein", type = "ore", x = x, y = y, count = 3, last = 1 } end
+    local function Printed(mark)
+        local out = {}
+        for i = mark + 1, #log do if log[i]:find("^PRINT") then out[#out + 1] = log[i] end end
+        return out
+    end
+    local ok, err = pcall(function()
+        ns.db.nodes[Z] = {}
+        for i = 0, 23 do table.insert(ns.db.nodes[Z], vein(0.42 + (i % 6) * 0.03, 0.42 + math.floor(i / 6) * 0.03)) end
+        for i = 1, 12 do
+            local a = i * math.pi / 6
+            table.insert(ns.db.nodes[Z], vein(0.5 + 0.4 * math.cos(a), 0.5 + 0.4 * math.sin(a)))
+        end
+        ns.db.loopShort = nil
+        ns.db.routeMode = "loop"
+        player.map, player.x, player.y = Z, 0.45, 0.45
+        StaticPopupDialogs, StaticPopup_Show = {}, function() end
+        ns.StartRun("ore", Z) advance(1)
+        local run = ns.run
+        assert(run and run.loopN0 == 36 and run.loopSize == 36, "test setup: loop not built with all 36 points")
+        -- the clock goes on in the fit's exponentials only
+        ns.RouteClock = function() return CLK end
+        math.exp = function(x) exps = exps + 1 CLK = CLK + 0.01 return keep.exp(x) end
+        local function Busy()
+            local rev = {}
+            for i = 1, 60 do rev[i] = { t = (i % 2 == 0) and 180 or 1800, hit = i % 5 == 0 } end
+            run.loopStats.rev = rev
+            run.adaptAt = 0
+        end
+        slash("perf on")
+        Busy()
+        advance(1)
+        local size1, exps1 = run.loopSize, exps
+        assert(size1 < 36 and exps1 > 0, ("test setup: the round did not get shorter (%d), or no exponential was reckoned (%d)"):format(size1, exps1))
+        local mark = #log
+        slash("perf off")
+        local said = Printed(mark)
+        local line = said[#said]
+        local plan = line and line:match("(re%-plan %(mean/longest per plan%): .-; frames of the client: %d+, mean [%d.]+ ms)")
+        assert(plan, "no piece of the re-plan: " .. tostring(line))
+        local n, rest = plan:match("[:|] loop (%d+)x: ([^|;]+)")
+        assert(n == "1", ("%s plans under 'loop' for one change of the size: %s"):format(tostring(n), plan))
+        local times, changed, mean, longest = rest:match("round size reckoned (%d+) times %((%d+) changed it%) ([%d.]+)/([%d.]+) ms")
+        assert(times == "1" and changed == "1", "the size reckoned anew is not in the line: " .. rest)
+        local want = exps1 * 0.01
+        assert(math.abs(tonumber(mean) - want) <= 0.011 and mean == longest, ("the size reckoned anew: %s ms in the line, the model's clock went %.2f ms"):format(mean, want))
+        -- the plan after it once, its own time apart (the clock stands in it)
+        assert(tonumber(rest:match("calc ([%d.]+)/")) <= 0.011, "the fit's time is in the plan's calc too: " .. rest)
+        -- the same frame: the costliest one, the loop's, with the fit's time in it
+        local sum, why, wc = plan:match("costliest frame of this work ([%d.]+) ms %(([%w+ ]+): calc ([%d.]+),")
+        assert(why == "loop" and math.abs(tonumber(wc) - want) <= 0.011 and math.abs(tonumber(sum) - want) <= 0.011,
+            ("the costliest frame: %s ms, %s, calc %s - want the loop's %.2f: %s"):format(tostring(sum), tostring(why), tostring(wc), want, plan))
+
+        -- the same passes again and again: the round gets shorter until it may not, then a check keeps the size -
+        -- counted too, with its time, and no plan follows it
+        slash("perf on")
+        local checks, changes, kept = 0, 0, false
+        for _ = 1, 8 do
+            local before, e0 = run.loopSize, exps
+            Busy()
+            advance(1)
+            checks = checks + 1
+            if run.loopSize ~= before then
+                changes = changes + 1
+            else
+                assert(exps > e0, "test setup: the check that kept the size reckoned nothing")
+                kept = true
+                break
+            end
+        end
+        assert(kept, "test setup: the round got shorter eight times")
+        mark = #log
+        slash("perf off")
+        said = Printed(mark)
+        plan = said[#said]
+        n, rest = plan:match("[:|] loop (%d+)x: ([^|;]+)")
+        assert(tonumber(n) == changes, ("%s plans under 'loop' for %d changes: %s"):format(tostring(n), changes, tostring(rest)))
+        times, changed = rest:match("round size reckoned (%d+) times %((%d+) changed it%)")
+        assert(tonumber(times) == checks and tonumber(changed) == changes, ("the size reckoned %s times, %s changes - want %d and %d: %s"):format(tostring(times),
+            tostring(changed), checks, changes, rest))
+        if changes == 0 then assert(rest:find("no plan", 1, true), "a check without a change, and a plan: " .. rest) end
+        ns.StopRun(true)
+
+        -- a route preview: under its own name, reckoned and drawn
+        local previewFn = ns.PreviewRoute
+        slash("perf on")
+        assert(ns.PreviewRoute ~= previewFn, "on, the preview is not measured")
+        ns.PreviewRoute("ore")
+        mark = #log
+        slash("perf off")
+        said = Printed(mark)
+        plan = said[#said]
+        n, rest = plan:match("[:|] preview (%d+)x: ([^|;]+)")
+        assert(n == "1" and rest:find("calc [%d.]+/[%d.]+ ms, draw [%d.]+/[%d.]+ ms") and not rest:find("ended early", 1, true), "the preview: " .. tostring(rest) .. " | " .. plan)
+        assert(ns.PreviewRoute == previewFn, "after the minute the preview is still the measuring one")
+        ns.PreviewRoute("ore") -- (shown again: off)
+    end)
+    if ns.PerfMeasuring() then ns.PerfCommand("off") end
+    if ns.run then ns.StopRun(true) end
+    math.exp, ns.RouteClock = keep.exp, keep.clock
+    StaticPopup_Show, StaticPopupDialogs = keep.popup, keep.dialogs
+    ns.db.loopShort, ns.db.routeMode = keep.short, keep.mode
+    ns.db.nodes[Z] = keep.nodes
+    ns.NotifyNodesChanged()
+    player.map, player.x, player.y = keep.map, keep.x, keep.y
+    advance(1)
+    if not ok then error(err, 0) end
+end)
 step("Route 0.2.4: no bite has more than 1.0 ms of planning work - 2-opt's and Untangle's rows, the take-over's lists and Prune's passes go in pieces, a bite may end in the middle of them and the next one goes on there: 2-opt's budget used up beforehand or by itself (Codex' 100 points, seeds 17 and 19), 160 candidates, a run's first plan of 300 points; the time inside Prune, the lists and the lengths is counted, Show's from its first step; in pieces the same paths as in whole rows and passes (0.2.4 r1/r2, Codex H-M1)", function()
     local Z = 1441
     local R = ns.RouteRefine()
