@@ -36642,7 +36642,8 @@ end)
 -- priority for new pins (V1.5a, R3-M1), the dear copy (R4-M2), the groups (V2.2-V2.6, V2.8), the way of S1 (V2.2a,
 -- R4-M1, R5-M1), the zoom and the shares (V4), the account and its times (V3), the status for Sven's play test.
 -- (0.2.8-linie6) "taint": nothing of the map written by us (tools/taint_trace.lua), Sven's ADDON_ACTION_BLOCKED.
-for _, part in ipairs({ "level", "scan", "prio", "copy", "groups", "ways", "zoom", "time", "route", "status", "taint" }) do
+-- (0.2.8-linie6) "widths": thin, line and thick line - widths, account and thinning at every strength.
+for _, part in ipairs({ "level", "scan", "prio", "copy", "groups", "ways", "zoom", "time", "route", "status", "widths", "taint" }) do
     step("Overlay line 0.2.8: " .. part, function()
         assert(loadfile(ROOT .. "/tools/overlay_test.lua"))()(part, { ns = ns, methods = methods, newObject = newObject, slash = slash,
             log = log, fire = fire, advance = advance, note = note, root = ROOT })
@@ -36733,6 +36734,95 @@ step("Taint 0.2.8-linie6: the game's frames watched through a run with the world
         "the tracer did not see the probe's write: " .. TT.Say(list))
     table.remove(list)
     assert(#list == 0, ("%d tainted writes into the game's frames: %s"):format(#list, TT.Say(list)))
+end)
+-- (0.2.8-linie6, Nachtrag 2 point 3) The route line's strength to choose: "Thin line" (map 3, minimap 2) and "Thick
+-- line" (map 6, minimap 4) beside "Line" in the style switcher of Options > Route, near and far as the line's. Saved as
+-- the line ("line") with a key of its own, routeLineWidth: 0.2.7 and older know the codes dots, fine, line and big only
+-- and take an unknown code for their first style, the dots - so a downgrade shows the line, the standard
+-- (tools/style_downgrade_test.lua runs 0.2.7 and 0.2.6 on such saved data). The names in all nine translations. The
+-- overlay's widths, its account and its thinning at every strength: "Overlay line 0.2.8: widths".
+step("Route line 0.2.8-linie6: thin and thick line in the style switcher, saved so that 0.2.7 shows the line; their names in every language", function()
+    local L = ns.L
+    local S, order = {}, {}
+    for _, st in ipairs(ns.ROUTE_LINE_STYLES) do S[st.code] = st order[#order + 1] = st.code end
+    assert(table.concat(order, ",") == "dots,fine,thin,line,thick,big", "the styles in the switcher: " .. table.concat(order, ","))
+    local line = S.line
+    assert(line.map == 4 and line.mini == 3 and line.near == 4 and line.far == 12, "the line changed")
+    for code, want in pairs({ thin = { "Thin line", 3, 2 }, thick = { "Thick line", 6, 4 } }) do
+        local st = S[code]
+        assert(st.name == want[1] and st.map == want[2] and st.mini == want[3], code .. ": not " .. want[1] .. " " .. want[2] .. "/" .. want[3])
+        assert(st.near == line.near and st.far == line.far, code .. ": near/far not the line's")
+    end
+    -- the names in every translation (and in this language)
+    for _, lang in ipairs({ "deDE", "esES", "frFR", "itIT", "koKR", "ptBR", "ruRU", "zhCN", "zhTW" }) do
+        local src = assert(io.open(ROOT .. "/Locales/" .. lang .. ".lua")):read("*a")
+        for _, key in ipairs({ "Thin line", "Thick line" }) do
+            local v = src:match('%["' .. key .. '"%]%s*=%s*"([^"]*)"')
+            assert(v and v ~= "" and v ~= key, lang .. ": no translation of " .. key)
+        end
+    end
+    local de = assert(io.open(ROOT .. "/Locales/deDE.lua")):read("*a")
+    assert(de:find('["Thin line"] = "Dünne Linie"', 1, true) and de:find('["Thick line"] = "Dicke Linie"', 1, true), "deDE: not Dünne/Dicke Linie")
+    local keep = { style = ns.db.routeLineStyle, width = ns.db.routeLineWidth, section = ns.db.optionsSection,
+        shown = GathercraftOptions and GathercraftOptions:IsShown() }
+    local ok, err = pcall(function()
+        ns.db.routeLineStyle, ns.db.routeLineWidth = nil, nil
+        assert(ns.RouteLineStyle().code == "line", "the standard is not the line")
+        -- the switcher on Options > Route: "<" [style] ">"
+        slash("options") advance(1)
+        local text, minus, plus
+        for _, f in ipairs(allFrames) do
+            local at = f.__kind == "Button" and f.__text == ">" and f.__pts and f.__pts.LEFT and f.__pts.LEFT[1]
+            if at and at.__kind == "FontString" and at.__pts and at.__pts.LEFT then
+                local m = at.__pts.LEFT[1]
+                if m and m.__kind == "Button" and m.__text == "<" and at.__text == L["Line"] then text, minus, plus = at, m, f end
+            end
+        end
+        assert(text and minus and plus, "the style switcher not found")
+        -- 0.2.7's codes: every value this version saves in routeLineStyle is one of them
+        local OLD = { dots = true, fine = true, line = true, big = true }
+        local function Saved(where, style, width, name)
+            assert(OLD[ns.db.routeLineStyle], where .. ": saved a style 0.2.7 does not know: " .. tostring(ns.db.routeLineStyle))
+            assert(ns.db.routeLineStyle == style and ns.db.routeLineWidth == width, ("%s: saved %s/%s, want %s/%s"):format(where,
+                tostring(ns.db.routeLineStyle), tostring(ns.db.routeLineWidth), tostring(style), tostring(width)))
+            assert(text.__text == L[name], where .. ": the switcher says " .. tostring(text.__text))
+        end
+        plus.__scripts.OnClick(plus)
+        Saved("> from line", "line", "thick", "Thick line")
+        assert(ns.RouteLineStyle().code == "thick" and ns.RouteLineStyle().map == 6, "thick not read back")
+        plus.__scripts.OnClick(plus)
+        Saved("> from thick", "big", nil, "Big dots")
+        for _ = 1, 3 do minus.__scripts.OnClick(minus) end
+        Saved("< three times", "line", "thin", "Thin line")
+        assert(ns.RouteLineStyle().code == "thin" and ns.RouteLineStyle().mini == 2, "thin not read back")
+        minus.__scripts.OnClick(minus)
+        Saved("< from thin", "fine", nil, "Fine dots")
+        -- the whole round both ways: six styles, back where it began
+        for _ = 1, 6 do plus.__scripts.OnClick(plus) end
+        Saved("> six times", "fine", nil, "Fine dots")
+        -- a width without the line (saved by hand or by an older build that kept the key) is not read
+        ns.db.routeLineStyle, ns.db.routeLineWidth = "dots", "thick"
+        assert(ns.RouteLineStyle().code == "dots", "a width read beside the dots")
+        ns.db.routeLineStyle, ns.db.routeLineWidth = nil, "thin"
+        assert(ns.RouteLineStyle().code == "thin", "thin without a saved style (the standard is the line) not read")
+        ns.db.routeLineStyle, ns.db.routeLineWidth = "line", "bogus"
+        assert(ns.RouteLineStyle().code == "line", "an unknown width not the line")
+        -- what the maps get: the sizes of the chosen strength (the overlay's d.size, the minimap's dots)
+        player.map, player.x, player.y = 1412, 0.45, 0.72
+        ns.StartRun("herb") advance(2)
+        assert(ns.run, "test setup: no run")
+        for code, size in pairs({ thin = 3, line = 4, thick = 6 }) do
+            ns.SetRouteLineStyle(code)
+            ns.RedrawRouteLine() advance(1)
+            local g = ns.RouteOverlay and ns.RouteOverlay.groups.route
+            assert(g and g.data and g.data.size == size, code .. ": the overlay got size " .. tostring(g and g.data and g.data.size))
+        end
+        ns.StopRun(true)
+    end)
+    if GathercraftOptions and not keep.shown and GathercraftOptions:IsShown() then GathercraftOptions:Hide() end
+    ns.db.routeLineStyle, ns.db.routeLineWidth, ns.db.optionsSection = keep.style, keep.width, keep.section
+    if ns.RedrawRouteLine then ns.RedrawRouteLine() end
+    if not ok then error(err, 0) end
 end)
 step("Long run (10 min) for leaks", function() slash("run herb") advance(600) slash("stop") end)
 step("Test mock: OnUpdate runs for the same frames in the same order as going over every frame (tools only)", function()

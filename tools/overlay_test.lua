@@ -127,7 +127,7 @@ return function(part, H)
     -- the environment of a part: the map, its manager, its pools, the clock, the frames
     -------------------------------------------------------------------------------------------------------------------
     local env = { T = 7000000, clk = 0, fake = true, open = true, map = 1400, W = 5000, Hh = 3333, scale = 1, ui = 1, physH = 768,
-        maxZoom = 1, minZoom = 1, cost = { line = 0, hide = 0, level = 0, copy = 0, tick = 0, profile = nil }, calls = 0, frameSums = {} }
+        maxZoom = 1, minZoom = 1, cost = { line = 0, hide = 0, level = 0, copy = 0, tick = 0, width = 0, profile = nil }, calls = 0, frameSums = {} }
     _G.GC_OV_ENV = env
     local W = WorldMapFrame
     local FIELDS = { "GetCanvas", "GetCanvasScale", "GetMapID", "GetPinFrameLevelsManager", "pinPools", "AcquirePin", "ReapplyPinFrameLevels",
@@ -180,7 +180,7 @@ return function(part, H)
             t.at, t.rel, t.x, t.y = at, rel, x, y
             s.__stop = t
         end
-        o.SetThickness = function(s, w) s.__thick = w end
+        o.SetThickness = function(s, w) Spend(env.cost.width) s.__thick = w end -- ((0.2.8-linie6) a price of its own: "widths")
         o.SetColorTexture = function(s, r, g, b, a) s.__rgba = { r, g, b, a } end
         o.Hide = function(s) GC_OV_HIDE() methods.Hide(s) end
         o.ClearAllPoints = function(s) s.__start, s.__stop = nil, nil end
@@ -1715,6 +1715,83 @@ return function(part, H)
             Status("group head: -, empty", "the way along your paths is the head now (group ways)")
             O.Clear("ways")
             Status("group head: -, empty", "no head now")
+        ---------------------------------------------------------------------------------------------------------------
+        elseif part == "widths" then
+            -- (0.2.8-linie6, Nachtrag 2 point 3) the line's strengths of Route.lua's LINE_STYLES - Thin 3, Line 4, Thick
+            -- 6 px on the map (d.size): every piece has its size / the zoom, also after the zoom glided and the widths
+            -- were set anew in portions (WidthWork); the account of 2 ms in every frame (Check, the test's clock: a
+            -- piece 0.012 ms, a width 0.004 ms), when drawn, while zooming and when the strength changes (another look:
+            -- drawn anew); the thinning within a pixel at every strength (Check) and the same pieces at every strength
+            -- (its tolerance is the pixel, not the width)
+            local sizes = {}
+            for _, st in ipairs(ns.ROUTE_LINE_STYLES) do sizes[st.code] = st.map end
+            assert(sizes.thin == 3 and sizes.line == 4 and sizes.thick == 6, ("the strengths: thin %s, line %s, thick %s"):format(
+                tostring(sizes.thin), tostring(sizes.line), tostring(sizes.thick)))
+            env.cost.line, env.cost.width = 0.012, 0.004
+            local wayPts = {}
+            for i = 0, 300 do wayPts[#wayPts + 1] = { 100 + i * 2, math.sin(i / 9) * 30 } end
+            local function Data(size)
+                local r, h, w = Route(575), Head(80, 80, 100, 100), Way(wayPts, { pos = 0, seg = 1 })
+                w.way.seg = #wayPts -- (all points in the window)
+                r.size, h.size, w.size = size, size, size
+                return { { "head", h }, { "ways", w }, { "route", r } }
+            end
+            local function Done(takes)
+                for _, t in ipairs(takes) do if O.groups[t[1]].state ~= "done" then return false end end
+                return true
+            end
+            local function Widths(size, where)
+                local want, n = size / env.scale, 0
+                for _, name in ipairs(O.ORDER) do
+                    for _, o in ipairs(Visible(name)) do
+                        n = n + 1
+                        assert(Near(o.__thick, want, 1e-9), ("%s: a piece of %s %.4f wide, want %.4f"):format(where, name, o.__thick, want))
+                    end
+                end
+                assert(n > 0, where .. ": no piece shown")
+                return n
+            end
+            local pieces, said = {}, {}
+            for _, code in ipairs({ "thin", "line", "thick" }) do
+                local size = sizes[code]
+                Reset()
+                env.scale, env.maxZoom = 1, 2
+                stat.frameMax, stat.worstPx = 0, 0
+                local takes = Data(size)
+                for _, t in ipairs(takes) do O.Take(t[1], t[2]) end
+                local n = Until(function() return Done(takes) end, 600, nil, code .. " drawn")
+                local shown = Widths(size, code .. " drawn")
+                pieces[code] = ("%d/%d/%d"):format(#O.groups.head.pieces, #O.groups.ways.pieces, #O.groups.route.pieces)
+                -- the zoom glides 1 -> 2 (a zoom every frame: the widths' job begins anew each time), then stays
+                for s = 1.02, 2.0001, 0.02 do
+                    env.scale = s
+                    Frame(function() O.Zoomed() end, ("%s glide %.2f"):format(code, s))
+                end
+                Until(function() return O.widthJob == nil end, 120, nil, code .. " widths")
+                Widths(size, code .. " zoomed to 2")
+                assert((O.stats.zoomRedraw or 0) == 0, code .. ": zoom within the largest drawn anew")
+                said[#said + 1] = ("%s %d px: %d frames, %d pieces shown, frame max %.3f ms, worst %.3f px, widths %d frames"):format(
+                    code, size, n, shown, stat.frameMax, stat.worstPx, O.stats.width and O.stats.width.frames or 0)
+                assert(stat.frameMax <= 2 + 1e-9 and stat.worstPx <= 1 + 1e-6, code .. ": over the account or the pixel")
+            end
+            assert(pieces.thin == pieces.line and pieces.line == pieces.thick, ("the pieces (head/ways/route) by strength: thin %s, line %s, thick %s"):format(
+                pieces.thin, pieces.line, pieces.thick))
+            -- the strength changed while the map is open and zoomed (Options): every group drawn anew at the new width,
+            -- in the account
+            stat.frameMax = 0
+            local s0 = { Ser("head"), Ser("ways"), Ser("route") }
+            local takes = Data(sizes.thick)
+            for _, t in ipairs(takes) do O.Take(t[1], t[2]) end
+            Until(function() return Done(takes) end, 600, nil, "thick -> thick again")
+            assert(Ser("route") == s0[3], "the same strength handed again: the route drawn anew")
+            takes = Data(sizes.thin)
+            for _, t in ipairs(takes) do O.Take(t[1], t[2]) end
+            Until(function() return Done(takes) end, 600, nil, "thick -> thin")
+            assert(Ser("head") ~= s0[1] and Ser("ways") ~= s0[2] and Ser("route") ~= s0[3], "another strength: not drawn anew")
+            Widths(sizes.thin, "thick -> thin at the zoom 2")
+            assert(stat.frameMax <= 2 + 1e-9, ("thick -> thin: a frame of %.3f ms"):format(stat.frameMax))
+            note("overlay widths: " .. table.concat(said, "; ") .. (", pieces %s each; thick -> thin at zoom 2 frame max %.3f ms"):format(pieces.line, stat.frameMax))
+            env.cost.line, env.cost.width = 0, 0
         ---------------------------------------------------------------------------------------------------------------
         elseif part == "taint" then
             -- (0.2.8-linie6, Sven's play test of linie4: ADDON_ACTION_BLOCKED, 'Gathercraft' called the protected
