@@ -279,6 +279,11 @@ function Budget.Spent(now)
     while book[1] and now - book[1].at >= Budget.window do
         Budget.sum = Budget.sum - table.remove(book, 1).cost
     end
+    -- (a clock that went back - never the game's GetTime, but a test's: an entry "later than now" would never leave the
+    -- window and hold the budget full for good; it is let go)
+    while book[#book] and book[#book].at > now do
+        Budget.sum = Budget.sum - table.remove(book).cost
+    end
     return Budget.sum
 end
 function Budget.Spend(cost, now)
