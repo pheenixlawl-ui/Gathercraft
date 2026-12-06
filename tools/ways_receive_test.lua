@@ -4218,7 +4218,7 @@ return function(part, env)
                     end
                     -- 5. Codex' R4-H1: the first W (one step) waits for the order; d s after that bite the second (240 new
                     -- steps) comes in a frame whose look takes all its time (no bite after it); then P s without a frame;
-                    -- then frames, 20 a second, until all is done. Codex' rows: 0.20 s + 29.90 s and 0.10 s + 29.95 s
+                    -- then frames, 100 a second, until all is done. Codex' rows: 0.20 s + 29.90 s and 0.10 s + 29.95 s
                     -- (stored: the time since it came, less the work since, is under 30 s), 0 + 29.90 s (the control),
                     -- 0.20 s + 31.00 s (too old). The second's 240 pieces are read back with its sender's code.
                     -- And the other side of the model: a message gets only the part of the work after it came - e./f. the
@@ -4268,9 +4268,12 @@ return function(part, env)
                             cut = nil
                         end
                         frameT = frameT + P
+                        -- (after the pause 100 frames a second: the frames before the second's look that are not
+                        -- credited - one or two, by the turn of the receiver and the sender in the frame - add 0.02 s
+                        -- at the most)
                         guard = 0
                         repeat
-                            frameT = frameT + 0.05
+                            frameT = frameT + 0.01
                             S.Frame()
                             guard = guard + 1
                             assert(guard < 6000, name .. ": the two messages are not done")
@@ -4295,11 +4298,10 @@ return function(part, env)
                                 name, m.age, mine, dropped(zero)))
                         end
                     end
-                    -- (the frame after the pause: 0.05 s more, not credited - b. so 29.92 s, not Codex' 29.95 s)
                     local red = {}
                     for _, c in ipairs({
                         { "a. 0.20 s after the bite, 29.90 s without a frame", 0.2, 29.9, "stored" },
-                        { "b. 0.10 s after the bite, 29.92 s without a frame", 0.1, 29.92, "stored" },
+                        { "b. 0.10 s after the bite, 29.95 s without a frame", 0.1, 29.95, "stored" },
                         { "c. at the bite, 29.90 s without a frame (control)", 0, 29.9, "stored" },
                         { "d. 0.20 s after the bite, 31.00 s without a frame", 0.2, 31, "old" },
                         { "e. after 8 s of the work, 30.30 s without a frame", 0.05, 30.3, "old", 8 },
