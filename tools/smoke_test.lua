@@ -36768,17 +36768,23 @@ step("Route line 0.2.8-linie6: thin and thick line in the style switcher, saved 
     local ok, err = pcall(function()
         ns.db.routeLineStyle, ns.db.routeLineWidth = nil, nil
         assert(ns.RouteLineStyle().code == "line", "the standard is not the line")
-        -- the switcher on Options > Route: "<" [style] ">"
+        -- the switcher on Options > Farm runs (its route line): "<" [style] ">"
         slash("options") advance(1)
-        local text, minus, plus
+        ns.ShowOptionsSection("runs")
+        -- (the one on the page shown: a page built anew - another language chosen in an earlier step - leaves its old
+        -- switcher in the mock's list of frames)
+        local text, minus, plus, found = nil, nil, nil, 0
         for _, f in ipairs(allFrames) do
             local at = f.__kind == "Button" and f.__text == ">" and f.__pts and f.__pts.LEFT and f.__pts.LEFT[1]
             if at and at.__kind == "FontString" and at.__pts and at.__pts.LEFT then
                 local m = at.__pts.LEFT[1]
-                if m and m.__kind == "Button" and m.__text == "<" and at.__text == L["Line"] then text, minus, plus = at, m, f end
+                if m and m.__kind == "Button" and m.__text == "<" and at.__text == L["Line"] then
+                    found = found + 1
+                    if f:IsVisible() then text, minus, plus = at, m, f end
+                end
             end
         end
-        assert(text and minus and plus, "the style switcher not found")
+        assert(text and minus and plus, ("the style switcher not found on the page shown (%d in all)"):format(found))
         -- 0.2.7's codes: every value this version saves in routeLineStyle is one of them
         local OLD = { dots = true, fine = true, line = true, big = true }
         local function Saved(where, style, width, name)
