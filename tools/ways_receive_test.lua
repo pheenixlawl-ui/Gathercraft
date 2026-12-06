@@ -4221,7 +4221,12 @@ return function(part, env)
                     -- then frames, 20 a second, until all is done. Codex' rows: 0.20 s + 29.90 s and 0.10 s + 29.95 s
                     -- (stored: the time since it came, less the work since, is under 30 s), 0 + 29.90 s (the control),
                     -- 0.20 s + 31.00 s (too old). The second's 240 pieces are read back with its sender's code.
-                    local function late(name, d, P, want)
+                    -- And the other side of the model: a message gets only the part of the work after it came - e./f. the
+                    -- second comes after 8 s of the order's work (frames 20 a second), in a frame with a bite after its
+                    -- look, then 30.30 s (too old: the 8 s before it are not its) or 29.70 s without a frame (stored);
+                    -- g./h. the same, but the frames go on until the first is taken in (the order made), and the pause
+                    -- comes then, before the second's look - no bite between them.
+                    local function late(name, d, P, want, work, done)
                         cleared()
                         local o = account()
                         watch = o.watch
@@ -4236,13 +4241,32 @@ return function(part, env)
                             assert(guard < 6000, name .. ": test setup: the first never waited")
                         until cut()
                         cut = nil
+                        if work then
+                            local t0 = frameT
+                            while frameT < t0 + work do
+                                frameT = frameT + 0.05
+                                S.Frame()
+                            end
+                            assert(R.Job() and R.Holding(), name .. ": test setup: the order is still being made")
+                        end
                         frameT = frameT + d
-                        heavy = true
+                        heavy = not work
                         o.heard(row(1437, 0, 63, 240), "LateTwo-Forever")
                         S.Frame()
                         heavy = false
                         assert(R.Job() and R.Job().id == id("LateOne-Forever") and R.Waiting() == 1 and R.Holding(),
                             name .. ": test setup: the second waits, the first waits for the order")
+                        if done then
+                            cut = function() return R.Job() == nil and R.Waiting() == 1 end
+                            guard = 0
+                            repeat
+                                frameT = frameT + 0.05
+                                S.Frame()
+                                guard = guard + 1
+                                assert(guard < 6000, name .. ": test setup: the first is never taken in")
+                            until cut()
+                            cut = nil
+                        end
                         frameT = frameT + P
                         guard = 0
                         repeat
@@ -4278,8 +4302,12 @@ return function(part, env)
                         { "b. 0.10 s after the bite, 29.92 s without a frame", 0.1, 29.92, "stored" },
                         { "c. at the bite, 29.90 s without a frame (control)", 0, 29.9, "stored" },
                         { "d. 0.20 s after the bite, 31.00 s without a frame", 0.2, 31, "old" },
+                        { "e. after 8 s of the work, 30.30 s without a frame", 0.05, 30.3, "old", 8 },
+                        { "f. after 8 s of the work, 29.70 s without a frame", 0.05, 29.7, "stored", 8 },
+                        { "g. after 8 s of the work, the first taken in, 30.30 s", 0.05, 30.3, "old", 8, true },
+                        { "h. after 8 s of the work, the first taken in, 29.70 s", 0.05, 29.7, "stored", 8, true },
                     }) do
-                        local ok5, err5 = pcall(late, c[1], c[2], c[3], c[4])
+                        local ok5, err5 = pcall(late, c[1], c[2], c[3], c[4], c[5], c[6])
                         watch, heavy, cut = nil, false, nil
                         if not ok5 then red[#red + 1] = tostring(err5):gsub("^.-:%d+: ", "") end
                     end
