@@ -71,9 +71,14 @@ local LINE_COLORS = {
 local LINE_STYLES = {
     { code = "dots", name = "Dots", map = 5, mini = 4, near = 25, far = 25 },
     { code = "fine", name = "Fine dots", map = 3, mini = 3, near = 10, far = 15 },
+    -- (0.2.8-linie6) the line in three strengths: thin and thick are saved as the line ("line") with routeLineWidth -
+    -- 0.2.7 and older know dots, fine, line and big only and take an unknown style for their first (the dots)
+    { code = "thin", name = "Thin line", map = 3, mini = 2, near = 4, far = 12 },
     { code = "line", name = "Line", map = 4, mini = 3, near = 4, far = 12 },
+    { code = "thick", name = "Thick line", map = 6, mini = 4, near = 4, far = 12 },
     { code = "big", name = "Big dots", map = 8, mini = 6, near = 40, far = 40 },
 }
+local LINE_WIDTHS = { thin = true, thick = true }
 local function Pick(list, code)
     for _, e in ipairs(list) do
         if e.code == code then return e end
@@ -81,7 +86,19 @@ local function Pick(list, code)
     return list[1]
 end
 local function LineColor() return Pick(LINE_COLORS, ns.db.routeLineColor) end
-local function LineStyle() return Pick(LINE_STYLES, ns.db.routeLineStyle or "line") end -- default: a solid line
+local function LineStyle() -- default: a solid line
+    local code = ns.db.routeLineStyle or "line"
+    if code == "line" and LINE_WIDTHS[ns.db.routeLineWidth] then code = ns.db.routeLineWidth end
+    return Pick(LINE_STYLES, code)
+end
+-- the style chosen (Options): thin and thick as the line with their width, every other without one
+function ns.SetRouteLineStyle(code)
+    if LINE_WIDTHS[code] then
+        ns.db.routeLineStyle, ns.db.routeLineWidth = "line", code
+    else
+        ns.db.routeLineStyle, ns.db.routeLineWidth = code, nil
+    end
+end
 ns.ROUTE_LINE_COLORS, ns.ROUTE_LINE_STYLES = LINE_COLORS, LINE_STYLES
 ns.RouteLineColor, ns.RouteLineStyle = LineColor, LineStyle
 
