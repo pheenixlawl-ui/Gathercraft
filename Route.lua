@@ -993,10 +993,14 @@ end
 --   P(t) = A * (1 - e^(-t / fill))
 -- Filled well within a round: shorter. Still filling after a whole round:
 -- longer. One step at a time, so the next passes show whether it was right.
+-- (0.2.8-perf3) whether there is anything to fit: the round's passes, enough of them - asked by the fit itself and
+-- by /gcr perf on's stand-in for it, which counts a size reckoned only when the fit really runs
+local function LoopAdaptDue(run)
+    return TUNE.loopAdapt and run.loopTrim and #run.loopStats.rev >= TUNE.loopAdaptMin
+end
 local function LoopAdapt(run)
-    if not TUNE.loopAdapt or not run.loopTrim then return end
+    if not LoopAdaptDue(run) then return end
     local st = run.loopStats
-    if #st.rev < TUNE.loopAdaptMin then return end
     -- the passes by time since the one before (log scale bins)
     local bins = {}
     for _, r in ipairs(st.rev) do
@@ -2500,7 +2504,8 @@ local function StopRun(silent, summary)
 end
 
 -- (Re-)plans the run from the player's current position
-Plan = function(quick)
+-- (0.2.8-perf1) why: what caused it, a word of the caller - read only by /gcr perf on's stand-in for Plan (below)
+Plan = function(quick, why)
     local run = ns.run
     if not run then return end
     -- (0.2.4 a2 part B) this plan's mark: the bites of an older plan are dropped
@@ -2653,6 +2658,8 @@ Plan = function(quick)
             if Available(p, run, now, false) then open[#open + 1] = p end
         end
     end
+
+    run.openN = #open -- (0.2.8-perf1: for /gcr perf on, the open points this plan chose from)
 
     -- Round finished: start a new one, if a node can follow after it
     if #open == 0 and next(run.visited) then
@@ -2853,7 +2860,7 @@ end
 -- (0.2.4 a2 part B) a plan's own work counts for the planning work of its frame
 do
     local body = Plan
-    Plan = function(quick)
+    Plan = function(quick, why)
         Refine.depth = Refine.depth + 1
         local t0 = Refine.depth == 1 and Refine.Clock()
         local ok, err = pcall(body, quick)
@@ -2865,6 +2872,351 @@ do
         Refine.depth = Refine.depth - 1
         if not ok then error(err, 0) end
     end
+end
+
+---------------------------------------------------------------------------
+-- (0.2.8-perf1) /gcr perf on: the re-plan in its parts
+--   Order of 05.12.2026 (the concept "Smart-Neuplanung in Portionen", step 1;
+--   Codex' check of it): before anything of the re-plan is cut into pieces,
+--   the game says where its time goes. For the minute of /gcr perf on:
+--   - each plan by what caused it (Plan's callers name it: start, arrival,
+--     harvest - the 0.3 s timer after one -, moved, skip, ...): how many, the
+--     run's points, the open ones, the path's length; the time it reckoned
+--     and the time it drew (the line taken off and drawn: ClearLine,
+--     DrawLine), each as mean and longest; the calls into the map libraries
+--     (HereBeDragons and its pins - every call of this file) and their time;
+--   - the improvement after it (Refine.Step), booked to the plan that made
+--     its job: its frames, their time, the longest one, what it drew at its end;
+--   - (perf2) a Loop round's size reckoned anew (LoopAdapt: the fit over the
+--     passes, and LoopSetSize with its 2-opt when the size changes) under
+--     "loop", apart from the plan that follows a change; a route preview
+--     (PreviewRoute) under "preview";
+--   - the line's world map dots that come in later frames (ns.RouteRound.Work),
+--     a line drawn without a plan (a redraw);
+--   - the frame with the most of all this, in its parts, and how long the
+--     client's frame lasted in which that work fell (from a frame's GetTime()
+--     to the next one's) - per cause the longest such frame too.
+--   Off, nothing of it runs: the functions and the two libraries are the ones
+--   of before. On, measuring ones stand in their places (Plan, DrawLine,
+--   ClearLine, Refine.Step, ns.RouteRound.Work, HBD, HBDPins) until the minute
+--   is over. The clock is the bites' (Refine.Clock). Not in it: the line's
+--   head while you ride (UpdateHead), Ways.lua's own work and library calls.
+--   The run's tick apart from this (CheckArrival: the passes of a Loop round,
+--   the checks of a node reached) stays in the line's "Route".
+--   The measuring itself costs: two looks at the clock per library call.
+--   (perf2, Codex' check of perf1) A harvest's plan is named "harvest" also
+--   when the node's change asked for the timer first; the size check of a Loop
+--   round is measured; a plan that ends before it looked at the open points is
+--   counted as "ended early" and gives no points, and the improvement is
+--   booked by its job, not by the last plan; the line dots of later frames are
+--   counted by frames.
+---------------------------------------------------------------------------
+do
+    local P = { on = false, depth = 0, drawDepth = 0, drawAcc = 0, calls = 0, callMs = 0, books = {}, frame = {}, worst = {} }
+    local real = {}
+    local ORDER = { "start", "arrival", "harvest", "moved", "skip", "nodes", "import", "unreachable", "left", "wait", "loop",
+        "bonus", "goal", "mode", "line", "replan", "preview", "other" }
+    local function Clock() return Refine.Clock() end
+
+    -- a library seen through a counter: each call counted, its time summed
+    local function Counted(t0, ...)
+        P.calls = P.calls + 1
+        P.callMs = P.callMs + (Clock() - t0)
+        return ...
+    end
+    local function Proxy(lib)
+        return lib and setmetatable({}, { __index = function(t, k)
+            if type(lib[k]) ~= "function" then return lib[k] end
+            local fn = function(_, ...) return Counted(Clock(), lib[k](lib, ...)) end
+            rawset(t, k, fn)
+            return fn
+        end })
+    end
+
+    local function Book(why)
+        local b = P.books[why]
+        if not b then
+            b = { n = 0, whole = 0, early = 0, collected = 0, points = 0, open = 0, path = 0, calc = 0, calcMax = 0, draw = 0, drawMax = 0,
+                calls = 0, callsMax = 0, callMs = 0, callMsMax = 0, impN = 0, imp = 0, impMax = 0, impDraw = 0, len = 0,
+                sizeN = 0, sizeChanged = 0, size = 0, sizeMax = 0 }
+            P.books[why] = b
+        end
+        return b
+    end
+
+    -- the frame now is over: the one with the most work stays; the client's frame it fell in, per cause the longest
+    local function Close()
+        local f = P.frame
+        if not f.at then return end
+        for _, why in ipairs(f.whys) do
+            local b = Book(why)
+            if f.len and f.len > b.len then b.len = f.len end
+        end
+        local sum = f.calc + f.draw + f.improve + f.dots
+        if sum > (P.worst.sum or -1) then
+            local w = P.worst
+            w.sum, w.calc, w.draw, w.improve, w.dots, w.len = sum, f.calc, f.draw, f.improve, f.dots, f.len
+            w.why = f.whys[1] and table.concat(f.whys, "+") or "no plan"
+        end
+        f.at = nil
+    end
+    -- work of this frame (a frame = one GetTime() value, as for the bites)
+    local function Frame(kind, ms, why)
+        local now, f = GetTime(), P.frame
+        if f.at ~= now then
+            -- (no look of the watching frame since: now is the frame right after it)
+            if f.at and not f.len and (P.tick or 0) <= f.at then f.len = (now - f.at) * 1000 end
+            Close()
+            f.at, f.calc, f.draw, f.improve, f.dots, f.len, f.whys = now, 0, 0, 0, 0, nil, {}
+        end
+        f[kind] = f[kind] + ms
+        if why then
+            local has = false
+            for _, w in ipairs(f.whys) do if w == why then has = true end end
+            if not has then f.whys[#f.whys + 1] = why end
+        end
+    end
+
+    -- the line taken off or drawn: its time, once (DrawLine clears first)
+    local function Drawing(body)
+        return function(...)
+            if P.drawDepth > 0 then return body(...) end
+            P.drawDepth = 1
+            local t0 = Clock()
+            local ok, err = pcall(body, ...)
+            local ms = Clock() - t0
+            P.drawDepth = 0
+            P.drawAcc = P.drawAcc + ms
+            if P.depth == 0 then
+                -- not in a plan nor in its improvement: a redraw of its own (the options, the world map, a stop)
+                P.redrawN, P.redraw = P.redrawN + 1, P.redraw + ms
+                if ms > P.redrawMax then P.redrawMax = ms end
+                Frame("draw", ms)
+            end
+            if not ok then error(err, 0) end
+        end
+    end
+
+    local function MeasuredPlan(quick, why)
+        if P.depth > 0 or not ns.run then return real.Plan(quick) end
+        why = why or "other"
+        P.depth = 1
+        local d0, c0, m0 = P.drawAcc, P.calls, P.callMs
+        -- (perf2) the numbers of the plan before are not this one's: a plan that ends before it looked at the open
+        -- points (no position, a plan run on hold) leaves none; the points collected anew or not
+        local before = ns.run
+        local dirty = not before.points or before.pointsDirty
+        before.openN = nil
+        local t0 = Clock()
+        local ok, err = pcall(real.Plan, quick)
+        local total = Clock() - t0
+        P.depth = 0
+        local draw = P.drawAcc - d0
+        local calc = math.max(0, total - draw)
+        local calls, callMs = P.calls - c0, P.callMs - m0
+        local run, b = ns.run, Book(why)
+        b.n = b.n + 1
+        if run == before and run.openN then
+            b.whole = b.whole + 1
+            b.points = b.points + (run.total or 0)
+            b.open = b.open + run.openN
+            b.path = b.path + (run.path and #run.path or 0)
+            if dirty then b.collected = b.collected + 1 end
+        else
+            b.early = b.early + 1
+        end
+        b.calc, b.draw, b.calls, b.callMs = b.calc + calc, b.draw + draw, b.calls + calls, b.callMs + callMs
+        if calc > b.calcMax then b.calcMax = calc end
+        if draw > b.drawMax then b.drawMax = draw end
+        if calls > b.callsMax then b.callsMax = calls end
+        if callMs > b.callMsMax then b.callMsMax = callMs end
+        -- (its improvement is booked to it: by the job it made - a plan that made none leaves the job of before, and
+        -- that job's last steps, with the plan it came from)
+        local job = Refine.job
+        if job and run and job.run == run and job.gen == run.planGen then P.job, P.jobWhy = job, why end
+        Frame("calc", calc, why)
+        Frame("draw", draw)
+        if not ok then error(err, 0) end
+    end
+
+    local function MeasuredStep()
+        if P.depth > 0 or not Refine.job then return real.Step() end
+        local why = Refine.job == P.job and P.jobWhy or "other"
+        P.depth = 1
+        local d0 = P.drawAcc
+        local t0 = Clock()
+        local ok, err = pcall(real.Step)
+        local total = Clock() - t0
+        P.depth = 0
+        local draw = P.drawAcc - d0
+        local calc = math.max(0, total - draw)
+        local b = Book(why)
+        -- (its frames: one GetTime() value each, however often the work frame is called in it)
+        local now = GetTime()
+        if b.impAt ~= now then b.impAt, b.impN, b.impCur = now, b.impN + 1, 0 end
+        b.imp, b.impDraw, b.impCur = b.imp + calc, b.impDraw + draw, b.impCur + calc + draw
+        if b.impCur > b.impMax then b.impMax = b.impCur end
+        Frame("improve", calc, why)
+        Frame("draw", draw)
+        if not ok then error(err, 0) end
+    end
+
+    -- the world map dots that wait for a later frame (inside a drawing they are the drawing's)
+    local function MeasuredWork()
+        if P.depth > 0 or P.drawDepth > 0 then return real.Work() end
+        local RR = ns.RouteRound
+        local waiting = RR.qArgs and RR.qi <= #RR.q
+        local t0 = Clock()
+        local ok, err = pcall(real.Work)
+        local ms = Clock() - t0
+        -- (perf2) its frames: one GetTime() value with dots waiting each, however often it is called in it
+        local now = GetTime()
+        if waiting and P.dotsAt ~= now then P.dotsAt, P.dotsN, P.dotsCur = now, P.dotsN + 1, 0 end
+        P.dots, P.dotsCur = P.dots + ms, (P.dotsCur or 0) + ms
+        if P.dotsCur > P.dotsMax then P.dotsMax = P.dotsCur end
+        Frame("dots", ms)
+        if not ok then error(err, 0) end
+    end
+
+    -- (perf2, Codex' M2 of perf1) a Loop round's size reckoned anew - outside Plan, before the plan that follows a
+    -- change: the fit over the passes, and the round ordered anew (LoopSetSize, its closed 2-opt) when it changes
+    -- (perf3, Codex' R2-M2 of perf2) only a fit that runs: the check that returns at once - a Loop just started, too
+    -- few passes yet - reckons nothing and is not counted (it said "reckoned 1 times ... 0.00 ms", and it would pull
+    -- the mean of a real fit down)
+    local function MeasuredAdapt(run)
+        if P.depth > 0 or not LoopAdaptDue(run) then return real.LoopAdapt(run) end
+        P.depth = 1
+        local d0 = P.drawAcc
+        local t0 = Clock()
+        local ok, changed = pcall(real.LoopAdapt, run)
+        local total = Clock() - t0
+        P.depth = 0
+        local ms = math.max(0, total - (P.drawAcc - d0))
+        local b = Book("loop")
+        b.sizeN, b.size = b.sizeN + 1, b.size + ms
+        if ok and changed then b.sizeChanged = b.sizeChanged + 1 end
+        if ms > b.sizeMax then b.sizeMax = ms end
+        Frame("calc", ms, "loop")
+        if not ok then error(changed, 0) end
+        return changed
+    end
+    -- (perf2) a route preview: reckoned and drawn in one go, no run's plan
+    local function MeasuredPreview(...)
+        if P.depth > 0 then return real.Preview(...) end
+        P.depth = 1
+        local d0, c0, m0 = P.drawAcc, P.calls, P.callMs
+        local t0 = Clock()
+        local ok, err = pcall(real.Preview, ...)
+        local total = Clock() - t0
+        P.depth = 0
+        local draw = P.drawAcc - d0
+        local calc = math.max(0, total - draw)
+        local calls, callMs = P.calls - c0, P.callMs - m0
+        local b = Book("preview")
+        b.n, b.early = b.n + 1, b.early + 1 -- (no run: no points of one)
+        b.calc, b.draw, b.calls, b.callMs = b.calc + calc, b.draw + draw, b.calls + calls, b.callMs + callMs
+        if calc > b.calcMax then b.calcMax = calc end
+        if draw > b.drawMax then b.drawMax = draw end
+        if calls > b.callsMax then b.callsMax = calls end
+        if callMs > b.callMsMax then b.callMsMax = callMs end
+        Frame("calc", calc, "preview")
+        Frame("draw", draw)
+        if not ok then error(err, 0) end
+    end
+
+    local function Stop()
+        if not P.on then return end
+        P.on = false
+        Plan, DrawLine, ClearLine, HBD, HBDPins = real.Plan, real.DrawLine, real.ClearLine, real.HBD, real.HBDPins
+        Refine.Step, ns.RouteRound.Work = real.Step, real.Work
+        LoopAdapt = real.LoopAdapt
+        if ns.PreviewRoute == MeasuredPreview then ns.PreviewRoute = real.Preview end
+        if P.watch then P.watch:Hide() end
+        P.job, P.jobWhy = nil, nil -- (perf3, Codex: the last measured job, and its run, are let go)
+    end
+    local function Start()
+        Stop()
+        wipe(P.books)
+        P.depth, P.drawDepth, P.drawAcc, P.calls, P.callMs, P.job, P.jobWhy = 0, 0, 0, 0, 0, nil, nil
+        P.redrawN, P.redraw, P.redrawMax, P.dotsN, P.dots, P.dotsMax, P.dotsAt, P.dotsCur = 0, 0, 0, 0, 0, 0, nil, 0
+        P.frame.at, P.worst.sum, P.tick, P.frames, P.t0 = nil, nil, nil, 0, GetTime()
+        real.Plan, real.DrawLine, real.ClearLine, real.HBD, real.HBDPins = Plan, DrawLine, ClearLine, HBD, HBDPins
+        real.Step, real.Work = Refine.Step, ns.RouteRound.Work
+        Plan, DrawLine, ClearLine = MeasuredPlan, Drawing(real.DrawLine), Drawing(real.ClearLine)
+        HBD, HBDPins = Proxy(real.HBD), Proxy(real.HBDPins)
+        Refine.Step, ns.RouteRound.Work = MeasuredStep, MeasuredWork
+        real.LoopAdapt, real.Preview = LoopAdapt, ns.PreviewRoute
+        LoopAdapt, ns.PreviewRoute = MeasuredAdapt, MeasuredPreview
+        -- the client's frames: how long the one with a plan's work lasted, how long a frame lasts here
+        if not P.watch then
+            P.watch = CreateFrame("Frame")
+            P.watch:SetScript("OnUpdate", function()
+                local now, f = GetTime(), P.frame
+                if P.tick ~= now then P.frames = P.frames + 1 end
+                if f.at and f.at ~= now and not f.len and (P.tick or 0) <= f.at then f.len = (now - f.at) * 1000 end
+                P.tick = now
+            end)
+        end
+        P.watch:Show()
+        P.on = true
+    end
+
+    local function Result()
+        local f = P.frame
+        if f.at and not f.len and GetTime() ~= f.at and (P.tick or 0) <= f.at then f.len = (GetTime() - f.at) * 1000 end
+        Close()
+        local parts = {}
+        for _, why in ipairs(ORDER) do
+            local b = P.books[why]
+            if b and (b.n > 0 or b.impN > 0 or b.sizeN > 0) then
+                local n, s = math.max(1, b.n), ("%s %dx: "):format(why, b.n)
+                if b.whole > 0 then
+                    s = s .. ("points %.0f, open %.0f, path %.0f, "):format(b.points / b.whole, b.open / b.whole, b.path / b.whole)
+                    if b.collected > 0 then s = s .. ("points collected anew in %d, "):format(b.collected) end
+                end
+                if b.early > 0 and why ~= "preview" then s = s .. ("%d ended early, "):format(b.early) end
+                if b.n > 0 then
+                    s = s .. ("calc %.2f/%.2f ms, draw %.2f/%.2f ms, map calls %.0f/%d (%.2f/%.2f ms of calc and draw)"):format(b.calc / n, b.calcMax,
+                        b.draw / n, b.drawMax, b.calls / n, b.callsMax, b.callMs / n, b.callMsMax)
+                else
+                    s = s .. "no plan"
+                end
+                -- (the round's size reckoned anew: before the plan that follows a change, not in its calc)
+                if b.sizeN > 0 then
+                    s = s .. (", round size reckoned %d times (%d changed it) %.2f/%.2f ms"):format(b.sizeN, b.sizeChanged, b.size / b.sizeN, b.sizeMax)
+                end
+                if b.impN > 0 then
+                    s = s .. (", improvement %d frames %.2f ms (longest %.2f, drawing %.2f)"):format(b.impN, b.imp + b.impDraw, b.impMax, b.impDraw)
+                elseif b.n > 0 then
+                    s = s .. ", no improvement"
+                end
+                if b.n > 0 or b.sizeN > 0 then
+                    s = s .. (b.len > 0 and (", its longest frame %.1f ms"):format(b.len) or ", its frame not seen")
+                end
+                parts[#parts + 1] = s
+            end
+        end
+        local seconds = math.max(0, GetTime() - (P.t0 or GetTime()))
+        local w = P.worst
+        local worst = "no work"
+        if w.sum and w.sum > 0 then
+            worst = ("%.2f ms (%s: calc %.2f, draw %.2f, improvement %.2f, line dots %.2f; the client's frame %s)"):format(w.sum, w.why, w.calc,
+                w.draw, w.improve, w.dots, w.len and ("%.1f ms"):format(w.len) or "not seen")
+        end
+        return ("re-plan (mean/longest per plan): %s; line dots in later frames: %d frames %.2f ms (longest %.2f); redraws without a plan: %d, %.2f ms (longest %.2f); costliest frame of this work %s; frames of the client: %d, mean %.1f ms"):format(
+            parts[1] and table.concat(parts, " || ") or "no plan in this time", P.dotsN or 0, P.dots or 0, P.dotsMax or 0, P.redrawN or 0, P.redraw or 0,
+            P.redrawMax or 0, worst, P.frames or 0, (P.frames or 0) > 0 and seconds * 1000 / P.frames or 0)
+    end
+
+    -- Perf.lua: (true) the minute starts; () its piece of the line, and the measuring ends
+    ns.RoutePlanPerf = function(start)
+        if start then return Start() end
+        if not P.on then return "re-plan: not measured" end
+        local line = Result()
+        Stop()
+        return line
+    end
+    ns.RoutePlanPerfState = function() return P end -- (the tests)
 end
 
 -- Re-plan a moment later (several changes in a row only cause one plan)
@@ -2886,7 +3238,7 @@ local function ImportFor(run, mapID, node)
         if ns.run ~= run or not run.importAt then return end -- stopped, or taken in meanwhile
         run.importAt = nil
         run.pointsDirty = true
-        Plan(true)
+        Plan(true, "import")
     end)
 end
 
@@ -2907,7 +3259,17 @@ local function RequestPlan(kind, mapID, node)
     end
     if run and not run.planPending then
         run.planPending = true
-        C_Timer.After(0.3, function() Plan(true) end) -- quick: no hitch while you loot
+        -- (0.2.8-perf1/perf2) what asked for it, for /gcr perf on: a harvest, or the node list. The recorder tells of
+        -- the node first ("update" or "add") and of the harvest after it: a harvest that comes while the timer waits
+        -- names its plan (below) - Codex' M1 of perf1: seven harvests, none under "harvest"
+        -- (perf3, Codex' R2-M1 of perf2) each timer its own cause: a plan at once (a skip, a goal changed) takes the
+        -- mark off while this timer still waits, and the next change starts a second one - with one field of the run
+        -- for both, a harvest named both. run.planReq is the timer started last, the one a harvest belongs to.
+        local req = { why = kind == "harvest" and "harvest" or "nodes" }
+        run.planReq = req
+        C_Timer.After(0.3, function() Plan(true, req.why) end) -- quick: no hitch while you loot
+    elseif run and kind == "harvest" and run.planReq then
+        run.planReq.why = "harvest"
     end
 end
 
@@ -3128,7 +3490,7 @@ local function CheckArrival()
         if run.bonusSig and sig ~= run.bonusSig then
             run.bonusSig = sig
             run.weights = nil
-            Plan(true)
+            Plan(true, "bonus")
             return
         end
         run.bonusSig = sig
@@ -3142,7 +3504,7 @@ local function CheckArrival()
             return
         end
         if time() - (run.lastTry or 0) >= WAIT_RETRY then
-            Plan(true)
+            Plan(true, "wait")
         end
         return
     end
@@ -3171,7 +3533,7 @@ local function CheckArrival()
         if time() - (run.adaptAt or 0) >= TUNE.loopAdaptEvery then
             run.adaptAt = time()
             if LoopAdapt(run) then
-                Plan(true)
+                Plan(true, "loop")
                 return
             end
         end
@@ -3200,7 +3562,7 @@ local function CheckArrival()
             ns.Print((L["%s seems hard to reach from here: trying another node."]):format(node.name))
             run.avoidFirst, run.avoidUntil = node, time() + DETOUR_AVOID
             run.target, run.targetPoint, run.targetBest, run.progressBest, run.stuckFor = nil, nil, nil, nil, 0
-            Plan(true)
+            Plan(true, "unreachable")
             return
         end
         run.targetBest = math.min(run.targetBest or d, d)
@@ -3214,7 +3576,7 @@ local function CheckArrival()
             elseif TUNE.loopRejoin == 2 then
                 run.loopLeft, run.loopPos = run.loopPos, nil
             end
-            Plan(true)
+            Plan(true, "left")
             return
         end
     end
@@ -3248,14 +3610,14 @@ local function CheckArrival()
         if SOUNDKIT and SOUNDKIT.MAP_PING and not ns.db.routePingOff then
             PlaySound(SOUNDKIT.MAP_PING)
         end
-        Plan(true)
+        Plan(true, "arrival")
         return
     end
 
     -- Walked away from where the last plan started: plan again from here
     if run.planX and time() - (run.lastTry or 0) >= REPLAN_INTERVAL
         and WDist(px, py, run.planX, run.planY) > REPLAN_MOVE then
-        Plan(true)
+        Plan(true, "moved")
     end
 end
 
@@ -3295,7 +3657,7 @@ local function StartRun(filter, zone, quick)
     -- (0.2.4 S1) a new run: nothing found for a run before it counts (Ways.lua)
     if ns.WaysRunChanged then ns.WaysRunChanged() end
     ns.run.bonusSig = BonusSignature()
-    Plan()
+    Plan(nil, "start")
     local run = ns.run
     if not run then return end -- nothing to farm
     if ns.QuestModeOff then ns.QuestModeOff("run") end -- a run shows its own way
@@ -3454,7 +3816,7 @@ local function SkipNode()
     else
         ns.Print((L["%s left out for %d min."]):format(node.name, SKIP_TIME / 60))
     end
-    Plan(true)
+    Plan(true, "skip")
 end
 
 -- Hard to reach: left out of runs for a while, longer each time
@@ -3484,7 +3846,7 @@ local function UnreachableNode()
     run.avoidFirst, run.avoidUntil = node, time() + DETOUR_AVOID
     run.target, run.targetPoint = nil, nil
     ns.Print((L["%s left out for %d min (can't reach it)."]):format(node.name, seconds / 60))
-    Plan(true)
+    Plan(true, "unreachable")
 end
 ns.UnreachableNode = UnreachableNode
 
@@ -3640,7 +4002,7 @@ local function ToggleRouteLine(which)
         ns.Print(L["Colour and style: Options > Farm runs > Route line."])
     end
     if ns.run then
-        Plan()
+        Plan(nil, "line")
     elseif preview then
         DrawLine(preview.path, preview.length, preview.instance, preview.px, preview.py)
     else
@@ -3676,7 +4038,7 @@ end
 ns.RouteGoalChanged = function()
     if ns.run then
         ns.run.weights = nil
-        Plan(true)
+        Plan(true, "goal")
     end
 end
 
@@ -3687,7 +4049,7 @@ ns.RouteModeChanged = function()
         run.loopMode = LoopMode() or nil
         run.loop, run.loopPos, run.loopSteps, run.loopDirty = nil, nil, 0, nil
         run.target, run.targetPoint = nil, nil
-        Plan()
+        Plan(nil, "mode")
     elseif preview then
         preview = nil
         ClearLine()
@@ -3727,7 +4089,7 @@ ns.PlanRouteCandidates = function(filter, zone, nodes)
 end
 -- the running run is planned anew now (the plan or the bags changed)
 ns.RouteReplan = function()
-    if ns.run then Plan(true) end
+    if ns.run then Plan(true, "replan") end
 end
 ns.StopRun = StopRun
 ns.SkipNode = SkipNode

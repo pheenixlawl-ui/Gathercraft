@@ -39,6 +39,10 @@ local L = ns.L or setmetatable({}, { __index = function(_, k) return k end })
 --   the messages, takes them in and looks through the foreign store.
 --   (0.2.6-terrain2) "Terrain": the terrain's loader (Terrain.lua) - each
 --   frame's unpacking (at most 1.25 ms) and the zone changes that ask for it.
+--   (0.2.8-perf1) "re-plan": a farm run's plans by what caused them - their
+--   points, the time they reckoned and drew, their calls into the map
+--   libraries, the improvement after them, the frame with the most of it
+--   (Route.lua, where it is measured and what is not in it).
 --   The result is one line in chat and in a box to copy (Ctrl+C): chat
 --   lines cannot be copied in the game.
 ---------------------------------------------------------------------------
@@ -165,8 +169,10 @@ local function Result(seconds, kb1, lua1, pins1)
     -- (0.2.6 A1) the world map pins of one map: ours, the grey ones, the pool, the work of a frame summed up (before
     -- the ways' piece, which ends the line)
     local a1 = ns.PinsPerf and ns.PinsPerf() or "world map pins: not loaded"
-    return ("Gathercraft %s perf, %d s: %s | %s | not measured: the rest of the addon; %s; %s; %s; minimap pins %d near / %d in zone; %s; %s"):format(
-        Version(), seconds, table.concat(parts, " | "), garbage, mem, lua, pins, near, inZone, a1, ways)
+    -- (0.2.8-perf1) the re-plan of a farm run in its parts (Route.lua; asking for it ends its measuring)
+    local plan = ns.RoutePlanPerf and ns.RoutePlanPerf() or "re-plan: not loaded"
+    return ("Gathercraft %s perf, %d s: %s | %s | not measured: the rest of the addon; %s; %s; %s; minimap pins %d near / %d in zone; %s; %s; %s"):format(
+        Version(), seconds, table.concat(parts, " | "), garbage, mem, lua, pins, near, inZone, plan, a1, ways)
 end
 
 local function ShowCopy(line)
@@ -234,6 +240,7 @@ local function Start()
     run.peak = WorldPinsInUse()
     if ns.WaysPerf then ns.WaysPerf(true) end -- (its counters start with the minute)
     if ns.PinsPerf then ns.PinsPerf(true) end -- (0.2.6 A1: so do the world map pins')
+    if ns.RoutePlanPerf then ns.RoutePlanPerf(true) end -- (0.2.8-perf1: the re-plan in its parts, Route.lua)
     on = true
     run.ticker = C_Timer.NewTicker(1, Sample)
     if ns.Print then ns.Print(L["Gathercraft perf: measuring for one minute. /gcr perf off stops it early."]) end
