@@ -14219,9 +14219,11 @@ step("Sharing: a zone question is answered only when the answer adds clearly mor
         { 110, 100, 0 },   -- a few more: not worth 14 messages
         { 119, 100, 0 },
         { 120, 100, 120 }, -- a fifth more
-        { 400, 151, 0 },   -- 150 would be sent: fewer than he knows
-        { 400, 125, 150 }, -- 150 sent, a fifth more than 125
-        { 400, 126, 0 },
+        { 400, 151, 0 },   -- 120 would be sent: fewer than he knows
+        -- (0.2.8 sync1: an answer is never more than 120 now - the send budget's share for answers; before, 150 - a
+        -- fifth more than 125, and 126 got none)
+        { 400, 100, 120 }, -- 120 sent, a fifth more than 100
+        { 400, 101, 0 },
         { 5, 0, 5 },       -- he knows nothing: everything helps
         { 15, 10, 0 },
         { 20, 10, 20 },    -- 10 more than his 10
@@ -14245,6 +14247,161 @@ step("Sharing: a zone question is answered only when the answer adds clearly mor
     if not ok then error(err, 0) end
 end)
 
+step("Sync 0.2.8 sync1: the send budget - at most 140 counted nodes in any 65 s, an answer without room does not start (and keeps no pause), one with less room goes out shorter and whole, the harvests keep their share", function()
+    -- Sven's debug log of 06.12.2026, 19:50-19:52: four players answered zone questions one after another, a message
+    -- every 1.2 s with about 8 nodes, while a receiver takes at most 150 nodes a minute from one player: 179 of 290
+    -- node messages were refused ("rate limit hit"). Nothing counted over more than one answer. Now one budget for
+    -- what the receivers count of us (N: its nodes, Q: 10; channel and guild together): 140 in any 65 s, an answer at
+    -- most 120 of it - the rest is the harvests'. Checked on what really went out (the mock's send, with its time).
+    local saved = { enabled = ns.db.sync.enabled, debug = ns.Debug, send = C_ChatInfo.SendAddonMessage, random = math.random }
+    slash("sync on")
+    advance(700) -- (nothing of an earlier step is still on its way, nor in the budget's window)
+    -- (every answer waits the shortest time, 2 s: the times below are the budget's, not the dice's)
+    math.random = function(a, b) if a then return a end return 0 end
+    local out, lines = {}, {}
+    C_ChatInfo.SendAddonMessage = function(prefix, msg, chan, target)
+        if prefix == "Gathercraft" then
+            local kind = msg:sub(1, 2)
+            local _, n = msg:gsub(";", ";")
+            out[#out + 1] = { at = GetTime(), msg = msg, chan = chan, cost = (kind == "N:" and n) or (kind == "Q:" and 10) or 0 }
+        end
+        return saved.send(prefix, msg, chan, target)
+    end
+    ns.Debug = function(text, ...)
+        lines[#lines + 1] = tostring(text)
+        return saved.debug(text, ...)
+    end
+    local zones = { 1631, 1632, 1633, 1634 }
+    -- the most the receivers count of us in any `span` seconds
+    local function Most(span)
+        local most, sum, j = 0, 0, 1
+        for i = 1, #out do
+            sum = sum + out[i].cost
+            while out[i].at - out[j].at >= span do sum, j = sum - out[j].cost, j + 1 end
+            most = math.max(most, sum)
+        end
+        return most
+    end
+    -- our answer for the zone since `from` (an index into out): its nodes and messages
+    local function Answer(mapID, from)
+        local nodes, messages = 0, 0
+        for i = from + 1, #out do
+            if out[i].msg:find("^N:" .. mapID .. ";") then
+                local _, k = out[i].msg:gsub(";", ";")
+                nodes, messages = nodes + k, messages + 1
+            end
+        end
+        return nodes, messages
+    end
+    local function Line(pattern)
+        for i = #lines, 1, -1 do
+            local a, b = lines[i]:match(pattern)
+            if a then return tonumber(a), tonumber(b) end
+        end
+    end
+    -- a harvest of a node nobody knows (pushed to the channel and the guild)
+    local harvests = {}
+    local function Harvest()
+        local k = #harvests + 1
+        local node = { id = "o" .. (88000 + k), name = "X", type = "herb", x = 0.1 + k / 1000, y = 0.5, count = 1, last = time(), item = 2447 }
+        harvests[k] = node.id
+        ns.SyncShare(1635, node)
+    end
+    local function Pushed(id)
+        for _, o in ipairs(out) do if o.msg:find(";" .. id .. ",", 1, true) then return true end end
+        return false
+    end
+    local b0
+    local ok, err = pcall(function()
+        b0 = assert(ns.SyncBudget, "no send budget (ns.SyncBudget)")()
+        assert(b0.budget == 140 and b0.window == 65 and b0.answers == 120, ("the budget's numbers: %d in %d s, %d for an answer"):format(b0.budget, b0.window, b0.answers))
+        assert(b0.spent == 0, "test setup: the budget counts " .. b0.spent .. " nodes after 700 s of nothing")
+        S22Zone(zones[1], 50)
+        S22Zone(zones[2], 200)
+        S22Zone(zones[3], 200)
+        S22Zone(zones[4], 200)
+        -- 1. a small answer (50 nodes), harvests every 10 s meanwhile
+        local from = #out
+        S22Msg(("Q:%d:0"):format(zones[1]), "Budget Asker1-Realm")
+        for _ = 1, 3 do Harvest() advance(10) end
+        local n1 = Answer(zones[1], from)
+        assert(n1 == 50, "the first answer sent " .. n1 .. " of 50 nodes")
+        -- 2. a big one (200 known) with less room left: shortened to the room, the best nodes, and out whole
+        from = #out
+        S22Msg(("Q:%d:0"):format(zones[2]), "Budget Asker2-Realm")
+        for _ = 1, 3 do Harvest() advance(10) end
+        local most, known = Line("answer to zone " .. zones[2] .. " shortened to (%d+) of (%d+) nodes")
+        local n2 = Answer(zones[2], from)
+        assert(most and known == 200 and most < 120 and most >= 2, "the second answer was not shortened by the budget: " .. tostring(most) .. " of " .. tostring(known))
+        assert(n2 == most, ("the shortened answer sent %d of its %d nodes"):format(n2, most))
+        assert(ns.SyncBudget().shortened == b0.shortened + 1, "a shortened answer not counted")
+        -- (the best nodes: every count of the ones sent is at least the highest count of the ones left)
+        do
+            local sentIDs, low, high = {}, math.huge, 0
+            for i = from + 1, #out do
+                if out[i].msg:find("^N:" .. zones[2] .. ";") then
+                    for id in out[i].msg:gmatch(";(o%d+),") do sentIDs[id] = true end
+                end
+            end
+            for _, n in ipairs(ns.db.nodes[zones[2]]) do
+                if sentIDs[n.id] then low = math.min(low, n.count) else high = math.max(high, n.count) end
+            end
+            assert(low >= high, ("the shortened answer is not the best nodes: one sent with %d, one left with %d"):format(low, high))
+        end
+        -- 3. no room: the third zone's answer does not start - nothing sent, counted, and the zone's pause not taken
+        from = #out
+        S22Msg(("Q:%d:0"):format(zones[3]), "Budget Asker3-Realm")
+        advance(30)
+        assert(Answer(zones[3], from) == 0, "an answer without room in the budget went out")
+        assert(ns.SyncBudget().notStarted == b0.notStarted + 1, "an answer not started for the budget not counted")
+        assert(Line("not answering zone " .. zones[3] .. ": the send budget has room for (%d+) nodes") ~= nil, "no debug line for the answer not started")
+        -- ... the same question later, with the room back: answered (no five minutes' pause), 120 nodes - an answer's most
+        advance(80)
+        from = #out
+        S22Msg(("Q:%d:0"):format(zones[3]), "Budget Asker4-Realm")
+        advance(25)
+        local n3 = Answer(zones[3], from)
+        assert(n3 == 120, "the zone asked again with the room back: " .. n3 .. " nodes sent, want 120 (an answer's most)")
+        assert(ns.SyncBudget().shortened == b0.shortened + 1, "an answer at its most (120 of 200) counted as shortened")
+        -- 4. the answers' share is used up: the next zone is not answered, a harvest goes at once (its own share)
+        from = #out
+        S22Msg(("Q:%d:0"):format(zones[4]), "Budget Asker5-Realm")
+        advance(5)
+        assert(Answer(zones[4], from) == 0 and ns.SyncBudget().notStarted == b0.notStarted + 2, "the fourth zone was answered with the answers' share used up")
+        Harvest()
+        advance(3)
+        assert(Pushed(harvests[#harvests]), "a harvest waited behind the answers' share")
+        -- 5. more harvests than the share has room for while the answer is in the window (a message each to the
+        -- channel and the guild, a node each): 18 go, the others wait for the window - counted, none lost
+        for _ = 1, 25 do Harvest() end
+        advance(30)
+        assert(ns.SyncBudget().waited > b0.waited, "25 harvests at once over the budget, and none waited")
+        advance(120)
+        for _, id in ipairs(harvests) do assert(Pushed(id), "harvest " .. id .. " never went out") end
+        -- what went out: never more than 140 in 65 s - and so never more than a receiver takes (150 in its 61 s)
+        local in65, in62 = Most(65), Most(62)
+        note(("MEASURE sync1 smoke: at most %d counted nodes in 65 s, %d in 62 s; %d messages; budget: peak %d, not started %d, shortened %d, waited %d"):format(in65, in62, #out,
+            ns.SyncBudget().peak, ns.SyncBudget().notStarted - b0.notStarted, ns.SyncBudget().shortened - b0.shortened, ns.SyncBudget().waited - b0.waited))
+        assert(in65 <= 140, "the receivers count " .. in65 .. " nodes of us in 65 s, the budget is 140")
+        assert(in62 <= 150, "the receivers count " .. in62 .. " nodes of us in 62 s, they take 150")
+        assert(ns.SyncBudget().peak <= 140 and ns.SyncBudget().peak >= 120, "the budget's highest count: " .. ns.SyncBudget().peak)
+        -- 6. /gcr sync shows it
+        local b = ns.SyncBudget()
+        local want = "PRINT " .. (ns.L["  Send budget: %d of %d nodes in the last %d s, at most %d since login; answers not started for it: %d, shortened: %d; waited %d times"]):format(
+            b.spent, 140, 65, b.peak, b.notStarted, b.shortened, b.waited)
+        local mark = #log
+        slash("sync")
+        local shown = false
+        for i = mark + 1, #log do if log[i] == want then shown = true end end
+        assert(shown, "/gcr sync does not show the line: " .. want)
+    end)
+    C_ChatInfo.SendAddonMessage, ns.Debug, math.random = saved.send, saved.debug, saved.random
+    for _, mapID in ipairs(zones) do ns.db.nodes[mapID] = nil end
+    ns.NotifyNodesChanged()
+    if not saved.enabled then slash("sync off") end
+    advance(120)
+    if not ok then error(err, 0) end
+end)
 step("Sharing: an answer stops when three others answered first, also in the middle (v0.1.22 S2)", function()
     -- Sven's debug logs, 11. and 12.11.2026: 6-7 players answered one question.
     -- The old lock only counted answers that ARRIVED before the own wait was
@@ -14258,6 +14415,9 @@ step("Sharing: an answer stops when three others answered first, also in the mid
     -- this one does it for sure: there is still one ticker that sends, a packet every 1.2 s)
     fire("PLAYER_LOGIN")
     advance(700)
+    -- (0.2.8 sync1) 100 s between the cases, before 60: an answer of 100 nodes is in the send budget's window for 65 s
+    -- after its last packet - with 60 s the next one would start in a budget still in use and be shortened (here the
+    -- rule of the first three is tested, the budget has a step of its own)
     local me = UnitName("player")
     local zones = {}
     local function Start(mapID)
@@ -14280,13 +14440,13 @@ step("Sharing: an answer stops when three others answered first, also in the mid
         -- three answers before ours started: we stay quiet (as before)
         local from = Start(1521)
         for k = 1, 3 do S22Other(1521, "Early" .. k .. "-Realm", 8) end
-        advance(60)
+        advance(100)
         assert(S22Sent(1521, from) == 0, "three others answered during the wait, and we answered too")
 
         -- the lock looks at answers, not at somebody's harvest: one node in a message is no answer
         from = Start(1522)
         for k = 1, 3 do S22Other(1522, "Gatherer" .. k .. "-Realm", 1) end
-        advance(60)
+        advance(100)
         local _, nodes = S22Sent(1522, from)
         assert(nodes == 100, "three harvests in the zone, and the answer had " .. nodes .. " nodes, want 100")
 
@@ -14298,12 +14458,12 @@ step("Sharing: an answer stops when three others answered first, also in the mid
         S22Msg(first, me)
         advance(1.5)
         for k = 1, 3 do S22Other(1523, "Ahead" .. k .. "-Realm", 8) end
-        advance(60)
+        advance(100)
         local messages = S22Sent(1523, from)
         assert(messages == 1, "three others were ahead, and we sent " .. messages .. " packets, want 1")
         -- ... and the question is not answered again right away
         S22Msg("Q:1523:0", "Asker Two-Realm")
-        advance(60)
+        advance(100)
         assert(S22Sent(1523, from) == 1, "a stopped answer was started again within the five minutes")
 
         -- only two were ahead: we are the third and go on to the end
@@ -14312,7 +14472,7 @@ step("Sharing: an answer stops when three others answered first, also in the mid
         for k = 1, 2 do S22Other(1524, "Ahead" .. k .. "-Realm", 8) end
         S22Msg(first, me)
         for k = 1, 5 do S22Other(1524, "Behind" .. k .. "-Realm", 8) end -- (they came after us: they stop, not we)
-        advance(60)
+        advance(100)
         _, nodes = S22Sent(1524, from)
         assert(nodes == 100, "we were the third to answer and sent " .. nodes .. " of 100 nodes")
 
@@ -14321,7 +14481,7 @@ step("Sharing: an answer stops when three others answered first, also in the mid
         first = First(1525, from)
         for _ = 1, 4 do S22Other(1525, "Ahead1-Realm", 8) S22Other(1525, "Ahead2-Realm", 8) end
         S22Msg(first, me)
-        advance(60)
+        advance(100)
         _, nodes = S22Sent(1525, from)
         assert(nodes == 100, "two players with many packets stopped our answer (" .. nodes .. " of 100 nodes)")
 
@@ -14330,7 +14490,7 @@ step("Sharing: an answer stops when three others answered first, also in the mid
         from = Start(1526)
         First(1526, from)
         for k = 1, 3 do S22Other(1526, "Ahead" .. k .. "-Realm", 8) end
-        advance(60)
+        advance(100)
         _, nodes = S22Sent(1526, from)
         assert(nodes == 100, "no echo, three others with one packet each right after our first: " .. nodes .. " of 100 nodes")
         from = Start(1527)
@@ -14339,7 +14499,7 @@ step("Sharing: an answer stops when three others answered first, also in the mid
         assert(S22Sent(1527, from) == 1, "a second packet within a second of the first: more than one send ticker")
         advance(1) -- (our second packet is out)
         for k = 1, 3 do S22Other(1527, "Late" .. k .. "-Realm", 8) end
-        advance(60)
+        advance(100)
         _, nodes = S22Sent(1527, from)
         assert(nodes == 100, "no echo, three others after our second packet: " .. nodes .. " of 100 nodes")
 
@@ -14362,7 +14522,7 @@ step("Sharing: an answer stops when three others answered first, also in the mid
         local realRandom = math.random
         math.random = function(a, b) if a then return b or a end return 0.999 end
         local fine, problem = pcall(function()
-            advance(60) -- (the answers of the cases above are out: this one does not wait behind their packets)
+            advance(100) -- (the answers of the cases above are out: this one does not wait behind their packets)
             from = Start(1529)
             advance(13)
             assert(S22Sent(1529, from) == 0, "the longest wait is shorter than 13 s")
@@ -14371,7 +14531,7 @@ step("Sharing: an answer stops when three others answered first, also in the mid
         end)
         math.random = realRandom
         if not fine then error(problem, 0) end
-        advance(60) -- (that answer is out: the next one does not wait behind its packets)
+        advance(100) -- (that answer is out: the next one does not wait behind its packets)
         math.random = function(a, b) if a then return a end return 0 end
         fine, problem = pcall(function()
             from = Start(1530)
@@ -16496,7 +16656,8 @@ step("Sharing: when our own packet does not come back in time, we go on - and st
         error("zone " .. mapID .. ": our packet " .. count .. " never went out", 0)
     end
     local function Rest(mapID, from)
-        advance(60)
+        -- (0.2.8 sync1: 100 s, before 60 - the next answer of 100 nodes starts in a free send budget, see the step above)
+        advance(100)
         local messages, nodes = S22Sent(mapID, from)
         return messages, nodes
     end
