@@ -11,8 +11,8 @@ local floor = math.floor
 --   window - independent of the 40 places of the node messages), only counted. A moment later, in the work
 --   frame, with the time it came (R.Offer): wanted at all (Use or the collector on), the sender's account (see
 --   below), the buffer (30 s; 20 W wait at the most - those WaysSend.lua has in line for its look and those in
---   the buffer together, see there; (0.2.8-geteilt3) the 30 s rest while the work waits for an order of pieces to
---   push out, see `held`). Nothing is decoded in the event: the
+--   the buffer together, see there; (0.2.8-geteilt3..5) the time the work waits for an order of pieces to push
+--   out is credited, see Age). Nothing is decoded in the event: the
 --   work frame (WaysSend.lua's S.Frame, within WaysSync's 0.5 ms a frame) decodes a message in bites, all
 --   or nothing, reserves its steps on the sender's account and takes its pieces in, in bites.
 --   Accounts, by the sender's code (24 bits, WaysIdentity.lua), per session of the receiver: 480 steps in
@@ -859,29 +859,52 @@ end
 ---------------------------------------------------------------------------
 local buffer, bufN = {}, 0
 local current -- the message being checked or taken in
--- ((0.2.8-geteilt3, Codex' R2-H1) the time the message being taken in waited for an order of pieces to push out -
--- made (the first push-out after a login, after /gcr paths clear yes) or put right: `held` in all, since `holdAt` now.
--- The buffer's 30 s do not run on in it: a message waiting behind that work is not too old by it - the work is this
--- computer's, the message is as new as before; the bites stay as they are. Anything else it waits for counts.)
--- ((0.2.8-geteilt4, Codex' R3-H1) Only the work's own time rests: the time from one bite of the waiting work to the
--- next, when that next one comes within HOLD_GAP. A longer time without a bite is a break of the frames - a loading
--- screen, the game paused, a long hitch - and ages the messages as any other wait: else 31 s of a pause counted as
--- the work's, and a message too old by then was taken in and pushed out pieces.)
+-- The age of a message in the buffer ((0.2.8-geteilt5, Codex' R4-H1; one model for R2-H1, R3-H1 and R4-H1)):
+-- its age is the time since it came - GetTime() of the frame it came in, the time it is offered with - less the
+-- credited time since then; at its look an age over LIMITS.age (30 s) is too old. Credited is only the work of an
+-- order of pieces to push out being made (the first push-out after a login, after /gcr paths clear yes) or put right:
+-- the span from one bite of the message being taken in, while it waits for that order, to its next bite, when that
+-- next bite comes within HOLD_GAP (1 s). Such a span is a fixed piece of the clock, decided by the bite that ends it;
+-- a longer one is a break of the frames (a loading screen, the game paused, a long hitch) and is not credited, nor is
+-- any other wait. A message gets of each credited span the part after it came - nothing for a span still open, and
+-- the same whenever it is offered or looked at. (geteilt2 credited nothing, geteilt3 also a break of the frames,
+-- geteilt4 kept for a message offered within an open span that span's part, though it was not credited in the
+-- end.) The credited spans next to each other are one run: runs[i] = { from, to, the credited time
+-- before from }. A run is forgotten when, since its end, more than LIMITS.age of time not credited went by: a message
+-- that came before its end is too old by that alone.
 local HOLD_GAP = 1
-local held, holdAt = 0, nil -- holdAt: the last bite while the work waits (nil: it does not wait)
-local function Credit(now)
-    local gap = now - holdAt
-    if gap <= HOLD_GAP then return gap end
-    return 0
+local runs, credited, holdAt = {}, 0, nil -- credited: all credited time; holdAt: the last bite while the work waits
+-- all credited time before t
+local function CreditedAt(t)
+    for i = #runs, 1, -1 do
+        local r = runs[i]
+        if t >= r[1] then return r[3] + math.min(t, r[2]) - r[1] end
+    end
+    local r = runs[1]
+    return r and r[3] or credited
 end
-local function Held()
-    if holdAt then return held + Credit(GetTime()) end
-    return held
+-- the age of a message that came at `at`, now (all spans are closed when a message is looked at: no work waits then)
+local function Age(at, now)
+    return now - at - (credited - CreditedAt(at))
 end
+-- a bite of the message being taken in; `on`: it waits for the order after it
 local function Hold(on)
     local now = GetTime()
-    if holdAt then held = held + Credit(now) end
+    if holdAt and now > holdAt and now - holdAt <= HOLD_GAP then
+        local r = runs[#runs]
+        if r and r[2] == holdAt then
+            r[2] = now
+        else
+            runs[#runs + 1] = { holdAt, now, credited }
+        end
+        credited = credited + now - holdAt
+    end
     holdAt = on and now or nil
+    local r = runs[1]
+    while r and now - r[2] - (credited - r[3] - (r[2] - r[1])) > LIMITS.age do
+        table.remove(runs, 1)
+        r = runs[1]
+    end
 end
 local win = { start = -math.huge, count = 0 }
 -- The stamp: a number that changes with every change of W.State()'s generation the receiver comes to see, with
@@ -939,7 +962,7 @@ function R.Offer(text, id, entry, at, stamp)
     end
     if bufN >= LIMITS.buffer then return Drop("buffer", entry) end
     bufN = bufN + 1
-    buffer[bufN] = { text = text, id = id, at = now, gen = st.generation, entry = entry, held = Held() }
+    buffer[bufN] = { text = text, id = id, at = now, gen = st.generation, entry = entry }
     if entry then entry.result = RESULT.waiting end
 end
 
@@ -1017,8 +1040,8 @@ local function JobStep(job, budget, st, today)
         i, used = i + 1, used + 1
     end
     job.i = i
-    -- ((0.2.8-geteilt3) the 30 s of the messages waiting rest from the bite that waited for an order to the one that
-    -- takes a step again - (geteilt4) bite by bite, not over a break of the frames: see HOLD_GAP)
+    -- ((0.2.8-geteilt3..5) the span since the last bite is credited to the messages waiting when it waited for the
+    -- order and this bite came within HOLD_GAP - see Age)
     Hold(waited)
     if i > n then
         current = nil
@@ -1238,8 +1261,8 @@ function R.Work(budget)
     bufN = bufN - 1
     if m.gen ~= gen or not st.receive then
         Drop("aborted", m.entry)
-    -- ((geteilt4) a message that came between two bites of a break: what Held() gave then is not counted after it)
-    elseif GetTime() - m.at - math.max(0, Held() - m.held) > LIMITS.age then
+    -- (its age: the time since it came less the credited time since then - see Age)
+    elseif Age(m.at, GetTime()) > LIMITS.age then
         Drop("old", m.entry)
     else
         local d, why = W.DecodeBegin(m.text)
@@ -1405,7 +1428,7 @@ function R.Reset()
     if current then AbortJob() end
     for i = bufN, 1, -1 do buffer[i] = nil end
     bufN, current = 0, nil
-    held, holdAt = 0, nil
+    runs, credited, holdAt = {}, 0, nil
     accounts, nAccounts = {}, 0
     R.accounts = accounts
     win.start, win.count = -math.huge, 0
