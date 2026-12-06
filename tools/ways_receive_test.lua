@@ -62,8 +62,11 @@ return function(part, env)
             public = sync.public, shareOff = db.waysShareOff, useOff = db.waysUseOff, collector = db.waysCollector,
             grid = ns.PathsGrid, today = ns.PathsToday, foreign = db.waysForeign, limits = {}, send = C_ChatInfo.SendAddonMessage,
             getTime = GetTime, secret = rawget(_G, "issecretvalue"), pass = db.waysPass, shared = db.waysShared, day = db.waysDay,
-            notices = db.waysShareNotices }
+            notices = db.waysShareNotices, paths = db.paths }
         for k, v in pairs(R.LIMITS) do keep.limits[k] = v end
+        -- ((0.2.8-geteilt1) no ways of your own: the pieces you have yourself are pushed out first - what other steps
+        -- left in these zones must not decide which piece goes; the steps "Shared ways 0.2.8" set their own)
+        db.paths = { off = true, hinted = true, zones = {}, total = 0 }
         GetChannelName = function(name) if name == "GathercraftSync" then return 7, name end return 0 end
         UnitFullName = function(u) if u == "player" then return "Test Player", "Forever" end end
         ns.Print = function(t) printed[#printed + 1] = t end
@@ -86,6 +89,7 @@ return function(part, env)
         for k, v in pairs(keep.limits) do R.LIMITS[k] = v end
         db.waysForeign = keep.foreign
         db.waysPass, db.waysShared, db.waysDay, db.waysShareNotices = keep.pass, keep.shared, keep.day, keep.notices
+        db.paths = keep.paths
         R.Reset()
         W.State()
     end
@@ -616,7 +620,7 @@ return function(part, env)
             local function check(c, t) if not c then fails[#fails + 1] = t end end
             check(R.LIMITS.minuteSteps == 480 and R.LIMITS.daySteps == 6000, ("the limits: %s in 60 s, %s a day (wanted 480, 6,000)"):format(
                 tostring(R.LIMITS.minuteSteps), tostring(R.LIMITS.daySteps)))
-            check(R.LIMITS.accounts == 200 and R.LIMITS.zone == 8000 and R.LIMITS.total == 30000 and R.LIMITS.ids == 2 and R.LIMITS.minute == 60,
+            check(R.LIMITS.accounts == 200 and R.LIMITS.zone == 8000 and R.LIMITS.total == 60000 and R.LIMITS.ids == 2 and R.LIMITS.minute == 60,
                 "a limit that stays changed")
             -- 1. 240 + 240 just under 60 s apart: both taken (the sender's two full messages at the window's edge)
             advance(1.5)
@@ -1226,12 +1230,17 @@ return function(part, env)
         if not ok then error(err, 0) end
     elseif part == "store" then
         -- (F3 §6.2, §7; F4 §E, §H "Ablage") The store: the smallest 2 codes (the collector: 8); 8,000 pieces a zone and
-        -- 30,000 in all (the collector: 50,000 and 200,000); a new piece at a limit pushes out a piece with one code -
-        -- the zone's limit first, then the limit of all, by (day, zone, key); never a piece with two codes
+        -- 60,000 in all (the collector: 50,000 and 200,000; (0.2.8-geteilt1) 30,000 in all before); a new piece at a limit
+        -- pushes out a piece with one code - the zone's limit first, then the limit of all; never a piece with two codes.
+        -- (0.2.8-geteilt1) Which one: by (class, day) - here no piece is yours (the world has no own ways; the class is
+        -- the steps "Shared ways 0.2.8") -, at the same the zone with the most pieces of one code, then the smallest
+        -- zone, in the zone the mixed key (was: by day, zone, key)
         run(function()
             local LIM = R.LIMITS
-            assert(LIM.zone == 8000 and LIM.total == 30000 and LIM.zoneCollector == 50000 and LIM.totalCollector == 200000
+            assert(LIM.zone == 8000 and LIM.total == 60000 and LIM.zoneCollector == 50000 and LIM.totalCollector == 200000
                 and LIM.ids == 2 and LIM.idsCollector == 8 and LIM.expire == 90, "the limits are not the concept's")
+            -- the mixed key, worked out here on its own: the low 24 bits of key * m (the zone's multiplier) * 0x9E3779
+            local function mixed(zone, k) return k * db.waysForeign[zone].m % 16777216 * 10368889 % 16777216 end
             local function send(text, who)
                 local zero = drops()
                 event(text, who)
@@ -1312,34 +1321,55 @@ return function(part, env)
             assert(ids(1435, 5, 5) == "none" and ids(1436, 7, 7) == tostring(b) and R.Count() == 3 and R.stats.evicted == 2
                 and db.waysForeign[1435] == nil, "then the limit of all: " .. dump())
 
-            -- 5. the same day everywhere: the smallest zone first, in it the smallest key
+            -- 5. (0.2.8-geteilt1) the same day everywhere: the zone with the most pieces of one code first - not the
+            -- smallest -, at the same the smallest zone; in the zone the smallest mixed key
             LIM.zone, LIM.total = 100, 4
             fresh()
-            send(one(1435, 3, 3), A) send(one(1434, 8, 2), A) send(one(1434, 2, 8), A) send(one(1435, 1, 1), A)
-            assert(key(8, 2, 5) < key(2, 8, 5), "test setup: the keys' order")
-            local order = { { 1434, 8, 2 }, { 1434, 2, 8 }, { 1435, 1, 1 }, { 1435, 3, 3 } }
-            for i, gone in ipairs(order) do
-                send(one(1436, i, 1), B)
-                for j, o in ipairs(order) do
-                    assert((ids(o[1], o[2], o[3]) == "none") == (j <= i), ("the same day, piece %d pushed out: %s"):format(i, dump()))
+            send(one(1435, 3, 3), A) send(one(1434, 8, 2), A) send(one(1435, 1, 1), A) send(one(1435, 6, 6), A)
+            -- (1434 has 1, 1435 has 3: 1435's piece of the smallest mixed key goes, then 1435 has 2)
+            local function lowest(zone, list)
+                local best
+                for _, xy in ipairs(list) do
+                    local k = key(xy[1], xy[2], 5)
+                    if R.Read(zone, k) and (not best or mixed(zone, k) < mixed(zone, best)) then best = k end
                 end
+                return best
             end
-            -- (the pieces that came are of today and have one code: the next one pushes out the first of them)
-            send(one(1434, 1, 1), C)
-            assert(ids(1436, 1, 1) == "none" and ids(1436, 2, 1) == tostring(b) and R.Count() == 4, "the pieces that came are pushed out in their order")
+            local three = { { 3, 3 }, { 1, 1 }, { 6, 6 } }
+            local first = lowest(1435, three)
+            send(one(1436, 1, 1), B)
+            assert(not R.Read(1435, first) and R.Read(1434, key(8, 2, 5)) and R.Count() == 4,
+                "the zone with the most pieces of one code was not the first: " .. dump())
+            -- (1434: 1, 1435: 2, 1436: 1 - 1435 again, its smaller mixed key of the two left)
+            local second = lowest(1435, three)
+            send(one(1437, 1, 1), B)
+            assert(not R.Read(1435, second) and R.Read(1434, key(8, 2, 5)) and R.Read(1436, key(1, 1, 5)), "1435's second piece: " .. dump())
+            -- (now one each in 1434, 1435, 1436, 1437: the smallest zone)
+            send(one(1438, 1, 1), B)
+            assert(not R.Read(1434, key(8, 2, 5)) and db.waysForeign[1434] == nil and R.Count() == 4, "at the same count the smallest zone: " .. dump())
+            -- (the pieces that came are of today and have one code: the zones with the most of them give first)
+            send(one(1438, 2, 1), C)
+            assert(R.Count() == 4 and #R.Read(1438, key(2, 1, 5)).ids == 1, "the next piece: " .. dump())
             -- a piece reported again on a later day is pushed out by its new day: X and Y of day 1 (the zone full); Z comes
-            -- and pushes X out; on day 2 Y is reported again; V comes and pushes Z out (day 1); U comes: Y and V are both
-            -- of day 2 - the smaller key goes, Y
+            -- and pushes out one of X and Y (the smaller mixed key); on day 2 the one left is reported again; V comes and
+            -- pushes Z out (day 1); U comes: the one left and V are both of day 2 - the smaller mixed key goes
             LIM.zone, LIM.total = 2, 100
             fresh()
-            send(one(1434, 1, 1), A) send(one(1434, 2, 1), A) send(one(1434, 9, 1), A)
-            assert(ids(1434, 1, 1) == "none" and ids(1434, 2, 1) ~= "none" and ids(1434, 9, 1) ~= "none", "test setup: X pushed out")
+            send(one(1434, 1, 1), A) send(one(1434, 2, 1), A)
+            local x, y = key(1, 1, 5), key(2, 1, 5)
+            local out = mixed(1434, x) < mixed(1434, y) and x or y
+            local left = out == x and y or x
+            local lx = left == x and 1 or 2
+            send(one(1434, 9, 1), A)
+            assert(not R.Read(1434, out) and R.Read(1434, left) and R.Read(1434, key(9, 1, 5)), "test setup: the smaller mixed key pushed out")
             today = today + 1
-            send(one(1434, 2, 1), A)
+            send(one(1434, lx, 1), A)
             send(one(1434, 5, 1), A)
-            assert(ids(1434, 9, 1) == "none" and ids(1434, 2, 1) ~= "none" and ids(1434, 5, 1) ~= "none", "the piece of the day before was not pushed out first")
+            assert(not R.Read(1434, key(9, 1, 5)) and R.Read(1434, left) and R.Read(1434, key(5, 1, 5)), "the piece of the day before was not pushed out first")
+            local v = key(5, 1, 5)
+            local goes = mixed(1434, left) < mixed(1434, v) and left or v
             send(one(1434, 7, 1), A)
-            assert(ids(1434, 2, 1) == "none" and ids(1434, 5, 1) ~= "none" and ids(1434, 7, 1) ~= "none",
+            assert(not R.Read(1434, goes) and R.Read(1434, goes == v and left or v) and R.Read(1434, key(7, 1, 5)),
                 "a piece reported again was not pushed out by its new day: " .. dump())
             today = today - 1
             LIM.zone, LIM.total = 100, 4
@@ -1357,8 +1387,10 @@ return function(part, env)
             for x = 1, 3 do send(one(1434, x, 1), A) end
             send(one(1435, 1, 1), A)
             assert(R.Count() == 4 and R.stats.evicted == 0, "the collector's limits: " .. dump())
+            local low = 1
+            for x = 2, 3 do if mixed(1434, key(x, 1, 5)) < mixed(1434, key(low, 1, 5)) then low = x end end
             send(one(1434, 4, 1), A)
-            assert(R.Count() == 4 and R.stats.evicted == 1 and ids(1434, 1, 1) == "none", "the collector's zone limit")
+            assert(R.Count() == 4 and R.stats.evicted == 1 and ids(1434, low, 1) == "none", "the collector's zone limit")
             fresh()
             LIM.zoneCollector, LIM.totalCollector = 50000, 200000
             local nine = {}
@@ -1374,7 +1406,25 @@ return function(part, env)
             LIM.zone, LIM.total = 8000, 30000
 
             -- 7. against a model worked out here on its own (a plain search for the piece to push out): 6,000 random
-            -- reports over 4 zones with small limits, the days going on - the store is the model's after each
+            -- reports over 4 zones with small limits, the days going on - the store is the model's after each.
+            -- (0.2.8-geteilt1) With pieces of your own: in 1434 the same keys (x 0-2), in 1435 your way back over the
+            -- edge (x 0-2: the piece east of it going west, ridden without a fall; x 3: a sure fall - no way back, not
+            -- yours). The model: by (class, day) - yours 0, the others 1 -, at the same the zone with the most pieces of
+            -- one code, then the smallest zone; in the zone the smallest mixed key
+            local function ownValue(count, falls) return (((falls * 1024) + 100) * 256 + count) * 16384 + today end
+            local ownE = { [1434] = {}, [1435] = {} }
+            for x = 0, 2 do
+                for y = 1, 2 do
+                    ownE[1434][key(x, y, 5)] = ownValue(1, 0)
+                    ownE[1435][key(x + 1, y, 3)] = ownValue(1, 0)
+                end
+            end
+            for y = 1, 2 do ownE[1435][key(4, y, 3)] = ownValue(2, 2) end
+            db.paths = { off = true, hinted = true, zones = { [1434] = { n = 6, e = ownE[1434] }, [1435] = { n = 8, e = ownE[1435] } }, total = 14 }
+            local function yours(zone, k)
+                local x = (k - 5) / 9 % 1024
+                return (zone == 1434 or zone == 1435) and x <= 2
+            end
             for _, collector in ipairs({ false, true }) do
                 fresh()
                 LIM.zone, LIM.total, LIM.zoneCollector, LIM.totalCollector = 5, 12, 6, 14
@@ -1386,18 +1436,31 @@ return function(part, env)
                     if not p then
                         local n = 0
                         for _ in pairs(z or {}) do n = n + 1 end
-                        local bz, bk, bd
+                        local bz, bk, brank
+                        local function rank(zz, kk, q) return ((yours(zz, kk) and 0 or 1) * 16384 + q.day) * 16777216 + mixed(zz, kk) end
                         if n >= zoneLimit then
                             for kk, q in pairs(z) do
-                                if #q.ids == 1 and (not bk or q.day < bd or (q.day == bd and kk < bk)) then bz, bk, bd = zone, kk, q.day end
+                                if #q.ids == 1 and (not bk or rank(zone, kk, q) < brank) then bz, bk, brank = zone, kk, rank(zone, kk, q) end
                             end
                             if not bk then return end
                         elseif total >= totalLimit then
+                            -- (each zone's first piece; its class and day decide, then the zone's pieces of one code)
+                            local ones, firsts = {}, {}
                             for zz, t in pairs(model) do
+                                ones[zz] = 0
                                 for kk, q in pairs(t) do
-                                    if #q.ids == 1 and (not bk or q.day < bd or (q.day == bd and (zz < bz or (zz == bz and kk < bk)))) then
-                                        bz, bk, bd = zz, kk, q.day
+                                    if #q.ids == 1 then
+                                        ones[zz] = ones[zz] + 1
+                                        local r = rank(zz, kk, q)
+                                        if not firsts[zz] or r < firsts[zz][2] then firsts[zz] = { kk, r } end
                                     end
+                                end
+                            end
+                            for zz, f in pairs(firsts) do
+                                local cd = floor(f[2] / 16777216)
+                                local bcd = brank and floor(brank / 16777216)
+                                if not bk or cd < bcd or (cd == bcd and (ones[zz] > ones[bz] or (ones[zz] == ones[bz] and zz < bz))) then
+                                    bz, bk, brank = zz, f[1], f[2]
                                 end
                             end
                             if not bk then return end
@@ -1455,11 +1518,12 @@ return function(part, env)
                 end
                 assert(R.stats.evicted > 100, "test setup: the model pushed little out (" .. R.stats.evicted .. ")")
             end
-            LIM.zone, LIM.total, LIM.zoneCollector, LIM.totalCollector = 8000, 30000, 50000, 200000
+            LIM.zone, LIM.total, LIM.zoneCollector, LIM.totalCollector = 8000, 60000, 50000, 200000
+            db.paths = { off = true, hinted = true, zones = {}, total = 0 }
 
             -- 8. the real limits. 8,000 pieces in a zone (put in directly; 100 of them with two codes), then a message
-            -- with 3 new pieces: the three oldest with one code go (by day, then key), the zone stays at 8,000 - the
-            -- order of the pieces to push out is made in bites
+            -- with 3 new pieces: the three first with one code go (by day, then the mixed key), the zone stays at 8,000 -
+            -- the order of the pieces to push out is made in bites
             fresh()
             local days, twoCodes = {}, {}
             for i = 0, 7999 do
@@ -1474,7 +1538,8 @@ return function(part, env)
                 end
             end
             assert(R.Count() == 8000 and db.waysForeign[1434].n == 8000, "test setup: 8,000 pieces")
-            table.sort(days, function(p, q) if p[1] ~= q[1] then return p[1] < q[1] end return p[2] < q[2] end)
+            for _, p in ipairs(days) do p[3] = mixed(1434, p[2]) end
+            table.sort(days, function(p, q) if p[1] ~= q[1] then return p[1] < q[1] end return p[3] < q[3] end)
             advance(1.01)
             event(row(1434, 300, 60, 3), A)
             local calls, most = 0, 0
@@ -1487,33 +1552,42 @@ return function(part, env)
             end
             assert(calls >= 8000 / 64 and most <= 200, ("the order made in %d calls, the most work in one %d"):format(calls, most))
             assert(R.stats.taken == 1 and R.stats.new == 3 and R.stats.evicted == 3 and db.waysForeign[1434].n == 8000, "8,000 and 3 new: " .. R.stats.evicted)
-            for i = 1, 3 do assert(not R.Read(1434, days[i][2]), "the oldest piece " .. i .. " was not pushed out") end
-            assert(R.Read(1434, days[4][2]) and R.Read(1434, key(302, 60, 5)), "the fourth oldest went, or a new piece is missing")
+            for i = 1, 3 do assert(not R.Read(1434, days[i][2]), "the first piece " .. i .. " was not pushed out") end
+            assert(R.Read(1434, days[4][2]) and R.Read(1434, key(302, 60, 5)), "the fourth went, or a new piece is missing")
             for k in pairs(twoCodes) do assert(R.Read(1434, k), "a piece with two codes went") end
-            -- 30,000 in all (four zones of 7,500), then a new piece in a fifth zone: the oldest of all goes
+            -- 60,000 in all (eight zones of 7,500), then a new piece in a ninth zone (1434): of the oldest day, the zones all with
+            -- 7,500 of one code - the smallest zone, in it the smallest mixed key
             fresh()
-            local oldest
-            for z = 0, 3 do
+            for z = 0, 7 do
                 for i = 0, 7499 do
                     local d = today - 1 - (i * 11 + z) % 30
-                    R.Put(1434 + z, key(i % 200, floor(i / 200), 5), 777, 100, true, d, false)
+                    R.Put(1411 + z, key(i % 200, floor(i / 200), 5), 777, 100, true, d, false)
                 end
             end
-            -- (the oldest day is today - 30: in the smallest zone that has it, the smallest key)
-            for z = 0, 3 do
-                for i = 0, 7499 do
-                    if (i * 11 + z) % 30 == 29 then
-                        local k = key(i % 200, floor(i / 200), 5)
-                        if not oldest or (1434 + z) < oldest[1] or ((1434 + z) == oldest[1] and k < oldest[2]) then oldest = { 1434 + z, k } end
-                    end
+            local oldest
+            for i = 0, 7499 do
+                if (i * 11) % 30 == 29 then
+                    local k = key(i % 200, floor(i / 200), 5)
+                    if not oldest or mixed(1411, k) < mixed(1411, oldest) then oldest = k end
                 end
             end
-            assert(R.Count() == 30000 and R.Total() == 30000, "test setup: 30,000 pieces")
+            assert(R.Count() == 60000 and R.Total() == 60000, "test setup: 60,000 pieces")
             advance(1.01)
-            event(one(1438, 1, 1), A)
+            event(one(1434, 1, 1), A)
             settle()
-            assert(R.stats.new == 1 and R.stats.evicted == 1 and R.Total() == 30000 and R.Count() == 30000 and R.Read(1438, key(1, 1, 5))
-                and not R.Read(oldest[1], oldest[2]), "30,000 and a new piece")
+            assert(R.stats.new == 1 and R.stats.evicted == 1 and R.Total() == 60000 and R.Count() == 60000 and R.Read(1434, key(1, 1, 5))
+                and not R.Read(1411, oldest), "60,000 and a new piece")
+            -- the next one: 1411 has one less now - the oldest day's first piece of 1412
+            local nextOne
+            for i = 0, 7499 do
+                if (i * 11 + 1) % 30 == 29 then
+                    local k = key(i % 200, floor(i / 200), 5)
+                    if not nextOne or mixed(1412, k) < mixed(1412, nextOne) then nextOne = k end
+                end
+            end
+            event(one(1434, 2, 1), A)
+            settle()
+            assert(R.stats.evicted == 2 and not R.Read(1412, nextOne) and R.Total() == 60000, "the zone with the most pieces of one code next")
         end)
     elseif part == "transitions" then
         -- (F4 §F with F4.1 Nr. 3, F4 §H "Übergänge") Every row of the table, also while a message is being taken in:
@@ -1711,7 +1785,7 @@ return function(part, env)
             W.Set("collector", true)
             gone(a, "the collector on", "aborted 2", zero)
             fresh()
-            R.LIMITS.total, R.LIMITS.totalCollector = 30000, 200000
+            R.LIMITS.total, R.LIMITS.totalCollector = keep.limits.total, keep.limits.totalCollector
             advance(1.01)
             local nine = {}
             for s = 1, 9 do
@@ -2008,7 +2082,9 @@ return function(part, env)
     elseif part == "display" then
         -- (order nr. 11, 12) /gcr ways: the foreign pieces, those the net could use, the accounts, what was dropped by
         -- its reason; /gcr ways heard with what became of a W; /gcr ways clear; /gcr perf books the receiving to
-        -- "WaysSync"; the texts in every language; no name in the store; nothing of it used for a way yet
+        -- "WaysSync"; the texts in every language; no name in the store; nothing of it used for a way yet.
+        -- (0.2.8-geteilt1) The line of the pieces of one code, those you have yourself and what the limits cost - no
+        -- own ways here (the world's; the steps "Shared ways 0.2.8" have them)
         run(function()
             local function show(cmd)
                 printed = {}
@@ -2030,6 +2106,7 @@ return function(part, env)
                 -- (0.2.6 syncdiag) "invalid" by its cause; the text's length and first characters in /gcr ways heard
                 invalidWhy = "Ways invalid: %d no sender code (id), %d protected text (secret), %d no map grid (grid), %d not decodable (decode).",
                 heardText = "     text: %d characters, begins %s",
+                geteilt = "Shared ways reported by one character only: %d. You have %d of the shared ways yourself (they are pushed out first). At the limits: %d pushed out (%d of them yours), %d not stored.",
             }
             local A, B = "Dis-Forever", "Play-Forever"
             local h = S.heard
@@ -2044,6 +2121,7 @@ return function(part, env)
             lines = show("ways")
             has(lines, L[KEYS.shared]:format(3, 1, 2, 200), "three pieces, one of two characters")
             has(lines, L[KEYS.taken]:format(2, 4, 0, 0, 0, 0), "two messages taken in")
+            has(lines, L[KEYS.geteilt]:format(2, 0, 0, 0, 0), "two pieces of one code")
             has(lines, L[KEYS.dropped]:format(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), "nothing dropped")
             has(lines, L[KEYS.heard]:format(h.ways, h.pings, h.echo, h.misaddressed), "heard")
             local own
@@ -2127,12 +2205,14 @@ return function(part, env)
             today = today - 1
             lines = show("ways")
             has(lines, L[KEYS.taken]:format(3, 6, 0, 2, 0, 1), "two pieces not stored at the limit, one expired")
+            has(lines, L[KEYS.geteilt]:format(0, 0, 0, 0, 2), "the two pieces not stored")
             fresh()
             event(row(1434, 1, 1, 2), A)
             event(row(1434, 1, 2, 2), A)
             settle()
             lines = show("ways")
             has(lines, L[KEYS.taken]:format(2, 4, 0, 0, 2, 0), "two pieces pushed out")
+            has(lines, L[KEYS.geteilt]:format(2, 0, 2, 0, 0), "two pieces pushed out, none yours")
             R.LIMITS.zone = 8000
 
             -- 3. /gcr ways heard: a W with what became of it - nothing of its content, no name
@@ -3335,9 +3415,11 @@ return function(part, env)
                         R.Put(1436, at(j % 8000, 1 + floor(j / 8000)), 901, 100, true, today, false)
                     end)
                     assert(R.Total() == 8000 and R.Count() == 8000 and R.stats.evicted == 16000, ("test setup: %s, pushed out %d"):format(name, R.stats.evicted))
-                    -- (what is left is the last 8,000 that came: the oldest day went first, then the smallest key)
-                    assert(R.Read(1436, at(0, 0)) == nil and R.Read(1436, at(0, 1)) == nil and R.Read(1436, at(7999, 2)) ~= nil,
-                        "test setup: " .. name .. ", what was pushed out")
+                    -- (what is left: 8,000 of the pieces of today - the older days went first, then (0.2.8-geteilt1) the
+                    -- smallest mixed key, not the smallest key; the last one that came stays)
+                    local old = 0
+                    for i = 0, 7999 do if R.Read(1436, at(i, 0)) ~= nil then old = old + 1 end end
+                    assert(old == 0 and R.Read(1436, at(7999, 2)) ~= nil, ("test setup: %s, what was pushed out (%d of the older days left)"):format(name, old))
                     hold(widest(db.waysForeign) <= MOST, ("%s, at the limit: a table of the store holds %d entries"):format(name, widest(db.waysForeign)))
                     hold(widest(orders()) <= MOST, ("%s, at the limit: a table of an order holds %d entries"):format(name, widest(orders())))
                     report("a full zone (8,000), " .. name, times)
@@ -3505,6 +3587,985 @@ return function(part, env)
         db.paths = keepMore.paths
         S.Reset()
         if not ok then error(err, 0) end
+    elseif part == "fair" or part == "own" or part == "fit" or part == "waves" or part == "spread" or part == "ridden" or part == "bites" or part == "wait" then
+        -- (0.2.8-geteilt1, Sven 04.12.2026: stage 1 of Opus 2's concept "geteilte Wege") Which piece goes at the limits:
+        -- the pieces you have yourself first (class 0: your own piece of the same key, or your own way back over the
+        -- edge), then by day; between the zones, at the same, the zone with the most pieces of one code (the smallest
+        -- zone before: in the live test of 04.12.2026 zones with small numbers kept almost nothing), then the smallest
+        -- zone; in the zone the mixed key. A piece with two codes never goes. Own ways here are set for each case (the
+        -- world has none; it gives the ones of before back).
+        local function ownPaths(zones)
+            local t, total = {}, 0
+            for zone, e in pairs(zones) do
+                local n = 0
+                for _ in pairs(e) do n = n + 1 end
+                t[zone] = { n = n, e = e }
+                total = total + n
+            end
+            db.paths = { off = true, hinted = true, zones = t, total = total }
+        end
+        -- your own piece as Paths.lua saves it: ridden `count` times, `falls` of them with a fall, the cost 100
+        local function ownValue(count, falls) return ((falls * 1024 + 100) * 256 + count) * 16384 + today end
+        run(function()
+            local LIM = R.LIMITS
+            assert(LIM.zone == 8000 and LIM.total == 60000, "the limits are not stage 1's: " .. LIM.zone .. ", " .. LIM.total)
+            local function n(zone) local z = db.waysForeign and db.waysForeign[zone] return z and z.n or 0 end
+            -- the zone's pieces with one code and with two or more
+            local function counts(zone)
+                local z = db.waysForeign and db.waysForeign[zone]
+                local one, two = 0, 0
+                if z then
+                    for _, t in pairs(z.e) do
+                        for k in pairs(t) do
+                            if #R.Read(zone, k).ids == 1 then one = one + 1 else two = two + 1 end
+                        end
+                    end
+                end
+                return one, two
+            end
+            local function send(text, who)
+                local zero = drops()
+                event(text, who)
+                settle()
+                assert(dropped(zero) == "", "test setup: dropped " .. dropped(zero))
+            end
+            local function geteilt()
+                printed = {}
+                slash("ways")
+                local want = L["Shared ways reported by one character only: %d. You have %d of the shared ways yourself (they are pushed out first). At the limits: %d pushed out (%d of them yours), %d not stored."]
+                for _, l in ipairs(printed) do
+                    local pat = want:gsub("%%d", "\001"):gsub("[%(%)%.%-%?%[%]%+%*%^%$%%]", "%%%0"):gsub("\001", "(%%d+)")
+                    local a, b, c, d, e = l:match("^" .. pat .. "$")
+                    if a then return { tonumber(a), tonumber(b), tonumber(c), tonumber(d), tonumber(e) } end
+                end
+                return { "no line of the pieces of one code in /gcr ways: " .. table.concat(printed, " / ") }
+            end
+            -- the line as text: "a, b, c, d, e" - or what is missing
+            local function said(l) return table.concat(l, ", ") end
+
+            if part == "fair" then
+                -- 1. two zones, a small and a large number, 50 pieces of one code each, the store full (100); 200 new pieces,
+                -- the zones in turn: both keep their half all the way (the smaller one lost all of its before)
+                LIM.zone, LIM.total = 1000, 100
+                fresh()
+                for i = 0, 49 do
+                    R.Put(1434, key(i, 1, 5), 900, 100, true, today, false)
+                    R.Put(1439, key(i, 1, 5), 900, 100, true, today, false)
+                end
+                local worst = 0
+                for i = 0, 199 do
+                    local zone = i % 2 == 0 and 1434 or 1439
+                    assert(R.Put(zone, key(i % 100, 2 + floor(i / 100), 5), 901, 100, true, today, false) == "new", "test setup: a new piece")
+                    local d = math.abs(n(1434) - n(1439))
+                    if d > worst then worst = d end
+                end
+                assert(n(1434) + n(1439) == 100 and R.stats.evicted == 200 and worst <= 2 and math.abs(n(1434) - n(1439)) <= 2,
+                    ("in turn: 1434 keeps %d, 1439 keeps %d (the widest gap on the way %d)"):format(n(1434), n(1439), worst))
+                -- 2. not in turn: 1434 gets three of every four new pieces - the busy zone pushes out its own, 1439 keeps its half
+                fresh()
+                for i = 0, 49 do
+                    R.Put(1434, key(i, 1, 5), 900, 100, true, today, false)
+                    R.Put(1439, key(i, 1, 5), 900, 100, true, today, false)
+                end
+                worst = 0
+                for i = 0, 199 do
+                    local zone = i % 4 == 3 and 1439 or 1434
+                    R.Put(zone, key(i % 100, 2 + floor(i / 100), 5), 901, 100, true, today, false)
+                    local d = math.abs(n(1434) - n(1439))
+                    if d > worst then worst = d end
+                end
+                assert(n(1434) + n(1439) == 100 and worst <= 2, ("three to one: 1434 keeps %d, 1439 keeps %d (the widest gap %d)"):format(n(1434), n(1439), worst))
+                -- 3. the same through the messages: four of 10 new pieces, the zones in turn
+                fresh()
+                for i = 0, 49 do
+                    R.Put(1434, key(i, 1, 5), 900, 100, true, today, false)
+                    R.Put(1439, key(i, 1, 5), 900, 100, true, today, false)
+                end
+                advance(1.01)
+                for m = 1, 4 do send(row(m % 2 == 1 and 1434 or 1439, 0, 10 + m, 10), ("Fair%d-Forever"):format(m)) end
+                assert(R.stats.taken == 4 and R.stats.new == 40 and R.stats.evicted == 40 and n(1434) + n(1439) == 100
+                    and math.abs(n(1434) - n(1439)) <= 2, ("four messages in turn: 1434 keeps %d, 1439 keeps %d"):format(n(1434), n(1439)))
+                -- 4. the day before goes first, in any zone: 1439 has 10 pieces of the day before, 1434 90 of today - the 10 go
+                -- first; then the zone with the most pieces of one code
+                fresh()
+                for i = 0, 9 do R.Put(1439, key(i, 1, 5), 900, 100, true, today - 1, false) end
+                for i = 0, 89 do R.Put(1434, key(i % 50, 1 + floor(i / 50), 5), 900, 100, true, today, false) end
+                for i = 0, 9 do R.Put(1436, key(i, 1, 5), 901, 100, true, today, false) end
+                assert(n(1439) == 0 and n(1434) == 90 and n(1436) == 10, ("the day before first: 1439 %d, 1434 %d"):format(n(1439), n(1434)))
+                R.Put(1436, key(20, 1, 5), 901, 100, true, today, false)
+                assert(n(1434) == 89 and n(1436) == 11, "then the zone with the most pieces of one code: 1434 " .. n(1434))
+                -- 5. the count of pieces with one code after the look of a new day took expired ones out: 1434 has 40 of
+                -- a day 90 days back and 20 of today, 1439 41 of today - one pushed out (the orders are made: 1434 counts
+                -- 59); a day later the look takes 1434's 39 old ones; at the limit then the zone with more is 1439 (41
+                -- against 20), not 1434 by the count of before
+                LIM.zone, LIM.total = 1000, 100
+                fresh()
+                for i = 0, 39 do R.Put(1434, key(i, 1, 5), 900, 100, true, today - 90, false) end
+                for i = 0, 19 do R.Put(1434, key(i, 2, 5), 900, 100, true, today, false) end
+                for i = 0, 40 do R.Put(1439, key(i, 1, 5), 900, 100, true, today, false) end
+                assert(n(1434) == 59 and n(1439) == 41 and R.stats.evicted == 1, ("test setup: one old one out: 1434 %d, 1439 %d"):format(n(1434), n(1439)))
+                today = today + 1
+                settle()
+                assert(R.stats.expired == 39 and n(1434) == 20 and n(1439) == 41, ("test setup: the look of the next day: %d expired, 1434 %d"):format(R.stats.expired, n(1434)))
+                LIM.total = 61
+                R.Put(1436, key(1, 1, 5), 901, 100, true, today, false)
+                assert(n(1434) == 20 and n(1439) == 40, ("after the look: the zone with more pieces of one code (1439) gives: 1434 %d, 1439 %d"):format(n(1434), n(1439)))
+            elseif part == "own" then
+                -- your own ways: in 1434 the same keys (x 0-9, row 5, going east; ridden once without a fall); in 1435 the
+                -- way back over the edge (the piece east of it, going west): x 0-4 without a fall, x 5-6 a sure fall (twice,
+                -- a fall each time: no way back - not yours), x 7 an unsure fall (once, with a fall: a way back - yours)
+                local e34, e35 = {}, {}
+                for x = 0, 9 do e34[key(x, 5, 5)] = ownValue(1, 0) end
+                for x = 0, 4 do e35[key(x + 1, 5, 3)] = ownValue(1, 0) end
+                for x = 5, 6 do e35[key(x + 1, 5, 3)] = ownValue(2, 2) end
+                e35[key(8, 5, 3)] = ownValue(1, 1)
+                ownPaths({ [1434] = e34, [1435] = e35 })
+                -- 1. a piece of yours is taken in and kept while there is room (smart sharing asks how many others have it)
+                fresh()
+                advance(1.01)
+                send(row(1434, 0, 5, 10), "Own1-Forever")
+                assert(R.stats.new == 10 and n(1434) == 10, "pieces of yours were not taken in: " .. n(1434))
+                local line1 = geteilt() -- (checked at the end: the order first)
+                -- 2. the store full (30): 1436 10 pieces of another of 5 days ago; 1434 6 of yours of one code (x 0-5) and
+                -- 2 of two codes (x 6-7); 1435 8 of one code (x 0-4 and 7 yours, x 5-6 not), 1437 4 of two codes. 12 new
+                -- pieces push out the 12 of yours with one code first - although the 10 of another are older; then the oldest
+                LIM.zone, LIM.total = 1000, 30
+                fresh()
+                for x = 0, 9 do R.Put(1436, key(x, 1, 5), 900, 100, true, today - 5, false) end
+                for x = 0, 7 do
+                    R.Put(1434, key(x, 5, 5), 900, 100, true, today, false)
+                    if x >= 6 then R.Put(1434, key(x, 5, 5), 901, 100, true, today, false) end
+                    R.Put(1435, key(x, 5, 5), 900, 100, true, today, false)
+                end
+                for x = 0, 3 do
+                    R.Put(1437, key(x, 1, 5), 900, 100, true, today, false)
+                    R.Put(1437, key(x, 1, 5), 901, 100, true, today, false)
+                end
+                assert(R.Count() == 30, "test setup: 30 pieces")
+                advance(1.01)
+                send(row(1438, 0, 1, 12), "Own2-Forever")
+                local gone = {}
+                for x = 0, 7 do
+                    if not R.Read(1434, key(x, 5, 5)) then gone[#gone + 1] = "1434/" .. x end
+                    if not R.Read(1435, key(x, 5, 5)) then gone[#gone + 1] = "1435/" .. x end
+                end
+                for x = 0, 9 do if not R.Read(1436, key(x, 1, 5)) then gone[#gone + 1] = "1436/" .. x end end
+                table.sort(gone)
+                assert(table.concat(gone, " ") == "1434/0 1434/1 1434/2 1434/3 1434/4 1434/5 1435/0 1435/1 1435/2 1435/3 1435/4 1435/7"
+                    and R.stats.evicted == 12 and R.stats.evictedOwn == 12 and n(1438) == 12,
+                    "the 12 pushed out: " .. table.concat(gone, " ") .. " (yours " .. tostring(R.stats.evictedOwn) .. ")")
+                local line2 = geteilt()
+                -- the next one: no piece of yours with one code is left - the oldest day, 1436's
+                send(row(1439, 0, 1, 1), "Own3-Forever")
+                assert(n(1436) == 9 and R.stats.evicted == 13 and R.stats.evictedOwn == 12 and R.Read(1434, key(6, 5, 5)) and R.Read(1434, key(7, 5, 5))
+                    and R.Read(1435, key(5, 5, 5)) and R.Read(1435, key(6, 5, 5)), "then the oldest of another: " .. dump())
+                -- 3. a piece that is not yours any more goes as another's: two of yours (today), the store full (4) with one
+                -- of another of the day before; one goes as yours; your ways gone, the next is the other's of the day before
+                LIM.total = 4
+                ownPaths({ [1434] = { [key(1, 5, 5)] = ownValue(1, 0), [key(2, 5, 5)] = ownValue(1, 0) } })
+                fresh()
+                R.Put(1434, key(1, 5, 5), 900, 100, true, today, false)
+                R.Put(1434, key(2, 5, 5), 900, 100, true, today, false)
+                R.Put(1435, key(1, 1, 5), 900, 100, true, today - 1, false)
+                R.Put(1435, key(2, 1, 5), 900, 100, true, today, false)
+                R.Put(1436, key(1, 1, 5), 901, 100, true, today, false)
+                assert(R.stats.evictedOwn == 1 and n(1434) == 1 and R.Read(1435, key(1, 1, 5)), "test setup: one of yours went first")
+                ownPaths({})
+                R.Put(1436, key(2, 1, 5), 901, 100, true, today, false)
+                assert(R.stats.evictedOwn == 1 and n(1434) == 1 and not R.Read(1435, key(1, 1, 5)),
+                    "a piece no longer yours went before an older one of another: " .. dump())
+                -- 4. /gcr ways (the lines of case 1 and 2): of one code, yours, pushed out, of them yours, not stored
+                assert(said(line1) == "10, 10, 0, 0, 0", "/gcr ways, ten of yours taken in: " .. said(line1))
+                assert(said(line2) == "24, 2, 12, 12, 0", "/gcr ways, twelve of yours pushed out: " .. said(line2))
+            elseif part == "fit" then
+                -- (the protection of the pieces with two codes stays: stage 2 of the concept is a step of its own)
+                -- 1. the store full of pieces with two codes - yours and another's, old ones too: every new piece is dropped
+                ownPaths({ [1434] = (function() local e = {} for x = 0, 19 do e[key(x, 1, 5)] = ownValue(1, 0) end return e end)() })
+                LIM.zone, LIM.total = 1000, 40
+                fresh()
+                for x = 0, 19 do
+                    for _, zone in ipairs({ 1434, 1435 }) do
+                        local d = today - (zone == 1435 and 80 or 0)
+                        R.Put(zone, key(x, 1, 5), 900, 100, true, d, false)
+                        R.Put(zone, key(x, 1, 5), 901, 100, true, d, false)
+                    end
+                end
+                local before = dump()
+                advance(1.01)
+                send(row(1436, 0, 1, 5), "Fit1-Forever")
+                send(row(1434, 0, 2, 5), "Fit2-Forever")
+                assert(dump() == before and R.stats.full == 10 and R.stats.evicted == 0, "a piece with two codes went: " .. R.stats.evicted)
+                -- 2. 5,000 random reports in 6 zones at small limits, some of yours: every piece that had two codes is
+                -- still there, all the time
+                ownPaths({ [1434] = (function() local e = {} for x = 0, 7 do e[key(x, 1, 5)] = ownValue(1, 0) end return e end)() })
+                LIM.zone, LIM.total = 9, 30
+                fresh()
+                local two, nTwo = {}, 0
+                local day = today - 60
+                for op = 1, 5000 do
+                    if rnd(100) == 0 and day < today then day = day + 1 end
+                    local zone, k = 1434 + rnd(6), key(rnd(16), 1 + rnd(2), 5)
+                    R.Put(zone, k, 1000 + rnd(5), 100, true, day, false)
+                    local p = R.Read(zone, k)
+                    if p and #p.ids >= 2 and not two[zone * 16777216 + k] then
+                        two[zone * 16777216 + k], nTwo = true, nTwo + 1
+                    end
+                    if op % 50 == 0 then
+                        for zk in pairs(two) do
+                            assert(R.Read(floor(zk / 16777216), zk % 16777216), ("report %d: a piece with two codes went"):format(op))
+                        end
+                    end
+                end
+                assert(nTwo >= 20 and R.stats.evicted > 300, ("test setup: %d with two codes, %d pushed out"):format(nTwo, R.stats.evicted))
+                -- 3. the real limit: 60,000 pieces (half of them with two codes) in 8 zones, then 2,000 new ones in messages:
+                -- each pushes out one of one code, every piece with two codes stays
+                ownPaths({})
+                LIM.zone, LIM.total = 8000, 60000
+                fresh()
+                for z = 0, 7 do
+                    for i = 0, 7499 do
+                        local k = key(i % 200, floor(i / 200), 5)
+                        R.Put(1411 + z, k, 900, 100, true, today - 1 - i % 20, false)
+                        if i % 2 == 0 then R.Put(1411 + z, k, 901, 100, true, today - 1 - i % 20, false) end
+                    end
+                end
+                local pieces, capable = R.Count()
+                assert(pieces == 60000 and capable == 30000, "test setup: 60,000 pieces, 30,000 with two codes")
+                advance(1.01)
+                for m = 0, 8 do
+                    send(row(1434 + m % 4, 0, 1 + floor(m / 4), m < 8 and 240 or 80), ("Full%d-Forever"):format(m))
+                    advance(1.01)
+                end
+                pieces, capable = R.Count()
+                assert(pieces == 60000 and capable == 30000 and R.stats.new == 2000 and R.stats.evicted == 2000 and R.Total() == 60000,
+                    ("60,000 and 2,000 new: %d pieces, %d with two codes, %d new, %d pushed out"):format(pieces, capable, R.stats.new, R.stats.evicted))
+            elseif part == "waves" then
+                -- The three waves of the concept (02-Uebergabe/2026-12-04_claude-code_konzept_geteilte-wege.md): the store
+                -- of 30,000 pieces as Sven's saved data had it on 04.12.2026 17:14 - per zone only the counts: pieces with
+                -- two codes or more (of them yours), with one code (of them yours); all of one code of the same day - and
+                -- the limit of all at 30,000 as then. Each wave: new pieces (of another) into one zone. The counts after each
+                -- wave against a model of its own (counts only: at the same day the class and the zones' counts decide).
+                -- Before (the smallest zone first, nothing yours first) the second wave kept 1 of its 2,000 pieces.
+                local SHAPE = {
+                    { 1411, 1145, 413, 1141, 49 }, { 1412, 1365, 223, 648, 50 }, { 1413, 3173, 144, 2756, 29 }, { 1416, 321, 0, 0, 0 },
+                    { 1417, 1176, 24, 834, 42 }, { 1418, 944, 452, 111, 35 }, { 1419, 213, 0, 0, 0 }, { 1420, 581, 45, 12, 2 },
+                    { 1421, 195, 53, 0, 0 }, { 1422, 292, 0, 0, 0 }, { 1423, 62, 0, 1102, 0 }, { 1424, 634, 151, 0, 0 },
+                    { 1425, 1650, 1033, 0, 0 }, { 1426, 6, 0, 0, 0 }, { 1427, 89, 48, 1004, 103 }, { 1428, 84, 54, 577, 241 },
+                    { 1431, 16, 9, 113, 11 }, { 1432, 35, 0, 569, 4 }, { 1434, 1002, 305, 7, 1 }, { 1435, 42, 22, 0, 0 },
+                    { 1436, 32, 4, 0, 0 }, { 1437, 130, 0, 125, 0 }, { 1440, 305, 110, 0, 0 }, { 1441, 387, 34, 32, 17 },
+                    { 1442, 112, 26, 48, 0 }, { 1443, 280, 150, 478, 207 }, { 1444, 184, 159, 398, 206 }, { 1445, 25, 17, 350, 73 },
+                    { 1446, 287, 179, 838, 290 }, { 1447, 26, 6, 0, 0 }, { 1448, 33, 31, 0, 0 }, { 1449, 93, 49, 0, 0 },
+                    { 1452, 90, 46, 0, 0 }, { 1454, 485, 396, 21, 8 }, { 1456, 169, 120, 0, 0 }, { 1458, 336, 252, 30, 26 },
+                    { 2482, 619, 27, 228, 0 }, { 2548, 233, 65, 1727, 460 },
+                }
+                LIM.zone, LIM.total = 8000, 30000
+                local own, model = {}, {}
+                for _, r in ipairs(SHAPE) do
+                    local e = {}
+                    for i = 0, r[3] - 1 do e[key(i % 500, floor(i / 500), 5)] = ownValue(1, 0) end
+                    for i = r[2], r[2] + r[5] - 1 do e[key(i % 500, floor(i / 500), 5)] = ownValue(1, 0) end
+                    own[r[1]] = e
+                end
+                ownPaths(own)
+                fresh()
+                local all = 0
+                for _, r in ipairs(SHAPE) do
+                    local zone, fit, one = r[1], r[2], r[4]
+                    for i = 0, fit + one - 1 do
+                        local k = key(i % 500, floor(i / 500), 5)
+                        R.Put(zone, k, 900, 100, true, i < fit and today - 1 or today, false)
+                        if i < fit then R.Put(zone, k, 901, 100, true, today - 1, false) end
+                    end
+                    -- (the model: pieces with two codes, of one code yours, of one code another's)
+                    model[zone] = { fit = fit, own = r[5], other = one - r[5] }
+                    all = all + fit + one
+                end
+                assert(all == 30000 and R.Count() == 30000, "test setup: the store of 30,000")
+                local function modelPut(zone)
+                    local m = model[zone]
+                    if not m then
+                        m = { fit = 0, own = 0, other = 0 }
+                        model[zone] = m
+                    end
+                    local function take(z) if z.own > 0 then z.own = z.own - 1 else z.other = z.other - 1 end end
+                    if m.fit + m.own + m.other >= 8000 then
+                        if m.own + m.other == 0 then return end
+                        take(m)
+                    else
+                        local sum = 0
+                        for _, z in pairs(model) do sum = sum + z.fit + z.own + z.other end
+                        if sum >= 30000 then
+                            local anyOwn = false
+                            for _, z in pairs(model) do if z.own > 0 then anyOwn = true end end
+                            local best, bestId
+                            for id, z in pairs(model) do
+                                if (anyOwn and z.own > 0) or (not anyOwn and z.other > 0) then
+                                    local o = z.own + z.other
+                                    if not best or o > best.own + best.other or (o == best.own + best.other and id < bestId) then best, bestId = z, id end
+                                end
+                            end
+                            if not best then return end
+                            take(best)
+                        end
+                    end
+                    m.other = m.other + 1
+                end
+                local function stored(zone)
+                    local z = db.waysForeign[zone]
+                    local fit, mine, other = 0, 0, 0
+                    if z then
+                        for _, t in pairs(z.e) do
+                            for k in pairs(t) do
+                                if #R.Read(zone, k).ids >= 2 then fit = fit + 1 elseif own[zone] and own[zone][k] then mine = mine + 1 else other = other + 1 end
+                            end
+                        end
+                    end
+                    return fit, mine, other
+                end
+                local WAVES = { { 2548, 2000 }, { 1411, 2000 }, { 1446, 3000 } }
+                for w, wave in ipairs(WAVES) do
+                    local zone, count = wave[1], wave[2]
+                    local before = model[zone].other
+                    for i = 0, count - 1 do
+                        modelPut(zone)
+                        local k = key(i % 500, 300 + 10 * w + floor(i / 500), 5)
+                        R.Put(zone, k, 910 + w, 100, true, today, false)
+                    end
+                    local bad = {}
+                    for id, m in pairs(model) do
+                        local fit, mine, other = stored(id)
+                        if fit ~= m.fit or mine ~= m.own or other ~= m.other then
+                            bad[#bad + 1] = ("%d: %d/%d/%d (model %d/%d/%d)"):format(id, fit, mine, other, m.fit, m.own, m.other)
+                        end
+                    end
+                    table.sort(bad)
+                    local _, mine, other = stored(zone)
+                    local kept = other - before
+                    note(("MEASURE geteilt1 waves: wave %d, %d new pieces into %d:"):format(w, count, zone),
+                        ("kept %d of them; the zone %d of one code (%d yours); pushed out in all %d, %d of them yours"):format(
+                            kept, mine + other, mine, R.stats.evicted, R.stats.evictedOwn or 0))
+                    assert(#bad == 0, ("wave %d into %d: %d zone(s) not as the model: %s"):format(w, zone, #bad, table.concat(bad, "; ", 1, math.min(#bad, 6))))
+                    assert(R.Count() == 30000, "wave " .. w .. ": the store is not 30,000")
+                end
+                -- (the second wave: 1411 keeps a fair share - before 1 of 2,000)
+                local _, _, other = stored(1411)
+                assert(other >= 1000, "the second wave: 1411 keeps " .. other .. " pieces of another")
+                for id, m in pairs(model) do
+                    local fit = stored(id)
+                    assert(fit == m.fit, "a piece with two codes went in " .. id)
+                end
+            elseif part == "spread" then
+                -- The pieces that stay at a full zone do not gather in a few of the store's parts: a zone of 8,000 pieces
+                -- of one code, then 24,000 new ones (each pushes one out) - in three patterns of keys. With the part's
+                -- number as the order (key * m) the pieces left would lie in the last third of the parts, some hundred in
+                -- one; the mixed key spreads them (8,000 in 256 parts: about 31 a part)
+                local MOST = 100
+                local function widest(z)
+                    local w = 0
+                    for _, t in pairs(z.e) do
+                        local c = 0
+                        for _ in pairs(t) do c = c + 1 end
+                        if c > w then w = c end
+                    end
+                    return w
+                end
+                local patterns = {
+                    { "rows", function(i) return key(i % 250, floor(i / 250), 5) end },
+                    { "a column", function(i) return key(7 + floor(i / 8 / 1000), floor(i / 8) % 1000, ({ 0, 1, 2, 3, 5, 6, 7, 8 })[i % 8 + 1]) end },
+                    { "256 apart", function(i) return 9 * (256 * i % 1048576 + floor(256 * i / 1048576)) + 5 end },
+                }
+                for _, p in ipairs(patterns) do
+                    fresh()
+                    for i = 0, 31999 do R.Put(1436, p[2](i), 900, 100, true, today, false) end
+                    local z = db.waysForeign[1436]
+                    note("MEASURE geteilt1 spread:", ("%s: 8,000 kept of 32,000, the widest part %d"):format(p[1], widest(z)))
+                    assert(z.n == 8000 and R.stats.evicted == 24000, ("test setup, %s: %d pieces, %d pushed out"):format(p[1], z.n, R.stats.evicted))
+                    assert(widest(z) <= MOST, ("%s: a part of the store holds %d pieces"):format(p[1], widest(z)))
+                end
+            elseif part == "wait" then
+                -- (0.2.8-geteilt3, Codex' R2-H1 of 04.12.2026) While the orders of the pieces to push out are made anew -
+                -- here after /gcr paths clear yes, 60,000 in the store - the messages waiting behind that work are not too
+                -- old by it. Codex' cases through the real work frame: S.Heard (as Sync.lua's handler calls it) and S.Frame,
+                -- the game's clock a frame on at each frame. The work frame's clock is a model of the game's, the same on
+                -- every machine: a bite of the receiver 0.35 us for each unit it reports and 2 us more, a message looked at
+                -- in line 20 us (the sender has nothing to do here) - measured in LuaJIT's interpreter with Codex' case on
+                -- this machine: 0.20-0.27 us a unit; the game's Lua 5.1 is slower. Each time anew: 40 zones of 1,500 pieces,
+                -- each yours and reported by one other the day before; two messages make the orders; your ways cleared.
+                -- 1. Two senders with a W of one step each, at once, 10 frames a second: both are stored.
+                -- 2. 16 senders with one W of 240 steps each, a row of 1434 each - 6 at once, 10 two seconds later - 20
+                -- frames a second: all 16 are stored. Nothing is dropped; the first and the last piece of each are read back.
+                -- 3. A message that waits more than 30 s behind other work (no order made then) still goes as too old.
+                local ZONES = {}
+                for z = 1434, 1473 do ZONES[#ZONES + 1] = z end
+                local grid = ns.PathsGrid
+                ns.PathsGrid = function(zone) if zone >= 1434 and zone <= 1473 then return 512, 64 end return grid(zone) end
+                local keepClock, keepTime, keepWork, keepLook = S.clock, GetTime, R.Work, S.Look
+                local ok, err = pcall(function()
+                    local frameT, cut, watch, heavy
+                    -- the store as Codex had it, your ways cleared; then the game's clock and the work frame's are the model's
+                    local function cleared()
+                        GetTime, S.clock, R.Work, S.Look = keepTime, keepClock, keepWork, keepLook
+                        LIM.zone, LIM.total = 8000, 60000
+                        local own = {}
+                        for _, z in ipairs(ZONES) do
+                            local e = {}
+                            for i = 0, 1499 do e[key(i % 500, floor(i / 500), 5)] = ownValue(1, 0) end
+                            own[z] = e
+                        end
+                        ownPaths(own)
+                        fresh()
+                        for _, z in ipairs(ZONES) do
+                            for i = 0, 1499 do R.Put(z, key(i % 500, floor(i / 500), 5), 900, 100, true, today - 1, false) end
+                        end
+                        advance(1.01)
+                        send(row(1435, 0, 40, 1), "WaitA-Forever")
+                        advance(1.01)
+                        send(row(1436, 0, 40, 1), "WaitB-Forever")
+                        assert(R.Total() == 60000 and R.stats.evicted == 2 and R.stats.evictedOwn == 2, "test setup: two of yours went")
+                        advance(1.01)
+                        slash("paths clear yes")
+                        frameT = GetTime()
+                        GetTime = function() return frameT end
+                        local clock = 0
+                        S.clock = function() return clock end
+                        R.Work = function(budget)
+                            -- (cases 5 and 6: the test's own account of the time, before and after each bite)
+                            if watch then watch(true) end
+                            local used = keepWork(budget)
+                            if watch then watch(false) end
+                            clock = clock + used * 0.00035 + 0.002
+                            -- (case 4: the frame ends after the bite that brought the state to pause in)
+                            if cut and cut() then clock = clock + 1 end
+                            return used
+                        end
+                        S.Look = function(most)
+                            local n = keepLook(most)
+                            clock = clock + n * 0.02
+                            -- (cases 5 and 6: a dear look - the frame's time is gone, no bite of the work after it)
+                            if heavy and n > 0 then clock = clock + 1 end
+                            return n
+                        end
+                    end
+                    local function heard(text, who) S.Heard(text, "CHANNEL", who, 7, "GathercraftSync") end
+                    -- the messages { frame it comes in, its text, the sender, the zone, its first and last piece }, `fps` frames
+                    -- a second, until each is taken in or dropped; then: each one's two pieces read back with its sender's code
+                    local function drive(name, fps, list)
+                        local zero, taken = drops(), R.stats.taken
+                        local last, seen, at = 0, {}, {}
+                        for _, m in ipairs(list) do if m[1] > last then last = m[1] end end
+                        local frames = 0
+                        while true do
+                            frames = frames + 1
+                            assert(frames <= 300 * fps, name .. ": the messages are not done after 300 s")
+                            frameT = frameT + 1 / fps
+                            for j, m in ipairs(list) do
+                                if m[1] == frames then
+                                    heard(m[2], m[3])
+                                    at[j] = frameT
+                                end
+                            end
+                            S.Frame()
+                            for j, m in ipairs(list) do
+                                if at[j] and not seen[j] and R.Read(m[4], m[5]) then seen[j] = frameT end
+                            end
+                            local n = R.stats.taken - taken
+                            for k, v in pairs(R.dropped) do n = n + v - (zero[k] or 0) end
+                            if frames >= last and n >= #list then break end
+                        end
+                        local most, stored, missing = 0, 0, {}
+                        for j, m in ipairs(list) do
+                            local p, q = R.Read(m[4], m[5]), R.Read(m[4], m[6])
+                            local mine = false
+                            if p and q then
+                                for _, c in ipairs(p.ids) do if c == id(m[3]) then mine = true end end
+                            end
+                            if mine then stored = stored + 1 else missing[#missing + 1] = j end
+                            if seen[j] and seen[j] - at[j] > most then most = seen[j] - at[j] end
+                        end
+                        note("MEASURE geteilt3 wait:", ("%s: %d of %d stored after %.1f s (%d frames), the longest wait %.1f s, dropped: %s"):format(
+                            name, stored, #list, frames / fps, frames, most, dropped(zero) == "" and "nothing" or dropped(zero)))
+                        assert(stored == #list and dropped(zero) == "", ("%s: %d of %d stored (missing %s), dropped: %s"):format(name, stored,
+                            #list, table.concat(missing, ","), dropped(zero)))
+                    end
+                    -- 1. two, 10 frames a second
+                    cleared()
+                    drive("two at 10 frames a second", 10, {
+                        { 1, row(1434, 0, 50, 1), "WaitTwo1-Forever", 1434, key(0, 50, 5), key(0, 50, 5) },
+                        { 1, row(1437, 0, 50, 1), "WaitTwo2-Forever", 1437, key(0, 50, 5), key(0, 50, 5) },
+                    })
+                    -- 2. sixteen, 20 frames a second
+                    cleared()
+                    local list = {}
+                    for i = 1, 16 do
+                        list[i] = { i <= 6 and 1 or 41, row(1434, 0, 19 + i, 240), ("Wait%02d-Forever"):format(i), 1434, key(0, 19 + i, 5), key(239, 19 + i, 5) }
+                    end
+                    drive("16 at 20 frames a second", 20, list)
+                    -- 3. two messages in one frame; the second waits while the first is taken in - then 31 s without a frame
+                    -- (a pause of the game): the second is too old, the first is stored
+                    local zero2 = drops()
+                    frameT = frameT + 2
+                    heard(row(1435, 0, 50, 240), "WaitOld1-Forever")
+                    heard(row(1435, 0, 51, 240), "WaitOld2-Forever")
+                    S.Frame()
+                    assert(R.Job() ~= nil and R.Waiting() == 1, "test setup: the first is taken in, the second waits")
+                    frameT = frameT + 31
+                    local guard = 0
+                    repeat
+                        frameT = frameT + 0.05
+                        S.Frame()
+                        guard = guard + 1
+                        assert(guard < 6000, "the two messages are not done")
+                    until R.Job() == nil and R.Waiting() == 0
+                    assert(dropped(zero2) == "old 1" and R.Read(1435, key(0, 50, 5)) and not R.Read(1435, key(0, 51, 5)),
+                        "31 s behind another's work: not too old - dropped: " .. dropped(zero2))
+                    -- 4. (0.2.8-geteilt4, Codex' R3-H1 of 05.12.2026) The rest of the 30 s is for the work's frames, not for a
+                    -- break of them: 31 s without a frame (the game paused) age the messages waiting also while the
+                    -- message being taken in waits for the order. Codex' pair, each time anew: a W of one step, then one
+                    -- of 240 new steps from another sender; the frames run (20 a second) until the first is taken in -
+                    -- a. and does not wait for the order yet, b. and waits for it - then 31 s without a frame, then
+                    -- frames until all is done. In both: the first is stored, the second goes as too old, one piece
+                    -- that was there before is pushed out (by the first's step), all others are read back.
+                    local function goneBefore()
+                        local gone = 0
+                        for _, z in ipairs(ZONES) do
+                            for i = 0, 1499 do
+                                if not R.Read(z, key(i % 500, floor(i / 500), 5)) then gone = gone + 1 end
+                            end
+                        end
+                        return gone
+                    end
+                    local function paused(name, waiting)
+                        cleared()
+                        local zero, evicted, gone0 = drops(), R.stats.evicted, goneBefore()
+                        heard(row(1434, 0, 60, 1), "PauseOne-Forever")
+                        heard(row(1437, 0, 61, 240), "PauseTwo-Forever")
+                        cut = function() return R.Job() ~= nil and R.Holding() == waiting end
+                        local guard = 0
+                        repeat
+                            frameT = frameT + 0.05
+                            S.Frame()
+                            guard = guard + 1
+                            assert(guard < 6000 and (guard == 1 or R.Job() or R.Waiting() > 0), name .. ": the frame to pause in never came")
+                        until cut()
+                        cut = nil
+                        local job = R.Job()
+                        assert(job.id == id("PauseOne-Forever") and R.Waiting() == 1, ("%s: test setup: the first is taken in, the second waits - job of %s (first %s), %d waiting, frame %d"):format(name, tostring(job.id), tostring(id("PauseOne-Forever")), R.Waiting(), guard))
+                        frameT = frameT + 31
+                        guard = 0
+                        repeat
+                            frameT = frameT + 0.05
+                            S.Frame()
+                            guard = guard + 1
+                            assert(guard < 6000, name .. ": the two messages are not done")
+                        until R.Job() == nil and R.Waiting() == 0
+                        local gone = goneBefore() - gone0
+                        local first, last = R.Read(1434, key(0, 60, 5)), R.Read(1437, key(239, 61, 5))
+                        note("MEASURE geteilt4 pause:", ("%s: first %s, second's last piece %s, dropped: %s, pushed out %d, gone of those before %d"):format(
+                            name, first and "stored" or "missing", last and "stored" or "missing", dropped(zero) == "" and "nothing" or dropped(zero),
+                            R.stats.evicted - evicted, gone))
+                        assert(first and not last and dropped(zero) == "old 1" and R.stats.evicted - evicted == 1 and gone == 1,
+                            ("%s: 31 s without a frame are not the work's time - first %s, second %s, dropped: %s, pushed out %d, gone %d"):format(
+                                name, first and "stored" or "missing", last and "stored" or "missing", dropped(zero), R.stats.evicted - evicted, gone))
+                    end
+                    paused("a. the pause before the first waits", false)
+                    paused("b. the pause while the first waits", true)
+                    -- 5./6. (0.2.8-geteilt5, Codex' R4-H1 of 05.12.2026; Sven 06.12.2026) The time model of the buffer, told
+                    -- by the test on its own: a message's age is the time since the frame it came in, less the credited
+                    -- time since then. Credited is only the span from one bite of the message being taken in, while it
+                    -- waits for the order, to its next bite, when that comes within 1 s; a message gets the part of each
+                    -- such span after it came. The account here watches the bites (R.Work) and the buffer from outside:
+                    -- the spans, each message's time of coming and of its look, and what the look gave.
+                    local function account()
+                        local o = { spans = {}, list = {}, head = 1, waitAt = nil }
+                        local before
+                        function o.heard(text, who)
+                            heard(text, who)
+                            o.list[#o.list + 1] = { who = who, at = GetTime(), during = R.Job() ~= nil and R.Holding() }
+                        end
+                        function o.age(m, now)
+                            local c = 0
+                            for _, s in ipairs(o.spans) do
+                                local a, b = math.max(s[1], m.at), math.min(s[2], now)
+                                if b > a then c = c + b - a end
+                            end
+                            return now - m.at - c, c
+                        end
+                        o.watch = function(pre)
+                            local now = GetTime()
+                            if pre then
+                                if o.waitAt and now - o.waitAt > 0 and now - o.waitAt <= 1 then
+                                    o.spans[#o.spans + 1] = { o.waitAt, now }
+                                end
+                                before = { waiting = R.Waiting(), old = R.dropped.old or 0 }
+                                return
+                            end
+                            o.waitAt = (R.Job() ~= nil and R.Holding()) and now or nil
+                            if R.Waiting() < before.waiting then
+                                local m = o.list[o.head]
+                                o.head = o.head + 1
+                                m.look = now
+                                m.age, m.credit = o.age(m, now)
+                                if (R.dropped.old or 0) > before.old then
+                                    m.got = "old"
+                                elseif R.Job() and R.Job().id == id(m.who) then
+                                    m.got = "kept"
+                                else
+                                    m.got = "?"
+                                end
+                            end
+                        end
+                        return o
+                    end
+                    -- 5. Codex' R4-H1: the first W (one step) waits for the order; d s after that bite the second (240 new
+                    -- steps) comes in a frame whose look takes all its time (no bite after it); then P s without a frame;
+                    -- then frames, 100 a second, until all is done. Codex' rows: 0.20 s + 29.90 s and 0.10 s + 29.95 s
+                    -- (stored: the time since it came, less the work since, is under 30 s), 0 + 29.90 s (the control),
+                    -- 0.20 s + 31.00 s (too old). The second's 240 pieces are read back with its sender's code.
+                    -- And the other side of the model: a message gets only the part of the work after it came - e./f. the
+                    -- second comes after 8 s of the order's work (frames 20 a second), in a frame with a bite after its
+                    -- look, then 30.30 s (too old: the 8 s before it are not its) or 29.70 s without a frame (stored);
+                    -- g./h. the same, but the frames go on until the first is taken in (the order made), and the pause
+                    -- comes then, before the second's look - no bite between them.
+                    local function late(name, d, P, want, work, done)
+                        cleared()
+                        local o = account()
+                        watch = o.watch
+                        local zero = drops()
+                        o.heard(row(1434, 0, 62, 1), "LateOne-Forever")
+                        cut = function() return R.Job() ~= nil and R.Holding() end
+                        local guard = 0
+                        repeat
+                            frameT = frameT + 0.05
+                            S.Frame()
+                            guard = guard + 1
+                            assert(guard < 6000, name .. ": test setup: the first never waited")
+                        until cut()
+                        cut = nil
+                        if work then
+                            local t0 = frameT
+                            while frameT < t0 + work do
+                                frameT = frameT + 0.05
+                                S.Frame()
+                            end
+                            assert(R.Job() and R.Holding(), name .. ": test setup: the order is still being made")
+                        end
+                        frameT = frameT + d
+                        heavy = not work
+                        o.heard(row(1437, 0, 63, 240), "LateTwo-Forever")
+                        S.Frame()
+                        heavy = false
+                        assert(R.Job() and R.Job().id == id("LateOne-Forever") and R.Waiting() == 1 and R.Holding(),
+                            name .. ": test setup: the second waits, the first waits for the order")
+                        if done then
+                            cut = function() return R.Job() == nil and R.Waiting() == 1 end
+                            guard = 0
+                            repeat
+                                frameT = frameT + 0.05
+                                S.Frame()
+                                guard = guard + 1
+                                assert(guard < 6000, name .. ": test setup: the first is never taken in")
+                            until cut()
+                            cut = nil
+                        end
+                        frameT = frameT + P
+                        -- (after the pause 100 frames a second: the frames before the second's look that are not
+                        -- credited - one or two, by the turn of the receiver and the sender in the frame - add 0.02 s
+                        -- at the most)
+                        guard = 0
+                        repeat
+                            frameT = frameT + 0.01
+                            S.Frame()
+                            guard = guard + 1
+                            assert(guard < 6000, name .. ": the two messages are not done")
+                        until R.Job() == nil and R.Waiting() == 0
+                        watch = nil
+                        local mine = 0
+                        for i = 0, 239 do
+                            local p = R.Read(1437, key(i, 63, 5))
+                            if p then
+                                for _, c in ipairs(p.ids) do if c == id("LateTwo-Forever") then mine = mine + 1 end end
+                            end
+                        end
+                        local m = o.list[2]
+                        note("MEASURE geteilt5 late:", ("%s: at its look %.2f s since it came, %.2f s of it credited: age %.2f s - %d of 240 stored, dropped: %s"):format(
+                            name, m.look - m.at, m.credit, m.age, mine, dropped(zero) == "" and "nothing" or dropped(zero)))
+                        assert((m.age < 30) == (want == "stored"), ("%s: test setup: the account's age %.3f s does not fit the case"):format(name, m.age))
+                        if want == "stored" then
+                            assert(mine == 240 and dropped(zero) == "", ("%s: its age %.2f s is under 30 s - %d of 240 stored, dropped: %s"):format(
+                                name, m.age, mine, dropped(zero)))
+                        else
+                            assert(mine == 0 and dropped(zero) == "old 1", ("%s: its age %.2f s is over 30 s - %d of 240 stored, dropped: %s"):format(
+                                name, m.age, mine, dropped(zero)))
+                        end
+                    end
+                    local red = {}
+                    for _, c in ipairs({
+                        { "a. 0.20 s after the bite, 29.90 s without a frame", 0.2, 29.9, "stored" },
+                        { "b. 0.10 s after the bite, 29.95 s without a frame", 0.1, 29.95, "stored" },
+                        { "c. at the bite, 29.90 s without a frame (control)", 0, 29.9, "stored" },
+                        { "d. 0.20 s after the bite, 31.00 s without a frame", 0.2, 31, "old" },
+                        { "e. after 8 s of the work, 30.30 s without a frame", 0.05, 30.3, "old", 8 },
+                        { "f. after 8 s of the work, 29.70 s without a frame", 0.05, 29.7, "stored", 8 },
+                        { "g. after 8 s of the work, the first taken in, 30.30 s", 0.05, 30.3, "old", 8, true },
+                        { "h. after 8 s of the work, the first taken in, 29.70 s", 0.05, 29.7, "stored", 8, true },
+                    }) do
+                        local ok5, err5 = pcall(late, c[1], c[2], c[3], c[4], c[5], c[6])
+                        watch, heavy, cut = nil, false, nil
+                        if not ok5 then red[#red + 1] = tostring(err5):gsub("^.-:%d+: ", "") end
+                    end
+                    -- 6. Random runs, fixed seeds: 3 to 8 messages (one step, or 1 to 240 new steps; each of another sender)
+                    -- come at random frames - close together, spread, or far apart (some after the order is made). The
+                    -- frames: mostly 16-50 ms apart, seldom 50 ms to 1.5 s (around the 1 s), more seldom a pause of 1.5 to
+                    -- 31.5 s. Where a message comes: the frame before it often a hitch (0.1-1 s), its look often takes the
+                    -- frame's whole time, and after it often a pause near the 30 s (29-30.5 s) or of 1.5-20 s. The first
+                    -- message makes the order; the others come before, while and after it is made. The rule, message by
+                    -- message, at its look: an age by the account under 30 s is never too old (so never one that came less
+                    -- than 30 s ago); an age over 30 s is too old.
+                    local SEEDS = 500
+                    local sum = { msgs = 0, kept = 0, old = 0, credited = 0, near = 0, saved = 0, young = 0, during = 0 }
+                    local bad = {}
+                    for s = 1, SEEDS do
+                        local x = s * 7919 + 13
+                        local function r(n)
+                            x = (x * 1103515245 + 12345) % 2147483648
+                            return floor(x / 65536) % n
+                        end
+                        local function span(lo, hi) return (lo + r(hi - lo + 1)) / 1000 end -- (ms to s)
+                        cleared()
+                        local o = account()
+                        watch = o.watch
+                        local zero = drops()
+                        local n = 3 + r(6)
+                        local spread = ({ 10, 60, 250 })[1 + r(3)]
+                        local sent, frames, nextAt, after = 0, 0, 1, false
+                        while true do
+                            frames = frames + 1
+                            assert(frames < 60000, ("random seed %d: not done after 60,000 frames"):format(s))
+                            local arrive = sent < n and frames >= nextAt
+                            local g = r(100)
+                            if after then
+                                -- (the frame after a message came)
+                                if g < 25 then frameT = frameT + span(29000, 30500)
+                                elseif g < 33 then frameT = frameT + span(1500, 20000)
+                                else frameT = frameT + span(16, 50) end
+                            elseif arrive and g < 50 then
+                                frameT = frameT + span(100, 1000)
+                            elseif g < 95 or r(10) > 0 then
+                                frameT = frameT + span(16, 50)
+                            elseif g < 99 then
+                                frameT = frameT + span(50, 1500)
+                            else
+                                frameT = frameT + span(1500, 31500)
+                            end
+                            heavy = r(100) < (arrive and 60 or 3)
+                            after = false
+                            if arrive then
+                                sent, after = sent + 1, true
+                                nextAt = frames + 1 + r(spread)
+                                local steps = r(2) == 0 and 1 or 1 + r(240)
+                                o.heard(row(ZONES[1 + r(#ZONES)], 0, 10 + sent, steps), ("Rand%03dx%d-Forever"):format(s, sent))
+                            end
+                            S.Frame()
+                            heavy = false
+                            if sent == n and R.Job() == nil and R.Waiting() == 0 and queued() == 0 then break end
+                        end
+                        watch = nil
+                        local d = dropped(zero)
+                        -- (only too old: else the account's order of the looks is not the buffer's)
+                        assert(d == "" or d:match("^old %d+$"), ("random seed %d: dropped %s"):format(s, d))
+                        for j, m in ipairs(o.list) do
+                            sum.msgs = sum.msgs + 1
+                            local why
+                            if not m.got or m.got == "?" then
+                                why = "its look not seen"
+                            elseif m.age > 30 + 1e-6 and m.got ~= "old" then
+                                why = "over 30 s and taken in"
+                            elseif m.age < 30 - 1e-6 and m.got ~= "kept" then
+                                why = "under 30 s and too old"
+                            end
+                            if why then
+                                bad[#bad + 1] = ("seed %d message %d: %s - %.2f s since it came, %.2f s credited, age %.3f s"):format(
+                                    s, j, why, (m.look or 0) - m.at, m.credit or 0, m.age or -1)
+                            end
+                            if m.got == "kept" then sum.kept = sum.kept + 1 elseif m.got == "old" then sum.old = sum.old + 1 end
+                            if m.look and m.look - m.at < 30 then sum.young = sum.young + 1 end
+                            if (m.credit or 0) > 0 then sum.credited = sum.credited + 1 end
+                            if m.age and math.abs(m.age - 30) < 1 then sum.near = sum.near + 1 end
+                            if m.got == "kept" and m.look - m.at > 30 then sum.saved = sum.saved + 1 end
+                            if m.during then sum.during = sum.during + 1 end
+                        end
+                    end
+                    note("MEASURE geteilt5 random:", ("%d seeds, %d messages: %d taken in, %d too old, %d against the rule"):format(SEEDS, sum.msgs, sum.kept, sum.old, #bad))
+                    note("MEASURE geteilt5 random:", ("%d came while the work waited for the order, %d had credited time"):format(sum.during, sum.credited))
+                    note("MEASURE geteilt5 random:", ("%d looked at under 30 s after they came, %d taken in over 30 s after"):format(sum.young, sum.saved))
+                    note("MEASURE geteilt5 random:", ("%d within 1 s of the 30 s"):format(sum.near))
+                    if #bad > 0 then
+                        red[#red + 1] = ("random runs: %d of %d messages against the rule - %s"):format(#bad, sum.msgs, table.concat(bad, "; ", 1, math.min(#bad, 4)))
+                    end
+                    assert(#red == 0, table.concat(red, " || "))
+                    assert(sum.old > 0 and sum.saved > 0 and sum.near > 0, "test setup: the random runs did not reach the cases (too old, taken in by credited time, near 30 s)")
+                end)
+                S.clock, GetTime, R.Work, S.Look = keepClock, keepTime, keepWork, keepLook
+                ns.PathsGrid = grid
+                if not ok then error(err, 0) end
+            elseif part == "ridden" then
+                -- (0.2.8-geteilt2, Codex' B1 of 04.12.2026) A piece of another that you ride yourself later is yours from
+                -- then on - also while the zone's order stands: at the next push-out it goes before an older piece known
+                -- only from another (that one would be lost; yours stays in your own ways). The same key and your way
+                -- back over it (the piece the other way). The real ride, the real recording (Paths.lua): in 1412, east
+                -- from square 100 - your pieces x 100-104 going east
+                local grid = ns.PathsGrid
+                ns.PathsGrid = function(zone) if zone == 1412 then return 512, 64 end return grid(zone) end
+                local P = env.PathsWorld()
+                local ok, err = pcall(function()
+                    local function ride(y)
+                        P.Start(100, y)
+                        P.Go(1, 0, 150)
+                        for tx = 100, 104 do assert(P.Piece(tx, y, 1, 0) == 1, ("test setup: your piece %d,%d going east"):format(tx, y)) end
+                    end
+                    local function has(k) return R.Read(1412, k) ~= nil end
+                    -- 1. six places in the zone: three of another of the day before (row 60), of today F (the piece you
+                    -- ride later), G (your way back later: from 104 going west) and C with two codes; one more pushes out
+                    -- one of the day before (the order is made). Then you ride - and the next two push out F and G, not the
+                    -- two of the day before; the next one then one of those
+                    LIM.zone, LIM.total = 6, 1000
+                    fresh()
+                    for x = 0, 2 do R.Put(1412, key(x, 60, 5), 900, 100, true, today - 1, false) end
+                    local F, G, C = key(102, 50, 5), key(104, 50, 3), key(101, 50, 5)
+                    R.Put(1412, F, 901, 100, true, today, false)
+                    R.Put(1412, G, 901, 100, true, today, false)
+                    R.Put(1412, C, 900, 100, true, today, false)
+                    R.Put(1412, C, 901, 100, true, today, false)
+                    local function old() local c = 0 for x = 0, 2 do if has(key(x, 60, 5)) then c = c + 1 end end return c end
+                    R.Put(1412, key(0, 61, 5), 902, 100, true, today, false)
+                    assert(n(1412) == 6 and R.stats.evicted == 1 and old() == 2 and has(F) and has(G), "test setup: one of the day before went")
+                    ride(50)
+                    R.Put(1412, key(1, 61, 5), 902, 100, true, today, false)
+                    R.Put(1412, key(2, 61, 5), 902, 100, true, today, false)
+                    assert(not has(F) and not has(G) and old() == 2 and has(C) and R.stats.evicted == 3 and R.stats.evictedOwn == 2,
+                        ("ridden by you after the order was made: F %s, G %s, of the day before %d left, yours pushed out %d"):format(
+                        tostring(has(F)), tostring(has(G)), old(), R.stats.evictedOwn))
+                    R.Put(1412, key(3, 61, 5), 902, 100, true, today, false)
+                    assert(old() == 1 and has(C) and R.stats.evictedOwn == 2, "then the oldest of another")
+                    assert(P.Piece(102, 50, 1, 0) == 1 and P.Piece(103, 50, 1, 0) == 1, "your own pieces are still there")
+                    -- 2. Codex' case at the zone's real limit, through the messages: 7,999 of another of the day before and
+                    -- F2 of today; a message pushes out one of the day before (the order is made); you ride F2; the next
+                    -- message pushes out F2 - the 7,998 of another stay
+                    LIM.zone, LIM.total = 8000, 60000
+                    fresh()
+                    for i = 0, 7998 do R.Put(1412, key(i % 500, floor(i / 500), 5), 900, 100, true, today - 1, false) end
+                    local F2 = key(102, 40, 5)
+                    R.Put(1412, F2, 901, 100, true, today, false)
+                    local function olds()
+                        local c = 0
+                        for i = 0, 7998 do if has(key(i % 500, floor(i / 500), 5)) then c = c + 1 end end
+                        return c
+                    end
+                    advance(1.01)
+                    send(row(1412, 0, 62, 1), "Ridden1-Forever")
+                    assert(n(1412) == 8000 and R.stats.evicted == 1 and olds() == 7998 and has(F2), "test setup: the first message pushed out one of the day before")
+                    ride(40)
+                    send(row(1412, 1, 62, 1), "Ridden2-Forever")
+                    assert(not has(F2) and olds() == 7998 and R.stats.evicted == 2 and R.stats.evictedOwn == 1 and n(1412) == 8000,
+                        ("8,000 in the zone: F2 %s, of another %d of 7,998 left, yours pushed out %d"):format(tostring(has(F2)), olds(), R.stats.evictedOwn))
+                end)
+                P.Done()
+                ns.PathsGrid = grid
+                if not ok then error(err, 0) end
+            elseif part == "bites" then
+                -- (0.2.8-geteilt2, Codex' B2 of 04.12.2026) After many of your ways went the order of the pieces to push out
+                -- is no longer right: it is put right in bites, as it was made - no call of the receiver's work does more
+                -- than its budget allows (here 8, a little more for the last step begun). The message is taken in to its
+                -- end and pushes out the right piece: the oldest of another. 8,000 in a zone, all of them yours but one,
+                -- the order made by a message
+                local BUDGET, MOST = 8, 64
+                -- (the time of a call: the wall clock, Windows' fine counter - a note only)
+                local ffi = require("ffi")
+                pcall(ffi.cdef, "int QueryPerformanceCounter(int64_t *); int QueryPerformanceFrequency(int64_t *);")
+                local qc = ffi.new("int64_t[1]")
+                ffi.C.QueryPerformanceFrequency(qc)
+                local freq = tonumber(qc[0])
+                local function wall() ffi.C.QueryPerformanceCounter(qc) return tonumber(qc[0]) / freq end
+                local function bites(text, who)
+                    local zero = drops()
+                    event(text, who)
+                    local most, slowest, calls = 0, 0, 0
+                    while true do
+                        local t0 = wall()
+                        local used = R.Work(BUDGET)
+                        local t = wall() - t0
+                        if used == 0 then break end
+                        calls = calls + 1
+                        assert(calls < 5000000, "the receiver's work never ends")
+                        if used > most then most = used end
+                        if t > slowest then slowest = t end
+                    end
+                    assert(dropped(zero) == "", "test setup: dropped " .. dropped(zero))
+                    return most, slowest, calls
+                end
+                local function mine(zone)
+                    local e = {}
+                    for i = 0, 7999 do e[key(i % 500, floor(i / 500), 5)] = ownValue(1, 0) end
+                    ownPaths({ [zone] = e })
+                    return e
+                end
+                local function fill(zone)
+                    LIM.zone, LIM.total = 8000, 60000
+                    fresh()
+                    for i = 0, 7998 do R.Put(zone, key(i % 500, floor(i / 500), 5), 900, 100, true, today, false) end
+                    R.Put(zone, key(0, 30, 5), 900, 100, true, today - 1, false) -- (another's only, of the day before)
+                    advance(1.01)
+                    send(row(zone, 0, 40, 1), "Bites" .. zone .. "-Forever")
+                    assert(n(zone) == 8000 and R.stats.evictedOwn == 1 and R.Read(zone, key(0, 30, 5)), "test setup: one of yours went first")
+                end
+                -- 1. your ways cleared (/gcr paths clear yes)
+                mine(1436)
+                fill(1436)
+                slash("paths clear yes")
+                local most, slowest, calls = bites(row(1436, 1, 40, 1), "BitesA-Forever")
+                note("MEASURE geteilt2 bites:", ("your ways cleared: %d calls of R.Work(%d), the most one did %d, the slowest %.3f ms"):format(calls, BUDGET, most, slowest * 1000))
+                assert(not R.Read(1436, key(0, 30, 5)) and R.stats.evicted == 2 and R.stats.evictedOwn == 1 and n(1436) == 8000,
+                    "your ways cleared: the oldest of another did not go: " .. dump())
+                assert(most <= MOST, ("your ways cleared: one call of R.Work(%d) did %d"):format(BUDGET, most))
+                -- (made anew - about 3 a piece: read, put in order - not put right piece by piece, about 10 a piece)
+                assert(calls <= 4000, ("your ways cleared: the order was not made anew (%d calls)"):format(calls))
+                -- 2. your ways taken out of their table (as Paths.lua's Prune does: the table stays)
+                local e = mine(1437)
+                fill(1437)
+                for k in pairs(e) do e[k] = nil end
+                most, slowest, calls = bites(row(1437, 1, 40, 1), "BitesB-Forever")
+                note("MEASURE geteilt2 bites:", ("your ways taken out: %d calls of R.Work(%d), the most one did %d, the slowest %.3f ms"):format(calls, BUDGET, most, slowest * 1000))
+                assert(not R.Read(1437, key(0, 30, 5)) and R.stats.evicted == 2 and R.stats.evictedOwn == 1 and n(1437) == 8000,
+                    "your ways taken out: the oldest of another did not go: " .. dump())
+                assert(most <= MOST, ("your ways taken out: one call of R.Work(%d) did %d"):format(BUDGET, most))
+                -- 3. a long ride: 500 pieces of the zone told as yours (through Paths.lua's hook) after the order was made -
+                -- looked at in bites as well; one of them goes
+                -- (one piece of yours there already, not shared: Paths.lua keeps no zone without pieces)
+                local e3 = { [key(0, 63, 5)] = ownValue(1, 0) }
+                ownPaths({ [1438] = e3 })
+                LIM.zone, LIM.total = 8000, 60000
+                fresh()
+                for i = 0, 7999 do R.Put(1438, key(i % 500, floor(i / 500), 5), 900, 100, true, today, false) end
+                advance(1.01)
+                send(row(1438, 0, 40, 1), "Bites1438-Forever")
+                assert(n(1438) == 8000 and R.stats.evicted == 1 and R.stats.evictedOwn == 0, "test setup: the order made")
+                local told = {}
+                for i = 0, 499 do
+                    local k = key(i, 10, 5)
+                    if R.Read(1438, k) then
+                        e3[k] = ownValue(1, 0)
+                        told[k] = true
+                        ns.WaysTouched(1438, k)
+                    end
+                end
+                most, slowest, calls = bites(row(1438, 1, 40, 1), "BitesC-Forever")
+                note("MEASURE geteilt2 bites:", ("500 told: %d calls of R.Work(%d), the most one did %d, the slowest %.3f ms"):format(calls, BUDGET, most, slowest * 1000))
+                local went = 0
+                for k in pairs(told) do if not R.Read(1438, k) then went = went + 1 end end
+                assert(went == 1 and R.stats.evicted == 2 and R.stats.evictedOwn == 1 and n(1438) == 8000, ("500 told: %d of them went, pushed out %d (yours %d), the zone %d"):format(went, R.stats.evicted, R.stats.evictedOwn, n(1438)))
+                assert(most <= MOST, ("500 told: one call of R.Work(%d) did %d"):format(BUDGET, most))
+            end
+        end)
     else
         error("no such part: " .. tostring(part))
     end

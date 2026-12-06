@@ -6812,8 +6812,8 @@ step("Skill plan 2.0: texts in every language, the release 0.2.0 - its what's ne
     -- 0.2.1: the TOC says 0.2.1; what follows checks the What's new of 0.2.0,
     -- which stays for players who skip a version. The changelog holds the
     -- current version only: the 0.2.0 section is in the history (tag v0.2.0).
-    -- the changelog is 0.2.7's (0.2.6's is in the history, tag v0.2.6); the TOC says the release's version
-    assert(version == "0.2.7", "TOC version: " .. tostring(version))
+    -- the changelog is 0.2.7's (0.2.6's is in the history, tag v0.2.6); the TOC says the build's version
+    assert(version == "0.2.8-geteilt5", "TOC version: " .. tostring(version))
     version = "0.2.0"
     -- the two files of building block 2 load last: they read the data files only after login
     assert(toc:gsub("\r", ""):match("\nStarter%.lua\nSpawnCounts%.lua\nItemTooltip%.lua\n?$"), "the TOC does not end with Starter.lua, SpawnCounts.lua, ItemTooltip.lua")
@@ -20761,8 +20761,10 @@ end)
 step("What's new: 0.2.7 after an update, in this language and all translations; the README and the changelog of 0.2.7", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- the release 0.2.7 (Sven, 04.12.2026: without the overlay line; the texts of the release preparation of
-    -- 04.12.2026, both candidates for Fixed under Changed)
-    assert(version == "0.2.7", "TOC version: " .. tostring(version))
+    -- 04.12.2026, both candidates for Fixed under Changed); a 0.2.8 test build: the TOC says its mark (own step), the
+    -- window checked is 0.2.7's
+    assert(version == "0.2.8-geteilt5", "TOC version: " .. tostring(version))
+    version = "0.2.7"
     assert(toc:match("## Interface: (%d+)") == "16001", "TOC interface changed")
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     local src = Read("Welcome.lua")
@@ -29587,7 +29589,7 @@ step("Farm for plan: every text in nine languages with the same placeholders, th
     -- The order's part 6; concept test 10 (long names in all 11 language
     -- codes). Since the release 0.2.0 the changelog and "What's new" name it.
     local toc = assert(io.open(ROOT .. "/Gathercraft.toc")):read("*a")
-    assert(toc:match("## Version: ([%w%.%-]+)") == "0.2.7", "TOC version: " .. tostring(toc:match("## Version: ([%w%.%-]+)"))) -- (0.2.2, 0.2.3, 0.2.4)
+    assert(toc:match("## Version: ([%w%.%-]+)") == "0.2.8-geteilt5", "TOC version: " .. tostring(toc:match("## Version: ([%w%.%-]+)"))) -- (0.2.2, 0.2.3, 0.2.4)
     local function Read(name) return assert(io.open(ROOT .. "/" .. name)):read("*a") end
     local farm = Read("PlanFarm.lua")
     -- ---- the texts: every L["..."] of PlanFarm.lua, the reasons it looks up, and the three in Route.lua and UI.lua
@@ -32474,7 +32476,7 @@ end)
 step("Version 0.2.1: the TOC says it, /gcr shows it, the What's new window of 0.2.1 once after 0.2.0, 0.2.1-a1 or 0.1.23 (0.2.1)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- the TOC says the build's version (own step); the window checked is 0.2.1's
-    assert(version == "0.2.7", "TOC version: " .. tostring(version))
+    assert(version == "0.2.8-geteilt5", "TOC version: " .. tostring(version))
     version = "0.2.1"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.1, none for the test build
@@ -33841,8 +33843,8 @@ end)
 -- with the date.
 step("Version 0.2.2: the TOC says it, /gcr shows it, the What's new window of 0.2.2 once after 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.2)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
-    -- the release 0.2.7: the TOC says 0.2.7 (own step); the window checked is 0.2.2's
-    assert(version == "0.2.7", "TOC version: " .. tostring(version))
+    -- a 0.2.8 test build: the TOC says its mark (own step); the window checked is 0.2.2's
+    assert(version == "0.2.8-geteilt5", "TOC version: " .. tostring(version))
     version = "0.2.2"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.2, none for a test build
@@ -33883,8 +33885,8 @@ end)
 -- changelog with the date: the first login after any of them shows the window of 0.2.3, once.
 step("Version 0.2.3: the TOC says it, /gcr shows it, the What's new window of 0.2.3 once after 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.3)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
-    -- the release 0.2.7: the TOC says 0.2.7 (own step); the window checked is 0.2.3's
-    assert(version == "0.2.7", "TOC version: " .. tostring(version))
+    -- a 0.2.8 test build: the TOC says its mark (own step); the window checked is 0.2.3's
+    assert(version == "0.2.8-geteilt5", "TOC version: " .. tostring(version))
     version = "0.2.3"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.3, none for a test build; 0.2.2's stays
@@ -33952,8 +33954,8 @@ end)
 -- with the date: the first login after any of them shows the window of 0.2.4, once.
 step("Version 0.2.4: the TOC says it, /gcr shows it, the What's new window of 0.2.4 once after 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.4)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
-    -- the release 0.2.7: the TOC says 0.2.7 (own step); the window checked is 0.2.4's
-    assert(version == "0.2.7", "TOC version: " .. tostring(version))
+    -- a 0.2.8 test build: the TOC says its mark (own step); the window checked is 0.2.4's
+    assert(version == "0.2.8-geteilt5", "TOC version: " .. tostring(version))
     version = "0.2.4"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.4, none for a test build; 0.2.3's and 0.2.2's stay
@@ -34059,8 +34061,8 @@ end)
 -- of 0.2.6, once.
 step("Version 0.2.6: the TOC says it, /gcr shows it, the What's new window of 0.2.6 once after 0.2.6-m7, 0.2.6-grenzen2, 0.2.6-grenzen1, 0.2.6-kanal2, 0.2.6-m6, 0.2.6-m5, 0.2.6-kanal1, 0.2.6-m4c, 0.2.6-m4b, 0.2.6-m4, 0.2.6-syncfix1, 0.2.6-syncdiag, 0.2.6-t2e, 0.2.6-t2d, 0.2.6-t2c, 0.2.6-karte1, 0.2.6-m3, 0.2.6-t2b, 0.2.6-m2, 0.2.6-t2a, 0.2.6-luft2, 0.2.6-m1c, 0.2.6-terrain2, 0.2.6-m1b, 0.2.6-m1, 0.2.6-luft1, 0.2.6-terrain1, 0.2.6-pins6, 0.2.6-pins5, 0.2.6-pins4, 0.2.6-pins3, 0.2.6-pins2, 0.2.6-pins1, 0.2.6-s4a4-4, 0.2.6-s4a4-3, 0.2.6-s4a4-2, 0.2.6-a1, 0.2.5-a10, 0.2.5-a9, 0.2.5-a8, 0.2.5-a7, 0.2.5-a6, 0.2.5-a5, 0.2.5-a4, 0.2.5-a3, 0.2.5-a2, 0.2.5-a1, 0.2.4, 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0, 0.1.23", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
-    -- the release 0.2.7: the TOC says 0.2.7 (own step); the window checked is 0.2.6's
-    assert(version == "0.2.7", "TOC version: " .. tostring(version))
+    -- a 0.2.8 test build: the TOC says its mark (own step); the window checked is 0.2.6's
+    assert(version == "0.2.8-geteilt5", "TOC version: " .. tostring(version))
     version = "0.2.6"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.6, none for 0.2.5 (never released) or a test build; 0.2.4's, 0.2.3's and 0.2.2's stay
@@ -34114,7 +34116,9 @@ end)
 -- the window of 0.2.7, once.
 step("Version 0.2.7: the TOC says it, /gcr shows it, the What's new window of 0.2.7 once after 0.2.7-questie3, 0.2.7-questie2, 0.2.7-a3, 0.2.7-a2, 0.2.7-wege2, 0.2.7-wege1, 0.2.7-questie1, 0.2.7-teilen9, 0.2.7-teilen8, 0.2.7-teilen7, 0.2.7-teilen6, 0.2.7-a1, 0.2.6, 0.2.6-m7, 0.2.6-m6, 0.2.5-a10, 0.2.4 or 0.2.3 (release 0.2.7)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
-    assert(version == "0.2.7", "TOC version: " .. tostring(version))
+    -- a 0.2.8 test build: the TOC says its mark (own step); the window checked is 0.2.7's
+    assert(version == "0.2.8-geteilt5", "TOC version: " .. tostring(version))
+    version = "0.2.7"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.7, none for a test build; 0.2.6's, 0.2.4's, 0.2.3's and 0.2.2's stay
     local welcome = Read("Welcome.lua")
@@ -34144,6 +34148,44 @@ step("Version 0.2.7: the TOC says it, /gcr shows it, the What's new window of 0.
             win:Hide()
             ns.WelcomeOnLogin()
             assert(not win:IsShown(), "the What's new window again at the next login after " .. before)
+        end
+    end)
+    local win = _G.GathercraftWhatsNew
+    if win then win:Hide() end
+    C_AddOns.GetAddOnMetadata, ns.db.lastVersion, ns.freshInstall = keep.meta, keep.last, keep.fresh
+    if not ok then error(err, 0) end
+end)
+-- 0.2.8: test builds under their own marks after the release 0.2.7 - 0.2.8-geteilt1, (Codex' B1/B2) 0.2.8-geteilt2,
+-- (Codex' R2-H1) 0.2.8-geteilt3, (Codex' R3-H1) 0.2.8-geteilt4 and (Codex' R4-H1) 0.2.8-geteilt5 for dev-0.2.8-geteilt
+-- (the shared ways at the limits: the pieces you have yourself first, then the zone with the most pieces of one code;
+-- 60,000 in all). No What's new window for them: 0.2.8, its changelog and its What's new come with its release commit.
+step("Version 0.2.8-geteilt5: the TOC says it, /gcr shows it, no What's new window after 0.2.8-geteilt4, 0.2.8-geteilt3, 0.2.8-geteilt2, 0.2.8-geteilt1, 0.2.7, 0.2.7-questie3, 0.2.7-a3, 0.2.7-a1, 0.2.6, 0.2.4 or 0.2.3 (0.2.8 shared ways)", function()
+    local version = toc:match("## Version: ([%w%.%-]+)")
+    assert(version == "0.2.8-geteilt5", "TOC version: " .. tostring(version))
+    local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
+    -- "What's new" has no entry for it nor for 0.2.8 yet; 0.2.7's stays
+    local welcome = Read("Welcome.lua")
+    for _, mark in ipairs({ "0.2.8-geteilt5", "0.2.8-geteilt4", "0.2.8-geteilt3", "0.2.8-geteilt2", "0.2.8-geteilt1", "0.2.8" }) do
+        assert(not welcome:find('["' .. mark .. '"]', 1, true), "Welcome.lua has a What's new entry for " .. mark)
+    end
+    assert(welcome:find('["0.2.7"]', 1, true), "the What's new of 0.2.7 is gone")
+    -- the changelog is still 0.2.7's
+    local changelog = Read("CHANGELOG.md")
+    assert(changelog:match("^(## v[^\r\n]*)") == "## v0.2.7 – 2026-12-04" and not changelog:find("0.2.8", 1, true), "the changelog has a 0.2.8 section")
+    -- /gcr: the main window shows the TOC version ("v" and it)
+    assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
+    local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
+    local ok, err = pcall(function()
+        C_AddOns.GetAddOnMetadata = function(_, field) if field == "Version" then return version end end
+        ns.freshInstall = false
+        for _, before in ipairs({ "0.2.8-geteilt4", "0.2.8-geteilt3", "0.2.8-geteilt2", "0.2.8-geteilt1", "0.2.7", "0.2.7-questie3", "0.2.7-a3", "0.2.7-a1", "0.2.6", "0.2.4", "0.2.3" }) do
+            local win = _G.GathercraftWhatsNew
+            if win then win:Hide() end
+            ns.db.lastVersion = before
+            ns.WelcomeOnLogin()
+            win = _G.GathercraftWhatsNew
+            assert(not (win and win:IsShown()), "a What's new window after " .. before)
+            assert(ns.db.lastVersion == "0.2.8-geteilt5", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
         end
     end)
     local win = _G.GathercraftWhatsNew
@@ -43515,6 +43557,17 @@ end
 for _, part in ipairs({ "merge", "window", "quota", "jitter", "edge", "origin", "validate", "store", "transitions", "expiry", "off", "display", "invalid", "realm", "arrival", "frame", "stock", "tables" }) do
     step("S4a-3: " .. part, function()
         assert(loadfile(ROOT .. "/tools/ways_receive_test.lua"))()(part, { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note, timers = timers, eventFrames = eventFrames })
+    end)
+end
+-- (0.2.8-geteilt1) the shared ways at the limits: yours first, the zone with the most pieces of one code (not the
+-- smallest), the mixed key in the zone, 60,000 in all; no piece with two codes goes
+-- ((0.2.8-geteilt2) ridden: a piece of another ridden by you later goes first; bites: putting the order right after your
+-- ways went is done in bites; (0.2.8-geteilt3) wait: the messages waiting behind it are not too old by it -
+-- (0.2.8-geteilt4) but a break of the frames ages them; (0.2.8-geteilt5) a message gets only the work's time after it came,
+-- in Codex' cases and in random runs with fixed seeds)
+for _, part in ipairs({ "fair", "own", "fit", "waves", "spread", "ridden", "bites", "wait" }) do
+    step("Shared ways 0.2.8: " .. part, function()
+        assert(loadfile(ROOT .. "/tools/ways_receive_test.lua"))()(part, { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note, timers = timers, eventFrames = eventFrames, PathsWorld = PathsWorld })
     end)
 end
 -- (0.2.6-teilen1) "Schlaues Teilen": confirmed pieces are sent after the others; the day's limits 4,800 / 6,000
