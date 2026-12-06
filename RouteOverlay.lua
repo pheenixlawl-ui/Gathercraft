@@ -965,7 +965,17 @@ function O.EnsureView()
 end
 function O.Stale()
     if view then view.key = nil end
-    if MapOpen() and (G("route").data or G("head").data or G("ways").data) then O.EnsureView() end
+    if MapOpen() and (G("route").data or G("head").data or G("ways").data) then
+        -- ((0.2.8-linie5) the map's hook, outside our step: in the frame's account, its own part booked as the view's)
+        local RR = O.Account()
+        local t0, s0, st0 = Clock(), RR.workSpent, O.stepTotal
+        O.EnsureView()
+        local el = Clock() - t0
+        RR.workSpent = s0 + el
+        local f = O.Fr()
+        f.view = f.view + math.max(0, el - (O.stepTotal - st0))
+        O.Seen(RR)
+    end
 end
 function O.Closed()
     if view then view.closed = true end
@@ -988,6 +998,51 @@ local function Account()
     return RR
 end
 O.Account = Account
+-- (0.2.8-linie5, Sven's play test of linie4: "frame sum max 2.109 ms", our step at most 1.505 ms) the frame's record of
+-- our work by its parts - the hand-overs of Route.lua (Take, by group), the check of the pins, the view (a new view,
+-- the zoom), the drawing, the widths; the rest of the account is the dots' drawer's. Booked at every way out of our work
+-- (a hand-over after the step too: before, only the end of a step was looked at). The dearest frame of hand-overs in
+-- this second and the one before is the step's guess of what may still come after it in its frame.
+local fr = { take = 0, route = 0, head = 0, ways = 0, check = 0, view = 0, draw = 0, width = 0 }
+local takeWin = { t = 0, cur = 0, prev = 0 }
+O.HOLD_MAX = 0.6 -- ms: at most held back for the hand-overs to come (our step keeps 0.6 ms of its 1.2)
+local function Fr()
+    local id = GetTime()
+    if fr.id ~= id then
+        if fr.take > takeWin.cur then takeWin.cur = fr.take end
+        if id - takeWin.t >= 1 then takeWin.prev, takeWin.cur, takeWin.t = takeWin.cur, 0, id end
+        fr.id, fr.take, fr.route, fr.head, fr.ways, fr.over = id, 0, 0, 0, 0, false
+        fr.check, fr.view, fr.draw, fr.width = 0, 0, 0, 0
+    end
+    return fr
+end
+O.Fr = Fr
+-- what the hand-overs still to come in this frame may cost (the dearest frame of them in about the last two seconds,
+-- less what came already)
+local function Hold()
+    local f = Fr()
+    local guess = math.max(takeWin.cur, takeWin.prev)
+    return math.min(O.HOLD_MAX, math.max(0, guess - f.take))
+end
+O.Hold = Hold
+-- the frame's sum looked at (at each way out of our work): its largest with its parts, the frames over the budget
+local function Seen(RR)
+    local f = Fr()
+    local sum = RR.workSpent
+    if sum > (O.stats.frameMax or 0) then
+        O.stats.frameMax = sum
+        local p = O.stats.frameParts or {}
+        p.route, p.head, p.ways, p.check, p.view, p.draw, p.width = f.route, f.head, f.ways, f.check, f.view, f.draw, f.width
+        p.other = math.max(0, sum - (f.take + f.check + f.view + f.draw + f.width))
+        O.stats.frameParts = p
+    end
+    if sum > RR.BUDGET + 1e-9 and not f.over then
+        f.over = true
+        O.stats.over = (O.stats.over or 0) + 1
+    end
+end
+O.Seen = Seen
+O.stepTotal = 0
 function O.Take(name, data)
     if Disabled() then
         if O.groups[name] and (O.groups[name].mode == "line" or O.groups[name].data) then Clear(O.groups[name]) end
@@ -995,16 +1050,27 @@ function O.Take(name, data)
     end
     local g = G(name)
     g.data = data
-    g.want = Sig[name](data)
-    if not MapOpen() then return "wait" end
+    if not MapOpen() then
+        g.want = Sig[name](data)
+        return "wait"
+    end
     local RR = Account()
-    local t0, s0 = Clock(), RR.workSpent
+    local t0, s0, st0 = Clock(), RR.workSpent, O.stepTotal
+    -- ((0.2.8-linie5) the signature in the account too: the route's goes over every point of it)
+    g.want = Sig[name](data)
     O.inTake = name
     O.EnsureView()
     local r = O.Apply(g)
     O.inTake = nil
     -- (its time is the frame's too: the head is drawn here, in the head's tick)
-    RR.workSpent = s0 + (Clock() - t0)
+    local el = Clock() - t0
+    RR.workSpent = s0 + el
+    -- (a step inside it - a new view - booked its own parts)
+    local own = math.max(0, el - (O.stepTotal - st0))
+    local f = Fr()
+    f.take = f.take + own
+    f[name] = f[name] + own
+    Seen(RR)
     return r
 end
 -- the group against the view and its data now: the same as Take's answer
@@ -1049,8 +1115,10 @@ end
 ---------------------------------------------------------------------------
 -- V3: the work of a frame - in the account of ns.RouteRound (one account with the dots)
 ---------------------------------------------------------------------------
+-- ((0.2.8-linie5) `hold`: what the step keeps free for the hand-overs still to come in its frame, Hold())
+local hold = 0
 local function Room(RR, t0)
-    local spent = RR.workSpent + (Clock() - t0)
+    local spent = RR.workSpent + (Clock() - t0) + hold
     if not RR.workBegun then return true end
     return spent + (RR.costMax or 0) <= RR.BUDGET - RR.RESERVE and RR.BUDGET - spent >= RR.FREE
 end
@@ -1130,9 +1198,16 @@ O.ZoomCheck = ZoomCheck
 -- the canvas' scale changed: the check now, before the frame is drawn; the widths in portions
 function O.Zoomed()
     if not (view and view.ready and not view.dots) then return end
+    -- ((0.2.8-linie5) in the frame's account: the map's hook, outside our step)
+    local RR, t0 = Account(), Clock()
     ZoomCheck()
     O.widthJob = { g = 1, i = 1, spent = 0, frames = 0, biggest = 0 }
     O.stats.zooms = (O.stats.zooms or 0) + 1
+    local el = Clock() - t0
+    RR.workSpent = RR.workSpent + el
+    local f = Fr()
+    f.view = f.view + el
+    Seen(RR)
 end
 local function WidthWork(RR, t0)
     local job = O.widthJob
@@ -1171,12 +1246,19 @@ function O.Step(sync)
     end
     local RR = Account()
     local t0 = Clock()
+    -- ((0.2.8-linie5, Sven's play test: frame sum 2.109 ms) the step keeps room for the hand-overs of Route.lua that may
+    -- still come in this frame (the head's ticker, a redraw): as much as the dearest of them took in the last second,
+    -- at most HOLD_MAX; what each part of the frame took is booked for the status line)
+    local f = Fr()
+    hold = Hold()
+    local chk = 0
     -- ((0.2.8-linie4) the hidden switch off with the map open: this view on the dots - no more checks of the pins, the
     -- old pieces given back; on again: a new view, EnsureView)
     if not view.dots and Disabled() then
         view.dots, view.why, O.prioHidden = true, "off", false
         if holder then holder:Hide() end
     end
+    local c1 = Clock()
     if not view.dots then
         if O.levelDirty then
             -- (a manager's hook or ReapplyPinFrameLevels: L and L_draw anew, then the whole check, V1.5)
@@ -1196,7 +1278,7 @@ function O.Step(sync)
         -- left: no copy, no comparison in this frame, the line off while a new pin is not checked, the check in a frame
         -- with room. A copy is "too big" (the dots) only when the whole threshold was there for it)
         local p0 = Clock()
-        local prio = math.min(O.PRIORITY, RR.BUDGET - RR.RESERVE - (RR.workSpent + (p0 - t0)))
+        local prio = math.min(O.PRIORITY, RR.BUDGET - RR.RESERVE - hold - (RR.workSpent + (p0 - t0)))
         local more
         if prio > 0 then
             more = ScanWork(p0 + prio, true, prio >= O.PRIORITY)
@@ -1205,6 +1287,7 @@ function O.Step(sync)
             O.stats.prioWait = (O.stats.prioWait or 0) + 1
         end
         local pr = Clock() - p0
+        chk = Clock() - c1
         O.stats.prio = pr
         if pr > (O.stats.prioMax or 0) then O.stats.prioMax = pr end
         RR.workBegun = true
@@ -1212,10 +1295,11 @@ function O.Step(sync)
             O.prioHidden = Unresolved()
             -- 2. the rest of the check in the account (the comparisons of copies made; no new copy)
             if more and Room(RR, t0) then
-                local left = RR.BUDGET - RR.RESERVE - (RR.workSpent + (Clock() - t0))
+                local left = RR.BUDGET - RR.RESERVE - hold - (RR.workSpent + (Clock() - t0))
                 if left > 0 then ScanWork(Clock() + left, false) end
                 O.prioHidden = Unresolved()
             end
+            chk = Clock() - c1
             if not view.ready and not scan.q[1] then
                 -- the view is clear: every group with data is drawn for it (or carried forward), before it is shown
                 view.ready = true
@@ -1232,6 +1316,7 @@ function O.Step(sync)
     if holder then
         if HolderShouldShow() then holder:Show() else holder:Hide() end
     end
+    local drw, wid = 0, 0
     if view.ready and not view.dots then
         ZoomCheck()
         for _, n in ipairs(O.ORDER) do
@@ -1240,17 +1325,31 @@ function O.Step(sync)
             if building then g.frames = (g.frames or 0) + 1 end
             local c0 = Clock()
             O.Work(g, RR, t0)
-            if building then g.spent = (g.spent or 0) + (Clock() - c0) end
+            local w = Clock() - c0
+            drw = drw + w
+            if building then g.spent = (g.spent or 0) + w end
         end
-        if O.widthJob then WidthWork(RR, t0) end
+        if O.widthJob then
+            local c0 = Clock()
+            WidthWork(RR, t0)
+            wid = Clock() - c0
+        end
     else
+        local c0 = Clock()
         for _, n in ipairs(O.ORDER) do O.Work(G(n), RR, t0) end
+        drw = Clock() - c0
     end
     local used = Clock() - t0
+    hold = 0
     RR.workSpent = RR.workSpent + used
+    O.stepTotal = O.stepTotal + used
     O.stats.step = used
     if used > (O.stats.stepMax or 0) then O.stats.stepMax = used end
-    if RR.workSpent > (O.stats.frameMax or 0) then O.stats.frameMax = RR.workSpent end
+    f.check = f.check + chk
+    f.draw = f.draw + drw
+    f.width = f.width + wid
+    f.view = f.view + math.max(0, used - chk - drw - wid)
+    Seen(RR)
     -- the dots of a group that went over to them: Route.lua draws them (not from inside its own drawing)
     if O.needRedraw and not O.inTake and not sync then
         O.needRedraw = false
@@ -1346,13 +1445,28 @@ function O.StatusLines()
     -- V1.7: frames on the canvas that are no pin, at or below our level (named only)
     local canvas = Canvas()
     if canvas and canvas.GetChildren and Ldraw then
-        local other = 0
+        -- ((0.2.8-linie5, Sven's 92 frames) shown and taking the mouse counted, the names of those that take it: the line
+        -- takes no mouse (holder and groups EnableMouse(false), lines are regions), a click on such a frame goes to it)
+        local other, shown, mouse, names = 0, 0, 0, {}
         pcall(function()
             for _, c in ipairs({ canvas:GetChildren() }) do
-                if c ~= holder and not c.pinTemplate and c.GetFrameLevel and c:GetFrameLevel() <= Ldraw then other = other + 1 end
+                if c ~= holder and not c.pinTemplate and c.GetFrameLevel and c:GetFrameLevel() <= Ldraw then
+                    other = other + 1
+                    if c.IsShown and c:IsShown() then
+                        shown = shown + 1
+                        if c.IsMouseEnabled and c:IsMouseEnabled() then
+                            mouse = mouse + 1
+                            if #names < 5 then
+                                local nm = (c.GetName and c:GetName()) or (c.GetDebugName and c:GetDebugName())
+                                names[#names + 1] = (nm and nm ~= "") and nm or "unnamed"
+                            end
+                        end
+                    end
+                end
             end
         end)
-        Add(("frames on the canvas that are no pin, at or below the line: %d (not checked: no template)"):format(other))
+        local nm = mouse > 0 and (": " .. table.concat(names, ", ") .. (mouse > #names and ", ..." or "")) or ""
+        Add(("frames on the canvas that are no pin, at or below the line: %d (shown %d, taking the mouse %d%s) - not checked: no template; the line takes no mouse, a click goes to them"):format(other, shown, mouse, nm))
     end
     for _, n in ipairs(O.ORDER) do
         local g = G(n)
@@ -1360,10 +1474,19 @@ function O.StatusLines()
         Add(("group %s: %s, %s, serial %d, pieces %d/%d (count %s, share %d), objects %d, old shown %d, error %.3f px%s"):format(n, tostring(g.mode or "-"), g.state,
             g.serial, g.set or 0, g.pieces and #g.pieces or 0, tostring(g.count or "-"), O.SHARE[n], g.made, g.altVisible, g.e * (PixelsPerUnit()),
             s and (" | last drawing: %d pieces, %.2f ms work in %d frames, %.0f ms until whole"):format(s.n, s.ms or 0, s.frames or 0, s.wall or 0) or ""))
+        if n == "head" and not g.mode and g.state == "empty" then
+            -- ((0.2.8-linie5, Sven's "group head: empty") while a way along your paths leads, that way is the head
+            local w = G("ways")
+            out[#out] = out[#out] .. ((w.data and w.mode) and "; the way along your paths is the head now (group ways)"
+                or "; no head now (no target, or the line is drawn anew)")
+        end
     end
     local st = O.stats
-    Add(("times: frame sum max %.3f ms, step max %.3f ms, copy last %.4f ms (max %.4f, last block %.4f), checks %.3f ms in all, widths %s, aborted copies %d, drawings anew for the zoom %d, for the tolerance %d"):format(
-        st.frameMax or 0, st.stepMax or 0, st.copy or 0, st.copyMax or 0, st.lastBlock or 0, st.cmp or 0,
+    local fp = st.frameParts or {}
+    Add(("times: frame sum max %.3f ms (hand-overs: route %.3f, head %.3f, ways %.3f; check %.3f; view %.3f; drawing %.3f; widths %.3f; others %.3f), frames over 2 ms %d, held for hand-overs %.3f ms"):format(
+        st.frameMax or 0, fp.route or 0, fp.head or 0, fp.ways or 0, fp.check or 0, fp.view or 0, fp.draw or 0, fp.width or 0, fp.other or 0, st.over or 0, Hold()))
+    Add(("times: step max %.3f ms, copy last %.4f ms (max %.4f, last block %.4f), checks %.3f ms in all, widths %s, aborted copies %d, drawings anew for the zoom %d, for the tolerance %d"):format(
+        st.stepMax or 0, st.copy or 0, st.copyMax or 0, st.lastBlock or 0, st.cmp or 0,
         st.width and ("%.3f ms in %d frames"):format(st.width.ms, st.width.frames) or "-", st.copyAbort or 0, st.zoomRedraw or 0, st.tolRedraw or 0))
     return out
 end
