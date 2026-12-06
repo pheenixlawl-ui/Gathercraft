@@ -71,8 +71,26 @@ local PENDING_MAX_PER_ZONE = 300 -- unconfirmed reports kept per zone (oldest go
 local PENDING_PER_REPORTER = 30  -- one stranger can't fill the list with fake reports
 local PENDING_PER_REPORTER_TOTAL = 100 -- ... in all zones together
 local ANSWER_COOLDOWN = 300   -- seconds: a zone is answered at most once in this time
+-- (0.2.8 sync1) The send budget. Sven's debug log of 06.12.2026: four players answered zone questions one after
+-- another, a message every 1.2 s with about 8 nodes - up to 400 nodes a minute - while every receiver takes at most
+-- RATE_MAX_NODES from one player in RATE_WINDOW (RateOK): 179 of 290 node messages were refused there. Nothing on
+-- the sending side counted over more than one answer. Now what a receiver counts of us - an N message's nodes, a Q as
+-- QUERY_COST (OnQuery), channel and guild together (the receiver counts per player, and who is in the guild and in
+-- the channel hears both) - stays within SEND_BUDGET in any SEND_WINDOW seconds. The receiver's window is fixed, from
+-- its first message after the last one ran out, in whole seconds (61 s at the most); ours slides and is longer: it
+-- holds for any phase of the receiver's, and for a few seconds of the way. An answer takes at most ANSWER_BUDGET of
+-- it - the rest is the share of the own harvests (and questions): they never starve behind answers.
+-- (one table: the file's main chunk is at Lua's 200 locals)
+local Budget = {
+    limit = RATE_MAX_NODES - 10,  -- 140 (SEND_BUDGET)
+    window = RATE_WINDOW + 5,     -- 65 s, sliding (SEND_WINDOW)
+    share = 20,                   -- the harvests' (PUSH_SHARE): a harvest goes to channel and guild (2), a question costs 10 at each
+    query = 10,                   -- what a receiver counts for a Q (QUERY_COST, OnQuery)
+    -- (QUEUE_ANSWER_MAX, kept here since sync1 - one local fewer) answers to zone queries only while fewer than this wait
+    queueAnswers = 20,
+}
+Budget.answers = Budget.limit - Budget.share -- 120 (ANSWER_BUDGET)
 local QUEUE_MAX = 60          -- outgoing messages waiting at most (about a minute of sending)
-local QUEUE_ANSWER_MAX = 20   -- answers to zone queries only while fewer than this wait
 local MAX_ITEM_ID = 2 ^ 31 - 1
 local JOIN_DELAY = 8          -- seconds after login at the earliest (let General/Trade join first)
 local JOIN_LATEST = 30        -- (0.2.4 a16) seconds after login at the latest, General or not (see LoginJoin)
@@ -102,7 +120,10 @@ local answeredAt = {}         -- mapID -> time we last answered a query for it
 local heardQuery = {}         -- mapID -> time someone else asked for it in the channel
 local recv = { start = 0, count = 0, processed = 0 }
 local incomingRate = 0        -- smoothed messages per second
-local stats = { received = 0, imported = 0, dropped = 0, skippedKnown = 0, skippedBusy = 0, peers = {} }
+local stats = { received = 0, imported = 0, dropped = 0, skippedKnown = 0, skippedBusy = 0, peers = {},
+    -- (0.2.8 sync1, since login) answers not started for the send budget, answers shortened for it, turns a message
+    -- waited for it, and the most nodes the budget counted in one window
+    budgetNotStarted = 0, budgetShortened = 0, budgetWaited = 0, budgetPeak = 0 }
 local stress                  -- running stress test (fake data, nothing stored)
 local stays = {}              -- nodes with a healStay (self-healing, see SelfHeal), looked at while you move
 
@@ -238,6 +259,52 @@ end
 ---------------------------------------------------------------------------
 -- Sending
 ---------------------------------------------------------------------------
+-- (0.2.8 sync1) What a receiver counts of a message of ours (RateOK): an N message's nodes, a Q as QUERY_COST, nothing
+-- else (V, and the ways' messages under their own prefix)
+function Budget.Cost(text)
+    local kind = text:sub(1, 2)
+    if kind == "N:" then
+        local _, n = text:gsub(";", ";")
+        return n
+    end
+    return kind == "Q:" and Budget.query or 0
+end
+
+-- (0.2.8 sync1) The budget's book: what went out in the last SEND_WINDOW seconds ({ at, cost }, oldest first) and its
+-- sum. Looked at only when a message is to go and when an answer is to start - nothing per frame. `waiting`: a message
+-- waits for the budget (its debug line once, not every turn).
+Budget.book, Budget.sum, Budget.waiting = {}, 0, false
+function Budget.Spent(now)
+    local book = Budget.book
+    while book[1] and now - book[1].at >= Budget.window do
+        Budget.sum = Budget.sum - table.remove(book, 1).cost
+    end
+    return Budget.sum
+end
+function Budget.Spend(cost, now)
+    if cost <= 0 then return end
+    local book = Budget.book
+    book[#book + 1] = { at = now, cost = cost }
+    Budget.sum = Budget.Spent(now) + cost
+    if Budget.sum > stats.budgetPeak then stats.budgetPeak = Budget.sum end
+end
+-- whether a message may go now (a message the receivers do not count always may)
+function Budget.Fits(item, now)
+    return item.cost <= 0 or Budget.Spent(now) + item.cost <= Budget.limit
+end
+-- What an answer may still take now: ANSWER_BUDGET less what went out in the window and what waits to go - in the
+-- queue, and the packets an answer holds back (AnswerStops). The window only frees room while that goes out, and what
+-- comes after it (a harvest, a question) is behind it and has the share kept for it: an answer started within this
+-- goes out whole.
+function Budget.Room(now)
+    local committed = Budget.Spent(now)
+    for _, item in ipairs(queue) do committed = committed + item.cost end
+    for _, a in pairs(answering) do
+        for _, item in ipairs(a.held or {}) do committed = committed + item.cost end
+    end
+    return math.max(0, Budget.answers - committed)
+end
+
 local function Enqueue(text, target, answer)
     -- never more than about a minute of sending waits: a flood of work can't
     -- block our own harvest messages for long
@@ -245,7 +312,7 @@ local function Enqueue(text, target, answer)
         stats.dropped = stats.dropped + 1
         return false
     end
-    queue[#queue + 1] = { text = text, target = target, answer = answer, gen = channelGen }
+    queue[#queue + 1] = { text = text, target = target, answer = answer, gen = channelGen, cost = Budget.Cost(text) }
     return true
 end
 
@@ -496,11 +563,13 @@ local function Out(item, target)
     if item.target == "GUILD" then
         if IsInGuild() then
             ok, err = Send(PREFIX, item.text, "GUILD")
+            Budget.Spend(item.cost, GetTime()) -- (0.2.8 sync1: every attempt - one the game took may have arrived)
             -- (0.2.4 a16, Codex' check of a14) only a send the game took: a refused one or one that threw is no proof
             guildSent = SendOK(ok)
         end
     elseif target then
         ok, err = Send(PREFIX, item.text, "CHANNEL", target)
+        Budget.Spend(item.cost, GetTime())
     end
     -- (0.2.4 a14, Codex' check of a12, M1) a text that went to the guild is the proof for its echo there too: with the
     -- public channel off the own messages go to the guild only (the receiving lets only GathercraftSync and the guild
@@ -526,19 +595,41 @@ local function SendNext()
         -- (0.2.5 S4a-2) no node message waits: a ways message may go
         if not item then return SendWay() end
     until not (item.answer and AnswerStops(item.answer, item))
+    -- (0.2.8 sync1) a message the send budget has no room for now waits in front - nothing goes this turn (what waits
+    -- behind it is counted too, and the room comes back as the window moves on). Asked only for a message that is
+    -- really sent: one let go (the channel left) costs nothing. AnswerStops says nothing new for it next turn: a
+    -- packet it let go has no side effect.
+    local now = GetTime()
+    local function Wait(w)
+        stats.budgetWaited = stats.budgetWaited + 1
+        if not Budget.waiting then
+            Budget.waiting = true
+            Debug(("send budget: %d of %d nodes in the last %d s - waiting with %s"):format(Budget.Spent(now), Budget.limit, Budget.window, w.text:sub(1, 30)))
+        end
+    end
     -- (0.2.5 S4a-2) lastNodeAt: when a node message last left the queue, sent or let go - the ways keep 5 s from it
     -- (WAY_QUIET); one that waits for the channel's number has not left it (and no way goes meanwhile: the queue is
     -- not empty, and without the number SendWay sends nothing)
     if item.target == "GUILD" or not (channelID and channelID > 0) or item.gen ~= channelGen then
         -- (the guild's; a channel message after the channel was left: let go, as before - (0.2.4 a13) also when it was
         -- joined again since)
-        lastNodeAt = GetTime()
+        if item.target == "GUILD" and IsInGuild() and not Budget.Fits(item, now) then
+            table.insert(queue, 1, item)
+            return Wait(item)
+        end
+        Budget.waiting = false
+        lastNodeAt = now
         return Out(item)
     end
     -- (0.2.4 a10) in the channel: to the number it has right now
     local target = WayChannel()
     if target then
-        lastNodeAt = GetTime()
+        if not Budget.Fits(item, now) then
+            table.insert(queue, 1, item)
+            return Wait(item)
+        end
+        Budget.waiting = false
+        lastNodeAt = now
         return Out(item, target)
     end
     -- not known: nothing goes to the channel, the message waits in front; a guild message behind it goes in this
@@ -548,6 +639,9 @@ local function SendNext()
     while i <= #queue do
         local g = queue[i]
         if g.target == "GUILD" then
+            -- (0.2.8 sync1) not while the budget has no room for it: then nothing goes this turn
+            if IsInGuild() and not Budget.Fits(g, now) then return Wait(g) end
+            Budget.waiting = false
             table.remove(queue, i)
             if not (g.answer and AnswerStops(g.answer, g)) then
                 lastNodeAt = GetTime()
@@ -1198,7 +1292,8 @@ end
 -- node goes out with its next harvest. So the first packet of every answer
 -- has two nodes or more (two always fit in one message).
 local function WorthAnswering(ownCount, theirCount)
-    local sent = math.min(ownCount, RATE_MAX_NODES)
+    -- (0.2.8 sync1: an answer is never more than ANSWER_BUDGET - before, RATE_MAX_NODES)
+    local sent = math.min(ownCount, Budget.answers)
     local more = math.max(math.ceil(theirCount * ANSWER_MORE_SHARE), math.min(ANSWER_MORE_NODES, theirCount), ANSWER_MIN_NODES)
     return sent >= ANSWER_MIN_NODES and sent >= theirCount + more
 end
@@ -1214,7 +1309,7 @@ local function OnQuery(body, sender, distribution)
     if distribution ~= "GUILD" then heardQuery[mapID] = time() end
     if answering[mapID] then return end
     if time() - (answeredAt[mapID] or 0) < ANSWER_COOLDOWN then return end
-    if #queue >= QUEUE_ANSWER_MAX then return end
+    if #queue >= Budget.queueAnswers then return end
     local own = OwnNodes(mapID)
     -- Only answer if we can add something
     if not WorthAnswering(#own, theirCount) then return end
@@ -1229,12 +1324,29 @@ local function OnQuery(body, sender, distribution)
             if answering[mapID] == a then answering[mapID] = nil end
             return
         end
+        -- (0.2.8 sync1) the send budget: what it has room for now, with everything that waits to go. Not worth an
+        -- answer with that: none starts - quiet, and the zone's ANSWER_COOLDOWN is not taken (the next question for it
+        -- may be answered); others answer meanwhile (we are none of the first three).
+        local room = Budget.Room(GetTime())
+        if not WorthAnswering(math.min(#own, room), theirCount) then
+            stats.budgetNotStarted = stats.budgetNotStarted + 1
+            if answering[mapID] == a then answering[mapID] = nil end
+            Debug(("not answering zone %d: the send budget has room for %d nodes now (we know %d, they knew %d)"):format(mapID, room, #own, theirCount))
+            return
+        end
         answeredAt[mapID] = time()
-        -- others take at most RATE_MAX_NODES from one player a minute: send
-        -- the best known ones, no more
-        if #own > RATE_MAX_NODES then
+        -- others take at most RATE_MAX_NODES from one player a minute, and the budget leaves an answer at most
+        -- ANSWER_BUDGET (less what went or waits to go): send the best known ones, no more - a shorter answer, never
+        -- one cut off by the receivers. "Shortened" counts the answers the budget's use made smaller than a free
+        -- budget would have sent.
+        local most = math.min(room, Budget.answers)
+        if #own > most then
+            if room < Budget.answers then
+                stats.budgetShortened = stats.budgetShortened + 1
+                Debug(("answer to zone %d shortened to %d of %d nodes: the send budget"):format(mapID, most, #own))
+            end
             table.sort(own, function(x, y) return (x.count or 0) > (y.count or 0) end)
-            for i = #own, RATE_MAX_NODES + 1, -1 do own[i] = nil end
+            for i = #own, most + 1, -1 do own[i] = nil end
         end
         a.packets = SendNodes(mapID, own, { distribution == "GUILD" and "GUILD" or "CHANNEL" }, a)
         if a.packets == 0 and answering[mapID] == a then answering[mapID] = nil end
@@ -1656,6 +1768,10 @@ local function Status()
         c.repeats or 0, c.full or 0, HEARD_KEEP))
     print((L["  Not sent (already known): %d   Not sent (busy): %d   Dropped (budget): %d"]):format(
         stats.skippedKnown, stats.skippedBusy, stats.dropped))
+    -- (0.2.8 sync1) the send budget: the nodes the receivers count of us in the window now, the most since login, and
+    -- what it held back
+    print((L["  Send budget: %d of %d nodes in the last %d s, at most %d since login; answers not started for it: %d, shortened: %d; waited %d times"]):format(
+        Budget.Spent(GetTime()), Budget.limit, Budget.window, stats.budgetPeak, stats.budgetNotStarted, stats.budgetShortened, stats.budgetWaited))
     print((L["  Refused by the game when sending (since login): %d throttled, %d channel throttled, %d channel not valid"]):format(
         sendRefused.throttled, sendRefused.chanThrottled, sendRefused.badChannel))
     print((L["  Confirmations needed: %d (guild and friends count instantly)"]):format(CONFIRMATIONS))
@@ -2055,5 +2171,10 @@ ns.SyncCommand = Command
 ns.SyncSetAnnounce = SetAnnounce
 ns.SyncPerf = Perf
 ns.SyncStatsRef = stats -- (the tests: what the node budget let through and dropped)
+-- (0.2.8 sync1; the tests and tools/sync_stress.lua) the send budget: its numbers, what it counts now, and what it held back
+ns.SyncBudget = function()
+    return { budget = Budget.limit, window = Budget.window, answers = Budget.answers, spent = Budget.Spent(GetTime()), peak = stats.budgetPeak,
+        notStarted = stats.budgetNotStarted, shortened = stats.budgetShortened, waited = stats.budgetWaited }
+end
 -- (/gcr perf on: the event script above, measured while it is on)
 frame:SetScript("OnEvent", Wrap("Sync", frame:GetScript("OnEvent")))
