@@ -657,6 +657,24 @@ return function(part, H)
             View("a frame on the canvas")
             assert(not O.view.dots and Shown("route") == 5, "a frame on the canvas: the dots")
             Status("no pin, at or below the line: 1")
+            -- (0.2.8-linie5, Sven's play test of linie4: 92 such frames) shown ones, the ones taking the mouse and their
+            -- names counted apart - the line never takes a click (no mouse on the holder, the group frames, the pieces)
+            local button = CreateFrame("Button", nil, canvas)
+            button:SetFrameLevel(2008)
+            button:Show()
+            button:EnableMouse(true)
+            button.GetName = function() return "SomeAddonMapButton" end
+            foreign:Hide()
+            foreign:EnableMouse(false)
+            canvas.GetChildren = function()
+                local t = {}
+                for _, f in ipairs({ foreign, button, O.holder }) do t[#t + 1] = f end
+                return unpack(t)
+            end
+            View("a button on the canvas")
+            assert(not O.view.dots and Shown("route") == 5, "a button on the canvas: the dots")
+            Status("no pin, at or below the line: 2 (shown 1, taking the mouse 1: SomeAddonMapButton)", "the line takes no mouse")
+            assert(O.holder.__mouse == false and O.groups.route.frame.__mouse == false, "the line's frames take the mouse")
             canvas.GetChildren = nil
         ---------------------------------------------------------------------------------------------------------------
         elseif part == "prio" then
@@ -950,6 +968,35 @@ return function(part, H)
             Until(function() return O.groups.route.state == "done" end, 20, nil, "V2 probe")
             Frame()
             assert(Shown("route") == 5 and Dots("route") == 0, "V2 probe: " .. Shown("route") .. " pieces, " .. Dots("route") .. " dots")
+            -- (j) (0.2.8-linie5, Sven's play test of linie4: "frame sum max 2.109 ms", our step at most 1.505 ms) the head
+            -- handed after our step in its frame (Route.lua's head tick is a timer: it may come after the driver), 0.9 ms
+            -- each (our step stops at 1.2 ms: FREE), every 6th frame, while the route of 1,098 is built: the account within 2 ms in every frame with the
+            -- hand-over (Check after it); the status' frame sum sees a hand-over after the step, named by its parts
+            Reset()
+            env.cost.line = 0.012
+            local function HeadTake(f)
+                local c = env.cost.line
+                env.cost.line = 0.9 -- (the head's piece: 0.9 ms)
+                O.Take("head", Head(150 + f, 150, 400, 200))
+                env.cost.line = c
+            end
+            O.Take("route", Route(3, 9))
+            Until(function() return O.groups.route.state == "done" end, 10, nil, "takes start")
+            -- (the head ticks run before the route comes: what a hand-over costs is known)
+            for f = 1, 30 do Frame(nil, "takes warm " .. f, f % 6 == 0 and function() HeadTake(f) end or nil) end
+            stat.frameMax = 0
+            O.stats.frameMax = 0
+            O.Take("route", Route(1098, 21))
+            local done
+            for f = 1, 400 do
+                Frame(nil, "takes after the step " .. f, f % 6 == 0 and function() HeadTake(100 + f) end or nil)
+                if O.groups.route.state == "done" and Ret("route") == 0 then done = f break end
+            end
+            assert(done and Shown("route") == 1098, "takes after the step: the route not built (" .. Shown("route") .. ")")
+            assert(O.stats.frameMax >= stat.frameMax - 1e-9, ("takes after the step: the status' frame sum %.3f ms, the frames' %.3f ms"):format(O.stats.frameMax or 0, stat.frameMax))
+            Status("frame sum max", "hand-overs: route", "head", "check", "drawing", "widths")
+            note(("overlay groups: the head handed after our step (0.9 ms, every 6th frame) - the route of 1,098 in %d frames, frame max %.3f ms"):format(done, stat.frameMax))
+            env.cost.line = 0
         ---------------------------------------------------------------------------------------------------------------
         elseif part == "ways" then
             -- V2.2a, R4-M1, R5-M1 (a way unit is a canvas unit: map 1400, canvas 5000 x 3333; tolerance 1 at k_ref 1)
@@ -1524,6 +1571,12 @@ return function(part, H)
                 local n = UntilLine("the line")
                 assert(Shown("route") == 30 and Shown("head") == 1, ("the line: %d pieces of the route, %d of the head (want 30, 1)"):format(Shown("route"), Shown("head")))
                 assert(Mini() == ref.mini, "the minimap's dots: " .. Mini() .. ", want " .. ref.mini)
+                -- (0.2.8-linie5, Sven's play test of linie4: the long straight connections look strong) as the route's dots
+                -- of 0.2.7 (GetDot: alpha 0.9 for every connection, known way or not): every piece of the route at
+                -- ns.ROUTE_DOT_ALPHA; pale only the head without a way (from 40 yd) and the way's pale stretches
+                for _, o in ipairs(Visible("route")) do
+                    assert(o.__rgba[4] == ns.ROUTE_DOT_ALPHA and ns.ROUTE_DOT_ALPHA == 0.9, "a piece of the route not at the alpha of 0.2.7's dots: " .. tostring(o.__rgba[4]))
+                end
                 note(("overlay route: the line through Route.lua in %d frames (30 + 1 pieces), the minimap's %d dots as 0.2.7"):format(n, ref.mini))
 
                 -- 3. the hidden switch off: the dots of 0.2.7, the same number; on: the line again
@@ -1616,6 +1669,17 @@ return function(part, H)
             Said(function() slash("mapdiag line status") end, "OFF")
             slash("mapdiag line overlay on")
             assert(ns.db.routeOverlayOff == nil, "line overlay on: not cleared")
+            -- (0.2.8-linie5, Sven's play test of linie4: "group head: -, empty" while he saw the head) a way along your
+            -- paths takes the head's place (Route.lua's ClearStraight): the status says so
+            O.Take("route", Route(5))
+            O.Take("head", Head(200, 200, 600, 300))
+            Frames(2)
+            O.Clear("head")
+            O.Take("ways", Way({ { 0, 0 }, { 100, 0 } }, { pos = 0, seg = 1 }))
+            Frames(2)
+            Status("group head: -, empty", "the way along your paths is the head now (group ways)")
+            O.Clear("ways")
+            Status("group head: -, empty", "no head now")
         end
     end)
     if part == "time" then collectgarbage("restart") end
