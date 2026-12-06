@@ -36683,14 +36683,51 @@ step("Taint 0.2.8-linie5: nothing of Gathercraft writes into Blizzard's tables o
             "local s = 'WorldMapFrame.z = 3'", -- a string
             "hooksecurefunc(WorldMapFrame, 'AcquirePin', function() end)", -- the safe way
             "if a.b == c then end", -- a comparison
+            "_G['BINDING_NAME_' .. K] = 1", -- ours
+            "_G['Foo' .. x] = 1", -- _G with a key made
+            "rawset(WorldMapFrame, 'x', 1)", -- rawset
         }, "\n"),
     }
     local pf, pa = assert(loadfile(ROOT .. "/tools/taint_check.lua"))()("probe", function(p) return probe[p] end)
     local got = {}
     for _, f in ipairs(pf) do got[#got + 1] = f.line .. ":" .. f.rule end
-    local want = "3:call 4:call 5:field 6:field 7:alias 8:field 9:_G 10:script"
+    local want = "3:call 4:call 5:field 6:field 7:alias 8:field 9:_G 10:script 19:_G 20:rawset"
     assert(table.concat(got, " ") == want, "the check's own probe: " .. table.concat(got, " ") .. ", want " .. want)
     assert(#pa == 2, "the check's own probe: allowed " .. #pa)
+end)
+-- (0.2.8-linie5) The same at run time for the rest of Gathercraft: the game's frames the addon touches (the world map,
+-- the minimap, the tooltip, UIParent) watched (tools/taint_trace.lua) while a herb run goes on with the world map opened,
+-- changed, zoomed and closed, an item's tooltip shown and /gcr mapdiag status asked - no write of ours into them.
+step("Taint 0.2.8-linie5: the game's frames watched through a run with the world map - no write of Gathercraft", function()
+    local TT = assert(loadfile(ROOT .. "/tools/taint_trace.lua"))()
+    TT.Start(ROOT)
+    local ok, err = pcall(function()
+        for _, f in ipairs({ { WorldMapFrame, "WorldMapFrame" }, { Minimap, "Minimap" }, { GameTooltip, "GameTooltip" }, { UIParent, "UIParent" } }) do
+            TT.Watch(f[1], f[2])
+        end
+        slash("run herb")
+        advance(5)
+        WorldMapFrame:Show()
+        advance(5)
+        if WorldMapFrame.OnMapChanged then WorldMapFrame:OnMapChanged() end
+        if WorldMapFrame.OnCanvasScaleChanged then WorldMapFrame:OnCanvasScaleChanged() end
+        advance(30)
+        if GameTooltip.__scripts.OnTooltipSetItem then GameTooltip.__scripts.OnTooltipSetItem(GameTooltip) end
+        slash("mapdiag status")
+        WorldMapFrame:Hide()
+        advance(20)
+        slash("stop")
+        advance(2)
+        -- (the tracer sees what it is to see: a chunk with a path in the addon writes into the world map)
+        assert(loadstring("WorldMapFrame.gcTaintProbe = 1", "@" .. ROOT .. "/TaintProbe.lua"))()
+    end)
+    local list = TT.Stop()
+    WorldMapFrame.gcTaintProbe = nil
+    if not ok then error(err, 0) end
+    assert(#list >= 1 and list[#list].key == "gcTaintProbe" and list[#list].where:find("taintprobe.lua", 1, true),
+        "the tracer did not see the probe's write: " .. TT.Say(list))
+    table.remove(list)
+    assert(#list == 0, ("%d tainted writes into the game's frames: %s"):format(#list, TT.Say(list)))
 end)
 step("Long run (10 min) for leaks", function() slash("run herb") advance(600) slash("stop") end)
 step("Test mock: OnUpdate runs for the same frames in the same order as going over every frame (tools only)", function()

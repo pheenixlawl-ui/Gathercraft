@@ -11,6 +11,7 @@
 --   script SetScript on a global frame of the game (HookScript is the safe way)
 --   alias  a field set on a local that holds the game's map, its canvas, its manager, its pools or its scroll container
 --   _G     _G[...] = / _G.x = other than our own names (BINDING_*, SLASH_*, Gathercraft*)
+--   rawset rawset on a global of the game, _G, a Lua library or an alias (the same as a field set)
 -- Allowed, with the reason: SlashCmdList.GATHERCRAFT* (our slash command: only /gcr reads it), StaticPopupDialogs.
 -- GATHERCRAFT_* (our own popups: Blizzard reads that key only when we show it). Comments and strings are left out.
 -- Returns the findings { file, line, rule, text } and the allowed { file, line, why }.
@@ -130,7 +131,7 @@ return function(root, read)
                     if rest ~= "" and base then
                         local key = rest:match("^%.([%w_]+)") or rest:match("^%[[\"']([%w_]*)[\"']%]")
                         if base == "_G" then
-                            if not (key and Ours(key)) then Find(f, ln, "_G", target) end
+                            -- (below: _G[...] with any key)
                         elseif base == "SlashCmdList" and key and key:find("^GATHERCRAFT") then
                             allowed[#allowed + 1] = { file = f, line = ln, why = "SlashCmdList." .. key .. ": our slash command" }
                         elseif base == "StaticPopupDialogs" and key and key:find("^GATHERCRAFT_") then
@@ -142,6 +143,20 @@ return function(root, read)
                         elseif alias[base] then
                             Find(f, ln, "alias", target)
                         end
+                    end
+                end
+                -- _G: _G.x = / _G[<any key>] = - our names only (the key's first string: "BINDING_NAME_" .. x is ours)
+                for key in l:gmatch("%f[%w_]_G%s*%.%s*([%w_]+)%s*=%f[^=]") do
+                    if not Ours(key) then Find(f, ln, "_G", "_G." .. key) end
+                end
+                for inner in l:gmatch("%f[%w_]_G%s*(%b[])%s*=%f[^=]") do
+                    local key = inner:match("^%[%s*[\"']([%w_]*)[\"']")
+                    if not (key and Ours(key)) then Find(f, ln, "_G", "_G" .. inner) end
+                end
+                -- rawset on a global of the game (the same as a field set)
+                for base in l:gmatch("%f[%w_]rawset%s*%(%s*([%w_]+)%s*,") do
+                    if base == "_G" or LUALIB[base] or (base:find("^%u") and not locals[base] and not Ours(base)) or alias[base] then
+                        Find(f, ln, "rawset", base)
                     end
                 end
                 -- script
