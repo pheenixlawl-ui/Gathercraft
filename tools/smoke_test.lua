@@ -36638,12 +36638,57 @@ end)
 -- tools/overlay_test.lua a step - the level (V1.1-V1.3, V1.6, V1.8), the check of the pins (V1.4, V1.5, V1.7), the
 -- priority for new pins (V1.5a, R3-M1), the dear copy (R4-M2), the groups (V2.2-V2.6, V2.8), the way of S1 (V2.2a,
 -- R4-M1, R5-M1), the zoom and the shares (V4), the account and its times (V3), the status for Sven's play test.
-for _, part in ipairs({ "level", "scan", "prio", "copy", "groups", "ways", "zoom", "time", "route", "status" }) do
+-- (0.2.8-linie5) "taint": nothing of the map written by us (tools/taint_trace.lua), Sven's ADDON_ACTION_BLOCKED.
+for _, part in ipairs({ "level", "scan", "prio", "copy", "groups", "ways", "zoom", "time", "route", "status", "taint" }) do
     step("Overlay line 0.2.8: " .. part, function()
         assert(loadfile(ROOT .. "/tools/overlay_test.lua"))()(part, { ns = ns, methods = methods, newObject = newObject, slash = slash,
-            log = log, fire = fire, advance = advance, note = note })
+            log = log, fire = fire, advance = advance, note = note, root = ROOT })
     end)
 end
+-- (0.2.8-linie5, Sven's play test of linie4: ADDON_ACTION_BLOCKED, 'Gathercraft' tried to call the protected
+-- Button:SetPassThroughButtons() - QuestDataProvider:AddQuest -> AcquirePin ran tainted) Every Lua file of the TOC (not
+-- Libs/) without the known ways of taint: a writing method of the map or its manager called, a field of the game's
+-- globals or of the map's objects set, SetScript on a frame of the game, _G written with names not ours
+-- (tools/taint_check.lua). The run of the line through the watched map: "Overlay line 0.2.8: taint".
+step("Taint 0.2.8-linie5: nothing of Gathercraft writes into Blizzard's tables or calls a writing method of the map (every file of the TOC)", function()
+    local found, allowed, files = assert(loadfile(ROOT .. "/tools/taint_check.lua"))()(ROOT)
+    assert(#files > 50, "the TOC's files not found: " .. #files)
+    local out = {}
+    for _, f in ipairs(found) do out[#out + 1] = ("%s:%d %s %s"):format(f.file, f.line, f.rule, f.text) end
+    assert(#found == 0, #found .. " ways of taint: " .. table.concat(out, "; "))
+    local why = {}
+    for _, a in ipairs(allowed) do why[#why + 1] = ("%s:%d %s"):format(a.file, a.line, a.why) end
+    note(("taint: %d files of the TOC, no finding; allowed %d: %s"):format(#files, #allowed, table.concat(why, "; ")))
+    -- the check itself finds what it is to find (an addon of two files, in memory)
+    local probe = {
+        ["Gathercraft.toc"] = "## SavedVariables: GathercraftDB\nA.lua\n",
+        ["A.lua"] = table.concat({
+            "local _, ns = ...",
+            "local man = WorldMapFrame:GetPinFrameLevelsManager()",
+            "pcall(man.InsertFrameLevelAbove, man, 'X', 'Y')", -- call (pcall form)
+            "man:AddFrameLevel('X')", -- call
+            "WorldMapFrame.AcquirePin = function() end", -- field (a method replaced)
+            "if x then Minimap.y = 1 end", -- field in a line
+            "man.isDirty = true", -- alias
+            "math.huge2 = 1", -- field of a Lua library
+            "_G.SomethingOfTheGame = 1", -- _G
+            "GameTooltip:SetScript('OnShow', nil)", -- script
+            "SlashCmdList['GATHERCRAFT'] = function() end", -- allowed
+            "StaticPopupDialogs.GATHERCRAFT_X = {}", -- allowed
+            "GathercraftDB = GathercraftDB or {}", -- ours
+            "ns.x = 1 local t = {} t.y = 2 -- WorldMapFrame.z = 3", -- ours and a comment
+            "local s = 'WorldMapFrame.z = 3'", -- a string
+            "hooksecurefunc(WorldMapFrame, 'AcquirePin', function() end)", -- the safe way
+            "if a.b == c then end", -- a comparison
+        }, "\n"),
+    }
+    local pf, pa = assert(loadfile(ROOT .. "/tools/taint_check.lua"))()("probe", function(p) return probe[p] end)
+    local got = {}
+    for _, f in ipairs(pf) do got[#got + 1] = f.line .. ":" .. f.rule end
+    local want = "3:call 4:call 5:field 6:field 7:alias 8:field 9:_G 10:script"
+    assert(table.concat(got, " ") == want, "the check's own probe: " .. table.concat(got, " ") .. ", want " .. want)
+    assert(#pa == 2, "the check's own probe: allowed " .. #pa)
+end)
 step("Long run (10 min) for leaks", function() slash("run herb") advance(600) slash("stop") end)
 step("Test mock: OnUpdate runs for the same frames in the same order as going over every frame (tools only)", function()
     -- The mock's advance() goes over the frames that have an OnUpdate only

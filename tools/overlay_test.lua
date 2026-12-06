@@ -1680,6 +1680,82 @@ return function(part, H)
             Status("group head: -, empty", "the way along your paths is the head now (group ways)")
             O.Clear("ways")
             Status("group head: -, empty", "no head now")
+        ---------------------------------------------------------------------------------------------------------------
+        elseif part == "taint" then
+            -- (0.2.8-linie5, Sven's play test of linie4: ADDON_ACTION_BLOCKED, 'Gathercraft' called the protected
+            -- Button:SetPassThroughButtons() - ToggleWorldMap -> RefreshAllDataProviders -> QuestDataProvider:AddQuest ->
+            -- AcquirePin -> CheckMouseButtonPassthrough) Nothing of the map tainted by us: the map, its canvas, its scroll
+            -- container, the manager of pin levels and each definition, the pools and their pins watched
+            -- (tools/taint_trace.lua) through a whole evening of the line - the login, a view, the three groups, a new
+            -- quest pin (Blizzard's AcquirePin, our hook after it), the zoom, a change of the map and back, the levels
+            -- applied again, the status, the hidden switch off and on, the probe's layer (way A and B), the map closed.
+            -- No write of ours, and none of Blizzard's code while ours is on the stack (a method of the manager we call).
+            local TT = assert(loadfile(H.root .. "/tools/taint_trace.lua"))()
+            env.man = Manager(FOREVER)
+            W.pinPools = {}
+            for t, tpl in pairs(SURFACE_TYPES) do W:AcquirePin(tpl, t) end
+            for i = 1, 6 do W:AcquirePin("HereBeDragonsPinsTemplate", "PIN_FRAME_LEVEL_HBD") end
+            for i = 1, 3 do W:AcquirePin("QuestPinTemplate", "PIN_FRAME_LEVEL_QUEST_PIN").__mouse = true end
+            local before, nDefs = {}, 0
+            for t, d in pairs(env.man.definitions) do before[t] = d.startLevel nDefs = nDefs + 1 end
+            TT.Start(H.root)
+            local okT, errT = pcall(function()
+                TT.Watch(env.man, "manager")
+                TT.WatchNew(env.man.definitions, "manager.definitions")
+                for t, d in pairs(env.man.definitions) do TT.Watch(d, "definitions." .. t) end
+                TT.Watch(W, "WorldMapFrame")
+                TT.Watch(canvas, "canvas")
+                TT.Watch(W.ScrollContainer, "ScrollContainer")
+                TT.WatchNew(W.pinPools, "pinPools")
+                for tpl, pool in pairs(W.pinPools) do
+                    TT.Watch(pool, "pool " .. tpl)
+                    for pin in pairs(pool.act) do TT.Watch(pin, "pin " .. tpl) end
+                end
+                fire("PLAYER_LOGIN")
+                ns.MapLineLevel(W)
+                O.Take("route", Route(40))
+                O.Take("head", Head(200, 200, 600, 300))
+                Frames(4, nil, "taint: the line")
+                O.Clear("head")
+                O.Take("ways", Way({ { 0, 0 }, { 100, 0 }, { 200, 50 } }, { pos = 0, seg = 1 }))
+                Frames(4, nil, "taint: the way")
+                -- Blizzard's QuestDataProvider: a new quest pin (our hook on AcquirePin runs after it)
+                local q = W:AcquirePin("QuestPinTemplate", "PIN_FRAME_LEVEL_QUEST_PIN")
+                TT.Watch(q, "pin QuestPinTemplate (new)")
+                Frames(3, nil, "taint: a new quest pin")
+                env.scale = 1.5
+                W:OnCanvasScaleChanged()
+                Frames(3, nil, "taint: zoomed")
+                env.map = 1401
+                W:OnMapChanged()
+                Frames(3, nil, "taint: another map")
+                env.map = 1400
+                W:OnMapChanged()
+                Frames(3, nil, "taint: back")
+                W:ReapplyPinFrameLevels()
+                Frames(3, nil, "taint: levels applied again")
+                slash("mapdiag line status")
+                slash("mapdiag line overlay off")
+                Frames(2, nil, "taint: off")
+                slash("mapdiag line overlay on")
+                O.EnsureView()
+                Frames(3, nil, "taint: on")
+                slash("mapdiag line layer")
+                slash("mapdiag line layer b")
+                slash("mapdiag line off")
+                Close()
+            end)
+            local list = TT.Stop()
+            env.scale = 1
+            if not okT then error(errT, 0) end
+            assert(#list == 0, ("%d tainted writes into the map: %s"):format(#list, TT.Say(list)))
+            local n = 0
+            for t, d in pairs(env.man.definitions) do
+                n = n + 1
+                assert(before[t] == d.startLevel, ("the definition %s moved: %s -> %s"):format(t, tostring(before[t]), tostring(d.startLevel)))
+            end
+            assert(n == nDefs and not env.man.definitions[O.TYPE] and env.man.inserts == 0, "a type registered with the map's manager")
+            note(("overlay taint: the map, canvas, scroll container, manager (%d definitions), %d pools and their pins watched - no write of ours"):format(nDefs, (function() local c = 0 for _ in pairs(W.pinPools) do c = c + 1 end return c end)()))
         end
     end)
     if part == "time" then collectgarbage("restart") end
