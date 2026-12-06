@@ -14253,7 +14253,7 @@ step("Sync 0.2.8 sync1: the send budget - at most 140 counted nodes in any 65 s,
     -- node messages were refused ("rate limit hit"). Nothing counted over more than one answer. Now one budget for
     -- what the receivers count of us (N: its nodes, Q: 10; channel and guild together): 140 in any 65 s, an answer at
     -- most 120 of it - the rest is the harvests'. Checked on what really went out (the mock's send, with its time).
-    local saved = { enabled = ns.db.sync.enabled, debug = ns.Debug, send = C_ChatInfo.SendAddonMessage, random = math.random }
+    local saved = { enabled = ns.db.sync.enabled, debug = ns.Debug, send = C_ChatInfo.SendAddonMessage, random = math.random, clock = GetTime }
     slash("sync on")
     advance(700) -- (nothing of an earlier step is still on its way, nor in the budget's window)
     -- (every answer waits the shortest time, 2 s: the times below are the budget's, not the dice's)
@@ -14394,8 +14394,25 @@ step("Sync 0.2.8 sync1: the send budget - at most 140 counted nodes in any 65 s,
         local shown = false
         for i = mark + 1, #log do if log[i] == want then shown = true end end
         assert(shown, "/gcr sync does not show the line: " .. want)
+        -- 7. a clock that goes back (some steps here move GetTime and set it back; the game's never goes back): what was
+        -- booked "later than now" is let go - the budget is never held full by it (the full runs of e386e97: the ways'
+        -- sending stood still behind a harvest that waited). Only sending here: the clock stands 200 s ahead while 75
+        -- harvests go to channel and guild - 140 booked at that one moment, the rest waits - then it is set back.
+        local ahead = NOW + 200
+        GetTime = function() return ahead end
+        for _ = 1, 3 do
+            for _ = 1, 25 do Harvest() end
+            advance(60)
+        end
+        local full = ns.SyncBudget().spent
+        GetTime = saved.clock
+        assert(full == 140, "test setup: the budget ahead counts " .. full .. ", not 140")
+        Harvest()
+        advance(20) -- (behind the ten that waited: twelve messages)
+        assert(Pushed(harvests[#harvests]), "after the clock went back the budget held a harvest: " .. ns.SyncBudget().spent .. " counted")
+        advance(300) -- (the clock past the moment ahead: whatever else noted it is behind it again)
     end)
-    C_ChatInfo.SendAddonMessage, ns.Debug, math.random = saved.send, saved.debug, saved.random
+    C_ChatInfo.SendAddonMessage, ns.Debug, math.random, GetTime = saved.send, saved.debug, saved.random, saved.clock
     for _, mapID in ipairs(zones) do ns.db.nodes[mapID] = nil end
     ns.NotifyNodesChanged()
     if not saved.enabled then slash("sync off") end
