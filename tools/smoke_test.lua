@@ -36764,13 +36764,17 @@ step("Route line 0.2.8-linie6: thin and thick line in the style switcher, saved 
     local de = assert(io.open(ROOT .. "/Locales/deDE.lua")):read("*a")
     assert(de:find('["Thin line"] = "Dünne Linie"', 1, true) and de:find('["Thick line"] = "Dicke Linie"', 1, true), "deDE: not Dünne/Dicke Linie")
     local keep = { style = ns.db.routeLineStyle, width = ns.db.routeLineWidth, section = ns.db.optionsSection,
-        shown = GathercraftOptions and GathercraftOptions:IsShown() }
+        shown = GathercraftOptions and GathercraftOptions:IsShown(), main = GathercraftMain and GathercraftMain:IsShown() }
     local ok, err = pcall(function()
         ns.db.routeLineStyle, ns.db.routeLineWidth = nil, nil
         assert(ns.RouteLineStyle().code == "line", "the standard is not the line")
         -- the switcher on Options > Farm runs (its route line): "<" [style] ">"
+        -- (/gcr options toggles: the window already open on its options - an earlier step left it so - it closes;
+        -- then once more)
         slash("options") advance(1)
-        ns.ShowOptionsSection("runs")
+        if GathercraftMain and not GathercraftMain:IsShown() then slash("options") advance(1) end
+        -- (the page of Farm runs shown and refreshed: its switcher says the standard set just now)
+        ns.OpenOptionsAt("runs")
         -- (the one on the page shown: a page built anew - another language chosen in an earlier step - leaves its old
         -- switcher in the mock's list of frames)
         local text, minus, plus, found = nil, nil, nil, 0
@@ -36826,6 +36830,8 @@ step("Route line 0.2.8-linie6: thin and thick line in the style switcher, saved 
         ns.StopRun(true)
     end)
     if GathercraftOptions and not keep.shown and GathercraftOptions:IsShown() then GathercraftOptions:Hide() end
+    if GathercraftMain and not keep.main and GathercraftMain:IsShown() then ns.HideMain() end
+    if ns.ShowOptionsSection then ns.ShowOptionsSection(keep.section) end
     ns.db.routeLineStyle, ns.db.routeLineWidth, ns.db.optionsSection = keep.style, keep.width, keep.section
     if ns.RedrawRouteLine then ns.RedrawRouteLine() end
     if not ok then error(err, 0) end
