@@ -4001,7 +4001,7 @@ return function(part, env)
                 ns.PathsGrid = function(zone) if zone >= 1434 and zone <= 1473 then return 512, 64 end return grid(zone) end
                 local keepClock, keepTime, keepWork, keepLook = S.clock, GetTime, R.Work, S.Look
                 local ok, err = pcall(function()
-                    local frameT, cut
+                    local frameT, cut, watch, heavy
                     -- the store as Codex had it, your ways cleared; then the game's clock and the work frame's are the model's
                     local function cleared()
                         GetTime, S.clock, R.Work, S.Look = keepTime, keepClock, keepWork, keepLook
@@ -4029,7 +4029,10 @@ return function(part, env)
                         local clock = 0
                         S.clock = function() return clock end
                         R.Work = function(budget)
+                            -- (cases 5 and 6: the test's own account of the time, before and after each bite)
+                            if watch then watch(true) end
                             local used = keepWork(budget)
+                            if watch then watch(false) end
                             clock = clock + used * 0.00035 + 0.002
                             -- (case 4: the frame ends after the bite that brought the state to pause in)
                             if cut and cut() then clock = clock + 1 end
@@ -4038,6 +4041,8 @@ return function(part, env)
                         S.Look = function(most)
                             local n = keepLook(most)
                             clock = clock + n * 0.02
+                            -- (cases 5 and 6: a dear look - the frame's time is gone, no bite of the work after it)
+                            if heavy and n > 0 then clock = clock + 1 end
                             return n
                         end
                     end
@@ -4164,6 +4169,211 @@ return function(part, env)
                     end
                     paused("a. the pause before the first waits", false)
                     paused("b. the pause while the first waits", true)
+                    -- 5./6. (0.2.8-geteilt5, Codex' R4-H1 of 05.12.2026; Sven 06.12.2026) The time model of the buffer, told
+                    -- by the test on its own: a message's age is the time since the frame it came in, less the credited
+                    -- time since then. Credited is only the span from one bite of the message being taken in, while it
+                    -- waits for the order, to its next bite, when that comes within 1 s; a message gets the part of each
+                    -- such span after it came. The account here watches the bites (R.Work) and the buffer from outside:
+                    -- the spans, each message's time of coming and of its look, and what the look gave.
+                    local function account()
+                        local o = { spans = {}, list = {}, head = 1, waitAt = nil }
+                        local before
+                        function o.heard(text, who)
+                            heard(text, who)
+                            o.list[#o.list + 1] = { who = who, at = GetTime(), during = R.Job() ~= nil and R.Holding() }
+                        end
+                        function o.age(m, now)
+                            local c = 0
+                            for _, s in ipairs(o.spans) do
+                                local a, b = math.max(s[1], m.at), math.min(s[2], now)
+                                if b > a then c = c + b - a end
+                            end
+                            return now - m.at - c, c
+                        end
+                        o.watch = function(pre)
+                            local now = GetTime()
+                            if pre then
+                                if o.waitAt and now - o.waitAt > 0 and now - o.waitAt <= 1 then
+                                    o.spans[#o.spans + 1] = { o.waitAt, now }
+                                end
+                                before = { waiting = R.Waiting(), old = R.dropped.old or 0 }
+                                return
+                            end
+                            o.waitAt = (R.Job() ~= nil and R.Holding()) and now or nil
+                            if R.Waiting() < before.waiting then
+                                local m = o.list[o.head]
+                                o.head = o.head + 1
+                                m.look = now
+                                m.age, m.credit = o.age(m, now)
+                                if (R.dropped.old or 0) > before.old then
+                                    m.got = "old"
+                                elseif R.Job() and R.Job().id == id(m.who) then
+                                    m.got = "kept"
+                                else
+                                    m.got = "?"
+                                end
+                            end
+                        end
+                        return o
+                    end
+                    -- 5. Codex' R4-H1: the first W (one step) waits for the order; d s after that bite the second (240 new
+                    -- steps) comes in a frame whose look takes all its time (no bite after it); then P s without a frame;
+                    -- then frames, 20 a second, until all is done. Codex' rows: 0.20 s + 29.90 s and 0.10 s + 29.95 s
+                    -- (stored: the time since it came, less the work since, is under 30 s), 0 + 29.90 s (the control),
+                    -- 0.20 s + 31.00 s (too old). The second's 240 pieces are read back with its sender's code.
+                    local function late(name, d, P, want)
+                        cleared()
+                        local o = account()
+                        watch = o.watch
+                        local zero = drops()
+                        o.heard(row(1434, 0, 62, 1), "LateOne-Forever")
+                        cut = function() return R.Job() ~= nil and R.Holding() end
+                        local guard = 0
+                        repeat
+                            frameT = frameT + 0.05
+                            S.Frame()
+                            guard = guard + 1
+                            assert(guard < 6000, name .. ": test setup: the first never waited")
+                        until cut()
+                        cut = nil
+                        frameT = frameT + d
+                        heavy = true
+                        o.heard(row(1437, 0, 63, 240), "LateTwo-Forever")
+                        S.Frame()
+                        heavy = false
+                        assert(R.Job() and R.Job().id == id("LateOne-Forever") and R.Waiting() == 1 and R.Holding(),
+                            name .. ": test setup: the second waits, the first waits for the order")
+                        frameT = frameT + P
+                        guard = 0
+                        repeat
+                            frameT = frameT + 0.05
+                            S.Frame()
+                            guard = guard + 1
+                            assert(guard < 6000, name .. ": the two messages are not done")
+                        until R.Job() == nil and R.Waiting() == 0
+                        watch = nil
+                        local mine = 0
+                        for i = 0, 239 do
+                            local p = R.Read(1437, key(i, 63, 5))
+                            if p then
+                                for _, c in ipairs(p.ids) do if c == id("LateTwo-Forever") then mine = mine + 1 end end
+                            end
+                        end
+                        local m = o.list[2]
+                        note("MEASURE geteilt5 late:", ("%s: at its look %.2f s since it came, %.2f s of it credited: age %.2f s - %d of 240 stored, dropped: %s"):format(
+                            name, m.look - m.at, m.credit, m.age, mine, dropped(zero) == "" and "nothing" or dropped(zero)))
+                        assert((m.age < 30) == (want == "stored"), ("%s: test setup: the account's age %.3f s does not fit the case"):format(name, m.age))
+                        if want == "stored" then
+                            assert(mine == 240 and dropped(zero) == "", ("%s: its age %.2f s is under 30 s - %d of 240 stored, dropped: %s"):format(
+                                name, m.age, mine, dropped(zero)))
+                        else
+                            assert(mine == 0 and dropped(zero) == "old 1", ("%s: its age %.2f s is over 30 s - %d of 240 stored, dropped: %s"):format(
+                                name, m.age, mine, dropped(zero)))
+                        end
+                    end
+                    -- (the frame after the pause: 0.05 s more, not credited - b. so 29.92 s, not Codex' 29.95 s)
+                    local red = {}
+                    for _, c in ipairs({
+                        { "a. 0.20 s after the bite, 29.90 s without a frame", 0.2, 29.9, "stored" },
+                        { "b. 0.10 s after the bite, 29.92 s without a frame", 0.1, 29.92, "stored" },
+                        { "c. at the bite, 29.90 s without a frame (control)", 0, 29.9, "stored" },
+                        { "d. 0.20 s after the bite, 31.00 s without a frame", 0.2, 31, "old" },
+                    }) do
+                        local ok5, err5 = pcall(late, c[1], c[2], c[3], c[4])
+                        watch, heavy, cut = nil, false, nil
+                        if not ok5 then red[#red + 1] = tostring(err5):gsub("^.-:%d+: ", "") end
+                    end
+                    -- 6. Random runs, fixed seeds: 3 to 8 messages (one step, or 1 to 240 new steps; each of another sender)
+                    -- come at random frames - close together, spread, or far apart (some after the order is made). The
+                    -- frames: mostly 16-50 ms apart, seldom 50 ms to 1.5 s (around the 1 s), more seldom a pause of 1.5 to
+                    -- 31.5 s. Where a message comes: the frame before it often a hitch (0.1-1 s), its look often takes the
+                    -- frame's whole time, and after it often a pause near the 30 s (29-30.5 s) or of 1.5-20 s. The first
+                    -- message makes the order; the others come before, while and after it is made. The rule, message by
+                    -- message, at its look: an age by the account under 30 s is never too old (so never one that came less
+                    -- than 30 s ago); an age over 30 s is too old.
+                    local SEEDS = 500
+                    local sum = { msgs = 0, kept = 0, old = 0, credited = 0, near = 0, saved = 0, young = 0, during = 0 }
+                    local bad = {}
+                    for s = 1, SEEDS do
+                        local x = s * 7919 + 13
+                        local function r(n)
+                            x = (x * 1103515245 + 12345) % 2147483648
+                            return floor(x / 65536) % n
+                        end
+                        local function span(lo, hi) return (lo + r(hi - lo + 1)) / 1000 end -- (ms to s)
+                        cleared()
+                        local o = account()
+                        watch = o.watch
+                        local zero = drops()
+                        local n = 3 + r(6)
+                        local spread = ({ 10, 60, 250 })[1 + r(3)]
+                        local sent, frames, nextAt, after = 0, 0, 1, false
+                        while true do
+                            frames = frames + 1
+                            assert(frames < 60000, ("random seed %d: not done after 60,000 frames"):format(s))
+                            local arrive = sent < n and frames >= nextAt
+                            local g = r(100)
+                            if after then
+                                -- (the frame after a message came)
+                                if g < 25 then frameT = frameT + span(29000, 30500)
+                                elseif g < 33 then frameT = frameT + span(1500, 20000)
+                                else frameT = frameT + span(16, 50) end
+                            elseif arrive and g < 50 then
+                                frameT = frameT + span(100, 1000)
+                            elseif g < 95 or r(10) > 0 then
+                                frameT = frameT + span(16, 50)
+                            elseif g < 99 then
+                                frameT = frameT + span(50, 1500)
+                            else
+                                frameT = frameT + span(1500, 31500)
+                            end
+                            heavy = r(100) < (arrive and 60 or 3)
+                            after = false
+                            if arrive then
+                                sent, after = sent + 1, true
+                                nextAt = frames + 1 + r(spread)
+                                local steps = r(2) == 0 and 1 or 1 + r(240)
+                                o.heard(row(ZONES[1 + r(#ZONES)], 0, 10 + sent, steps), ("Rand%03dx%d-Forever"):format(s, sent))
+                            end
+                            S.Frame()
+                            heavy = false
+                            if sent == n and R.Job() == nil and R.Waiting() == 0 and queued() == 0 then break end
+                        end
+                        watch = nil
+                        local d = dropped(zero)
+                        -- (only too old: else the account's order of the looks is not the buffer's)
+                        assert(d == "" or d:match("^old %d+$"), ("random seed %d: dropped %s"):format(s, d))
+                        for j, m in ipairs(o.list) do
+                            sum.msgs = sum.msgs + 1
+                            local why
+                            if not m.got or m.got == "?" then
+                                why = "its look not seen"
+                            elseif m.age > 30 + 1e-6 and m.got ~= "old" then
+                                why = "over 30 s and taken in"
+                            elseif m.age < 30 - 1e-6 and m.got ~= "kept" then
+                                why = "under 30 s and too old"
+                            end
+                            if why then
+                                bad[#bad + 1] = ("seed %d message %d: %s - %.2f s since it came, %.2f s credited, age %.3f s"):format(
+                                    s, j, why, (m.look or 0) - m.at, m.credit or 0, m.age or -1)
+                            end
+                            if m.got == "kept" then sum.kept = sum.kept + 1 elseif m.got == "old" then sum.old = sum.old + 1 end
+                            if m.look and m.look - m.at < 30 then sum.young = sum.young + 1 end
+                            if (m.credit or 0) > 0 then sum.credited = sum.credited + 1 end
+                            if m.age and math.abs(m.age - 30) < 1 then sum.near = sum.near + 1 end
+                            if m.got == "kept" and m.look - m.at > 30 then sum.saved = sum.saved + 1 end
+                            if m.during then sum.during = sum.during + 1 end
+                        end
+                    end
+                    note("MEASURE geteilt5 random:", ("%d seeds, %d messages: %d taken in, %d too old, %d against the rule"):format(SEEDS, sum.msgs, sum.kept, sum.old, #bad))
+                    note("MEASURE geteilt5 random:", ("%d came while the work waited for the order, %d had credited time"):format(sum.during, sum.credited))
+                    note("MEASURE geteilt5 random:", ("%d looked at under 30 s after they came, %d taken in over 30 s after"):format(sum.young, sum.saved))
+                    note("MEASURE geteilt5 random:", ("%d within 1 s of the 30 s"):format(sum.near))
+                    if #bad > 0 then
+                        red[#red + 1] = ("random runs: %d of %d messages against the rule - %s"):format(#bad, sum.msgs, table.concat(bad, "; ", 1, math.min(#bad, 4)))
+                    end
+                    assert(#red == 0, table.concat(red, " || "))
+                    assert(sum.old > 0 and sum.saved > 0 and sum.near > 0, "test setup: the random runs did not reach the cases (too old, taken in by credited time, near 30 s)")
                 end)
                 S.clock, GetTime, R.Work, S.Look = keepClock, keepTime, keepWork, keepLook
                 ns.PathsGrid = grid
