@@ -467,7 +467,7 @@ return function(part, H)
 
         ---------------------------------------------------------------------------------------------------------------
         if part == "level" then
-            -- V1.1/V1.2 ((0.2.8-linie5, Sven's ADDON_ACTION_BLOCKED) read right above the highlight, nothing written to the
+            -- V1.1/V1.2 ((0.2.8-linie6, Sven's ADDON_ACTION_BLOCKED) read right above the highlight, nothing written to the
             -- map's manager - no type of ours, no method of it called); each case apart, its own words; V1.3 nothing at the
             -- login; V1.6 the holder and every group frame at L, L_draw read back; V1.8 no mouse
             local function Case(m, want, what)
@@ -652,7 +652,7 @@ return function(part, H)
             local n = Until(function() return O.view.dots end, 90, nil, "the level by hand")
             assert(n <= 62, "the level set by hand found after " .. n .. " frames")
             pin:ApplyFrameLevel()
-            -- ((0.2.8-linie5) the level read, no type of ours: the type that begins right above the highlight (Forever:
+            -- ((0.2.8-linie6) the level read, no type of ours: the type that begins right above the highlight (Forever:
             -- 2010) is level with the line) a pin of it - here a dungeon entrance - is a tie: the dots, also when the map
             -- places it anew; gone, the line with the next view
             env.man = Manager(FOREVER)
@@ -1717,7 +1717,7 @@ return function(part, H)
             Status("group head: -, empty", "no head now")
         ---------------------------------------------------------------------------------------------------------------
         elseif part == "taint" then
-            -- (0.2.8-linie5, Sven's play test of linie4: ADDON_ACTION_BLOCKED, 'Gathercraft' called the protected
+            -- (0.2.8-linie6, Sven's play test of linie4: ADDON_ACTION_BLOCKED, 'Gathercraft' called the protected
             -- Button:SetPassThroughButtons() - ToggleWorldMap -> RefreshAllDataProviders -> QuestDataProvider:AddQuest ->
             -- AcquirePin -> CheckMouseButtonPassthrough) Nothing of the map tainted by us: the map, its canvas, its scroll
             -- container, the manager of pin levels and each definition, the pools and their pins watched

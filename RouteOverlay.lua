@@ -7,7 +7,7 @@ local Wrap = ns.PerfWrap or function(_, fn) return fn end -- (/gcr perf on, Perf
 -- Weltkarte", Fassung 1.5 (02-Uebergabe/2026-12-05_claude-code_konzept_overlay-linie_fassung1-5.md, Codex round 6:
 -- Freigabe ja); the V-numbers below are its sections.
 --   V1 the level: right above the map's highlight (above every surface, below every symbol) - read from the map's
---      manager of pin levels, nothing written to it ((0.2.8-linie5) a type of our own there tainted Blizzard's pins:
+--      manager of pin levels, nothing written to it ((0.2.8-linie6) a type of our own there tainted Blizzard's pins:
 --      ADDON_ACTION_BLOCKED); every active pin of the map's pools outside the list of surfaces is looked at - one too
 --      low (or level with the line) puts the whole view on the dots of 0.2.7.
 --   V2 three groups (head, ways, route), each on a frame of its own, with its own serial: a late drawing job writes
@@ -22,7 +22,7 @@ local O = { groups = {}, ORDER = { "head", "ways", "route" } }
 ns.RouteOverlay = O
 local HBD = LibStub and LibStub("HereBeDragons-2.0", true)
 
--- (O.TYPE: the name of the type linie1-linie4 registered; since linie5 never registered - kept to say whether someone
+-- (O.TYPE: the name of the type linie1-linie5 registered; since linie6 never registered - kept to say whether someone
 -- else has it)
 O.TYPE, O.ANCHOR = "PIN_FRAME_LEVEL_GATHERCRAFT_LINE", "PIN_FRAME_LEVEL_MAP_HIGHLIGHT"
 -- V1.4: the known surfaces (lie below the line by design); every other template is a symbol
@@ -57,8 +57,8 @@ local function Manager(map)
     return nil
 end
 -- gives the level (or nil), the case, the manager.
--- ((0.2.8-linie5, Sven's play test of linie4: ADDON_ACTION_BLOCKED 'Button:SetPassThroughButtons()' at the opening of the
--- map) Read only. InsertFrameLevelAbove (linie1-linie4) ran Blizzard's AddDefinition from our code: it wrote the
+-- ((0.2.8-linie6, Sven's play test of linie4: ADDON_ACTION_BLOCKED 'Button:SetPassThroughButtons()' at the opening of the
+-- map) Read only. InsertFrameLevelAbove (linie1-linie5) ran Blizzard's AddDefinition from our code: it wrote the
 -- startLevel of every type above the highlight (the quest pins' among them), maxLevel and the new type - all tainted.
 -- Every pin of those types that Blizzard placed then (ApplyFrameLevel -> GetValidFrameLevel reads startLevel) ran
 -- tainted, and AcquirePin's protected SetPassThroughButtons was blocked. Now: the highlight's definition read (its
@@ -1384,7 +1384,7 @@ ev:RegisterEvent("UI_SCALE_CHANGED")
 ev:RegisterEvent("DISPLAY_SIZE_CHANGED")
 ev:SetScript("OnEvent", function(_, event)
     if event == "PLAYER_LOGIN" then
-        -- ((0.2.8-linie5) nothing at the login any more: the level is read when a view begins - nothing to register)
+        -- ((0.2.8-linie6) nothing at the login any more: the level is read when a view begins - nothing to register)
     elseif view and view.ready and not view.dots then
         -- another scale of the UI: k_ref anew; a group whose error no longer fits is drawn anew (V4.3)
         view.kref = math.max(KRef(), view.kref or 0)
@@ -1406,8 +1406,8 @@ function O.StatusLines()
     if not l and man then l, case = ns.MapLineLevel(WorldMapFrame) end
     Add(("overlay line: %s; level %s (%s), drawn at %s, strata %s; anchor %s"):format(Disabled() and "OFF (db.routeOverlayOff: the dots of 0.2.7)" or "on",
         tostring(l or "-"), tostring(case and (CASES[case] or case) or "not asked yet"), tostring(Ldraw or "-"), tostring(strata or "-"), O.ANCHOR))
-    -- ((0.2.8-linie5) the map's types on the line's level: their pins would be level with it (the dots); a type of our
-    -- name left by linie1-linie4 is gone after a /reload)
+    -- ((0.2.8-linie6) the map's types on the line's level: their pins would be level with it (the dots); a type of our
+    -- name left by linie1-linie5 is gone after a /reload)
     if man and l then
         local at = O.TypesAt(man, Ldraw or l)
         local defs = type(man.definitions) == "table" and man.definitions or {}

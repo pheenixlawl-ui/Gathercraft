@@ -1,4 +1,4 @@
--- (0.2.8-linie5, Sven's play test of linie4: ADDON_ACTION_BLOCKED, 'Gathercraft' called the protected
+-- (0.2.8-linie6, Sven's play test of linie4: ADDON_ACTION_BLOCKED, 'Gathercraft' called the protected
 -- Button:SetPassThroughButtons() when the world map opened) A static check of every Lua file of the addon (the TOC's,
 -- not Libs/) for the ways an addon taints Blizzard's code:
 --   call   a Blizzard method that writes Blizzard's own state, called from our code (it runs tainted, every value it

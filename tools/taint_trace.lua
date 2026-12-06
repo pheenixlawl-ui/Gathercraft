@@ -1,4 +1,4 @@
--- (0.2.8-linie5, Sven's play test of linie4: ADDON_ACTION_BLOCKED 'Button:SetPassThroughButtons()' when the world map
+-- (0.2.8-linie6, Sven's play test of linie4: ADDON_ACTION_BLOCKED 'Button:SetPassThroughButtons()' when the world map
 -- opens - QuestDataProvider:AddQuest -> AcquirePin ran tainted by Gathercraft) A tracer of taint for the test mock.
 --   In the game every value Gathercraft's code writes - and every value Blizzard's code writes while Gathercraft's code
 --   is on the stack (a Blizzard method we call) - is tainted. Blizzard's own code that later reads such a value from

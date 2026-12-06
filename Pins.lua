@@ -3235,7 +3235,7 @@ ns.MapLineProbe = (function()
             local ok, m = pcall(f.GetPinFrameLevelsManager, f)
             if ok and type(m) == "table" then man = m end
         end
-        -- (0.2.8) way A is the overlay line's level: ns.MapLineLevel (RouteOverlay.lua, V1.1) - (0.2.8-linie5) read right
+        -- (0.2.8) way A is the overlay line's level: ns.MapLineLevel (RouteOverlay.lua, V1.1) - (0.2.8-linie6) read right
         -- above the highlight's, nothing registered with the map's manager; the case in its words
         local say
         if not LP.forceB then
