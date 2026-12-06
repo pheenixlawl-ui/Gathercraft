@@ -36700,6 +36700,10 @@ end)
 -- changed, zoomed and closed, an item's tooltip shown and /gcr mapdiag status asked - no write of ours into them.
 step("Taint 0.2.8-linie5: the game's frames watched through a run with the world map - no write of Gathercraft", function()
     local TT = assert(loadfile(ROOT .. "/tools/taint_trace.lua"))()
+    -- (the mock's map is shown between the steps: closed first, so the run opens it as a player does, and shown
+    -- again at the end - a map left closed changed what later steps see)
+    local wasShown = WorldMapFrame:IsShown()
+    if wasShown then WorldMapFrame:Hide() advance(1) end
     TT.Start(ROOT)
     local ok, err = pcall(function()
         for _, f in ipairs({ { WorldMapFrame, "WorldMapFrame" }, { Minimap, "Minimap" }, { GameTooltip, "GameTooltip" }, { UIParent, "UIParent" } }) do
@@ -36723,6 +36727,7 @@ step("Taint 0.2.8-linie5: the game's frames watched through a run with the world
     end)
     local list = TT.Stop()
     WorldMapFrame.gcTaintProbe = nil
+    if wasShown and not WorldMapFrame:IsShown() then WorldMapFrame:Show() advance(1) end
     if not ok then error(err, 0) end
     assert(#list >= 1 and list[#list].key == "gcTaintProbe" and list[#list].where:find("taintprobe.lua", 1, true),
         "the tracer did not see the probe's write: " .. TT.Say(list))
