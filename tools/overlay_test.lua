@@ -467,8 +467,9 @@ return function(part, H)
 
         ---------------------------------------------------------------------------------------------------------------
         if part == "level" then
-            -- V1.1/V1.2: each case apart, its own words; V1.3 at the login; V1.6 the holder and every group frame at L,
-            -- L_draw read back; V1.8 no mouse
+            -- V1.1/V1.2 ((0.2.8-linie5, Sven's ADDON_ACTION_BLOCKED) read right above the highlight, nothing written to the
+            -- map's manager - no type of ours, no method of it called); each case apart, its own words; V1.3 nothing at the
+            -- login; V1.6 the holder and every group frame at L, L_draw read back; V1.8 no mouse
             local function Case(m, want, what)
                 env.man = m
                 Reset()
@@ -476,68 +477,99 @@ return function(part, H)
                 assert(case == want, what .. ": the case " .. tostring(case) .. ", want " .. want)
                 return l
             end
+            local function Same(m, what)
+                local s = {}
+                for t, d in pairs(m.definitions) do s[t] = d.startLevel .. "/" .. d.range end
+                return function()
+                    local n = 0
+                    for t, d in pairs(m.definitions) do
+                        n = n + 1
+                        assert(s[t] == d.startLevel .. "/" .. d.range, what .. ": the definition " .. t .. " changed")
+                    end
+                    for _ in pairs(s) do n = n - 1 end
+                    assert(n == 0 and m.inserts == 0, what .. ": a type added to the map's manager")
+                end
+            end
             env.man = nil
             local l, case = ns.MapLineLevel(W)
             assert(not l and case == "nomanager", "no manager: " .. tostring(case))
             assert(O.Take("route", Route(3)) == "dots", "no manager: not the dots")
             Status("method missing: no GetPinFrameLevelsManager")
+            -- (the manager's methods are not used: without InsertFrameLevelAbove, and with no room left above, the same)
             local m = Manager(FOREVER)
             m.InsertFrameLevelAbove = nil
-            Case(m, "nomethod", "no InsertFrameLevelAbove")
-            assert(O.Take("route", Route(3)) == "dots", "no method: not the dots")
-            Status("no InsertFrameLevelAbove")
+            assert(Case(m, "read", "no InsertFrameLevelAbove") == 2010, "no InsertFrameLevelAbove: not 2010")
+            m = Manager(FOREVER)
+            m.maxLevel = 9000
+            assert(Case(m, "read", "no room above") == 2010, "no room above: not 2010")
             m = Manager({ { "PIN_FRAME_LEVEL_MAP_EXPLORATION" }, { "PIN_FRAME_LEVEL_QUEST_PIN" } })
+            local same = Same(m, "no highlight")
             Case(m, "noanchor", "no highlight")
             assert(m.GetValidFrameLevel(m, "PIN_FRAME_LEVEL_MAP_HIGHLIGHT") == 2000, "the mock's manager is not the game's")
-            assert(O.Take("route", Route(3)) == "dots" and not m.definitions[O.TYPE], "no highlight: drew or inserted")
+            assert(O.Take("route", Route(3)) == "dots", "no highlight: drew")
+            same()
             Status("PIN_FRAME_LEVEL_MAP_HIGHLIGHT missing")
-            m = Manager(FOREVER)
-            m.maxLevel = 9000 -- (no room left above: the game's insert gives false)
-            Case(m, "failed", "insert false")
-            assert(O.Take("route", Route(3)) == "dots", "insert false: not the dots")
-            Status("InsertFrameLevelAbove gave false")
+            -- a type of our old name in the manager (linie1-linie4 before a /reload, or another addon): not used, not
+            -- touched - the level read all the same; the status says it is there
             m = Manager(FOREVER)
             m:AddFrameLevel(O.TYPE)
-            local theirs = m.definitions[O.TYPE].startLevel
-            Case(m, "taken", "taken")
-            assert(O.Take("route", Route(3)) == "dots" and m.definitions[O.TYPE].startLevel == theirs and m.inserts == 0, "taken: not the dots, or used")
-            Status("taken, not by us")
-            -- registered: right above the highlight (Forever's 2009 -> 2010), above every surface, below every symbol
+            same = Same(m, "the old type")
+            assert(Case(m, "read", "the old type") == 2010, "the old type: not 2010")
+            same()
+            O.Take("route", Route(3))
+            Frames(2)
+            Status(O.TYPE .. " is in the manager (not from this version")
+            -- read: right above the highlight (Forever's 2009 -> 2010, Blizzard's order the same way), above every
+            -- surface; every symbol's type from L on - the first of them may begin at L itself (level with the line: a
+            -- pin of it sends the view to the dots, V1.4, below)
             for _, order in ipairs({ FOREVER, BLIZZARD }) do
                 m = Manager(order)
+                same = Same(m, "read")
                 local hl = m.definitions.PIN_FRAME_LEVEL_MAP_HIGHLIGHT.startLevel
-                l = Case(m, "registered", "registered")
-                assert(l == hl + 1 and m.inserts == 1, "not right above the highlight: " .. tostring(l) .. " / " .. hl)
+                l = Case(m, "read", "read")
+                assert(l == hl + 1, "not right above the highlight: " .. tostring(l) .. " / " .. hl)
                 if order == FOREVER then assert(l == 2010, "Forever: not 2010 but " .. l) end
                 for t, d in pairs(m.definitions) do
                     if SURFACE_TYPES[t] then assert(d.startLevel < l, t .. " not below the line")
-                    elseif t ~= O.TYPE and t ~= "PIN_FRAME_LEVEL_DEFAULT" and d.startLevel > 2000 and t ~= "PIN_FRAME_LEVEL_EVENT_OVERLAY"
+                    elseif t ~= "PIN_FRAME_LEVEL_DEFAULT" and d.startLevel > 2000 and t ~= "PIN_FRAME_LEVEL_EVENT_OVERLAY"
                         and t ~= "PIN_FRAME_LEVEL_PLUNDERSTORM_CIRCLE" and t ~= "PIN_FRAME_LEVEL_FLIGHT_POINT_LINE" and t ~= "PIN_FRAME_LEVEL_DIG_SITE"
                         and t ~= "PIN_FRAME_LEVEL_GOSSIP" then
-                        assert(d.startLevel > l, t .. " (a symbol) not above the line: " .. d.startLevel)
+                        assert(d.startLevel >= l, t .. " (a symbol) below the line: " .. d.startLevel)
                     end
                 end
-                -- once per manager: again "ours", not inserted twice
                 local l2, c2 = ns.MapLineLevel(W)
-                assert(l2 == l and c2 == "ours" and m.inserts == 1, "the second time: " .. tostring(c2) .. ", inserts " .. m.inserts)
+                assert(l2 == l and c2 == "read", "the second time: " .. tostring(c2))
+                same()
             end
-            -- V1.3: at the login, with the map's manager
+            -- V1.3: nothing at the login
             env.man = Manager(FOREVER)
+            same = Same(env.man, "the login")
             fire("PLAYER_LOGIN")
-            assert(env.man.definitions[O.TYPE] and env.man.inserts == 1, "not registered at the login")
             fire("PLAYER_LOGIN")
-            assert(env.man.inserts == 1, "the login again inserted again")
+            same()
             -- V1.6/V1.8: the holder and the group frames at L, no mouse, no wheel; L_draw the largest read back
+            Reset()
             O.Take("route", Route(3))
             Frames(2)
-            local L = env.man.definitions[O.TYPE].startLevel
+            local L = 2010
             assert(O.holder:GetFrameLevel() == L and O.holder.__mouse == false and O.holder.__wheel == false, "the holder: level or mouse")
             for _, n in ipairs(O.ORDER) do
                 local f = O.groups[n].frame
                 assert(f and f:GetFrameLevel() == L and f.__mouse == false and f.__wheel == false, n .. "'s frame: level or mouse")
             end
-            assert(Shown("route") == 3, "registered: the route not drawn (" .. Shown("route") .. ")")
-            Status("registered before by us", "level 2010", "drawn at 2010")
+            assert(Shown("route") == 3, "read: the route not drawn (" .. Shown("route") .. ")")
+            Status("read right above PIN_FRAME_LEVEL_MAP_HIGHLIGHT, nothing written", "level 2010", "drawn at 2010",
+                "types of the map on the line's level: PIN_FRAME_LEVEL_DUNGEON_ENTRANCE", "no type of Gathercraft in the manager")
+            same()
+            -- a pin of the type that begins at L (here a dungeon entrance) is level with the line: the dots for the view
+            W.pinPools = {}
+            W:AcquirePin("DungeonEntrancePinTemplate", "PIN_FRAME_LEVEL_DUNGEON_ENTRANCE")
+            Reset()
+            O.Take("route", Route(3))
+            Frames(3)
+            assert(O.view.dots and O.view.why == "low" and Shown("route") == 0, "a pin at 2010: not the dots")
+            Status("too low: DungeonEntrancePinTemplate at level 2010")
+            W.pinPools = {}
             -- env.childPlus: a group frame lands at L + 1 - L_draw measures it
             Reset()
             env.childPlus = true
@@ -545,9 +577,9 @@ return function(part, H)
             O.Take("route", Route(3))
             Frames(2)
             assert(O.groups.route.frame:GetFrameLevel() == 2011, "the mock did not put the group frame at L + 1")
-            Status("registered now, right above PIN_FRAME_LEVEL_MAP_HIGHLIGHT", "drawn at 2011")
+            Status("read right above PIN_FRAME_LEVEL_MAP_HIGHLIGHT", "drawn at 2011")
             env.childPlus = nil
-        ---------------------------------------------------------------------------------------------------------------
+            same = nil
         elseif part == "scan" then
             -- V1.4/V1.5/V1.7: the pins of every kind against the line - the surfaces allowed, every other active pin
             -- above (strata, level; a tie is too low), at the start of a view, after AcquirePin, after a manager's hook,
@@ -620,27 +652,30 @@ return function(part, H)
             local n = Until(function() return O.view.dots end, 90, nil, "the level by hand")
             assert(n <= 62, "the level set by hand found after " .. n .. " frames")
             pin:ApplyFrameLevel()
-            -- the line turned on with the map open, the pins on their old levels (before our type): their real levels
-            -- count - a symbol on 2010 (our level now) is a tie; placed anew by the map, the line comes with the next view
+            -- ((0.2.8-linie5) the level read, no type of ours: the type that begins right above the highlight (Forever:
+            -- 2010) is level with the line) a pin of it - here a dungeon entrance - is a tie: the dots, also when the map
+            -- places it anew; gone, the line with the next view
             env.man = Manager(FOREVER)
             W.pinPools = {}
             Fill()
-            W:AcquirePin("DungeonEntrancePinTemplate", "PIN_FRAME_LEVEL_DUNGEON_ENTRANCE") -- (at 2010 before our type)
-            View("turned on with old levels")
-            assert(O.view.dots, "old levels: a symbol level with the line not seen")
+            local dungeon = W:AcquirePin("DungeonEntrancePinTemplate", "PIN_FRAME_LEVEL_DUNGEON_ENTRANCE")
+            View("a pin on the line's level")
+            assert(O.view.dots, "a pin on the line's level: a symbol level with the line not seen")
             W:ReapplyPinFrameLevels()
             env.map = 1401
             View("the next view")
-            assert(not O.view.dots, "the next view: the dots")
+            assert(O.view.dots, "the next view: the pin on the line's level not seen")
+            W:RemovePin(dungeon)
             env.map = 1400
             View("back")
-            assert(not O.view.dots and Shown("route") == 5, "placed anew: not the line")
-            -- a manager's hook (an addon's type below ours): L and L_draw anew, the whole check
+            assert(not O.view.dots and Shown("route") == 5, "the pin gone: not the line")
+            -- a manager's hook (another addon's type right below the highlight: the highlight one up): L and L_draw anew,
+            -- the whole check
             local was = O.holder:GetFrameLevel()
             Frame(function()
-                env.man:InsertFrameLevelBelow("PIN_FRAME_LEVEL_SOME_ADDON", O.TYPE)
+                env.man:InsertFrameLevelAbove("PIN_FRAME_LEVEL_SOME_ADDON", "PIN_FRAME_LEVEL_SCENARIO_BLOB")
                 W:ReapplyPinFrameLevels() -- (the map places its pins on the new levels)
-            end, "a type below ours")
+            end, "a type below the highlight")
             assert(O.holder:GetFrameLevel() == was + 1 and O.groups.route.frame:GetFrameLevel() == was + 1, "after the hook: L not anew")
             assert(not O.view.dots and Shown("route") == 5, "after the hook: not the line")
             -- ReapplyPinFrameLevels hooked as well

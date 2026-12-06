@@ -6,9 +6,10 @@ local Wrap = ns.PerfWrap or function(_, fn) return fn end -- (/gcr perf on, Perf
 -- the map's canvas, in place of a HereBeDragons pin for every dot. The contract is the concept "Overlay-Linie auf der
 -- Weltkarte", Fassung 1.5 (02-Uebergabe/2026-12-05_claude-code_konzept_overlay-linie_fassung1-5.md, Codex round 6:
 -- Freigabe ja); the V-numbers below are its sections.
---   V1 the level: a type of its own right above the map's highlight (above every surface, below every symbol); every
---      active pin of the map's pools outside the list of surfaces is looked at - one too low (or level with the line)
---      puts the whole view on the dots of 0.2.7.
+--   V1 the level: right above the map's highlight (above every surface, below every symbol) - read from the map's
+--      manager of pin levels, nothing written to it ((0.2.8-linie5) a type of our own there tainted Blizzard's pins:
+--      ADDON_ACTION_BLOCKED); every active pin of the map's pools outside the list of surfaces is looked at - one too
+--      low (or level with the line) puts the whole view on the dots of 0.2.7.
 --   V2 three groups (head, ways, route), each on a frame of its own, with its own serial: a late drawing job writes
 --      nothing, a giving back always ends; a group shows one look at a time (line or dots), its frame only when no
 --      old piece is shown in it.
@@ -21,6 +22,8 @@ local O = { groups = {}, ORDER = { "head", "ways", "route" } }
 ns.RouteOverlay = O
 local HBD = LibStub and LibStub("HereBeDragons-2.0", true)
 
+-- (O.TYPE: the name of the type linie1-linie4 registered; since linie5 never registered - kept to say whether someone
+-- else has it)
 O.TYPE, O.ANCHOR = "PIN_FRAME_LEVEL_GATHERCRAFT_LINE", "PIN_FRAME_LEVEL_MAP_HIGHLIGHT"
 -- V1.4: the known surfaces (lie below the line by design); every other template is a symbol
 O.SURFACES = { MapExplorationPinTemplate = true, FogOfWarPinTemplate = true, QuestBlobPinTemplate = true,
@@ -32,7 +35,6 @@ O.RESCAN = 1       -- s: every pool looked at again while the map is open (V1.5)
 O.WAYS_MAP, O.WAYS_REDRAW = 48, 50 -- as Route.lua (0.2.7): segments ahead on the world map; yards before a new drawing
 O.STRATA = { BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5, FULLSCREEN = 6, FULLSCREEN_DIALOG = 7, TOOLTIP = 8 }
 O.stats = {}
-local mine = setmetatable({}, { __mode = "k" })     -- the managers we registered our type with (V1.1: the mark on it)
 local hookedMan = setmetatable({}, { __mode = "k" })
 
 local function Clock() return debugprofilestop() end
@@ -43,12 +45,8 @@ O.Clock = Clock
 ---------------------------------------------------------------------------
 local CASES = {
     nomanager = "method missing: no GetPinFrameLevelsManager",
-    nomethod = "method missing: no InsertFrameLevelAbove in the manager",
     noanchor = "PIN_FRAME_LEVEL_MAP_HIGHLIGHT missing in the manager's definitions",
-    failed = "InsertFrameLevelAbove gave false",
-    taken = "PIN_FRAME_LEVEL_GATHERCRAFT_LINE taken, not by us",
-    ours = "registered before by us",
-    registered = "registered now, right above PIN_FRAME_LEVEL_MAP_HIGHLIGHT",
+    read = "read right above PIN_FRAME_LEVEL_MAP_HIGHLIGHT, nothing written to the map's manager",
 }
 O.CASES = CASES
 local function Manager(map)
@@ -58,29 +56,38 @@ local function Manager(map)
     if ok and type(man) == "table" then return man end
     return nil
 end
--- gives the level (or nil), the case, the manager
+-- gives the level (or nil), the case, the manager.
+-- ((0.2.8-linie5, Sven's play test of linie4: ADDON_ACTION_BLOCKED 'Button:SetPassThroughButtons()' at the opening of the
+-- map) Read only. InsertFrameLevelAbove (linie1-linie4) ran Blizzard's AddDefinition from our code: it wrote the
+-- startLevel of every type above the highlight (the quest pins' among them), maxLevel and the new type - all tainted.
+-- Every pin of those types that Blizzard placed then (ApplyFrameLevel -> GetValidFrameLevel reads startLevel) ran
+-- tainted, and AcquirePin's protected SetPassThroughButtons was blocked. Now: the highlight's definition read (its
+-- override as GetValidFrameLevel takes it), our frames set to the level right above its last one with SetFrameLevel -
+-- our own frames; Blizzard's tables are not touched. That level may be the first level of a type of the map (Forever:
+-- 2010, with no pin of it in the inventories); a pin there is level with the line and puts the view on the dots (V1.4,
+-- as any pin too low) - the status names those types.)
 function ns.MapLineLevel(map)
     local man = Manager(map)
     if not man then return nil, "nomanager" end
-    if type(man.InsertFrameLevelAbove) ~= "function" then return nil, "nomethod", man end
     local defs = man.definitions
-    -- (looked up in the definitions: GetValidFrameLevel gives the default's 2000 for a type it does not know)
-    if type(defs) ~= "table" or not defs[O.ANCHOR] then return nil, "noanchor", man end
-    local case
-    if mine[man] then
-        case = "ours"
-    elseif defs[O.TYPE] then
-        return nil, "taken", man
-    else
-        local ok, r = pcall(man.InsertFrameLevelAbove, man, O.TYPE, O.ANCHOR)
-        if not ok or r == false or not defs[O.TYPE] then return nil, "failed", man end
-        mine[man] = true
-        case = "registered"
+    local d = type(defs) == "table" and defs[O.ANCHOR] or nil
+    if type(d) == "table" and d.overrideType ~= nil and type(defs[d.overrideType]) == "table" then d = defs[d.overrideType] end
+    if not (type(d) == "table" and type(d.startLevel) == "number") then return nil, "noanchor", man end
+    local range = type(d.range) == "number" and d.range or 1
+    return d.startLevel + range, "read", man
+end
+-- the types of the map whose levels hold level l (read only; for the status)
+function O.TypesAt(man, l)
+    local out = {}
+    local defs = man and man.definitions
+    if type(defs) ~= "table" or not l then return out end
+    for t, d in pairs(defs) do
+        if type(d) == "table" and type(d.startLevel) == "number" and l >= d.startLevel and l < d.startLevel + (d.range or 1) then
+            out[#out + 1] = t
+        end
     end
-    local okL, l = pcall(man.GetValidFrameLevel, man, O.TYPE)
-    if not (okL and type(l) == "number") then l = defs[O.TYPE] and defs[O.TYPE].startLevel end
-    if type(l) ~= "number" then return nil, "failed", man end
-    return l, case, man
+    table.sort(out)
+    return out
 end
 
 ---------------------------------------------------------------------------
@@ -1377,7 +1384,7 @@ ev:RegisterEvent("UI_SCALE_CHANGED")
 ev:RegisterEvent("DISPLAY_SIZE_CHANGED")
 ev:SetScript("OnEvent", function(_, event)
     if event == "PLAYER_LOGIN" then
-        if not Disabled() and WorldMapFrame then ns.MapLineLevel(WorldMapFrame) end
+        -- ((0.2.8-linie5) nothing at the login any more: the level is read when a view begins - nothing to register)
     elseif view and view.ready and not view.dots then
         -- another scale of the UI: k_ref anew; a group whose error no longer fits is drawn anew (V4.3)
         view.kref = math.max(KRef(), view.kref or 0)
@@ -1395,17 +1402,18 @@ function O.StatusLines()
     local out = {}
     local function Add(s) out[#out + 1] = s end
     local l, case = L, O.levelCase
-    if not l then
-        local ll, cc = nil, nil
-        if WorldMapFrame then
-            local man = Manager(WorldMapFrame)
-            ll = man and man.definitions and man.definitions[O.TYPE] and man.definitions[O.TYPE].startLevel
-            cc = ll and "seen" or nil
-        end
-        l, case = ll, case or cc
-    end
+    local man = WorldMapFrame and Manager(WorldMapFrame)
+    if not l and man then l, case = ns.MapLineLevel(WorldMapFrame) end
     Add(("overlay line: %s; level %s (%s), drawn at %s, strata %s; anchor %s"):format(Disabled() and "OFF (db.routeOverlayOff: the dots of 0.2.7)" or "on",
         tostring(l or "-"), tostring(case and (CASES[case] or case) or "not asked yet"), tostring(Ldraw or "-"), tostring(strata or "-"), O.ANCHOR))
+    -- ((0.2.8-linie5) the map's types on the line's level: their pins would be level with it (the dots); a type of our
+    -- name left by linie1-linie4 is gone after a /reload)
+    if man and l then
+        local at = O.TypesAt(man, Ldraw or l)
+        local defs = type(man.definitions) == "table" and man.definitions or {}
+        Add(("types of the map on the line's level: %s; %s"):format(#at > 0 and table.concat(at, ", ") or "none",
+            defs[O.TYPE] and (O.TYPE .. " is in the manager (not from this version - a /reload clears it)") or "no type of Gathercraft in the manager"))
+    end
     if not view then
         Add("view: none (the map closed or no route line drawn yet)")
     else

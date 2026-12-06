@@ -3235,8 +3235,8 @@ ns.MapLineProbe = (function()
             local ok, m = pcall(f.GetPinFrameLevelsManager, f)
             if ok and type(m) == "table" then man = m end
         end
-        -- (0.2.8) way A is the overlay line's level: ns.MapLineLevel (RouteOverlay.lua, V1.1) - its type right above the
-        -- highlight's, once per manager; the case in its words
+        -- (0.2.8) way A is the overlay line's level: ns.MapLineLevel (RouteOverlay.lua, V1.1) - (0.2.8-linie5) read right
+        -- above the highlight's, nothing registered with the map's manager; the case in its words
         local say
         if not LP.forceB then
             local l, case
@@ -3244,7 +3244,7 @@ ns.MapLineProbe = (function()
             local cases = ns.RouteOverlay and ns.RouteOverlay.CASES or {}
             say = cases[case] or tostring(case)
             if l then
-                return l, ("way A: %s %s - level %d (pins of the types moved up take their new levels when the map places them again: change the map and back)"):format(TYPE, say, l)
+                return l, ("way A: %s - level %d"):format(say, l)
             end
             if not man then return nil, say .. " - no manager of pin levels" end
         end

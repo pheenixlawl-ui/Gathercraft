@@ -36534,14 +36534,16 @@ step("/gcr mapdiag line layer: a level of its own between the explored areas and
         slash("mapdiag line fresh")
         assert(#Shown() == 2 and Shown()[1]:GetParent():GetFrameLevel() == 4, "fresh: not two new pieces at the canvas' level + 1")
 
-        -- 1. way A: our type right above the explored areas', the frame on its level - over the explored areas' pin, below
-        -- every other kind but the one an addon set to 2000 by hand (named); the three points of linie1 and three pieces
-        -- through the quest giver (the clickable pin nearest the middle that is not the explored areas')
+        -- 1. way A: (0.2.8-linie5) the level read right above the highlight's (2002 -> 2003), nothing registered with the
+        -- map's manager (a type of ours there tainted Blizzard's pins: ADDON_ACTION_BLOCKED); the frame on that level - over
+        -- the explored areas' pin; the quest giver on the first level of its type (2003) is level with it and the addon's
+        -- pin at 2000 below (both named); the three points of linie1 and three pieces through the quest giver
         local mark = #log
         slash("mapdiag line layer")
-        local out = Said(mark, "way A", "PIN_FRAME_LEVEL_GATHERCRAFT_LINE", "registered now, right above PIN_FRAME_LEVEL_MAP_HIGHLIGHT", "MapExplorationPinTemplate", "QuestPinTemplate",
+        local out = Said(mark, "way A", "read right above PIN_FRAME_LEVEL_MAP_HIGHLIGHT, nothing written", "MapExplorationPinTemplate", "QuestPinTemplate",
             "HereBeDragonsPinsTemplate", "SomeAddonPinTemplate", "cut", "map 1448")
-        assert(man.inserts == 1 and man.definitions.PIN_FRAME_LEVEL_GATHERCRAFT_LINE.startLevel == 2003, "way A: not inserted right above the highlight (ns.MapLineLevel)")
+        assert(man.inserts == 0 and not man.definitions.PIN_FRAME_LEVEL_GATHERCRAFT_LINE and man.definitions.PIN_FRAME_LEVEL_QUEST_PIN.startLevel == 2003,
+            "way A: the map's manager written (ns.MapLineLevel)")
         local on = Shown()
         assert(#on == 5, "layer: " .. #on .. " pieces, want 2 of the line and 3 through the pin")
         local holder = on[1]:GetParent()
@@ -36560,15 +36562,15 @@ step("/gcr mapdiag line layer: a level of its own between the explored areas and
         assert(cuts == 3, "the three pieces do not cut through the quest giver: " .. cuts)
         assert(out:find("QuestPinTemplate at level 2003", 1, true) and out:find("mouse yes", 1, true), "the cut pin not described")
 
-        -- 2. again: registered before with this manager - not inserted twice; a map change sets the level again and
-        -- counts the pins anew (their levels as the game gave them again)
+        -- 2. again: read again, still nothing written; a map change sets the level again and counts the pins anew (the
+        -- quest giver moved up by the game: only the addon's pin below then)
         mark = #log
         slash("mapdiag line layer")
-        Said(mark, "registered before by us")
-        assert(man.inserts == 1, "inserted twice")
+        Said(mark, "read right above")
+        assert(man.inserts == 0, "the second time: inserted")
         mark = #log
         mapID = 1452
-        quest:SetFrameLevel(2004) -- (the game applies the shifted levels when it places the pins again)
+        quest:SetFrameLevel(2004)
         WorldMapFrame:OnMapChanged()
         Said(mark, "map 1448 -> 1452", "level 2003", "below or level with the line 1")
 
@@ -36577,12 +36579,12 @@ step("/gcr mapdiag line layer: a level of its own between the explored areas and
         slash("mapdiag line layer fresh")
         assert(#lines == made + 5 and #Shown() == 5, "fresh: " .. (#lines - made) .. " new pieces, " .. #Shown() .. " shown")
 
-        -- 4. a new manager (a new map frame): registered once more there
+        -- 4. a new manager (a new map frame): read there, nothing written
         man = Manager(TYPES)
         mark = #log
         slash("mapdiag line layer")
-        Said(mark, "way A", "registered")
-        assert(man.inserts == 1, "a new manager: not registered there")
+        Said(mark, "way A", "read right above")
+        assert(man.inserts == 0, "a new manager: written")
 
         -- 5. way B forced: only on a level no type holds - here every level is taken: back to the dots, nothing drawn
         mark = #log
@@ -36606,12 +36608,13 @@ step("/gcr mapdiag line layer: a level of its own between the explored areas and
         slash("mapdiag line layer")
         Said(mark, "PIN_FRAME_LEVEL_MAP_HIGHLIGHT missing", "PIN_FRAME_LEVEL_MAP_EXPLORATION missing", "dots")
         assert(#Shown() == 0 and man.inserts == 0, "the type missing: drew or inserted")
+        -- ((0.2.8-linie5) the manager's methods are not needed any more: way A without InsertFrameLevelAbove too)
         man = Manager(TYPES)
         man.InsertFrameLevelAbove = nil
         mark = #log
         slash("mapdiag line layer")
-        Said(mark, "no InsertFrameLevelAbove", "way B", "dots")
-        assert(#Shown() == 0, "no method, no free level: drew")
+        Said(mark, "way A", "read right above", "level 2003")
+        assert(#Shown() == 5, "no InsertFrameLevelAbove: way A not drawn")
         WorldMapFrame.GetPinFrameLevelsManager = nil
         mark = #log
         slash("mapdiag line layer")
