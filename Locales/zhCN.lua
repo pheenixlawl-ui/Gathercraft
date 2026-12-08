@@ -597,6 +597,8 @@ ns.Locales.zhCN = {
     ["Shared ways guide your route: ways two other characters reported fill the gaps between your own. Routes around steep slopes and deep water where no ridden way is known (estimated, drawn faint). The world map opens without freezing, and one key switches its nodes."] = "共享路径引导你的路线：另外两个角色报告的路径会填补你自己路径之间的空缺。在没有走过的路径时，路线会绕开陡坡和深水（估算，以淡色绘制）。世界地图打开不再卡顿，一个按键即可显示或隐藏上面的采集点。",
     -- (release 0.2.7) What's new
     ["Your ways are shared smartly: new information goes first, ways already reported by two other characters can follow in a second pass. Room for 60,000 of your own path pieces instead of 30,000, and chat tells you when old ones are deleted. Fewer double pins where the Questie data and a node you know meet."] = "路径分享更聪明：新的信息优先发送，另外两个角色已经报告过的路径可以在第二轮再发。自己的路径段上限从 30,000 提高到 60,000，删除旧路径段时聊天栏会提示。Questie 数据与已知采集点重合的地方，重复的图标更少了。",
+    -- (0.2.8) What's new
+    ["Shared ways are stored more fairly: room for 60,000 path pieces from other players instead of 30,000. When that is full, ways you have ridden yourself make room first, then the zone that holds the most - before, zones with a low number kept almost nothing. /gcr perf on shows where a route's new plan takes its time."] = "共享路径的保存更公平：其他玩家的路径段上限从 30,000 提高到 60,000。存满后，你自己走过的路径最先让位，然后是存得最多的区域；以前编号小的区域几乎留不下什么。/gcr perf on 会显示重新规划路线时时间花在哪里。",
     ["(%s of it estimated)"] = "（其中 %s 为估算）",
     ["%s can only be made from itself here: it is not made."] = "%s 在这里只能用它自己制作：不制作。",
     ["%s trainer"] = "%s训练师",

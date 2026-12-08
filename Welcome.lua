@@ -36,6 +36,10 @@ local WHATS_NEW = {
     ["0.2.4"] = "The route line and the arrow of a farm run follow the ways you have ridden, as a smooth line (switch: Options, Sharing, Paths). The fishing key no longer gets stuck on a lure you can't use yet. After login, the sync channel waits for General or another zone channel before it joins.",
     ["0.2.6"] = "Shared ways guide your route: ways two other characters reported fill the gaps between your own. Routes around steep slopes and deep water where no ridden way is known (estimated, drawn faint). The world map opens without freezing, and one key switches its nodes.",
     ["0.2.7"] = "Your ways are shared smartly: new information goes first, ways already reported by two other characters can follow in a second pass. Room for 60,000 of your own path pieces instead of 30,000, and chat tells you when old ones are deleted. Fewer double pins where the Questie data and a node you know meet.",
+    -- (0.2.8, prepared 08.12.2026) PLATZHALTER linie7: the route line on the world map leads this entry - a line
+    -- instead of dots, its width Thin line / Line / Thick line under Options, Farm routes. Written, with its nine
+    -- translations, when the line is released and merged; until then the TOC does not say 0.2.8 (a test holds that).
+    ["0.2.8"] = "Shared ways are stored more fairly: room for 60,000 path pieces from other players instead of 30,000. When that is full, ways you have ridden yourself make room first, then the zone that holds the most - before, zones with a low number kept almost nothing. /gcr perf on shows where a route's new plan takes its time.",
 }
 
 -- What comes next (Sven, 08.11.2026): only what is really planned, no dates;
@@ -482,7 +486,11 @@ local function OnLogin()
         ShowWelcome()
     else
         db.welcomeSeen = true
-        if v and db.lastVersion ~= v then WhatsNew() end
+        -- (0.2.8) once after an update - not after a test build of the same version (0.2.8-a1, 0.2.8-linie7
+        -- before 0.2.8): whoever ran it has seen what is new
+        local last = db.lastVersion
+        local testBuild = v and type(last) == "string" and last:sub(1, #v + 1) == v .. "-"
+        if v and last ~= v and not testBuild then WhatsNew() end
     end
     db.lastVersion = v
 end

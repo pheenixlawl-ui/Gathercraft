@@ -597,6 +597,8 @@ ns.Locales.koKR = {
     ["Shared ways guide your route: ways two other characters reported fill the gaps between your own. Routes around steep slopes and deep water where no ridden way is known (estimated, drawn faint). The world map opens without freezing, and one key switches its nodes."] = "공유 경로가 경로를 안내합니다: 다른 캐릭터 두 명이 알린 경로가 내 경로 사이의 빈틈을 메웁니다. 다녀 본 경로가 없는 곳에서는 가파른 경사와 깊은 물을 돌아가는 경로를 찾습니다(추정, 흐리게 표시). 세계 지도가 멈추지 않고 열리며, 키 하나로 채집물을 켜고 끕니다.",
     -- (release 0.2.7) What's new
     ["Your ways are shared smartly: new information goes first, ways already reported by two other characters can follow in a second pass. Room for 60,000 of your own path pieces instead of 30,000, and chat tells you when old ones are deleted. Fewer double pins where the Questie data and a node you know meet."] = "이동 경로를 똑똑하게 공유합니다: 새로운 정보를 먼저 보내고, 다른 캐릭터 두 명이 이미 알린 경로는 두 번째 차례에 보낼 수 있습니다. 내 길 조각을 30,000개 대신 60,000개까지 저장하며, 오래된 것을 삭제하면 대화창에 알려 줍니다. Questie 데이터와 알고 있는 채집물이 겹치는 곳의 중복 아이콘이 줄었습니다.",
+    -- (0.2.8) What's new
+    ["Shared ways are stored more fairly: room for 60,000 path pieces from other players instead of 30,000. When that is full, ways you have ridden yourself make room first, then the zone that holds the most - before, zones with a low number kept almost nothing. /gcr perf on shows where a route's new plan takes its time."] = "공유 경로를 더 공평하게 저장합니다: 다른 플레이어의 길 조각을 30,000개 대신 60,000개까지 저장합니다. 가득 차면 내가 직접 다녀 본 경로가 먼저 자리를 내주고, 그다음은 가장 많이 가진 지역입니다. 전에는 번호가 낮은 지역에 거의 남지 않았습니다. /gcr perf on은 경로를 다시 짤 때 시간이 어디에 드는지 보여 줍니다.",
     ["(%s of it estimated)"] = "(그중 %s 추정)",
     ["%s can only be made from itself here: it is not made."] = "%s|1은;는; 여기서 자기 자신으로만 만들 수 있어 제작하지 않습니다.",
     ["%s trainer"] = "%s 전문 기술 상급자",

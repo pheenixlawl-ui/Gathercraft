@@ -21410,7 +21410,7 @@ step("What's new: 0.2.7 after an update, in this language and all translations; 
     local b = key:find("Room for 60,000 of your own path pieces instead of 30,000, and chat tells you when old ones are deleted.", 1, true)
     local c = key:find("Fewer double pins where the Questie data and a node you know meet.", 1, true)
     assert(a and b and c and a < b and b < c, "what's new 0.2.7: not the three points in their order: " .. key)
-    assert(not src:find('%["0%.2%.5"%]') and not src:find('%["0%.2%.6%-') and not src:find('%["0%.2%.7%-'), "What's new has an entry for 0.2.5 or an internal build")
+    assert(not src:find('%["0%.2%.5"%]') and not src:find('%["0%.2%.6%-') and not src:find('%["0%.2%.7%-') and not src:find('%["0%.2%.8%-'), "What's new has an entry for 0.2.5 or an internal build")
     -- no word the release order forbids, no place for the channel, no promise
     for _, said in ipairs({ "anonymous", "safe", "/1", "behind General", "before General", "up to four", "Ready-made",
         "cheapest", "fastest", "guarantee", "fps", "no lag", "lag-free", "%", "every node", "correct", "forever", "for ever", "always", "automatic" }) do
@@ -21561,6 +21561,84 @@ step("What's new: 0.2.7 after an update, in this language and all translations; 
     if not ok then error(err, 0) end
 end)
 
+-- (0.2.8, prepared 08.12.2026 on Sven's word) the What's new window of 0.2.8: the shared ways' fairer store and
+-- /gcr perf on; the route line on the world map leads it once the line is released and merged (mark PLATZHALTER
+-- linie7). It shows once after an update from 0.2.7 or older - not after a test build of 0.2.8 (0.2.8-a1,
+-- 0.2.8-linie7 ...). The TOC still says the test build's mark, so the step sets the version itself.
+step("What's new: 0.2.8 prepared - once after 0.2.7 or older, not after a test build of 0.2.8; in this language and all translations; the world map line waits behind its mark", function()
+    local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return (s:gsub("\r", "")) end
+    local src = Read("Welcome.lua")
+    local key = src:match('%["0%.2%.8"%] = "([^"]+)"')
+    assert(key == "Shared ways are stored more fairly: room for 60,000 path pieces from other players instead of 30,000. When that is full, ways you have ridden yourself make room first, then the zone that holds the most - before, zones with a low number kept almost nothing. /gcr perf on shows where a route's new plan takes its time.", "the What's new entry of 0.2.8: " .. tostring(key))
+    -- in this order: the room, who makes room, the measuring
+    local a = key:find("Shared ways are stored more fairly: room for 60,000 path pieces from other players instead of 30,000.", 1, true)
+    local b = key:find("When that is full, ways you have ridden yourself make room first, then the zone that holds the most", 1, true)
+    local c = key:find("/gcr perf on shows where a route's new plan takes its time.", 1, true)
+    assert(a == 1 and b and c and a < b and b < c, "what's new 0.2.8: not the three points in their order")
+    for _, said in ipairs({ "anonymous", "safe", "/1", "behind General", "before General", "up to four", "Ready-made",
+        "cheapest", "fastest", "faster", "guarantee", "fps", "no lag", "lag-free", "%", "every node", "correct", "forever", "for ever", "always", "automatic",
+        "never", "nothing is lost" }) do
+        assert(not key:lower():find(said:lower(), 1, true), "what's new 0.2.8 says \"" .. said .. "\"")
+    end
+    assert(#key <= 404, "what's new 0.2.8 is long: " .. #key .. " characters")
+    -- the numbers are the code's
+    assert(Read("WaysReceive.lua"):find("\n    zone = 8000, total = 60000,\n", 1, true), "test setup: 60,000 shared pieces")
+    -- the world map line is not in it yet: one mark for it, nothing of it in the text or a translation; and while the
+    -- mark is there, the TOC does not say 0.2.8 - the window must not go out without its first point
+    local _, marks = src:gsub("PLATZHALTER linie7", "")
+    assert(marks == 1 and src:find("PLATZHALTER linie7", 1, true) < src:find('["0.2.8"]', 1, true), "Welcome.lua: not the one mark PLATZHALTER linie7 before the entry")
+    assert(not key:find("world map", 1, true) and not key:find("Thin", 1, true) and not key:find("Thick", 1, true), "what's new 0.2.8 speaks of the world map line")
+    assert(toc:match("## Version: ([%w%.%-]+)") ~= "0.2.8", "the TOC says 0.2.8 while the What's new still waits for the world map line (PLATZHALTER linie7)")
+    for _, code in ipairs({ "deDE", "esES", "frFR", "itIT", "koKR", "ptBR", "ruRU", "zhCN", "zhTW" }) do
+        local loc = ns.Locales[code]
+        local tr = loc and loc[key]
+        assert(type(tr) == "string" and tr ~= "" and tr ~= key, "no translation in " .. code)
+        assert(not tr:find("/%d"), code .. ": a channel's number: " .. tr)
+        assert(not tr:find('"', 1, true) and not tr:find("\\", 1, true) and not tr:find("%", 1, true), code .. ": a sign that does not belong into the text")
+        assert(tr:find("/gcr perf on", 1, true), code .. ": the command is not as it is typed: " .. tr)
+        assert(tr:find("60[%., ]?000") and tr:find("30[%., ]?000"), code .. ": not both numbers: " .. tr)
+        assert(#tr <= 700, code .. ": long: " .. #tr .. " bytes")
+    end
+    local version = "0.2.8"
+    local keepMeta, keepVersion, keepFresh = C_AddOns.GetAddOnMetadata, ns.db.lastVersion, ns.freshInstall
+    local ok, err = pcall(function()
+        C_AddOns.GetAddOnMetadata = function(_, field) if field == nil or field == "Version" then return version end end
+        ns.freshInstall = false
+        local text = ns.L[key]
+        assert(LOCALE == "enUS" or text ~= key, "English text in " .. LOCALE)
+        local win = _G.GathercraftWhatsNew
+        -- after a release before, after a test build of a release before, and with nothing remembered: once
+        for _, before in ipairs({ "0.2.7", "0.2.7-questie3", "0.2.6", "0.2.6-m7", "0.2.4", "0.1.23", "0.2", "0.2.80", false }) do
+            if win then win:Hide() end
+            ns.db.lastVersion = before or nil
+            ns.WelcomeOnLogin()
+            win = _G.GathercraftWhatsNew
+            assert(win and win:IsShown() and win.body:GetText() == text and win.title:GetText():find(version, 1, true),
+                "no What's new window of 0.2.8 after " .. tostring(before))
+            assert(ns.db.lastVersion == version, "after " .. tostring(before) .. " not remembered: " .. tostring(ns.db.lastVersion))
+            win:Hide()
+            ns.WelcomeOnLogin()
+            assert(not win:IsShown(), "the What's new window again at the next login after " .. tostring(before))
+        end
+        note("what's new 0.2.8", win.body:GetText())
+        -- after a test build of 0.2.8: not at all, and the release is remembered
+        for _, before in ipairs({ "0.2.8-a1", "0.2.8-linie7", "0.2.8-linie6", "0.2.8-geteilt5", "0.2.8-perf3", "0.2.8-sync1", "0.2.8" }) do
+            win:Hide()
+            ns.db.lastVersion = before
+            ns.WelcomeOnLogin()
+            assert(not win:IsShown(), "a What's new window of 0.2.8 after " .. before)
+            assert(ns.db.lastVersion == version, "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
+            ns.WelcomeOnLogin()
+            assert(not win:IsShown(), "a What's new window at the second login after " .. before)
+        end
+        -- on demand it shows all the same
+        slash("whatsnew")
+        assert(win:IsShown() and win.body:GetText() == text, "/gcr whatsnew does not show it")
+        win:Hide()
+    end)
+    C_AddOns.GetAddOnMetadata, ns.db.lastVersion, ns.freshInstall = keepMeta, keepVersion, keepFresh
+    if not ok then error(err, 0) end
+end)
 -- (the release order 0.2.6, d) /gcr help names /gcr ways - the shared ways' counts, the ping and clearing them - in
 -- every language
 step("Release 0.2.6: /gcr help names /gcr ways, in this language and all translations", function()
@@ -33118,7 +33196,7 @@ end)
 -- 0.2.1-a1; now the TOC says 0.2.1, "What's new" has its entry and the
 -- changelog its section. The first login after 0.2.0, after the test build
 -- 0.2.1-a1 or after an older version shows the window of 0.2.1, once.
-step("Version 0.2.1: the TOC says it, /gcr shows it, the What's new window of 0.2.1 once after 0.2.0, 0.2.1-a1 or 0.1.23 (0.2.1)", function()
+step("Version 0.2.1: the TOC says it, /gcr shows it, the What's new window of 0.2.1 once after an older version and not after its own test builds - 0.2.0, 0.2.1-a1 or 0.1.23 (0.2.1)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- the TOC says the build's version (own step); the window checked is 0.2.1's
     assert(version == "0.2.8-a1", "TOC version: " .. tostring(version))
@@ -33143,11 +33221,16 @@ step("Version 0.2.1: the TOC says it, /gcr shows it, the What's new window of 0.
             ns.db.lastVersion = before
             ns.WelcomeOnLogin()
             win = _G.GathercraftWhatsNew
-            assert(win and win:IsShown() and win.body:GetText() == ns.L[entry], "no What's new window of 0.2.1 after " .. before)
+            -- (0.2.8) not after a test build of the same version: whoever ran it has seen what is new
+            if before:find("0.2.1-", 1, true) == 1 then
+                assert(not (win and win:IsShown()), "a What's new window of 0.2.1 after its own test build " .. before)
+            else
+                assert(win and win:IsShown() and win.body:GetText() == ns.L[entry], "no What's new window of 0.2.1 after " .. before)
+            end
             assert(ns.db.lastVersion == "0.2.1", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
-            win:Hide()
+            if win then win:Hide() end
             ns.WelcomeOnLogin()
-            assert(not win:IsShown(), "the What's new window again at the next login after " .. before)
+            assert(not (win and win:IsShown()), "the What's new window again at the next login after " .. before)
         end
     end)
     local win = _G.GathercraftWhatsNew
@@ -34486,7 +34569,7 @@ end)
 -- (W5), 0.2.2-a7 for W1-W3, 0.2.2-a8 for W4 - and no What's new window. The
 -- release (Sven, 22.11.2026) says 0.2.2, has its What's new and the changelog
 -- with the date.
-step("Version 0.2.2: the TOC says it, /gcr shows it, the What's new window of 0.2.2 once after 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.2)", function()
+step("Version 0.2.2: the TOC says it, /gcr shows it, the What's new window of 0.2.2 once after an older version and not after its own test builds - 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.2)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.8 test build: the TOC says its mark (own step); the window checked is 0.2.2's
     assert(version == "0.2.8-a1", "TOC version: " .. tostring(version))
@@ -34513,11 +34596,16 @@ step("Version 0.2.2: the TOC says it, /gcr shows it, the What's new window of 0.
             ns.db.lastVersion = before
             ns.WelcomeOnLogin()
             win = _G.GathercraftWhatsNew
-            assert(win and win:IsShown() and win.body:GetText() == ns.L[entry], "no What's new window of 0.2.2 after " .. before)
+            -- (0.2.8) not after a test build of the same version: whoever ran it has seen what is new
+            if before:find("0.2.2-", 1, true) == 1 then
+                assert(not (win and win:IsShown()), "a What's new window of 0.2.2 after its own test build " .. before)
+            else
+                assert(win and win:IsShown() and win.body:GetText() == ns.L[entry], "no What's new window of 0.2.2 after " .. before)
+            end
             assert(ns.db.lastVersion == "0.2.2", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
-            win:Hide()
+            if win then win:Hide() end
             ns.WelcomeOnLogin()
-            assert(not win:IsShown(), "the What's new window again at the next login after " .. before)
+            assert(not (win and win:IsShown()), "the What's new window again at the next login after " .. before)
         end
     end)
     local win = _G.GathercraftWhatsNew
@@ -34528,7 +34616,7 @@ end)
 -- 0.2.3: test builds under their own marks after the release 0.2.2 - 0.2.3-a1 for 0.2.3 P3, 0.2.3-a2 for P4, 0.2.3-a3 for the P3 R1 fixes, 0.2.3-a4 for /gcr perf on, 0.2.3-a5 for the skill plan fix, 0.2.3-a6 for 0.2.3 set onto 0.2.2, 0.2.3-a7 for the path net's S0, 0.2.3-a8 for the measured map hooks of W5, 0.2.3-a9 for the load of a ride (lauf-last), 0.2.3-a10 for the jump that is no fall (paths), 0.2.3-a11 for the R1 fix of the point store, 0.2.3-a12 for the switches to measure the world map pins (mapdiag).
 -- No What's new window for them. The release (Sven, 25.11.2026) says 0.2.3, has its What's new and the
 -- changelog with the date: the first login after any of them shows the window of 0.2.3, once.
-step("Version 0.2.3: the TOC says it, /gcr shows it, the What's new window of 0.2.3 once after 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.3)", function()
+step("Version 0.2.3: the TOC says it, /gcr shows it, the What's new window of 0.2.3 once after an older version and not after its own test builds - 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.3)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.8 test build: the TOC says its mark (own step); the window checked is 0.2.3's
     assert(version == "0.2.8-a1", "TOC version: " .. tostring(version))
@@ -34556,11 +34644,16 @@ step("Version 0.2.3: the TOC says it, /gcr shows it, the What's new window of 0.
             ns.db.lastVersion = before
             ns.WelcomeOnLogin()
             win = _G.GathercraftWhatsNew
-            assert(win and win:IsShown() and win.body:GetText() == ns.L[entry], "no What's new window of 0.2.3 after " .. before)
+            -- (0.2.8) not after a test build of the same version: whoever ran it has seen what is new
+            if before:find("0.2.3-", 1, true) == 1 then
+                assert(not (win and win:IsShown()), "a What's new window of 0.2.3 after its own test build " .. before)
+            else
+                assert(win and win:IsShown() and win.body:GetText() == ns.L[entry], "no What's new window of 0.2.3 after " .. before)
+            end
             assert(ns.db.lastVersion == "0.2.3", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
-            win:Hide()
+            if win then win:Hide() end
             ns.WelcomeOnLogin()
-            assert(not win:IsShown(), "the What's new window again at the next login after " .. before)
+            assert(not (win and win:IsShown()), "the What's new window again at the next login after " .. before)
         end
     end)
     local win = _G.GathercraftWhatsNew
@@ -34597,7 +34690,7 @@ end)
 -- reading a skill, 0.2.4-a21 for GathercraftSync on /1 before General from an older version (seen, said once).
 -- No What's new window for them. The release (Sven, 28.11.2026) says 0.2.4, has its What's new and the changelog
 -- with the date: the first login after any of them shows the window of 0.2.4, once.
-step("Version 0.2.4: the TOC says it, /gcr shows it, the What's new window of 0.2.4 once after 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.4)", function()
+step("Version 0.2.4: the TOC says it, /gcr shows it, the What's new window of 0.2.4 once after an older version and not after its own test builds - 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.4)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.8 test build: the TOC says its mark (own step); the window checked is 0.2.4's
     assert(version == "0.2.8-a1", "TOC version: " .. tostring(version))
@@ -34625,11 +34718,16 @@ step("Version 0.2.4: the TOC says it, /gcr shows it, the What's new window of 0.
             ns.db.lastVersion = before
             ns.WelcomeOnLogin()
             win = _G.GathercraftWhatsNew
-            assert(win and win:IsShown() and win.body:GetText() == ns.L[entry], "no What's new window of 0.2.4 after " .. before)
+            -- (0.2.8) not after a test build of the same version: whoever ran it has seen what is new
+            if before:find("0.2.4-", 1, true) == 1 then
+                assert(not (win and win:IsShown()), "a What's new window of 0.2.4 after its own test build " .. before)
+            else
+                assert(win and win:IsShown() and win.body:GetText() == ns.L[entry], "no What's new window of 0.2.4 after " .. before)
+            end
             assert(ns.db.lastVersion == "0.2.4", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
-            win:Hide()
+            if win then win:Hide() end
             ns.WelcomeOnLogin()
-            assert(not win:IsShown(), "the What's new window again at the next login after " .. before)
+            assert(not (win and win:IsShown()), "the What's new window again at the next login after " .. before)
         end
     end)
     local win = _G.GathercraftWhatsNew
@@ -34704,7 +34802,7 @@ end)
 -- No What's new window for them. The release (Sven, 02.12.2026; 0.2.5 was never released) says 0.2.6, has its What's
 -- new and the changelog with the date: the first login after any of them, and after 0.2.4 and older, shows the window
 -- of 0.2.6, once.
-step("Version 0.2.6: the TOC says it, /gcr shows it, the What's new window of 0.2.6 once after 0.2.6-m7, 0.2.6-grenzen2, 0.2.6-grenzen1, 0.2.6-kanal2, 0.2.6-m6, 0.2.6-m5, 0.2.6-kanal1, 0.2.6-m4c, 0.2.6-m4b, 0.2.6-m4, 0.2.6-syncfix1, 0.2.6-syncdiag, 0.2.6-t2e, 0.2.6-t2d, 0.2.6-t2c, 0.2.6-karte1, 0.2.6-m3, 0.2.6-t2b, 0.2.6-m2, 0.2.6-t2a, 0.2.6-luft2, 0.2.6-m1c, 0.2.6-terrain2, 0.2.6-m1b, 0.2.6-m1, 0.2.6-luft1, 0.2.6-terrain1, 0.2.6-pins6, 0.2.6-pins5, 0.2.6-pins4, 0.2.6-pins3, 0.2.6-pins2, 0.2.6-pins1, 0.2.6-s4a4-4, 0.2.6-s4a4-3, 0.2.6-s4a4-2, 0.2.6-a1, 0.2.5-a10, 0.2.5-a9, 0.2.5-a8, 0.2.5-a7, 0.2.5-a6, 0.2.5-a5, 0.2.5-a4, 0.2.5-a3, 0.2.5-a2, 0.2.5-a1, 0.2.4, 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0, 0.1.23", function()
+step("Version 0.2.6: the TOC says it, /gcr shows it, the What's new window of 0.2.6 once after an older version and not after its own test builds - 0.2.6-m7, 0.2.6-grenzen2, 0.2.6-grenzen1, 0.2.6-kanal2, 0.2.6-m6, 0.2.6-m5, 0.2.6-kanal1, 0.2.6-m4c, 0.2.6-m4b, 0.2.6-m4, 0.2.6-syncfix1, 0.2.6-syncdiag, 0.2.6-t2e, 0.2.6-t2d, 0.2.6-t2c, 0.2.6-karte1, 0.2.6-m3, 0.2.6-t2b, 0.2.6-m2, 0.2.6-t2a, 0.2.6-luft2, 0.2.6-m1c, 0.2.6-terrain2, 0.2.6-m1b, 0.2.6-m1, 0.2.6-luft1, 0.2.6-terrain1, 0.2.6-pins6, 0.2.6-pins5, 0.2.6-pins4, 0.2.6-pins3, 0.2.6-pins2, 0.2.6-pins1, 0.2.6-s4a4-4, 0.2.6-s4a4-3, 0.2.6-s4a4-2, 0.2.6-a1, 0.2.5-a10, 0.2.5-a9, 0.2.5-a8, 0.2.5-a7, 0.2.5-a6, 0.2.5-a5, 0.2.5-a4, 0.2.5-a3, 0.2.5-a2, 0.2.5-a1, 0.2.4, 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0, 0.1.23", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.8 test build: the TOC says its mark (own step); the window checked is 0.2.6's
     assert(version == "0.2.8-a1", "TOC version: " .. tostring(version))
@@ -34733,11 +34831,16 @@ step("Version 0.2.6: the TOC says it, /gcr shows it, the What's new window of 0.
             ns.db.lastVersion = before
             ns.WelcomeOnLogin()
             win = _G.GathercraftWhatsNew
-            assert(win and win:IsShown() and win.body:GetText() == ns.L[entry], "no What's new window of 0.2.6 after " .. before)
+            -- (0.2.8) not after a test build of the same version: whoever ran it has seen what is new
+            if before:find("0.2.6-", 1, true) == 1 then
+                assert(not (win and win:IsShown()), "a What's new window of 0.2.6 after its own test build " .. before)
+            else
+                assert(win and win:IsShown() and win.body:GetText() == ns.L[entry], "no What's new window of 0.2.6 after " .. before)
+            end
             assert(ns.db.lastVersion == "0.2.6", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
-            win:Hide()
+            if win then win:Hide() end
             ns.WelcomeOnLogin()
-            assert(not win:IsShown(), "the What's new window again at the next login after " .. before)
+            assert(not (win and win:IsShown()), "the What's new window again at the next login after " .. before)
         end
     end)
     local win = _G.GathercraftWhatsNew
@@ -34759,7 +34862,7 @@ end)
 -- No What's new window for the test builds. The release (Sven, 04.12.2026: without the overlay line) says 0.2.7, has
 -- its What's new and the changelog with the date: the first login after any of them, and after 0.2.6 and older, shows
 -- the window of 0.2.7, once.
-step("Version 0.2.7: the TOC says it, /gcr shows it, the What's new window of 0.2.7 once after 0.2.7-questie3, 0.2.7-questie2, 0.2.7-a3, 0.2.7-a2, 0.2.7-wege2, 0.2.7-wege1, 0.2.7-questie1, 0.2.7-teilen9, 0.2.7-teilen8, 0.2.7-teilen7, 0.2.7-teilen6, 0.2.7-a1, 0.2.6, 0.2.6-m7, 0.2.6-m6, 0.2.5-a10, 0.2.4 or 0.2.3 (release 0.2.7)", function()
+step("Version 0.2.7: the TOC says it, /gcr shows it, the What's new window of 0.2.7 once after an older version and not after its own test builds - 0.2.7-questie3, 0.2.7-questie2, 0.2.7-a3, 0.2.7-a2, 0.2.7-wege2, 0.2.7-wege1, 0.2.7-questie1, 0.2.7-teilen9, 0.2.7-teilen8, 0.2.7-teilen7, 0.2.7-teilen6, 0.2.7-a1, 0.2.6, 0.2.6-m7, 0.2.6-m6, 0.2.5-a10, 0.2.4 or 0.2.3 (release 0.2.7)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.8 test build: the TOC says its mark (own step); the window checked is 0.2.7's
     assert(version == "0.2.8-a1", "TOC version: " .. tostring(version))
@@ -34788,11 +34891,16 @@ step("Version 0.2.7: the TOC says it, /gcr shows it, the What's new window of 0.
             ns.db.lastVersion = before
             ns.WelcomeOnLogin()
             win = _G.GathercraftWhatsNew
-            assert(win and win:IsShown() and win.body:GetText() == ns.L[entry], "no What's new window of 0.2.7 after " .. before)
+            -- (0.2.8) not after a test build of the same version: whoever ran it has seen what is new
+            if before:find("0.2.7-", 1, true) == 1 then
+                assert(not (win and win:IsShown()), "a What's new window of 0.2.7 after its own test build " .. before)
+            else
+                assert(win and win:IsShown() and win.body:GetText() == ns.L[entry], "no What's new window of 0.2.7 after " .. before)
+            end
             assert(ns.db.lastVersion == "0.2.7", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
-            win:Hide()
+            if win then win:Hide() end
             ns.WelcomeOnLogin()
-            assert(not win:IsShown(), "the What's new window again at the next login after " .. before)
+            assert(not (win and win:IsShown()), "the What's new window again at the next login after " .. before)
         end
     end)
     local win = _G.GathercraftWhatsNew
@@ -34804,18 +34912,19 @@ end)
 -- (Codex' R2-H1) 0.2.8-geteilt3, (Codex' R3-H1) 0.2.8-geteilt4 and (Codex' R4-H1) 0.2.8-geteilt5 for dev-0.2.8-geteilt
 -- (the shared ways at the limits: the pieces you have yourself first, then the zone with the most pieces of one code;
 -- 60,000 in all); 0.2.8-perf1, -perf2 and -perf3 for dev-0.2.8-perf (/gcr perf on says where a farm run's re-plan takes
--- its time); 0.2.8-a1 for dev-0.2.8 with both merged. No What's new window for them: 0.2.8, its changelog and its
--- What's new come with its release commit.
+-- its time); 0.2.8-a1 for dev-0.2.8 with both merged. No What's new window for them. (08.12.2026) The changelog and
+-- the What's new entry of 0.2.8 are prepared; the window shows when the TOC says 0.2.8 (own step).
 step("Version 0.2.8-a1: the TOC says it, /gcr shows it, no What's new window after 0.2.8-geteilt5, 0.2.8-perf3, 0.2.8-perf2, 0.2.8-perf1, 0.2.8-geteilt4, 0.2.8-geteilt3, 0.2.8-geteilt2, 0.2.8-geteilt1, 0.2.7, 0.2.7-questie3, 0.2.7-a3, 0.2.7-a1, 0.2.6, 0.2.4 or 0.2.3 (0.2.8: shared ways and the re-plan's measuring merged)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     assert(version == "0.2.8-a1", "TOC version: " .. tostring(version))
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
-    -- "What's new" has no entry for it nor for 0.2.8 yet; 0.2.7's stays
+    -- "What's new" has no entry for it nor for another test build; 0.2.8's is prepared (own step), 0.2.7's stays
     local welcome = Read("Welcome.lua")
-    for _, mark in ipairs({ "0.2.8-a1", "0.2.8-perf3", "0.2.8-perf2", "0.2.8-perf1", "0.2.8-geteilt5", "0.2.8-geteilt4", "0.2.8-geteilt3", "0.2.8-geteilt2", "0.2.8-geteilt1", "0.2.8" }) do
+    for _, mark in ipairs({ "0.2.8-a1", "0.2.8-perf3", "0.2.8-perf2", "0.2.8-perf1", "0.2.8-geteilt5", "0.2.8-geteilt4", "0.2.8-geteilt3", "0.2.8-geteilt2", "0.2.8-geteilt1", "0.2.8-linie7", "0.2.8-linie6" }) do
         assert(not welcome:find('["' .. mark .. '"]', 1, true), "Welcome.lua has a What's new entry for " .. mark)
     end
     assert(welcome:find('["0.2.7"]', 1, true), "the What's new of 0.2.7 is gone")
+    assert(welcome:find('["0.2.8"]', 1, true), "the What's new of 0.2.8 is not prepared")
     -- (release preparation, 08.12.2026) the changelog is 0.2.8's already, written before the release commit; no
     -- section of an older version in it
     local changelog = Read("CHANGELOG.md")
