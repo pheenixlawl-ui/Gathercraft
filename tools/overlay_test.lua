@@ -126,8 +126,10 @@ return function(part, H)
     -------------------------------------------------------------------------------------------------------------------
     -- the environment of a part: the map, its manager, its pools, the clock, the frames
     -------------------------------------------------------------------------------------------------------------------
-    local env = { T = 7000000, clk = 0, fake = true, open = true, map = 1400, W = 5000, Hh = 3333, scale = 1, ui = 1, physH = 768,
-        maxZoom = 1, minZoom = 1, cost = { line = 0, hide = 0, level = 0, copy = 0, tick = 0, width = 0, profile = nil }, calls = 0, frameSums = {} }
+    -- ((0.2.8-linie8, Codex' R7-M1 of linie7) the test's clock only goes forward, over all parts: each part begins after
+    -- the last one ended (before, each began at 7,000,000 again - a time the overlay kept from a part before lay ahead)
+    local env = { T = math.max(7000000, (rawget(_G, "GC_OV_T_LAST") or 0) + 1), clk = 0, fake = true, open = true, map = 1400, W = 5000, Hh = 3333, scale = 1, ui = 1, physH = 768,
+        maxZoom = 1, minZoom = 1, cost = { line = 0, hide = 0, level = 0, copy = 0, tick = 0, width = 0, head = nil, profile = nil }, calls = 0, frameSums = {} }
     _G.GC_OV_ENV = env
     local W = WorldMapFrame
     local FIELDS = { "GetCanvas", "GetCanvasScale", "GetMapID", "GetPinFrameLevelsManager", "pinPools", "AcquirePin", "ReapplyPinFrameLevels",
@@ -158,9 +160,11 @@ return function(part, H)
     GetTime = function() return env.T end
     GetPhysicalScreenSize = function() return 1920, env.physH end
     -- a piece of line: its anchors, width, colour; each call to it costs env.cost.line (or the profile's cost)
-    local function Call()
+    -- ((0.2.8-linie8) env.cost.head: the price of a piece of the head - it is drawn in the step now, not in its Take)
+    local function Call(s)
         env.calls = env.calls + 1
         local p = env.cost.profile
+        if s and env.cost.head and s.gcOwner == "head" then Spend(env.cost.head) return end
         Spend(p and p(env.calls) or env.cost.line)
     end
     -- (a line made in an earlier part is used again by the overlay: its calls go to the part now - GC_OV_CALL/HIDE)
@@ -170,7 +174,7 @@ return function(part, H)
         local o = H.newObject("Line", nil, self)
         -- (the anchors kept in one table each: the game makes no garbage here, the garbage checks count the overlay's)
         o.SetStartPoint = function(s, at, rel, x, y)
-            GC_OV_CALL()
+            GC_OV_CALL(s)
             local t = s.__start or {}
             t.at, t.rel, t.x, t.y = at, rel, x, y
             s.__start = t
@@ -292,6 +296,7 @@ return function(part, H)
         O.Closed()
         for _, n in ipairs(O.ORDER) do O.Work(O.groups[n], nil) end
         O.stats, O.needRedraw, O.widthJob, O.levelDirty, O.prioHidden = {}, nil, nil, nil, false
+        O.headDue = nil
         RR.workFrame, RR.workSpent, RR.workBegun, RR.costMax = nil, 0, false, 0
     end
 
@@ -946,12 +951,15 @@ return function(part, H)
             canvas:SetSize(env.W, env.Hh)
             O.Stale()
             Until(function() return O.groups.route.state == "done" end, 30)
-            -- (f) a new head while the route is half done: the head at once
+            -- (f) a new head while the route is half done: ((0.2.8-linie8) handed, it is kept - the old head shown until
+            -- the next step draws the new one, first in it)
             O.Take("route", r2)
             Frame()
             hs = Ser("head")
-            O.Take("head", Head(160, 150, 320, 170))
-            assert(Ser("head") == hs + 1 and Shown("head") == 1, "a new head: not at once")
+            assert(O.Take("head", Head(160, 150, 320, 170)) == "line", "a new head: not the line")
+            assert(Ser("head") == hs and Shown("head") == 1, "a new head: the old one not shown until the step")
+            Frame(nil, "the new head")
+            assert(Ser("head") == hs + 1 and Shown("head") == 1, "a new head: not drawn by the next step")
             Until(function() return O.groups.route.state == "done" end, 30)
             -- (g) the full route: 1,098 lines -> the dots (1,099) -> 1,098 again, the giving back late on purpose (each
             -- Hide dear): the old anchors never shown, the build waits for the giving back and ends, never more than
@@ -1003,74 +1011,164 @@ return function(part, H)
             Until(function() return O.groups.route.state == "done" end, 20, nil, "V2 probe")
             Frame()
             assert(Shown("route") == 5 and Dots("route") == 0, "V2 probe: " .. Shown("route") .. " pieces, " .. Dots("route") .. " dots")
-            -- (j) (0.2.8-linie5, Sven's play test of linie4: "frame sum max 2.109 ms", our step at most 1.505 ms) the head
-            -- handed after our step in its frame (Route.lua's head tick is a timer: it may come after the driver), 0.9 ms
-            -- each (our step stops at 1.2 ms: FREE), every 6th frame, while the route of 1,098 is built: the account within 2 ms in every frame with the
-            -- hand-over (Check after it); the status' frame sum sees a hand-over after the step, named by its parts
-            Reset()
-            env.cost.line = 0.012
-            local function HeadTake(f)
-                local c = env.cost.line
-                env.cost.line = 0.9 -- (the head's piece: 0.9 ms)
-                O.Take("head", Head(150 + f, 150, 400, 200))
-                env.cost.line = c
-            end
-            O.Take("route", Route(3, 9))
-            Until(function() return O.groups.route.state == "done" end, 10, nil, "takes start")
-            -- (the head ticks run before the route comes: what a hand-over costs is known)
-            for f = 1, 30 do Frame(nil, "takes warm " .. f, f % 6 == 0 and function() HeadTake(f) end or nil) end
-            stat.frameMax = 0
-            O.stats.frameMax = 0
-            O.Take("route", Route(1098, 21))
-            local done
-            for f = 1, 400 do
-                Frame(nil, "takes after the step " .. f, f % 6 == 0 and function() HeadTake(100 + f) end or nil)
-                if O.groups.route.state == "done" and Ret("route") == 0 then done = f break end
-            end
-            assert(done and Shown("route") == 1098, "takes after the step: the route not built (" .. Shown("route") .. ")")
-            assert(O.stats.frameMax >= stat.frameMax - 1e-9, ("takes after the step: the status' frame sum %.3f ms, the frames' %.3f ms"):format(O.stats.frameMax or 0, stat.frameMax))
-            Status("frame sum max", "hand-overs: route", "head", "check", "drawing", "widths")
-            note(("overlay groups: the head handed after our step (0.9 ms, every 6th frame) - the route of 1,098 in %d frames, frame max %.3f ms"):format(done, stat.frameMax))
-            env.cost.line = 0
-            -- (k) (0.2.8-linie7, Codex' M1 of linie6) the same, cold: 3 connections drawn, 150 calm frames (2.5 s without
-            -- a hand-over: nothing measured to guess from), then 1,098 handed and the head every 6th frame (0.9 ms) - after
-            -- our step and before it, at every strength: the head current after each of its ticks, all 1,098 shown, every
-            -- frame within 2 ms (Check)
-            for _, order in ipairs({ "after", "before" }) do
-                for _, size in ipairs({ 3, 4, 6 }) do
-                    local tag = ("cold, head %s the step, size %d"):format(order, size)
-                    Reset()
-                    env.cost.line = 0.012
-                    local function R(n) local d = Route(n, 21) d.size = size return d end
-                    local last
-                    local function ColdHead(f)
-                        local c = env.cost.line
-                        env.cost.line = 0.9
-                        last = Head(150 + f, 150, 400, 200)
-                        last.size = size
-                        local r = O.Take("head", last)
-                        env.cost.line = c
-                        assert(r == "line", tag .. ": the head's hand-over answered " .. tostring(r))
-                        local h = O.groups.head
-                        assert(h.mode == "line" and h.dsig == O.Sig.head(last) and Shown("head") > 0, tag .. ": the head not current after its tick")
+            -- (j)-(l) (0.2.8-linie8, Codex' R7-M1 of linie7; before: linie5's (j), linie7's (k)) the head is kept by its
+            -- Take and drawn first in the next step, whole; then the check of the pins, then the ways and the route, then
+            -- the dots of Route.lua - one order a frame from one account, no reserve guessed. Together, at every
+            -- strength (3/4/6) and in both orders of the head's tick (after our step - Route.lua's ticker is a timer and
+            -- may come after the driver - and before it):
+            --   warm: the head every 6th frame (0.9 ms) while the route of 1,098 is built;
+            --   cold: 3 connections drawn, 150 calm frames, then 1,098 and the head every 6th frame (Codex' M1 of linie6);
+            --   a short pause: warm head ticks, 96 calm frames (1.6 s), then the same (Codex' rest of linie6: 2.100 ms).
+            -- Every frame within 2 ms (Check), all 1,098 shown, the head at most one frame late (after: drawn by the next
+            -- step, before: by the step of its frame) and never a frame without it once drawn.
+            local function HeadRun(tag, size, order, pre)
+                Reset()
+                env.cost.line, env.cost.head = 0.012, 0.9
+                local function R(n) local d = Route(n, 21) d.size = size return d end
+                local last, lastF, seen
+                local function Tick(f)
+                    last = Head(150 + f, 150, 400, 200)
+                    last.size = size
+                    lastF = f
+                    local r = O.Take("head", last)
+                    assert(r == "line", tag .. ": the head's hand-over answered " .. tostring(r))
+                end
+                local function Look(f)
+                    if not last then return end
+                    local h = O.groups.head
+                    local late = order == "after" and f == lastF
+                    if Shown("head") > 0 then seen = true end
+                    assert(seen or late, ("%s frame %d: no head shown"):format(tag, f))
+                    local cur = h.mode == "line" and h.dsig == O.Sig.head(last)
+                    assert(cur or late, ("%s frame %d: the head of frame %d not drawn yet"):format(tag, f, lastF))
+                end
+                local function Run(n, from, where)
+                    for f = from, from + n - 1 do
+                        local tick = f % 6 == 0 and function() Tick(f) end or nil
+                        Frame(order == "before" and tick or nil, where .. " " .. f, order == "after" and tick or nil)
+                        Look(f)
                     end
-                    O.Take("route", R(3))
-                    Until(function() return O.groups.route.state == "done" end, 10, nil, tag .. " start")
-                    Frames(150, nil, tag .. " calm")
-                    stat.frameMax = 0
-                    O.Take("route", R(1098))
-                    local fin
-                    for f = 1, 600 do
-                        local tick = f % 6 == 0 and function() ColdHead(f) end or nil
-                        Frame(order == "before" and tick or nil, tag .. " frame " .. f, order == "after" and tick or nil)
-                        if O.groups.route.state == "done" and Ret("route") == 0 then fin = f break end
+                end
+                O.Take("route", R(3))
+                Until(function() return O.groups.route.state == "done" end, 10, nil, tag .. " start")
+                if pre == "warm" or pre == "pause" then Run(30, 1, tag .. " warm") end
+                if pre == "cold" then Frames(150, nil, tag .. " calm") end
+                if pre == "pause" then
+                    for f = 1, 96 do Frame(nil, tag .. " pause " .. f) Look(f) end
+                end
+                stat.frameMax = 0
+                O.stats.frameMax = 0
+                O.Take("route", R(1098))
+                local fin
+                for f = 1, 600 do
+                    local tick = f % 6 == 0 and function() Tick(1000 + f) end or nil
+                    Frame(order == "before" and tick or nil, tag .. " frame " .. f, order == "after" and tick or nil)
+                    if lastF then Look(lastF == 1000 + f and lastF or 1000 + f) end
+                    if O.groups.route.state == "done" and Ret("route") == 0 then fin = f break end
+                end
+                assert(fin and Shown("route") == 1098, tag .. ": the route not built (" .. Shown("route") .. ")")
+                assert(stat.frameMax <= 2 + 1e-9, ("%s: frame max %.3f ms"):format(tag, stat.frameMax))
+                assert(O.stats.frameMax >= stat.frameMax - 1e-9, ("%s: the status' frame sum %.3f ms, the frames' %.3f ms"):format(tag, O.stats.frameMax or 0, stat.frameMax))
+                -- the last tick drawn by the next step at the latest
+                Frame(nil, tag .. " last")
+                Look(-1)
+                return fin
+            end
+            for _, pre in ipairs({ "warm", "cold", "pause" }) do
+                for _, order in ipairs({ "after", "before" }) do
+                    for _, size in ipairs({ 3, 4, 6 }) do
+                        local tag = ("%s, head %s the step, size %d"):format(pre, order, size)
+                        local fin = HeadRun(tag, size, order, pre)
+                        note(("overlay groups: %s - the route of 1,098 in %d frames, frame max %.3f ms"):format(tag, fin, stat.frameMax))
                     end
-                    assert(fin and Shown("route") == 1098, tag .. ": the route not built (" .. Shown("route") .. ")")
-                    assert(last and stat.frameMax <= 2 + 1e-9, ("%s: frame max %.3f ms"):format(tag, stat.frameMax))
-                    note(("overlay groups: %s - the route of 1,098 in %d frames, frame max %.3f ms"):format(tag, fin, stat.frameMax))
                 end
             end
-            env.cost.line = 0
+            -- the status names the frame's parts, the head with them
+            Status("frame sum max", "hand-overs: route", "head", "check", "drawing", "widths")
+            -- (k) a head dearer than the frame: drawn first and whole; what comes after it in its frame waits for the next
+            Reset()
+            env.cost.line, env.cost.head = 0.012, 2.4
+            O.Take("route", Route(3, 9))
+            Until(function() return O.groups.route.state == "done" end, 10, nil, "dear head start")
+            O.Take("route", Route(1098, 21))
+            Frame(nil, "dear head 1")
+            local before = Shown("route")
+            local h = Head(170, 150, 400, 200)
+            O.Take("head", h)
+            local RR0 = ns.RouteRound
+            local ok3, err3 = pcall(Frame, nil, "dear head 2")
+            assert(not ok3 and tostring(err3):find("the frame's account 2.400 ms", 1, true), "dear head: the frame not the head's alone: " .. tostring(err3))
+            assert(O.groups.head.dsig == O.Sig.head(h) and Shown("head") == 1, "dear head: not drawn whole in its frame")
+            assert(Shown("route") == before, ("dear head: the route went on in its frame (%d -> %d)"):format(before, Shown("route")))
+            env.cost.head = 0
+            Until(function() return O.groups.route.state == "done" and Ret("route") == 0 end, 200, nil, "dear head after")
+            assert(Shown("route") == 1098, "dear head: the route not built after it")
+            RR0.workSpent = 0
+            -- (l) Codex' counter-probe of linie7 (R7-M1): the route on the dots (1,099), a way as a line; 400 pins of a slow
+            -- template, then in frame 1 400 more - the last one on a normal level (the line back) or at 2005, below it
+            -- (the dots); the dots' drawer of Route.lua with 480 dots waiting at 0.3 ms each, its driver shown (in the
+            -- game it may run before ours in a frame); the head every 6th frame at 0.9 ms after our step. The check of
+            -- the pins goes on in every frame: the way back, or the dots decided, by frame 7 as on linie6 (linie7: 106);
+            -- all 480 dots placed; every frame within 2 ms
+            local P = LibStub("HereBeDragons-Pins-2.0")
+            local function Queue(lowLast)
+                Reset()
+                env.cost.line, env.cost.head = 0, 0.9
+                W.pinPools = {}
+                env.slow.BigPinTemplate = true
+                env.cost.level = 0.002
+                for i = 1, 400 do W:AcquirePin("BigPinTemplate", "PIN_FRAME_LEVEL_HBD") end
+                assert(O.Take("route", Route(1099)) == "dots", "queue: the route not on the dots")
+                O.Take("ways", Way({ { 10, 10 }, { 100, 30 }, { 400, 90 } }, { pos = 0, seg = 3 }))
+                Until(function() return Shown("ways") > 0 end, 80, nil, "queue: the way")
+                Frames(150, nil, "queue calm")
+                local orig, placed = P.AddWorldMapIconWorld, 0
+                P.AddWorldMapIconWorld = function(self, ...) Spend(0.3) placed = placed + 1 return orig(self, ...) end
+                local okq, errq = pcall(function()
+                    RR.QueueOff()
+                    RR.qArgs = { size = 4, rgb = RGB, instance = 1 }
+                    for j = 1, 480 do RR.Queue(100 + j * 3, 300) end
+                    stat.frameMax = 0
+                    local back, decided, empty, hid
+                    for f = 1, 240 do
+                        Frame(function()
+                            if f == 1 then
+                                for i = 1, 399 do W:AcquirePin("BigPinTemplate", "PIN_FRAME_LEVEL_HBD") end
+                                if lowLast then W:AcquirePin("BigPinTemplate", nil, 2005) else W:AcquirePin("BigPinTemplate", "PIN_FRAME_LEVEL_HBD") end
+                                RR.Work() -- (the drawing's own frame: its first dots before our step)
+                            elseif RR.driver and RR.driver:IsShown() then
+                                RR.driver.__scripts.OnUpdate(RR.driver, 1 / 60) -- (its driver first: it leaves the work to our step)
+                            end
+                        end, ("queue %s frame %d"):format(lowLast and "low" or "normal", f), f % 6 == 0 and function()
+                            O.Take("head", Head(150 + f, 150, 400, 200))
+                        end or nil)
+                        if placed == 480 and not empty then empty = f end
+                        if not hid and Shown("ways") == 0 then hid = f end
+                        if not lowLast and not back and O.view.ready and not O.prioHidden and Shown("ways") > 0 then back = f end
+                        if lowLast and not decided and O.view.dots then decided = f end
+                        if lowLast and not decided then assert(Shown("ways") == 0, "queue low: the way shown over the new symbol in frame " .. f) end
+                        if empty and (back or decided) then break end
+                    end
+                    assert(empty, "queue: the dots not all placed (" .. placed .. " of 480)")
+                    if lowLast then
+                        assert(decided and decided <= 7, "queue low: the dots decided in frame " .. tostring(decided) .. ", want 7 at the latest")
+                    else
+                        assert(back and back <= 7, "queue normal: the way back in frame " .. tostring(back) .. ", want 7 at the latest")
+                    end
+                    note(("overlay groups: the check with the dots' drawer at work (%s pin last) - the way hidden in frame %s, %s in frame %d, the 480 dots placed by frame %d, frame max %.3f ms"):format(
+                        lowLast and "low" or "normal", tostring(hid), lowLast and "the dots decided" or "the way back", lowLast and decided or back, empty, stat.frameMax))
+                end)
+                P.AddWorldMapIconWorld = orig
+                RR.QueueOff()
+                RR.qArgs = nil
+                P:RemoveAllWorldMapIcons(REF.route)
+                env.slow.BigPinTemplate, env.cost.level = nil, 0
+                W.pinPools = {}
+                if not okq then error(errq, 0) end
+            end
+            Queue(false)
+            Queue(true)
+            env.cost.line, env.cost.head = 0, nil
         ---------------------------------------------------------------------------------------------------------------
         elseif part == "ways" then
             -- V2.2a, R4-M1, R5-M1 (a way unit is a canvas unit: map 1400, canvas 5000 x 3333; tolerance 1 at k_ref 1)
@@ -1911,6 +2009,7 @@ return function(part, H)
     end)
     if part == "time" then collectgarbage("restart") end
     Reset()
+    _G.GC_OV_T_LAST = env.T
     Restore()
     if part == "time" then jit.on() end
     if not ok then error(err, 0) end
