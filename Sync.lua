@@ -78,9 +78,17 @@ local PENDING_PER_REPORTER = 30  -- one stranger can't fill the list with fake r
 -- zones (the limit only takes the heard reports away from the 100), the evenings are the same; what a listener keeps
 -- grows with it. 30: one whole answer of each player (PENDING_PER_REPORTER) stays for the zone he answered - about
 -- half the waiting reports of a listener before. (one table: the file's main chunk is at Lua's 200 locals)
+-- (0.2.8 sync3b; Codex' check of sync3) The limit takes no vote: a first report it turns away is kept as a vote only
+-- (PendingCap.Remember, in memory, not saved), and the spot's first waiting report from another player takes it - three
+-- players' reports confirm a spot as before sync3, whoever came first (M1). And a zone we asked for stays ours for the
+-- whole QUERY_COOLDOWN: PendingCap.asked keeps every zone we asked for or put in a farm run, apart from the questions'
+-- pauses (lastQuery), which /gcr sync ask and a question asked again empty (M2).
 local PendingCap = {
     total = 100, -- PENDING_PER_REPORTER_TOTAL, the zones we are in or asked for
     heard = 30,  -- PENDING_HEARD_PER_REPORTER, all the other zones together
+    asked = {},  -- mapID -> time() we last asked for it (or put it in a farm run)
+    votes = {},  -- mapID -> the first reports the limit turned away: { id, x, y, reporters, rc }
+    voteN = 0, votesMax = 2000, first = 1, last = 0, order = {}, -- (the votes, oldest first; the oldest go past 2000)
 }
 local ANSWER_COOLDOWN = 300   -- seconds: a zone is answered at most once in this time
 -- (0.2.8 sync1) The send budget. Sven's debug log of 06.12.2026: four players answered zone questions one after
@@ -857,6 +865,7 @@ local function QueryZone(mapID, now, only, again)
     if not DB().enabled or not mapID then return end
     -- (no recipient whose pause is over - also not one still to come, the channel after the login: nothing to ask)
     if not (QueryDue(mapID, only or "CHANNEL") or (not only and QueryDue(mapID, "GUILD"))) then return end
+    PendingCap.asked[mapID] = time() -- (sync3b: the zone is ours - its reports count against the 100)
     -- a moment later: when many log in at once (launch, a megaserver), the
     -- first one asks and the others just listen to the answers
     if not now then
@@ -1318,8 +1327,44 @@ end
 -- for (the channel or the guild) within QUERY_COOLDOWN - also when another player's question kept ours quiet (its
 -- answers are ours). The others' reports were only heard: up to PendingCap.heard.
 function PendingCap.Wanted(mapID, here, now)
-    return mapID == here or now - (lastQuery[mapID] or 0) < QUERY_COOLDOWN
-        or now - (lastQuery["g" .. mapID] or 0) < QUERY_COOLDOWN
+    return mapID == here or now - (PendingCap.asked[mapID] or 0) < QUERY_COOLDOWN
+        or now - (lastQuery[mapID] or 0) < QUERY_COOLDOWN or now - (lastQuery["g" .. mapID] or 0) < QUERY_COOLDOWN
+end
+-- (sync3b) a first report the limit turned away: its vote (one per player and spot)
+function PendingCap.Remember(mapID, id, x, y, who)
+    local list = PendingCap.votes[mapID] or {}
+    PendingCap.votes[mapID] = list
+    local v = FindNear(list, id, mapID, x, y)
+    if v then
+        if not v.reporters[who] then v.reporters[who], v.rc = true, v.rc + 1 end
+        return
+    end
+    while PendingCap.voteN >= PendingCap.votesMax and PendingCap.first <= PendingCap.last do
+        local old = PendingCap.order[PendingCap.first]
+        PendingCap.order[PendingCap.first], PendingCap.first = nil, PendingCap.first + 1
+        if not old.gone then PendingCap.Drop(old) end
+    end
+    v = { id = id, x = x, y = y, map = mapID, reporters = { [who] = true }, rc = 1 }
+    list[#list + 1] = v
+    PendingCap.voteN, PendingCap.last = PendingCap.voteN + 1, PendingCap.last + 1
+    PendingCap.order[PendingCap.last] = v
+end
+function PendingCap.Drop(v)
+    local list = PendingCap.votes[v.map] or {}
+    for i, q in ipairs(list) do
+        if q == v then table.remove(list, i) break end
+    end
+    if not next(list) then PendingCap.votes[v.map] = nil end
+    v.gone, PendingCap.voteN = true, PendingCap.voteN - 1
+end
+-- (sync3b) a spot's first waiting report takes the votes kept for it
+function PendingCap.Take(mapID, p)
+    local v = FindNear(PendingCap.votes[mapID], p.id, mapID, p.x, p.y)
+    if not v then return end
+    PendingCap.Drop(v)
+    for who in pairs(v.reporters) do
+        if not p.reporters[who] then p.reporters[who], p.rc = true, p.rc + 1 end
+    end
 end
 
 local function HandleNode(mapID, entry, who, trusted, dry)
@@ -1391,7 +1436,10 @@ local function HandleNode(mapID, entry, who, trusted, dry)
                 end
             end
             if theirs >= (heard and PendingCap.heard or PendingCap.total) then
-                if heard then stats.heardFull = stats.heardFull + 1 end
+                if heard then
+                    stats.heardFull = stats.heardFull + 1
+                    PendingCap.Remember(mapID, id, x, y, who) -- (sync3b: not kept, but its vote counts)
+                end
                 return
             end
             if total >= PENDING_MAX_TOTAL and oldest then
@@ -1417,6 +1465,7 @@ local function HandleNode(mapID, entry, who, trusted, dry)
         end
         p = { id = id, type = nodeType, x = x, y = y, item = item, reporters = {}, rc = 0, first = time(), by = who }
         table.insert(list, p)
+        if not dry and not trusted then PendingCap.Take(mapID, p) end -- (sync3b: the votes the limit kept for it)
         -- new zones show single reports as grey pins (Pins.lua); an instant
         -- import (guild, friends) doesn't need one
         if not dry and not trusted and ns.OnPendingChanged then ns.OnPendingChanged(mapID, p, "add") end
@@ -1943,6 +1992,7 @@ local ROUTE_QUERY_MAX = 5     -- zones asked for per run
 local ROUTE_QUERY_GAP = 15    -- seconds between them
 local function QueryRouteZones(mapIDs)
     if not DB().enabled then return end
+    for _, mapID in ipairs(mapIDs) do PendingCap.asked[mapID] = time() end -- (sync3b: a farm run's zones are ours)
     -- not in the public channel (yet): the zone cooldown doesn't count there,
     -- so don't ask at all (the current zone is asked once we are in)
     if DB().public and not (channelID and channelID > 0) then return end
@@ -2409,7 +2459,7 @@ ns.SyncBudget = function()
         -- (0.2.8 sync2) the answer's share to confirm, the questions asked again, the channel answers made smaller for the asker
         confirm = Budget.confirm, askedAgain = stats.askedAgain, sized = stats.answersSized,
         -- (0.2.8 sync3) the limit per player for heard zones, the new reports it turned away
-        heard = PendingCap.heard, heardFull = stats.heardFull }
+        heard = PendingCap.heard, heardFull = stats.heardFull, votes = PendingCap.voteN }
 end
 -- (/gcr perf on: the event script above, measured while it is on)
 frame:SetScript("OnEvent", Wrap("Sync", frame:GetScript("OnEvent")))
