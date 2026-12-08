@@ -15002,9 +15002,10 @@ step("Sync 0.2.8 sync3: reports heard for zones we did not ask for and are not i
         assert(wanted == 100, ("his reports for zones we are in or asked for: %d kept, want 100 (the limit in all zones)"):format(wanted))
         -- 5. what was stored before is still there (no migration; it runs out as before)
         assert(Kept(old, "Old Talker-Realm") == 3, "reports stored before were taken away: " .. Kept(old, "Old Talker-Realm") .. " of 3")
-        -- ... and counts as heard: that player gets H - 3 more heard reports
-        Answer(other, "Old Talker-Realm", 20)
-        assert(Kept(other, "Old Talker-Realm") == math.min(20, H - 3), ("heard reports of a player with 3 stored: %d kept, want %d"):format(Kept(other, "Old Talker-Realm"), math.min(20, H - 3)))
+        -- ... and counts as heard: that player gets H - 3 more heard reports (of 30 he sends for one zone - all 30 if
+        -- what was stored did not count)
+        Answer(other, "Old Talker-Realm", 30)
+        assert(Kept(other, "Old Talker-Realm") == math.min(30, H - 3), ("heard reports of a player with 3 stored: %d kept of 30, want %d"):format(Kept(other, "Old Talker-Realm"), math.min(30, H - 3)))
         assert(b.heard == 30, "the limit for heard zones (PENDING_HEARD_PER_REPORTER): " .. tostring(b.heard) .. ", want 30 (measured)")
         note(("MEASURE sync3 smoke: heard kept %d of 150, own zone 30, asked zone 30, the zones we want 100; limit %d"):format(heard, H))
     end)
