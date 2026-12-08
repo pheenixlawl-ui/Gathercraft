@@ -1190,10 +1190,12 @@ local function MostIn(list, span)
 end
 -- opts: knowers, from/to (nodes each knows per zone), guild (everybody in one guild), old (function(i) -> true: knower
 -- i runs GC_OLD_ROOT; askers alternate), gap (seconds between the questions), harvest (seconds between a knower's
--- harvests), seed
+-- harvests), seed; (0.2.8 sync2) shared: the knowers know spots of one world of this many per zone (the same nodes, as
+-- in the game - the popular ones known by more of them and harvested more often), instead of nodes nobody else knows
 local function BudgetCase(title, opts)
     Reset()
-    Seed(opts.seed or 31)
+    -- (sync2) GC_BUDGET_SEEDS=k: the seed moved by k (other worlds of the same case, to tell a rule from chance)
+    Seed((opts.seed or 31) + 1000 * (tonumber(os.getenv("GC_BUDGET_SEEDS") or "") or 0))
     local OLD = os.getenv("GC_OLD_ROOT")
     if opts.old and not (OLD and OLD ~= "") then
         print(("\n=== %s: skipped (GC_OLD_ROOT = the folder of an older Gathercraft) ==="):format(title))
@@ -1216,11 +1218,34 @@ local function BudgetCase(title, opts)
     -- their own questions at login are over and forgotten
     runUntil(NOW + 20 * 60)
     local id = 7000000
+    -- (sync2) the shared world: per zone `shared` spots, each with how popular it is
+    local world = {}
+    if opts.shared then
+        for _, z in ipairs(BUDGET_ZONES) do
+            local spots = {}
+            for j = 1, opts.shared do
+                local pop = wrandom() ^ 2
+                spots[j] = { id = "o" .. (6000000 + z * 1000 + j), x = 0.1 + wrandom() * 0.8, y = 0.1 + wrandom() * 0.8, pop = pop }
+            end
+            world[z] = spots
+        end
+    end
     for _, c in ipairs(knowers) do
         for _, z in ipairs(BUDGET_ZONES) do
             local list = {}
             c.ns.db.nodes[z] = list
-            for _ = 1, wrandom(opts.from or 150, opts.to or 250) do
+            if opts.shared then
+                -- the spots this knower found: the popular ones first (weighted), counts by how popular
+                local order = {}
+                for j, sp in ipairs(world[z]) do order[j] = { sp = sp, key = (sp.pop + 0.05) * wrandom() } end
+                table.sort(order, function(a, b) return a.key > b.key end)
+                for j = 1, math.min(#order, wrandom(opts.from or 150, opts.to or 250)) do
+                    local sp = order[j].sp
+                    list[#list + 1] = { id = sp.id, type = "herb", x = sp.x, y = sp.y, name = "Forever Herb", item = 2447,
+                        count = 1 + math.floor(sp.pop * 8 * (0.5 + wrandom())) }
+                end
+            end
+            for _ = 1, opts.shared and 0 or wrandom(opts.from or 150, opts.to or 250) do
                 id = id + 1
                 list[#list + 1] = { id = "o" .. id, type = "herb", x = 0.1 + wrandom() * 0.8, y = 0.1 + wrandom() * 0.8, name = "Forever Herb", item = 2447,
                     count = wrandom(1, 9) }
@@ -1317,15 +1342,20 @@ local function BudgetCase(title, opts)
             if lost > 0 then addError(("%s: %s pushed %d of %d harvests"):format(title, c.name, pushed, #c.harvests)) end
         end
     end
-    -- what the askers learned
-    local learned = {}
+    -- what the askers learned; (sync2) in all, and the questions asked again (GC_BUDGET_SEEDS: other worlds)
+    local learned, sum, nodes, again = {}, 0, 0, 0
     for i, c in ipairs(askers) do
         local n = 0
         for _ in pairs(c.ns.db.nodes[BUDGET_ZONES[i]] or {}) do n = n + 1 end
         local pend = c.ns.SyncPending(BUDGET_ZONES[i])
+        local have = n + (pend and #pend or 0)
         learned[i] = ("%d:%d+%d"):format(BUDGET_ZONES[i], n, pend and #pend or 0)
+        sum, nodes = sum + have, nodes + n
+        local b = c.ns.SyncBudget and c.ns.SyncBudget()
+        again = again + (b and b.askedAgain or 0)
     end
     print("  The askers' zones (zone:nodes+waiting for confirmation): " .. table.concat(learned, " "))
+    print(("  In all: %d (%d of them nodes, confirmed or from the guild); questions asked again: %d"):format(sum, nodes, again))
 end
 
 scenarios.budget = function()
@@ -1335,6 +1365,12 @@ scenarios.budget = function()
     BudgetCase("Send budget: 4 answer with 20-60 nodes each (several answers fit in a minute)", { knowers = 4, from = 20, to = 60, seed = 34 })
     BudgetCase("Send budget: mixed with GC_OLD_ROOT (every second knower and asker old)", { knowers = 4, old = function(i) return i % 2 == 1 end, seed = 35 })
     BudgetCase("Send budget: mixed with GC_OLD_ROOT, all in one guild", { knowers = 4, guild = true, old = function(i) return i % 2 == 1 end, seed = 36 })
+    -- (0.2.8 sync2) the same with a world the knowers share (300 spots a zone): what an answer beyond the asker's 30 new
+    -- reports does - it confirms - is measured here
+    BudgetCase("Send budget, shared world: 4 answer 6 zones in 2 minutes", { knowers = 4, shared = 300, seed = 41 })
+    BudgetCase("Send budget, shared world: 8 answer 6 zones in 1 minute, harvesting every 5 s", { knowers = 8, gap = 10, harvest = 5, shared = 300, seed = 43 })
+    BudgetCase("Send budget, shared world: 4 answer with 20-60 nodes each", { knowers = 4, from = 20, to = 60, shared = 300, seed = 44 })
+    BudgetCase("Send budget, shared world: mixed with GC_OLD_ROOT (every second knower and asker old)", { knowers = 4, shared = 300, old = function(i) return i % 2 == 1 end, seed = 45 })
 end
 
 local order = { "fuzz", "normal", "mixed", "attack", "launch", "mega", "mega3k", "answers", "echo", "budget" }

@@ -14356,9 +14356,10 @@ step("Sync 0.2.8 sync1: the send budget - at most 140 counted nodes in any 65 s,
         assert(ns.SyncBudget().notStarted == b0.notStarted + 1, "an answer not started for the budget not counted")
         assert(Line("not answering zone " .. zones[3] .. ": the send budget has room for (%d+) nodes") ~= nil, "no debug line for the answer not started")
         -- ... the same question later, with the room back: answered (no five minutes' pause), 120 nodes - an answer's most
+        -- (0.2.8 sync2: a channel answer is what the asker knows + 75 at the most - this asker knows 45)
         advance(80)
         from = #out
-        S22Msg(("Q:%d:0"):format(zones[3]), "Budget Asker4-Realm")
+        S22Msg(("Q:%d:45"):format(zones[3]), "Budget Asker4-Realm")
         advance(25)
         local n3 = Answer(zones[3], from)
         assert(n3 == 120, "the zone asked again with the room back: " .. n3 .. " nodes sent, want 120 (an answer's most)")
@@ -14419,6 +14420,158 @@ step("Sync 0.2.8 sync1: the send budget - at most 140 counted nodes in any 65 s,
     advance(120)
     if not ok then error(err, 0) end
 end)
+step("Sync 0.2.8 sync2: a channel answer as big as the asker can use (what he knows + 30 new + 45 to confirm), a guild answer whole; an answer starts only with room for the asker's 30; the guild's question turns a waiting channel answer to the guild; a zone question with fewer than four answering goes again after 75 s, twice at most", function()
+    -- Sven, 08.12.2026, on sync1's report: an asker keeps at most 30 new reports per zone from one player
+    -- (PENDING_PER_REPORTER); the rest of an answer only confirms what others reported, and it used up the budget the
+    -- next zone needed. And a question nobody answered was asked again only after 10 minutes.
+    local saved = { enabled = ns.db.sync.enabled, debug = ns.Debug, send = C_ChatInfo.SendAddonMessage, random = math.random }
+    slash("sync on")
+    advance(700) -- (nothing of an earlier step is still on its way, nor in the budget's window)
+    -- (every answer waits the shortest time, 2 s, every question its shortest moment: the times below are the rules')
+    math.random = function(a, b) if a then return a end return 0 end
+    local out, lines = {}, {}
+    C_ChatInfo.SendAddonMessage = function(prefix, msg, chan, target)
+        if prefix == "Gathercraft" then out[#out + 1] = { at = GetTime(), msg = msg, chan = chan } end
+        return saved.send(prefix, msg, chan, target)
+    end
+    ns.Debug = function(text, ...)
+        lines[#lines + 1] = tostring(text)
+        return saved.debug(text, ...)
+    end
+    -- our answer for the zone since `from`: its nodes, its messages, the recipients it went to
+    local function Answer(mapID, from)
+        local nodes, messages, to = 0, 0, {}
+        for i = from + 1, #out do
+            if out[i].msg:find("^N:" .. mapID .. ";") then
+                local _, k = out[i].msg:gsub(";", ";")
+                nodes, messages = nodes + k, messages + 1
+                to[out[i].chan] = true
+            end
+        end
+        return nodes, messages, to
+    end
+    -- our questions for the zone to the channel since `from`
+    local function Questions(mapID, from)
+        local n = 0
+        for i = from + 1, #out do
+            if out[i].chan == "CHANNEL" and out[i].msg:find("^Q:" .. mapID .. ":") then n = n + 1 end
+        end
+        return n
+    end
+    local function Guild(text, who) fire("CHAT_MSG_ADDON", "Gathercraft", text, "GUILD", who) end
+    local zones = { 1641, 1642, 1643, 1644, 1645 }
+    local here = ns.PlayerMap()
+    local keep = { nodes = ns.db.nodes[here], pending = ns.db.sync.pending and ns.db.sync.pending[here] }
+    local copy = {}
+    for i, n in ipairs(keep.nodes or {}) do copy[i] = n end
+    local b0
+    local ok, err = pcall(function()
+        b0 = assert(ns.SyncBudget, "no send budget (ns.SyncBudget)")()
+        assert(b0.spent == 0, "test setup: the budget counts " .. b0.spent .. " nodes after 700 s of nothing")
+        for _, z in ipairs(zones) do S22Zone(z, 200) end
+        S22Zone(zones[3], 100)
+        -- 1. a channel question from somebody who knows nothing: 30 he keeps, 45 that confirm - 75 of our 200
+        local from = #out
+        S22Msg(("Q:%d:0"):format(zones[1]), "Sized Asker1-Realm")
+        advance(30)
+        local n1 = Answer(zones[1], from)
+        assert(n1 == 75, "a channel answer to somebody who knows nothing sent " .. n1 .. " nodes, want 75 (30 + 45)")
+        assert(ns.SyncBudget().sized == b0.sized + 1, "an answer made as big as the asker can use not counted")
+        -- ... somebody who knows 20: what he knows may be ours - 95
+        advance(80)
+        from = #out
+        S22Msg(("Q:%d:20"):format(zones[2]), "Sized Asker2-Realm")
+        advance(30)
+        local n2 = Answer(zones[2], from)
+        assert(n2 == 95, "a channel answer to somebody who knows 20 sent " .. n2 .. " nodes, want 95")
+        -- 2. a guild question: trusted there, taken whole - all we know of the zone (100), not 75
+        advance(80)
+        from = #out
+        Guild(("Q:%d:0"):format(zones[3]), "Sized Kin1")
+        advance(3)
+        -- 3. ... and right after it a channel question: 20 left in the answers' share, fewer than the asker's 30 - the
+        -- answer does not start (before: an answer of 20)
+        local from4 = #out
+        S22Msg(("Q:%d:0"):format(zones[4]), "Sized Asker3-Realm")
+        advance(30)
+        local n3, _, to3 = Answer(zones[3], from)
+        assert(n3 == 100 and to3.GUILD and not to3.CHANNEL, "the guild's question: " .. n3 .. " nodes, want 100, to the guild only")
+        local n4 = Answer(zones[4], from4)
+        assert(n4 == 0, "an answer with room for " .. n4 .. " of the asker's 30 started")
+        assert(ns.SyncBudget().notStarted == b0.notStarted + 1, "the answer without room for the asker's 30 not counted as not started")
+        -- 4. a guild member asks the channel and the guild (the channel first): the answer goes to the guild, whole
+        advance(80)
+        from = #out
+        S22Msg(("Q:%d:0"):format(zones[5]), "Sized Kin2-Realm")
+        Guild(("Q:%d:0"):format(zones[5]), "Sized Kin2")
+        advance(30)
+        local n5, _, to5 = Answer(zones[5], from)
+        assert(n5 == 120 and to5.GUILD and not to5.CHANNEL, ("asked in the channel and the guild: %d nodes to %s%s, want 120 to the guild only"):format(n5,
+            to5.GUILD and "the guild " or "", to5.CHANNEL and "the channel" or ""))
+        -- 5. our own question that nobody answers: again after 75 s, and once more - then the 10 minutes as before
+        advance(80)
+        local a0 = ns.SyncBudget().askedAgain
+        from = #out
+        slash("sync ask")
+        advance(5)
+        assert(Questions(here, from) == 1, "test setup: /gcr sync ask sent " .. Questions(here, from) .. " questions to the channel")
+        advance(72)
+        assert(Questions(here, from) == 2, "nobody answered, 77 s later: " .. Questions(here, from) .. " questions to the channel, want 2")
+        advance(78)
+        assert(Questions(here, from) == 3, "nobody answered, twice: " .. Questions(here, from) .. " questions, want 3")
+        advance(300)
+        assert(Questions(here, from) == 3, "asked again more than twice: " .. Questions(here, from) .. " questions")
+        assert(ns.SyncBudget().askedAgain == a0 + 2, "questions asked again: " .. (ns.SyncBudget().askedAgain - a0) .. ", want 2")
+        -- 6. two answer, then (asked again) two more: four in all - no third question
+        from = #out
+        slash("sync ask")
+        advance(5)
+        S22Other(here, "Answerer One-Realm", 2)
+        S22Other(here, "Answerer Two-Realm", 3)
+        advance(72)
+        assert(Questions(here, from) == 2, "two answered: " .. Questions(here, from) .. " questions, want 2 (asked again)")
+        S22Other(here, "Answerer Three-Realm", 2)
+        S22Other(here, "Answerer Four-Realm", 2)
+        advance(80)
+        assert(Questions(here, from) == 2, "four answered in all, and asked a third time")
+        -- (one node is a harvest, no answer; one player counts once)
+        advance(400)
+        from = #out
+        slash("sync ask")
+        advance(5)
+        for k = 1, 4 do S22Other(here, "Harvester " .. k .. "-Realm", 1) end
+        S22Other(here, "Answerer One-Realm", 2)
+        S22Other(here, "Answerer One-Realm", 2)
+        advance(72)
+        assert(Questions(here, from) == 2, "four harvests and one answer twice counted as answers: " .. Questions(here, from) .. " questions")
+        -- 7. another player asks for the zone meanwhile: his answers reach us too - ours stays quiet in the channel
+        advance(400)
+        from = #out
+        slash("sync ask")
+        advance(5)
+        advance(60)
+        S22Msg(("Q:%d:0"):format(here), "Other Asker-Realm")
+        advance(15)
+        assert(Questions(here, from) == 1, "asked again in the channel right after another player's question: " .. Questions(here, from) .. " questions")
+        assert(b0.confirm == 45, "the answer's share to confirm (CONFIRM_SHARE): " .. tostring(b0.confirm) .. ", want 45 (measured)")
+        note(("MEASURE sync2 smoke: answers 75 / 95 (channel), 100 / 120 (guild); not started %d, sized %d, asked again %d; %d messages"):format(
+            ns.SyncBudget().notStarted - b0.notStarted, ns.SyncBudget().sized - b0.sized, ns.SyncBudget().askedAgain - b0.askedAgain, #out))
+    end)
+    C_ChatInfo.SendAddonMessage, ns.Debug, math.random = saved.send, saved.debug, saved.random
+    for _, mapID in ipairs(zones) do ns.db.nodes[mapID] = nil end
+    -- (the zone we are in: as it was - the answers of step 6 were the same nodes from three players: confirmed)
+    if keep.nodes then
+        for i = #keep.nodes, 1, -1 do keep.nodes[i] = nil end
+        for i, n in ipairs(copy) do keep.nodes[i] = n end
+    end
+    ns.db.nodes[here] = keep.nodes
+    if ns.db.sync.pending then ns.db.sync.pending[here] = keep.pending end
+    ns.NotifyNodesChanged()
+    if not saved.enabled then slash("sync off") end
+    advance(700)
+    if not ok then error(err, 0) end
+end)
+
 step("Sharing: an answer stops when three others answered first, also in the middle (v0.1.22 S2)", function()
     -- Sven's debug logs, 11. and 12.11.2026: 6-7 players answered one question.
     -- The old lock only counted answers that ARRIVED before the own wait was
@@ -14441,7 +14594,8 @@ step("Sharing: an answer stops when three others answered first, also in the mid
         zones[#zones + 1] = mapID
         S22Zone(mapID, 100)
         local from = #sentMessages
-        S22Msg(("Q:%d:0"):format(mapID), "Asker-Realm")
+        -- (0.2.8 sync2: an asker who knows 25 - a channel answer to him is 25 + 75 = 100, all ours, as before)
+        S22Msg(("Q:%d:25"):format(mapID), "Asker-Realm")
         return from
     end
     -- until our first packet is out (at most 20 s)
@@ -16660,7 +16814,8 @@ step("Sharing: when our own packet does not come back in time, we go on - and st
         zones[#zones + 1] = mapID
         S22Zone(mapID, 100)
         local from = #sentMessages
-        S22Msg(("Q:%d:0"):format(mapID), "Asker-Realm")
+        -- (0.2.8 sync2: an asker who knows 25 - a channel answer to him is 25 + 75 = 100, all ours, as before)
+        S22Msg(("Q:%d:25"):format(mapID), "Asker-Realm")
         return from
     end
     -- until `count` of our packets are out
@@ -23667,13 +23822,23 @@ step("Sync 0.2.6 kanal1: one join for every way in, the events kept while a numb
         check(not listening(), "M2: the channel events still listened to once in the channel")
         -- M3: no guild, the number at 100 s: one public question within 150 s; the control: the number early - one too
         at = Login({ [3] = zones, [100] = function() Comes("GathercraftSync", 6) end }, 150)
-        local public = 0
-        for _, q in ipairs(qs) do if q.chan == "CHANNEL" then public = public + 1 end end
+        -- (0.2.8 sync2: a public question nobody answers goes again 75 s later - not the login's, not counted: the
+        -- ones within 70 s of the first)
+        local function Public()
+            local n, first = 0, nil
+            for _, q in ipairs(qs) do
+                if q.chan == "CHANNEL" then
+                    first = first or q.t
+                    if q.t - first < 70 then n = n + 1 end
+                end
+            end
+            return n
+        end
+        local public = Public()
         check(at and math.abs(at - 100) < 0.01, ("M3: in the channel at %s s (wanted 100)"):format(tostring(at)))
         check(public == 1, ("M3 the number at 100 s: %d public questions in 150 s (wanted 1)"):format(public))
         at = Login({ [1] = function() Comes("General", 1) end, [2] = function() Comes("GathercraftSync", 2) end }, 150)
-        public = 0
-        for _, q in ipairs(qs) do if q.chan == "CHANNEL" then public = public + 1 end end
+        public = Public()
         check(public == 1, ("M3 control, the number early: %d public questions in 150 s (wanted 1)"):format(public))
         -- N1: a membership only in the list (/6 since 3 s, GetChannelName says none), no zone channel: taken at 8 s, no join
         at = Login({ setup = function() nameKnows = false end, [3] = function() Comes("GathercraftSync", 6) end })
@@ -23716,6 +23881,7 @@ step("Sync 0.2.6 kanal2: the login's zone question and its public catch-up - one
     end
     assert(sync, "test setup: the Sync module's frame")
     local listed, qs, moments = {}, {}, {}
+    local firstPublic -- (0.2.8 sync2: the first public question since the login - one 70 s or more later is one asked again)
     local ok, err = pcall(function()
         GetChannelList = function()
             local ids = {}
@@ -23747,7 +23913,10 @@ step("Sync 0.2.6 kanal2: the login's zone question and its public catch-up - one
             return keep.random(a, b)
         end
         C_ChatInfo.SendAddonMessage = function(prefix, text, chan, target)
-            if prefix == "Gathercraft" and type(text) == "string" and text:match("^Q:" .. ns.PlayerMap() .. ":") then qs[#qs + 1] = chan end
+            if prefix == "Gathercraft" and type(text) == "string" and text:match("^Q:" .. ns.PlayerMap() .. ":") then
+                if chan == "CHANNEL" then firstPublic = firstPublic or NOW end
+                if not (chan == "CHANNEL" and NOW - firstPublic >= 70) then qs[#qs + 1] = chan end
+            end
             return keep.send(prefix, text, chan, target)
         end
         local function Login(plan, draws)
@@ -23757,6 +23926,7 @@ step("Sync 0.2.6 kanal2: the login's zone question and its public catch-up - one
             ns.db.sync.enabled, ns.db.sync.public = true, true
             ns.db.sync.lastQuery = {}
             for k in pairs(qs) do qs[k] = nil end
+            firstPublic = nil
             moments = {}
             for i, d in ipairs(draws) do moments[i] = d / 15 end
             sync.__scripts.OnEvent(sync, "PLAYER_LOGIN")
