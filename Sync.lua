@@ -910,6 +910,23 @@ end
 function Ask.Base(sender)
     return (ShortName(sender or "") or ""):match("^[^%-]*")
 end
+-- (0.2.8 sync2c) Where a waiting answer goes, from all who asked for the zone in its wait (names without the realm):
+-- the guild - taken whole there - only when every public asker asked in the guild too (one player asking both, or
+-- guild members only); else the channel, and the guild, if it asked, gets the rest apart after it (a.guild). What
+-- the asker knew: the first question's of each way.
+function Ask.Route(a, distribution, sender, theirCount)
+    local way = distribution == "GUILD" and "GUILD" or "CHANNEL"
+    local who = Ask.Base(sender)
+    if way == "GUILD" then a.kin[who] = true else a.public[who] = true end
+    if a.count[way] == nil then a.count[way] = theirCount end
+    for name in pairs(a.public) do
+        if not a.kin[name] then
+            a.to, a.their, a.guild = "CHANNEL", a.count.CHANNEL, a.count.GUILD
+            return
+        end
+    end
+    a.to, a.their, a.guild = "GUILD", a.count.GUILD, nil
+end
 function Ask.Heard(mapID, sender, nodes)
     local q = Ask.zones[mapID]
     if not q or nodes < ANSWER_MIN_NODES then return end
@@ -1461,19 +1478,11 @@ local function OnQuery(body, sender, distribution)
         -- ... and the other way round: a public question from another player while a guild answer waits (the guild's
         -- question came first) - the answer goes to the channel, as before sync2 (the public asker keeps his 30), and
         -- the guild is answered apart after it. The same player asking both: the guild keeps it.
+        -- (0.2.8 sync2c; Codex' check of sync2b, M2) Not the first public asker only: every one. A guild member and an
+        -- outsider asking publicly, then the guild member in the guild, turned the answer to the guild - the outsider got
+        -- none. Now Ask.Route decides on all who asked in the answer's wait.
         local a = answering[mapID]
-        if not a.started then
-            local same = a.asker == Ask.Base(sender)
-            if distribution == "GUILD" and a.to ~= "GUILD" then
-                if same then
-                    a.to, a.their = "GUILD", theirCount
-                elseif not a.guild then
-                    a.guild = theirCount
-                end
-            elseif distribution ~= "GUILD" and a.to == "GUILD" and not same and not a.guild then
-                a.guild, a.to, a.their, a.asker = a.their, "CHANNEL", theirCount, Ask.Base(sender)
-            end
-        end
+        if not a.started then Ask.Route(a, distribution, sender, theirCount) end
         return
     end
     if time() - (answeredAt[mapID] or 0) < ANSWER_COOLDOWN then return end
@@ -1486,8 +1495,8 @@ local function OnQuery(body, sender, distribution)
     -- answer is kept in `answering` until its last packet is out: the others'
     -- answers are counted for it up to the moment our place is known.
     local a = { mapID = mapID, responders = {}, ahead = 0, went = 0, before = 0, sent = 0, packets = 0,
-        to = distribution == "GUILD" and "GUILD" or "CHANNEL", their = theirCount, -- (sync2: where it goes, see above)
-        asker = Ask.Base(sender) } -- (sync2b: who asked)
+        public = {}, kin = {}, count = {} } -- (sync2c: who asked, where, and what they knew - Ask.Route)
+    Ask.Route(a, distribution, sender, theirCount)
     answering[mapID] = a
     -- one answer to one recipient: as big as it may be, begun only with room (see below); the packets it queued
     local function Start(distribution, theirCount, own)
