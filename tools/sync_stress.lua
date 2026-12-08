@@ -1294,6 +1294,23 @@ local function BudgetCase(title, opts)
         hpush({ at = start + wrandom() * (opts.harvest or 15), fn = harvest })
     end
     runUntil(start + 5 * 60)
+    -- what the askers learned (at five minutes, as since sync1 - the numbers stay comparable); (sync2) in all, and the
+    -- questions asked again (GC_BUDGET_SEEDS: other worlds)
+    local learned, sum, nodes, again = {}, 0, 0, 0
+    for i, c in ipairs(askers) do
+        local n = 0
+        for _ in pairs(c.ns.db.nodes[BUDGET_ZONES[i]] or {}) do n = n + 1 end
+        local pend = c.ns.SyncPending(BUDGET_ZONES[i])
+        local have = n + (pend and #pend or 0)
+        learned[i] = ("%d:%d+%d"):format(BUDGET_ZONES[i], n, pend and #pend or 0)
+        sum, nodes = sum + have, nodes + n
+        local b = c.ns.SyncBudget and c.ns.SyncBudget()
+        again = again + (b and b.askedAgain or 0)
+    end
+    -- (0.2.8 sync2b; Codex' check of sync2) two minutes more before the answers are checked whole: since sync2 the last
+    -- question asked again comes about 280 s after the start - at five minutes an answer begun at 294 s was cut by the
+    -- end of the simulation, not by the rules (GC_BUDGET_SEEDS=3)
+    runUntil(start + 7 * 60)
 
     local isNew = {}
     for _, c in ipairs(clients) do isNew[c] = c.root == ROOT end
@@ -1359,18 +1376,6 @@ local function BudgetCase(title, opts)
             if cut > 0 then addError(("%s: %s started %d answer(s) that did not go out whole"):format(title, c.name, cut)) end
             if lost > 0 then addError(("%s: %s pushed %d of %d harvests"):format(title, c.name, pushed, #c.harvests)) end
         end
-    end
-    -- what the askers learned; (sync2) in all, and the questions asked again (GC_BUDGET_SEEDS: other worlds)
-    local learned, sum, nodes, again = {}, 0, 0, 0
-    for i, c in ipairs(askers) do
-        local n = 0
-        for _ in pairs(c.ns.db.nodes[BUDGET_ZONES[i]] or {}) do n = n + 1 end
-        local pend = c.ns.SyncPending(BUDGET_ZONES[i])
-        local have = n + (pend and #pend or 0)
-        learned[i] = ("%d:%d+%d"):format(BUDGET_ZONES[i], n, pend and #pend or 0)
-        sum, nodes = sum + have, nodes + n
-        local b = c.ns.SyncBudget and c.ns.SyncBudget()
-        again = again + (b and b.askedAgain or 0)
     end
     print("  The askers' zones (zone:nodes+waiting for confirmation): " .. table.concat(learned, " "))
     print(("  In all: %d (%d of them nodes, confirmed or from the guild); questions asked again: %d"):format(sum, nodes, again))
