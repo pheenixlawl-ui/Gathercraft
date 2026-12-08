@@ -1379,6 +1379,19 @@ local function BudgetCase(title, opts)
     end
     print("  The askers' zones (zone:nodes+waiting for confirmation): " .. table.concat(learned, " "))
     print(("  In all: %d (%d of them nodes, confirmed or from the guild); questions asked again: %d"):format(sum, nodes, again))
+    -- (0.2.8 sync3) what a listener keeps: the reports waiting for confirmation at each asker at the end, in all zones -
+    -- and of them in the zones of other players' questions (heard, not asked for; the memory sync3 limits)
+    local waitAll, waitHeard, waitMost = 0, 0, 0
+    for i, c in ipairs(askers) do
+        local all = 0
+        for m, list in pairs(c.ns.db.sync.pending or {}) do
+            all = all + #list
+            if m ~= BUDGET_ZONES[i] then waitHeard = waitHeard + #list end
+        end
+        waitAll, waitMost = waitAll + all, math.max(waitMost, all)
+    end
+    print(("  Waiting for confirmation at a listener (the askers, all zones): %.1f on average, at most %d; of them in other players' zones: %.1f on average"):format(
+        waitAll / #askers, waitMost, waitHeard / #askers))
 end
 
 scenarios.budget = function()

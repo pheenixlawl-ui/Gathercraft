@@ -14933,6 +14933,90 @@ step("Sync 0.2.8 sync2c: a guild question turns a waiting channel answer to the 
     if not ok then error(err, 0) end
 end)
 
+step("Sync 0.2.8 sync3: reports heard for zones we did not ask for and are not in have a limit of their own per player, apart from the 100 in all zones - an asker's own zone is no longer filled up by the answers he heard to other players' questions; what is stored stays", function()
+    -- Sven, 08.12.2026, on sync2's report (section 4): every listener in the channel keeps the answers to all zone
+    -- questions it hears; a stranger's 100 (PENDING_PER_REPORTER_TOTAL) were full of other players' zones before the
+    -- asker's own answers came - "all four answered zone 1420, its asker kept 2".
+    local saved = { enabled = ns.db.sync.enabled, pending = ns.db.sync.pending }
+    slash("sync on")
+    advance(700)
+    local b = assert(ns.SyncBudget, "no ns.SyncBudget")()
+    local H = b.heard or 30 -- (the limit for heard zones; before sync3 there was none - the test counts what is kept)
+    local here = ns.PlayerMap()
+    local heardZones = { 1651, 1652, 1653, 1654, 1655 }
+    local asked, more = 1656, { 1658, 1659, 1660 }
+    local other, old = 1657, 1661
+    local all = { 1651, 1652, 1653, 1654, 1655, 1656, 1657, 1658, 1659, 1660, 1661 }
+    local keepNodes = {}
+    for _, z in ipairs(all) do keepNodes[z] = ns.db.nodes[z]; ns.db.nodes[z] = nil end
+    local keepHere = ns.db.nodes[here]
+    ns.db.nodes[here] = {}
+    local function Kept(z, who)
+        local n = 0
+        for _, p in ipairs(ns.db.sync.pending[z] or {}) do if not who or p.by == who then n = n + 1 end end
+        return n
+    end
+    local serial = 0
+    -- an answer packet of `count` nodes nobody knows; 61 s later (a receiver takes 150 a minute from one player)
+    local function Answer(z, who, count)
+        local parts = {}
+        for k = 1, count do
+            serial = serial + 1
+            parts[k] = ("o96%d,h,%d,%d,2447"):format(10000 + serial, 100 + (serial * 37) % 9800, 100 + (serial * 53) % 9800)
+        end
+        S22Msg("N:" .. z .. ";" .. table.concat(parts, ";"), who)
+        advance(61)
+    end
+    local ok, err = pcall(function()
+        ns.db.sync.pending = {}
+        -- (stored before: a stranger's reports of a zone nobody asked for - they stay, and count as heard)
+        ns.db.sync.pending[old] = {}
+        for k = 1, 3 do
+            table.insert(ns.db.sync.pending[old], { id = "o9555" .. k, type = "herb", x = 0.1 * k, y = 0.5, item = 0,
+                reporters = { ["Old Talker-Realm"] = true }, rc = 1, first = time(), by = "Old Talker-Realm" })
+        end
+        -- 1. one player's answers to five zones of other players' questions: 150 reports, kept at most H
+        for _, z in ipairs(heardZones) do Answer(z, "Heard Talker-Realm", 30) end
+        local heard = 0
+        for _, z in ipairs(heardZones) do heard = heard + Kept(z, "Heard Talker-Realm") end
+        assert(heard == H, ("reports heard for zones not asked for: %d kept of 150, want %d (their own limit)"):format(heard, H))
+        -- 2. ... and his 30 for the zone we are in: all kept (before: none - his 100 were full of heard zones)
+        Answer(here, "Heard Talker-Realm", 30)
+        assert(Kept(here, "Heard Talker-Realm") == 30, ("his reports for the zone we are in: %d kept, want 30"):format(Kept(here, "Heard Talker-Realm")))
+        -- 3. a zone we asked for (a farm run's zones): his 30 kept too; a zone nobody asked for: no more of his
+        ns.SyncQueryRouteZones({ asked })
+        advance(40)
+        Answer(asked, "Heard Talker-Realm", 30)
+        assert(Kept(asked, "Heard Talker-Realm") == 30, ("his reports for a zone we asked for: %d kept, want 30"):format(Kept(asked, "Heard Talker-Realm")))
+        Answer(other, "Heard Talker-Realm", 20)
+        assert(Kept(other, "Heard Talker-Realm") == 0, ("his heard reports past the limit: %d more kept"):format(Kept(other, "Heard Talker-Realm")))
+        -- ... another player's heard reports: his own limit
+        Answer(other, "Second Talker-Realm", 20)
+        assert(Kept(other, "Second Talker-Realm") == math.min(20, H), ("another player's heard reports: %d kept, want %d"):format(Kept(other, "Second Talker-Realm"), math.min(20, H)))
+        -- 4. the 100 hold for the zones we are in or asked for: 60 so far, three more asked zones of 30 - 40 more
+        ns.SyncQueryRouteZones(more)
+        advance(70)
+        for _, z in ipairs(more) do Answer(z, "Heard Talker-Realm", 30) end
+        local wanted = Kept(here, "Heard Talker-Realm") + Kept(asked, "Heard Talker-Realm")
+        for _, z in ipairs(more) do wanted = wanted + Kept(z, "Heard Talker-Realm") end
+        assert(wanted == 100, ("his reports for zones we are in or asked for: %d kept, want 100 (the limit in all zones)"):format(wanted))
+        -- 5. what was stored before is still there (no migration; it runs out as before)
+        assert(Kept(old, "Old Talker-Realm") == 3, "reports stored before were taken away: " .. Kept(old, "Old Talker-Realm") .. " of 3")
+        -- ... and counts as heard: that player gets H - 3 more heard reports
+        Answer(other, "Old Talker-Realm", 20)
+        assert(Kept(other, "Old Talker-Realm") == math.min(20, H - 3), ("heard reports of a player with 3 stored: %d kept, want %d"):format(Kept(other, "Old Talker-Realm"), math.min(20, H - 3)))
+        assert(b.heard == 30, "the limit for heard zones (PENDING_HEARD_PER_REPORTER): " .. tostring(b.heard) .. ", want 30 (measured)")
+        note(("MEASURE sync3 smoke: heard kept %d of 150, own zone 30, asked zone 30, the zones we want 100; limit %d"):format(heard, H))
+    end)
+    ns.db.sync.pending = saved.pending
+    for _, z in ipairs(all) do ns.db.nodes[z] = keepNodes[z] end
+    ns.db.nodes[here] = keepHere
+    ns.NotifyNodesChanged()
+    if not saved.enabled then slash("sync off") end
+    advance(700)
+    if not ok then error(err, 0) end
+end)
+
 step("Sharing: an answer stops when three others answered first, also in the middle (v0.1.22 S2)", function()
     -- Sven's debug logs, 11. and 12.11.2026: 6-7 players answered one question.
     -- The old lock only counted answers that ARRIVED before the own wait was
