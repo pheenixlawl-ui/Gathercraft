@@ -15018,6 +15018,112 @@ step("Sync 0.2.8 sync3: reports heard for zones we did not ask for and are not i
     if not ok then error(err, 0) end
 end)
 
+step("Sync 0.2.8 sync3b: the limit for heard zones takes no vote - a first report it turns away still counts when two others report the spot; a zone we asked for stays ours for the whole window (/gcr sync ask for another zone, the moment before a question goes again)", function()
+    -- Codex' check of sync3 (08.12.2026): M1 a reporter with his 30 heard reports full reports a new spot first, two
+    -- other players the same spot after him - it stayed open with two votes (sync2b: confirmed). M2 a farm run's zone
+    -- asked for became a heard zone again by /gcr sync ask for the zone we are in (it emptied the questions' pauses),
+    -- or in the moment before the question goes again (Ask.Watch) - the same three reports stayed open there.
+    local saved = { enabled = ns.db.sync.enabled, pending = ns.db.sync.pending, random = math.random, send = C_ChatInfo.SendAddonMessage, guild = IsInGuild }
+    slash("sync on")
+    advance(700)
+    local zones = { 1662, 1663, 1664, 1665, 1666 }
+    local keepNodes = {}
+    for _, z in ipairs(zones) do keepNodes[z] = ns.db.nodes[z]; ns.db.nodes[z] = nil end
+    local out = {}
+    C_ChatInfo.SendAddonMessage = function(prefix, msg, chan, target)
+        if prefix == "Gathercraft" then out[#out + 1] = { at = GetTime(), msg = msg, chan = chan } end
+        return saved.send(prefix, msg, chan, target)
+    end
+    local serial = 0
+    -- a reporter's 30 heard reports (a zone nobody here asked for): his limit for heard zones full
+    local function Fill(z, who)
+        local parts = {}
+        for k = 1, 30 do
+            serial = serial + 1
+            parts[k] = ("o97%d,h,%d,%d,2447"):format(10000 + serial, 100 + (serial * 37) % 9800, 100 + (serial * 53) % 9800)
+        end
+        S22Msg("N:" .. z .. ";" .. table.concat(parts, ";"), who)
+        advance(61)
+    end
+    local function One(z, who, id, x) S22Msg(("N:%d;%s,h,%d,%d,2447"):format(z, id, x, x), who) end
+    local function Imported(z, id)
+        for _, n in ipairs(ns.db.nodes[z] or {}) do if n.id == id then return true end end
+        return false
+    end
+    local function Votes(z, id)
+        for _, q in ipairs(ns.db.sync.pending[z] or {}) do if q.id == id then return q.rc end end
+        return 0
+    end
+    local function Kept(who)
+        local n = 0
+        for _, list in pairs(ns.db.sync.pending) do for _, q in ipairs(list) do if q.by == who then n = n + 1 end end end
+        return n
+    end
+    local ok, err = pcall(function()
+        ns.db.sync.pending = {}
+        -- M1. his heard reports full; his first report of a new spot, then two others': confirmed (three players)
+        Fill(zones[1], "Full Pot-Realm")
+        assert(Kept("Full Pot-Realm") == 30, "test setup: " .. Kept("Full Pot-Realm") .. " heard reports kept of 30")
+        One(zones[2], "Full Pot-Realm", "o9790001", 5000)
+        One(zones[2], "Second Voter-Realm", "o9790001", 5000)
+        One(zones[2], "Third Voter-Realm", "o9790001", 5000)
+        assert(Imported(zones[2], "o9790001"), ("a spot reported by three players, the first with his heard reports full: not confirmed (%d votes waiting)"):format(Votes(zones[2], "o9790001")))
+        -- ... another one first, then he, then the third: confirmed too
+        One(zones[2], "Second Voter-Realm", "o9790002", 6000)
+        One(zones[2], "Full Pot-Realm", "o9790002", 6000)
+        One(zones[2], "Third Voter-Realm", "o9790002", 6000)
+        assert(Imported(zones[2], "o9790002"), "another player first, then the one with his heard reports full, then a third: not confirmed")
+        -- ... the limit still holds what waits: his new spot alone is not kept
+        One(zones[2], "Full Pot-Realm", "o9790003", 7000)
+        assert(Votes(zones[2], "o9790003") == 0 and Kept("Full Pot-Realm") == 30, ("his new spot past the limit: kept (%d of his waiting, want 30)"):format(Kept("Full Pot-Realm")))
+        -- M2. a farm run's zone asked for, then /gcr sync ask for the zone we are in: the run's zone stays ours
+        ns.db.sync.pending = {}
+        advance(700)
+        Fill(zones[1], "Full Pot Two-Realm")
+        ns.SyncQueryRouteZones({ zones[3] })
+        advance(40)
+        slash("sync ask")
+        advance(5)
+        One(zones[3], "Full Pot Two-Realm", "o9790011", 5000)
+        One(zones[3], "Second Voter-Realm", "o9790011", 5000)
+        One(zones[3], "Third Voter-Realm", "o9790011", 5000)
+        assert(Imported(zones[3], "o9790011"), ("a farm run's zone asked for, then /gcr sync ask here: three players' spot there not confirmed (%d votes)"):format(Votes(zones[3], "o9790011")))
+        -- ... and in the moment before our question for it goes again (no answers: Ask.Watch, its dice at their most;
+        -- no guild, as in Codex' probe - a guild question keeps its own pause)
+        IsInGuild = function() return false end
+        ns.db.sync.pending = {}
+        advance(700)
+        Fill(zones[1], "Full Pot Three-Realm")
+        math.random = function(a, b) if a then return b or a end return 0.999 end
+        local from = #out
+        ns.SyncQueryRouteZones({ zones[4] })
+        local asked
+        for _ = 1, 80 do
+            for i = from + 1, #out do if out[i].msg:find("^Q:" .. zones[4] .. ":") then asked = true end end
+            if asked then break end
+            advance(1)
+        end
+        assert(asked, "test setup: the farm run's question for the zone did not go")
+        advance(95)
+        local again = 0
+        for i = from + 1, #out do if out[i].chan == "CHANNEL" and out[i].msg:find("^Q:" .. zones[4] .. ":") then again = again + 1 end end
+        assert(again == 1, "test setup: " .. again .. " questions for the zone before the reports, want 1 (the one asked again not yet)")
+        One(zones[4], "Full Pot Three-Realm", "o9790021", 5000)
+        One(zones[4], "Second Voter-Realm", "o9790021", 5000)
+        One(zones[4], "Third Voter-Realm", "o9790021", 5000)
+        math.random = saved.random
+        assert(Imported(zones[4], "o9790021"), ("a farm run's zone in the moment before its question goes again: three players' spot not confirmed (%d votes)"):format(Votes(zones[4], "o9790021")))
+        note("MEASURE sync3b smoke: three players' spot confirmed with the first one's heard reports full; the run's zone ours after /gcr sync ask and before the question again")
+    end)
+    math.random, C_ChatInfo.SendAddonMessage, IsInGuild = saved.random, saved.send, saved.guild
+    ns.db.sync.pending = saved.pending
+    for _, z in ipairs(zones) do ns.db.nodes[z] = keepNodes[z] end
+    ns.NotifyNodesChanged()
+    if not saved.enabled then slash("sync off") end
+    advance(700)
+    if not ok then error(err, 0) end
+end)
+
 step("Sharing: an answer stops when three others answered first, also in the middle (v0.1.22 S2)", function()
     -- Sven's debug logs, 11. and 12.11.2026: 6-7 players answered one question.
     -- The old lock only counted answers that ARRIVED before the own wait was
