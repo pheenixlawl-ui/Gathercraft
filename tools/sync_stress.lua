@@ -1497,8 +1497,12 @@ end
 --   `listen`: measured only, not checked - M asks first (the channel and the guild), P a second later hears M's
 -- public question and only listens to its answers (no question of his own): the answer is M's, it goes to the guild
 -- (one player asking both), and P gets none of it - 4805449 answered in the channel (P: 30). See the sync2b report.
+--   `together` (0.2.8 sync2c; Codex' check of sync2b, M2): M (on GC_OLD_ROOT too) and P ask at the same moment - each
+-- one's question may go before he hears the other's (their dice at their least: Codex' probe); whenever P's public
+-- question went out, P has his 30 (sync2b:
+-- guild member public, outsider public, guild member guild - the answer went to the guild, P had 0).
 ---------------------------------------------------------------------------
-local function GuildCase(title, seed, listen)
+local function GuildCase(title, seed, listen, together)
     Reset()
     Seed(seed)
     local OLD = os.getenv("GC_OLD_ROOT")
@@ -1506,7 +1510,7 @@ local function GuildCase(title, seed, listen)
     local zones = { 1418, 1419 }
     local knower = NewClient("K1", "G1")
     local p = NewClient("P1", nil, old)
-    local m = NewClient("M1", "G1")
+    local m = NewClient("M1", "G1", together and old or nil)
     local s = NewClient("S1", "G1")
     clients = { knower, p, m, s }
     for _, c in ipairs(clients) do Login(c) end
@@ -1551,15 +1555,30 @@ local function GuildCase(title, seed, listen)
     end
     local firstAsker, second = p, m
     if listen then firstAsker, second = m, p end
+    -- (together: both clients' dice at their least - the questions go at once, as in Codex' probe, neither waits to
+    -- hear the other's; the knower's wait before the answer is its least too, 2 s)
+    if together then addonRandom = function(a, b) if a then return a end return 0 end end
     firstAsker.ns.SyncCommand("ask")
     local t0 = NOW
-    while not Out(firstAsker.name) and NOW < t0 + 30 do runUntil(NOW + 0.1) end
-    if listen then runUntil(NOW + 1) end
-    second.ns.SyncCommand("ask")
+    if together then
+        second.ns.SyncCommand("ask")
+        runUntil(t0 + 60)
+        addonRandom = nil
+    else
+        while not Out(firstAsker.name) and NOW < t0 + 30 do runUntil(NOW + 0.1) end
+        if listen then runUntil(NOW + 1) end
+        second.ns.SyncCommand("ask")
+    end
     runUntil(t0 + 110)
     local pAsked = Out("P1")
     local a1, hasP, hasM = Sent(zones[1], from), Has(p, zones[1]), Has(m, zones[1])
-    local first = "?"
+    local first, order = "?", {}
+    for i = from + 1, #net.all do
+        local x = net.all[i]
+        if x.msg:find("^Q:" .. zones[1] .. ":") and (x.from.name == "P1" or x.from.name == "M1") then
+            order[#order + 1] = (x.from.name == "P1" and "outsider" or "guild member") .. " " .. (x.dist == "GUILD" and "guild" or "public")
+        end
+    end
     for i = from + 1, #net.all do
         local x = net.all[i]
         if x.msg:find("^Q:" .. zones[1] .. ":") and (x.from.name == "P1" or (x.from.name == "M1" and x.dist == "GUILD")) then
@@ -1579,11 +1598,11 @@ local function GuildCase(title, seed, listen)
     local refused = 0
     for _, r in ipairs(net.refused) do if r.from.name == "K1" then refused = refused + 1 end end
     print(("  %s (%s went first; the public player asked: %s): the knower sent %d nodes to the channel, %d to the guild; after 110 s the public player (%s) has %d, the guild member %d"):format(
-        listen and "A guild member asks in both, a public player listens" or "Another guild member asks in the wait", first, pAsked and "yes" or "no, he listened",
+        together and ("Both ask at once (" .. table.concat(order, ", ") .. ")") or listen and "A guild member asks in both, a public player listens" or "Another guild member asks in the wait", first, pAsked and "yes" or "no, he listened",
         a1.CHANNEL, a1.GUILD, old and "0.2.7" or "this folder", hasP, hasM))
     print(("  One player asks in the channel and the guild: %d nodes to the channel, %d to the guild; after 110 s the asker has %d of 100"):format(a2.CHANNEL, a2.GUILD, hasS))
     print(("  Refused for the limit per player (deliveries of the knower's messages): %d"):format(refused))
-    if not listen and hasP < 30 then addError(("%s: the public asker has %d after another guild member's question, want at least 30"):format(title, hasP)) end
+    if (together and pAsked or not (together or listen)) and hasP < 30 then addError(("%s: the public asker has %d after another guild member's question, want at least 30"):format(title, hasP)) end
     if hasM < 1 then addError(("%s: the other guild member got nothing"):format(title)) end
     if hasS < 100 then addError(("%s: the player asking in both has %d of 100"):format(title, hasS)) end
     if refused > 0 then addError(("%s: %d deliveries of the knower's messages refused for the limit per player"):format(title, refused)) end
@@ -1593,6 +1612,7 @@ scenarios.guild = function()
     GuildCase("Guild: another guild member asks in the wait of a public question", 72)
     GuildCase("Guild: another guild member asks in the wait of a public question (other dice)", 73)
     GuildCase("Guild, measured only: a guild member asks in both, a public player listens", 72, true)
+    for k = 81, 96 do GuildCase("Guild: a guild member and an outsider ask at once, both 0.2.7 (seed " .. k .. ")", k, false, true) end
 end
 
 local order = { "fuzz", "normal", "mixed", "attack", "launch", "mega", "mega3k", "answers", "echo", "budget", "reload", "guild" }

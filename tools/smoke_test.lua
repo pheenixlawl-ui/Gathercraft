@@ -14869,6 +14869,70 @@ step("Sync 0.2.8 sync2b M3: only answer packets count for a zone question asked 
     if not ok then error(err, 0) end
 end)
 
+step("Sync 0.2.8 sync2c: a guild question turns a waiting channel answer to the guild only when every public asker of the zone asked in the guild too - a guild member and an outsider asking publicly, then the guild member in the guild: the channel keeps it, the guild gets the rest", function()
+    -- Codex' check of sync2b (08.12.2026), M2 rest: a guild member and a player without a guild ask for one zone at
+    -- once; their questions go guild member public, outsider public, guild member guild. The knower kept only the
+    -- first public asker and turned the answer to the guild: the outsider got 0 (4805449: 30).
+    local saved = { enabled = ns.db.sync.enabled, send = C_ChatInfo.SendAddonMessage, random = math.random }
+    slash("sync on")
+    advance(700)
+    math.random = function(a, b) if a then return a end return 0 end
+    local out = {}
+    C_ChatInfo.SendAddonMessage = function(prefix, msg, chan, target)
+        if prefix == "Gathercraft" then out[#out + 1] = { at = GetTime(), msg = msg, chan = chan } end
+        return saved.send(prefix, msg, chan, target)
+    end
+    local function Answer(mapID, from)
+        local nodes = { CHANNEL = 0, GUILD = 0 }
+        for i = from + 1, #out do
+            if out[i].msg:find("^N:" .. mapID .. ";") then
+                local _, k = out[i].msg:gsub(";", ";")
+                nodes[out[i].chan] = (nodes[out[i].chan] or 0) + k
+            end
+        end
+        return nodes
+    end
+    local function Guild(text, who) fire("CHAT_MSG_ADDON", "Gathercraft", text, "GUILD", who) end
+    local zones = { 1675, 1676, 1677 }
+    local ok, err = pcall(function()
+        for _, z in ipairs(zones) do S22Zone(z, 100) end
+        -- a guild member and an outsider ask publicly, then the guild member in the guild: the channel keeps it
+        local from = #out
+        S22Msg(("Q:%d:0"):format(zones[1]), "Kin Member-Realm")
+        S22Msg(("Q:%d:0"):format(zones[1]), "Outside Asker-Realm")
+        Guild(("Q:%d:0"):format(zones[1]), "Kin Member")
+        advance(40)
+        local a1 = Answer(zones[1], from)
+        assert(a1.CHANNEL == 100 and a1.GUILD == 20, ("a guild member and an outsider public, then the guild member in the guild: %d to the channel, %d to the guild, want 100 and 20 (the outsider's answer stays)"):format(a1.CHANNEL, a1.GUILD))
+        -- two guild members ask publicly, both ask in the guild too: the guild gets it, whole
+        advance(80)
+        from = #out
+        S22Msg(("Q:%d:0"):format(zones[2]), "Kin One-Realm")
+        S22Msg(("Q:%d:0"):format(zones[2]), "Kin Two-Realm")
+        Guild(("Q:%d:0"):format(zones[2]), "Kin One")
+        Guild(("Q:%d:0"):format(zones[2]), "Kin Two")
+        advance(40)
+        local a2 = Answer(zones[2], from)
+        assert(a2.GUILD == 100 and a2.CHANNEL == 0, ("two public askers, both in the guild too: %d to the guild, %d to the channel, want 100 and 0"):format(a2.GUILD, a2.CHANNEL))
+        -- the guild first, then two public askers, one of them the guild's asker: the channel gets it, the guild the rest
+        advance(80)
+        from = #out
+        Guild(("Q:%d:0"):format(zones[3]), "Kin Three")
+        S22Msg(("Q:%d:0"):format(zones[3]), "Kin Three-Realm")
+        S22Msg(("Q:%d:0"):format(zones[3]), "Outside Later-Realm")
+        advance(40)
+        local a3 = Answer(zones[3], from)
+        assert(a3.CHANNEL == 100 and a3.GUILD == 20, ("the guild, then its asker and an outsider public: %d to the channel, %d to the guild, want 100 and 20"):format(a3.CHANNEL, a3.GUILD))
+        note(("MEASURE sync2c: guild member + outsider public, guild member in the guild - %d channel, %d guild; both guild members in both - %d guild"):format(a1.CHANNEL, a1.GUILD, a2.GUILD))
+    end)
+    C_ChatInfo.SendAddonMessage, math.random = saved.send, saved.random
+    for _, z in ipairs(zones) do ns.db.nodes[z] = nil end
+    ns.NotifyNodesChanged()
+    if not saved.enabled then slash("sync off") end
+    advance(700)
+    if not ok then error(err, 0) end
+end)
+
 step("Sharing: an answer stops when three others answered first, also in the middle (v0.1.22 S2)", function()
     -- Sven's debug logs, 11. and 12.11.2026: 6-7 players answered one question.
     -- The old lock only counted answers that ARRIVED before the own wait was
