@@ -14420,7 +14420,7 @@ step("Sync 0.2.8 sync1: the send budget - at most 140 counted nodes in any 65 s,
     advance(120)
     if not ok then error(err, 0) end
 end)
-step("Sync 0.2.8 sync2: a channel answer as big as the asker can use (what he knows + 30 new + 45 to confirm), a guild answer whole; an answer starts only with room for the asker's 30; the guild's question turns a waiting channel answer to the guild; a zone question with fewer than four answering goes again after 75 s, twice at most", function()
+step("Sync 0.2.8 sync2: one question in a quiet channel answered as before (120); with the budget wanted elsewhere a channel answer as big as the asker can use (what he knows + 30 new + 45 to confirm), a guild answer whole; an answer starts only with room for the asker's 30; the guild's question turns a waiting channel answer to the guild; a zone question goes again after 75 s, twice at most, while fewer than three answered, or fewer than six and none in full", function()
     -- Sven, 08.12.2026, on sync1's report: an asker keeps at most 30 new reports per zone from one player
     -- (PENDING_PER_REPORTER); the rest of an answer only confirms what others reported, and it used up the budget the
     -- next zone needed. And a question nobody answered was asked again only after 10 minutes.
@@ -14459,7 +14459,8 @@ step("Sync 0.2.8 sync2: a channel answer as big as the asker can use (what he kn
         return n
     end
     local function Guild(text, who) fire("CHAT_MSG_ADDON", "Gathercraft", text, "GUILD", who) end
-    local zones = { 1641, 1642, 1643, 1644, 1645 }
+    local zones = { 1641, 1642, 1643, 1644, 1645, 1646 }
+    local elsewhere = 1649 -- (a zone we know nothing of: another player's question for it makes the channel busy)
     local here = ns.PlayerMap()
     local keep = { nodes = ns.db.nodes[here], pending = ns.db.sync.pending and ns.db.sync.pending[here] }
     local copy = {}
@@ -14470,16 +14471,28 @@ step("Sync 0.2.8 sync2: a channel answer as big as the asker can use (what he kn
         assert(b0.spent == 0, "test setup: the budget counts " .. b0.spent .. " nodes after 700 s of nothing")
         for _, z in ipairs(zones) do S22Zone(z, 200) end
         S22Zone(zones[3], 100)
-        -- 1. a channel question from somebody who knows nothing: 30 he keeps, 45 that confirm - 75 of our 200
+        -- 0. one question in a quiet channel: as big as before (120) - the answerers' packets confirm each other at once,
+        -- the 30 never fill up (tools/sync_stress.lua echo and answers: a smaller one was only fewer nodes)
         local from = #out
+        S22Msg(("Q:%d:0"):format(zones[6]), "Quiet Asker-Realm")
+        advance(30)
+        local n0 = Answer(zones[6], from)
+        assert(n0 == 120, "one question in a quiet channel: " .. n0 .. " nodes sent, want 120 (as before)")
+        assert(ns.SyncBudget().sized == b0.sized, "an answer in a quiet channel counted as made smaller")
+        -- 1. the budget is wanted elsewhere (another zone's question in the channel): a channel question from somebody
+        -- who knows nothing gets 30 he keeps and 45 that confirm - 75 of our 200
+        advance(80)
+        from = #out
+        S22Msg(("Q:%d:0"):format(elsewhere), "Elsewhere Asker-Realm")
         S22Msg(("Q:%d:0"):format(zones[1]), "Sized Asker1-Realm")
         advance(30)
         local n1 = Answer(zones[1], from)
-        assert(n1 == 75, "a channel answer to somebody who knows nothing sent " .. n1 .. " nodes, want 75 (30 + 45)")
+        assert(n1 == 75, "a channel answer to somebody who knows nothing, the channel busy, sent " .. n1 .. " nodes, want 75 (30 + 45)")
         assert(ns.SyncBudget().sized == b0.sized + 1, "an answer made as big as the asker can use not counted")
         -- ... somebody who knows 20: what he knows may be ours - 95
         advance(80)
         from = #out
+        S22Msg(("Q:%d:0"):format(elsewhere), "Elsewhere Asker-Realm")
         S22Msg(("Q:%d:20"):format(zones[2]), "Sized Asker2-Realm")
         advance(30)
         local n2 = Answer(zones[2], from)
@@ -14522,18 +14535,31 @@ step("Sync 0.2.8 sync2: a channel answer as big as the asker can use (what he kn
         advance(300)
         assert(Questions(here, from) == 3, "asked again more than twice: " .. Questions(here, from) .. " questions")
         assert(ns.SyncBudget().askedAgain == a0 + 2, "questions asked again: " .. (ns.SyncBudget().askedAgain - a0) .. ", want 2")
-        -- 6. two answer, then (asked again) two more: four in all - no third question
+        -- 6. three answer, none in full (small answers: their senders short of room, or knowing little): asked again;
+        -- three more - six in all over its times: no third question
         from = #out
         slash("sync ask")
         advance(5)
         S22Other(here, "Answerer One-Realm", 2)
         S22Other(here, "Answerer Two-Realm", 3)
-        advance(72)
-        assert(Questions(here, from) == 2, "two answered: " .. Questions(here, from) .. " questions, want 2 (asked again)")
         S22Other(here, "Answerer Three-Realm", 2)
+        advance(72)
+        assert(Questions(here, from) == 2, "three answered, none in full: " .. Questions(here, from) .. " questions, want 2 (asked again)")
         S22Other(here, "Answerer Four-Realm", 2)
+        S22Other(here, "Answerer Five-Realm", 2)
+        S22Other(here, "Answerer Six-Realm", 2)
         advance(80)
-        assert(Questions(here, from) == 2, "four answered in all, and asked a third time")
+        assert(Questions(here, from) == 2, "six answered in all, and asked a third time")
+        -- ... three answer, one of them in full (120 nodes - not short of room): three are enough, as before
+        advance(400)
+        from = #out
+        slash("sync ask")
+        advance(5)
+        S22Other(here, "Answerer One-Realm", 2)
+        S22Other(here, "Answerer Two-Realm", 120)
+        S22Other(here, "Answerer Three-Realm", 2)
+        advance(80)
+        assert(Questions(here, from) == 1, "three answered, one in full, and asked again: " .. Questions(here, from) .. " questions")
         -- (one node is a harvest, no answer; one player counts once)
         advance(400)
         from = #out
@@ -14554,7 +14580,7 @@ step("Sync 0.2.8 sync2: a channel answer as big as the asker can use (what he kn
         advance(15)
         assert(Questions(here, from) == 1, "asked again in the channel right after another player's question: " .. Questions(here, from) .. " questions")
         assert(b0.confirm == 45, "the answer's share to confirm (CONFIRM_SHARE): " .. tostring(b0.confirm) .. ", want 45 (measured)")
-        note(("MEASURE sync2 smoke: answers 75 / 95 (channel), 100 / 120 (guild); not started %d, sized %d, asked again %d; %d messages"):format(
+        note(("MEASURE sync2 smoke: answers 120 (quiet), 75 / 95 (channel, busy), 100 / 120 (guild); not started %d, sized %d, asked again %d; %d messages"):format(
             ns.SyncBudget().notStarted - b0.notStarted, ns.SyncBudget().sized - b0.sized, ns.SyncBudget().askedAgain - b0.askedAgain, #out))
     end)
     C_ChatInfo.SendAddonMessage, ns.Debug, math.random = saved.send, saved.debug, saved.random
