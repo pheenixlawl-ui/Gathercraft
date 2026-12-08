@@ -1368,7 +1368,13 @@ function ns.RouteRound.Work()
     else
         if not RR.driver then
             RR.driver = CreateFrame("Frame")
-            RR.driver:SetScript("OnUpdate", Wrap("Route", function() ns.RouteRound.Work() end))
+            -- ((0.2.8-linie8) while the overlay's step runs on the open world map, the dots wait for it: it calls Work at its
+            -- end, after the head, the check of the pins and the line - one order a frame from one account)
+            RR.driver:SetScript("OnUpdate", Wrap("Route", function()
+                local O = ns.RouteOverlay
+                if O and O.DrivesRound and O.DrivesRound() then return end
+                ns.RouteRound.Work()
+            end))
         end
         RR.driver:Show()
     end
@@ -1780,10 +1786,6 @@ local function DrawHead(px, py, instance, worldToo)
     if wh.top > 0 or wh.job then WaysHide() end
     local style, rgb = LineStyle(), LineColor().rgb
     local world, mini = WorldLineShown() and WorldMapOpen(), MiniLineShown()
-    -- (0.2.2 W5) the head's world map dots off in one call before they are added
-    -- again: added while still on the map, each would hold one more of its pins
-    -- ((0.2.6-karte3) (c) and only when they are drawn anew: worldToo)
-    if worldToo and headOnMap then HBDPins:RemoveAllWorldMapIcons(HEAD_REF) headOnMap = false end
     if worldToo then run.headWX, run.headWY = px, py end
     local clear = mini and MiniGapTest(px, py)
     local seg = WDist(px, py, tp.wx, tp.wy)
@@ -1803,6 +1805,14 @@ local function DrawHead(px, py, instance, worldToo)
         headLine = ns.RouteOverlay.Take("head", { px = px, py = py, tx = tp.wx, ty = tp.wy, instance = instance, rgb = rgb,
             size = style.map, style = style.code, alpha = alpha }) ~= "dots"
     end
+    -- (0.2.2 W5) the head's world map dots off in one call before they are added
+    -- again: added while still on the map, each would hold one more of its pins
+    -- ((0.2.6-karte3) (c) and only when they are drawn anew: worldToo)
+    -- ((0.2.8-linie8) and only when they are added again: the overlay draws the head's line at the start of its next
+    -- step - until then its old dots stay (the overlay takes them off when its line begins: RouteDotsOff), no frame
+    -- without a head)
+    if worldToo and headOnMap and not headLine then HBDPins:RemoveAllWorldMapIcons(HEAD_REF) headOnMap = false end
+    local keepOld = headLine and headOnMap -- (the old world map dots shown as they are, not hidden below)
     local showFlag = HBD_PINS_WORLDMAP_SHOW_PARENT or 1
     local n, d = 0, spacing
     while d < seg - 6 do
@@ -1821,7 +1831,7 @@ local function DrawHead(px, py, instance, worldToo)
             local t = d / seg
             local x, y = px + (tp.wx - px) * t, py + (tp.wy - py) * t
             if world and worldToo and not headLine and (n - 1) % every == 0 then HBDPins:AddWorldMapIconWorld(HEAD_REF, w, instance, x, y, showFlag) headOnMap = true
-            elseif worldToo then w:Hide() end
+            elseif worldToo and not keepOld then w:Hide() end
             if mini and (not clear or clear(x, y)) then HBDPins:AddMinimapIconWorld(HEAD_REF, m, instance, x, y, false)
             else HBDPins:RemoveMinimapIcon(HEAD_REF, m) m:Hide() end
         end
@@ -1829,10 +1839,10 @@ local function DrawHead(px, py, instance, worldToo)
     end
     for i = n + 1, headShown do
         HBDPins:RemoveMinimapIcon(HEAD_REF, headMini[i])
-        if worldToo then headWorld[i]:Hide() end
+        if worldToo and not keepOld then headWorld[i]:Hide() end
         headMini[i]:Hide()
     end
-    headShown = n
+    headShown = keepOld and math.max(n, headShown) or n
 end
 local function UpdateHead()
     local run = ns.run
