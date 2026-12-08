@@ -1032,6 +1032,45 @@ return function(part, H)
             Status("frame sum max", "hand-overs: route", "head", "check", "drawing", "widths")
             note(("overlay groups: the head handed after our step (0.9 ms, every 6th frame) - the route of 1,098 in %d frames, frame max %.3f ms"):format(done, stat.frameMax))
             env.cost.line = 0
+            -- (k) (0.2.8-linie7, Codex' M1 of linie6) the same, cold: 3 connections drawn, 150 calm frames (2.5 s without
+            -- a hand-over: nothing measured to guess from), then 1,098 handed and the head every 6th frame (0.9 ms) - after
+            -- our step and before it, at every strength: the head current after each of its ticks, all 1,098 shown, every
+            -- frame within 2 ms (Check)
+            for _, order in ipairs({ "after", "before" }) do
+                for _, size in ipairs({ 3, 4, 6 }) do
+                    local tag = ("cold, head %s the step, size %d"):format(order, size)
+                    Reset()
+                    env.cost.line = 0.012
+                    local function R(n) local d = Route(n, 21) d.size = size return d end
+                    local last
+                    local function ColdHead(f)
+                        local c = env.cost.line
+                        env.cost.line = 0.9
+                        last = Head(150 + f, 150, 400, 200)
+                        last.size = size
+                        local r = O.Take("head", last)
+                        env.cost.line = c
+                        assert(r == "line", tag .. ": the head's hand-over answered " .. tostring(r))
+                        local h = O.groups.head
+                        assert(h.mode == "line" and h.dsig == O.Sig.head(last) and Shown("head") > 0, tag .. ": the head not current after its tick")
+                    end
+                    O.Take("route", R(3))
+                    Until(function() return O.groups.route.state == "done" end, 10, nil, tag .. " start")
+                    Frames(150, nil, tag .. " calm")
+                    stat.frameMax = 0
+                    O.Take("route", R(1098))
+                    local fin
+                    for f = 1, 600 do
+                        local tick = f % 6 == 0 and function() ColdHead(f) end or nil
+                        Frame(order == "before" and tick or nil, tag .. " frame " .. f, order == "after" and tick or nil)
+                        if O.groups.route.state == "done" and Ret("route") == 0 then fin = f break end
+                    end
+                    assert(fin and Shown("route") == 1098, tag .. ": the route not built (" .. Shown("route") .. ")")
+                    assert(last and stat.frameMax <= 2 + 1e-9, ("%s: frame max %.3f ms"):format(tag, stat.frameMax))
+                    note(("overlay groups: %s - the route of 1,098 in %d frames, frame max %.3f ms"):format(tag, fin, stat.frameMax))
+                end
+            end
+            env.cost.line = 0
         ---------------------------------------------------------------------------------------------------------------
         elseif part == "ways" then
             -- V2.2a, R4-M1, R5-M1 (a way unit is a canvas unit: map 1400, canvas 5000 x 3333; tolerance 1 at k_ref 1)
