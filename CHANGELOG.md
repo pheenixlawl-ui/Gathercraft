@@ -1,11 +1,12 @@
-## v0.2.7 – 2026-12-04
+## v0.2.8 – 2026-12-08
 
 ### Added
-- **Your ways are shared smartly:** with "Use shared ways" on, new information goes first. Ways already reported by two other characters can follow in a second pass. Nothing is left out, and the limits stay as they are: at most three short messages a minute and 4,800 steps a day. `/gcr ways` shows how many steps went first, how many were held back and sent later, and how many still wait.
-- **/gcr ways tells you more:** the limit next to your own ways ("Own ways: 29400 of at most 60000"), and after a send the game refused, how many sends failed this session and the game's last answer.
+- **/gcr perf on shows where a route's new plan takes its time:** for one minute it notes each new plan of your farm run by what caused it – the start, an arrival, a harvest, a skip and so on: how many spawn points, the time to reckon it and to draw the line, the calls into the map library, the improvement in the frames after it, and the costliest frame. A Loop round's size reckoned anew and a route preview have entries of their own. The result comes as one line to copy. While it is off, none of this runs.
+- **/gcr ways tells you about the limits:** how many shared ways only one character reported, how many of the shared ways you have yourself, and how many were pushed out or not stored at the limits.
+<!-- PLATZHALTER linie6 (Added): the route line on the world map - a line instead of dots, its width Thin / Line / Thick. To be written when linie6 is released by Codex. -->
 
 ### Changed
-- **Room for twice as many of your own ways:** 60,000 path pieces instead of 30,000 (8,000 a zone, as before). When a limit is reached, the tenth used longest ago is deleted as before – and now a chat line tells you.
-- **No ways are sent in instances and battlegrounds.** Sending waits there and goes on outside; `/gcr ways` says so. Before, three sends failed there and sending paused for 10 minutes.
-- **Fewer double pins from the Questie data:** a spot from the Questie data is no longer loaded when a node of the same kind – your own, a shared one, one that came with the addon or another Questie spot – lies within 10 yards of it. Fewer pins to draw in the affected zones.
-- **Every language:** the new texts are translated into all ten languages.
+- **Room for twice as many shared ways:** 60,000 path pieces from other players instead of 30,000 (8,000 a zone, as before).
+- **At the limits, ways you have yourself go first:** when a limit is reached and a new shared way comes in, a shared piece you have ridden yourself is pushed out before one that only another character reported. As before, ways reported by two or more characters are not pushed out.
+- **Fairer between zones:** at the limit of all, the piece to go now comes from the zone that holds the most pieces reported by one character only. Before, it came from the zone with the lowest number, and such zones kept almost nothing.
+- **Every language:** the new text of /gcr ways is translated into all ten languages. The line of /gcr perf on is in English, as before.

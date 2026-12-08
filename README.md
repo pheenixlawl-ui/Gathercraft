@@ -2,7 +2,8 @@
   <img src="docs/banner.png" alt="Gathercraft – Gather. Route. Profit." width="100%">
 </p>
 
-**New in 0.2.7:** your ways are shared smartly – new information first · room for 60,000 of your own path pieces · no sending in instances · fewer double pins from the Questie data.
+**New in 0.2.8:** room for 60,000 shared ways, stored more fairly between zones · the ways you have yourself make room first · `/gcr perf on` shows where a route's new plan takes its time.
+<!-- PLATZHALTER linie6: the route line on the world map (a line instead of dots, Thin / Line / Thick) joins this line when linie6 is released. -->
 
 <h3 align="center"><i>Peacebloom fears you now.</i></h3>
 
@@ -31,6 +32,7 @@
 | "Is this zone even worth it?" | **Farm Spots** ranks every zone by **gold per hour** – estimated first, your real numbers after 10 minutes. |
 | You craft, list, and find out you lost money | **Crafting** shows the **profit of every recipe** of all professions, with what you can make right now. |
 | Alt-tabbing to look up prices | Your own **auction house scan** – prices in every tooltip, gold per hour live while you farm. |
+| Your route line points straight across a cliff | It **follows the ways you've actually ridden** – yours and ways other players shared – and goes around steep slopes and deep water where nobody has ridden yet. |
 | Click, wait, hunt for the bobber, click, re-apply lure… | **One key.** Pole, lure, cast, reel in – with its own gold-per-hour panel. |
 | The rare you've hunted for days walks by while you're tabbed into chat | **"RARE!"** You hear it before you see it. |
 
@@ -38,7 +40,7 @@
 
 **🗺️ The Map That Never Forgets**
 
-Herbs and ores are recorded the moment you gather them, no setup. On top of that, **16,000+ known herb, ore and chest spawn points** across Kalimdor and the Eastern Kingdoms load as you explore. Spots where Copper *or* Tin can spawn get one pin, harvested nodes fade until they respawn. Chests show on the map only – they never clutter your routes. A small button at the top right of the world map switches its nodes on and off – the minimap stays as it is.
+Herbs and ores are recorded the moment you gather them, no setup. On top of that, **16,000+ known herb, ore and chest spawn points** across Kalimdor and the Eastern Kingdoms load as you explore. Spots where Copper *or* Tin can spawn get one pin, and a Questie spot within 10 yards of a node of the same kind is skipped – no double pins. Harvested nodes fade until they respawn. Chests show on the map only – they never clutter your routes. A small button at the top right of the world map switches its nodes on and off – the minimap stays as it is.
 
 <p align="center"><img src="docs/map.jpg" width="70%" alt="Every node on your map"></p>
 
@@ -91,6 +93,10 @@ Optional node sharing with other Gathercraft players. Guild and friends are trus
 Gathercraft notes the ways you ride as 25-yard steps, so the route line and the arrow can follow real paths. With Sync and the public channel on, it shares the ways you rode on **earlier days** with other Gathercraft players – never today's ways, never in your guild channel, at most 4,800 steps a day. Before a character sends for the first time, it tells you once in chat.
 
 - **Share ridden ways** (Options › Sharing) sends them. A pseudonymous sender code is stored with them, and players in the channel can see which character sends.
+- **New information goes first.** Ways already reported by two other characters can follow in a second pass – nothing is left out.
+- **Nothing is sent in dungeons and battlegrounds** – sending waits and carries on outside.
+- **Room for 60,000 of your own path pieces.** If old ones ever have to go, chat tells you.
+- **Room for 60,000 shared ways** (8,000 a zone). When that is full, shared ways you have ridden yourself make room first, then the zone that holds the most; ways reported by two or more characters stay.
 - **Use shared ways** (Options › Sharing) lets ways reported by at least two other characters fill the gaps between your own. Reports can be wrong; your own ways come first.
 - **Where the way is a guess, the line is faint** – on the world map and the minimap. When most of the way to your target is estimated, the run window says so, and the chat asks once per zone and session whether you'd like to ride there and donate your ways.
 - `/gcr ways` shows your own ways, what went out today and what came in; `/gcr ways clear` deletes what came in.
@@ -186,19 +192,24 @@ Gathercraft is **actively developed** – expect **updates every week**. Here's 
 - **Share your ridden paths** – `/gcr shareways` turns your recorded ways into text you can send through a short form, to help build a path network for everyone
 - **Routes that follow the ways you ride** – the route line and arrow lead along paths you have actually ridden instead of straight across cliffs
 - **Shared ways** – your ways of earlier days go to other Gathercraft players; ways two other characters reported guide your route
+- **Smart sharing** – new information goes first, and room for 60,000 of your own path pieces
+- **Fairer storage for shared ways** – room for 60,000, and no zone goes short because of its number
 - **Routes around steep slopes and deep water** – estimated from the game's terrain, drawn faint
 - **A faint line where the way is a guess** – ride there and donate your ways
 - **Skip the whole spot** – Skip leaves out the other spawn points right there too
 - **The world map opens without freezing** – and one key switches its nodes
+- **Fewer double pins** – Questie spots next to a node you already know are skipped
 - One-key fishing with its own panel, RARE! announcer, optional node sharing
 - 10 languages, works in every client language
 
 **🔨 Next up**
 
+<!-- PLATZHALTER linie6: when linie6 is released, the next line moves to "Live now" (a line instead of dots, Thin / Line / Thick). -->
+- **Route lines on the world map** – a clean line instead of dots
 - **Whole route around terrain** – the whole route around water and mountains, not just the way to your next target
 - **Bridges and buildings** in the terrain
 - **Planning around water** – route planning that avoids water and mountains
-- **A new options window** – every setting explained, pages that scroll, a search box
+- **A new main window** – pick what you want to farm, see on a world map where it grows, one route through several zones
 - **More spawn points for the new Forever zones** as soon as they are known
 - **Disenchant values**
 

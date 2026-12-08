@@ -6804,7 +6804,7 @@ step("Places: your faction cannot be read - only a trainer or vendor friendly to
     fire("ZONE_CHANGED_NEW_AREA")
     if not ok then error(err, 0) end
 end)
-step("Skill plan 2.0: texts in every language, the release 0.2.0 - its what's new stays, the TOC and the changelog are 0.2.7's (v0.2 A7)", function()
+step("Skill plan 2.0: texts in every language, the release 0.2.0 - its what's new stays, the TOC and the changelog are the next release's (v0.2 A7)", function()
     -- 0.2 was built block by block under internal marks (b1 ... b3) and was
     -- published as one release: the TOC said 0.2.0, "What's new" has its
     -- entry and the changelog had its section with the date.
@@ -6812,7 +6812,7 @@ step("Skill plan 2.0: texts in every language, the release 0.2.0 - its what's ne
     -- 0.2.1: the TOC says 0.2.1; what follows checks the What's new of 0.2.0,
     -- which stays for players who skip a version. The changelog holds the
     -- current version only: the 0.2.0 section is in the history (tag v0.2.0).
-    -- the changelog is 0.2.7's (0.2.6's is in the history, tag v0.2.6); the TOC says the build's version
+    -- the changelog is the next release's, 0.2.8's (0.2.7's is in the history, tag v0.2.7); the TOC says the build's version
     assert(version == "0.2.8-a1", "TOC version: " .. tostring(version))
     version = "0.2.0"
     -- the two files of building block 2 load last: they read the data files only after login
@@ -6834,7 +6834,7 @@ step("Skill plan 2.0: texts in every language, the release 0.2.0 - its what's ne
         "Coming next is not the three points of Next up")
     assert(not welcome:find("Shopping list on the map", 1, true), "Coming next still names what 0.2.0 ships")
     local heading = changelog:match("^(## v[^\r\n]*)")
-    assert(heading == "## v0.2.7 – 2026-12-04", "CHANGELOG heading: " .. tostring(heading))
+    assert(heading == "## v0.2.8 – 2026-12-08", "CHANGELOG heading: " .. tostring(heading))
     -- the release shows "what's new" at the first login after 0.1.23, with the text of 0.2.0
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
     C_AddOns.GetAddOnMetadata = function() return version end
@@ -21388,7 +21388,7 @@ step("Welcome, what's new and the run summary (v0.1.13)", function()
     ns.db.summaryOff = nil
     SendChatMessage = nil
 end)
-step("What's new: 0.2.7 after an update, in this language and all translations; the README and the changelog of 0.2.7", function()
+step("What's new: 0.2.7 after an update, in this language and all translations; the README and the changelog of 0.2.8 (prepared before its release)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- the release 0.2.7 (Sven, 04.12.2026: without the overlay line; the texts of the release preparation of
     -- 04.12.2026, both candidates for Fixed under Changed); a 0.2.8 test build: the TOC says its mark (own step), the
@@ -21432,8 +21432,8 @@ step("What's new: 0.2.7 after an update, in this language and all translations; 
     end
     -- README (the release order, Nachtrag 1): the line on top, the new sections, Live now, Next up, the FAQ
     local readme = Read("README.md"):gsub("\r", "")
-    assert(readme:find("\n**New in 0.2.7:** your ways are shared smartly – new information first · room for 60,000 of your own path pieces · no sending in instances · fewer double pins from the Questie data.\n", 1, true),
-        "README: no line New in 0.2.7 under the banner")
+    assert(readme:find("\n**New in 0.2.8:** room for 60,000 shared ways, stored more fairly between zones · the ways you have yourself make room first · `/gcr perf on` shows where a route's new plan takes its time.\n", 1, true),
+        "README: no line New in 0.2.8 under the banner")
     for _, said in ipairs({ "anonymous", "safe", "/1", "behind General", "before General", "up to four", "Ready-made", "grabs /1", "takes /1",
         "no longer grabs", "no longer takes", "2,400" }) do
         assert(not readme:find(said, 1, true), "README says \"" .. said .. "\"")
@@ -21457,13 +21457,16 @@ step("What's new: 0.2.7 after an update, in this language and all translations; 
     assert(live, "README: no list \"Live now\"")
     for _, said in ipairs({ "- **Skill plan 2.0** – ", "- **Farm for plan** – ", "- **Routes that follow the ways you ride** – ",
         "- **Shared ways** – ", "- **Routes around steep slopes and deep water** – ", "- **A faint line where the way is a guess** – ",
-        "- **Skip the whole spot** – ", "- **The world map opens without freezing** – " }) do
+        "- **Skip the whole spot** – ", "- **The world map opens without freezing** – ",
+        -- (the shop description of 05.12.2026, and 0.2.8)
+        "- **Smart sharing** – ", "- **Fairer storage for shared ways** – ", "- **Fewer double pins** – " }) do
         assert(live:find(said, 1, true), "README, Live now: no line " .. said)
     end
     local nextUp = readme:match("Next up.-\n\n(.-)\n\n")
     assert(nextUp and nextUp:find("- **Whole route around terrain** – the whole route around water and mountains, not just the way to your next target", 1, true)
         and nextUp:find("- **Bridges and buildings**", 1, true) and nextUp:find("- **Planning around water** – route planning that avoids water and mountains", 1, true)
-        and nextUp:find("- **A new options window**", 1, true) and nextUp:find("new Forever zones", 1, true) and nextUp:find("- **Disenchant values**", 1, true)
+        and nextUp:find("- **A new main window**", 1, true) and nextUp:find("- **Route lines on the world map** – a clean line instead of dots", 1, true)
+        and not nextUp:find("Fairer storage", 1, true) and nextUp:find("new Forever zones", 1, true) and nextUp:find("- **Disenchant values**", 1, true)
         and not nextUp:find("Ways shared", 1, true) and not nextUp:find("Skip a whole group", 1, true) and not nextUp:find("Routes around steep slopes", 1, true),
         "README: Next up")
     assert(not readme:find("shortest path", 1, true) and readme:find("Gathercraft plans a short route through the nodes you selected on your continent", 1, true),
@@ -21475,50 +21478,62 @@ step("What's new: 0.2.7 after an update, in this language and all translations; 
     assert(readme:find("Node positions (object, zone, coordinates), a short question for a zone's nodes when you arrive, and the Gathercraft version you run – in the public channel also the ways you rode on earlier days (Options › Sharing › Share ridden ways). Players who receive it can see which character sends it, in the public channel as in your guild. Their Gathercraft stores reporter names with a spot and derives a pseudonymous sender code for reported ways. Nothing else about you or your character. Off with one click.", 1, true),
         "README, FAQ: what sharing sends")
     assert(readme:find('\n**"Does Gathercraft record where I ride?"**\n\nYes. It notes the ways you ride as rough 25-yard steps', 1, true), "README, FAQ: no question on the ways you ride")
+    -- (the shop description, and 0.2.8) the comparison's row on the line, the Questie sentence, the shared ways' points
+    for _, said in ipairs({ "| Your route line points straight across a cliff | It **follows the ways you've actually ridden**",
+        "and a Questie spot within 10 yards of a node of the same kind is skipped – no double pins.",
+        "- **New information goes first.** Ways already reported by two other characters can follow in a second pass – nothing is left out.",
+        "- **Nothing is sent in dungeons and battlegrounds** – sending waits and carries on outside.",
+        "- **Room for 60,000 of your own path pieces.** If old ones ever have to go, chat tells you.",
+        "- **Room for 60,000 shared ways** (8,000 a zone). When that is full, shared ways you have ridden yourself make room first, then the zone that holds the most; ways reported by two or more characters stay." }) do
+        assert(readme:find(said, 1, true), "README: nothing about \"" .. said .. "\"")
+    end
+    -- the world map line is not released yet: it stays under Next up, and both texts carry the mark for it
+    local _, marks = readme:gsub("<!%-%- PLATZHALTER linie6", "")
+    assert(marks == 2, "README: not the two marks PLATZHALTER linie6: " .. marks)
+    assert(not readme:find("Thin", 1, true) or readme:find("<!%-%- PLATZHALTER linie6[^\n]*Thin"), "README: the line's width outside the marks")
     assert(not readme:find("roadmap.jpg", 1, true) and not io.open(ROOT .. "/docs/roadmap.jpg"), "README: the roadmap picture is back")
-    -- the changelog: 0.2.7 only, with the date of the release; Added and Changed, no Fixed (Sven, 04.12.2026: the
-    -- silent deleting at the limit and the pause after an instance stay under Changed)
+    -- the changelog: 0.2.8 only (release preparation, 08.12.2026 - the date is set anew with the release commit);
+    -- Added and Changed, no Fixed: "Fixed" is for errors Sven saw in a published version
     local changelog = Read("CHANGELOG.md"):gsub("\r", "")
-    assert(changelog:find("^## v0%.2%.7") and not changelog:find("## v0.2.6", 1, true) and not changelog:find("## v0.2.4", 1, true), "CHANGELOG: not 0.2.7 only")
-    local heading = changelog:match("^(## v0%.2%.7[^\n]*)")
-    assert(heading == "## v0.2.7 – 2026-12-04", "CHANGELOG heading: " .. tostring(heading))
+    assert(changelog:find("^## v0%.2%.8") and not changelog:find("## v0.2.7", 1, true) and not changelog:find("## v0.2.6", 1, true), "CHANGELOG: not 0.2.8 only")
+    local heading = changelog:match("^(## v0%.2%.8[^\n]*)")
+    assert(heading == "## v0.2.8 – 2026-12-08", "CHANGELOG heading: " .. tostring(heading))
     local added, changed = changelog:find("\n### Added\n", 1, true), changelog:find("\n### Changed\n", 1, true)
     assert(added and changed and added < changed and not changelog:find("### Fixed", 1, true), "CHANGELOG: not the groups Added and Changed")
     local function Points(part) local n = 0 for _ in ("\n" .. part):gmatch("\n%- %*%*") do n = n + 1 end return n end
     assert(Points(changelog:sub(added, changed - 1)) == 2 and Points(changelog:sub(changed)) == 4, "CHANGELOG: not two Added and four Changed")
+    -- the world map line (linie6) is not released: one mark for it under Added, nothing of it said yet
+    local _, marks = changelog:gsub("\n<!%-%- PLATZHALTER linie6 %(Added%): [^\n]* %-%->\n", "")
+    assert(marks == 1 and changelog:find("PLATZHALTER linie6", 1, true) < changed, "CHANGELOG: not the one mark PLATZHALTER linie6 under Added")
+    local shown = changelog:gsub("<!%-%-.-%-%->", "")
+    assert(not shown:find("world map", 1, true) and not shown:find("Thick", 1, true), "CHANGELOG: the world map line outside its mark")
     for _, said in ipairs({ "anonymous", "safe", "/1", "behind General", "before General", "up to four", "Ready-made", "2,400",
-        "fastest", "FPS", "fps", "frames per second", "no lag", "lag-free", "always", "the best", "all nodes", "forever", "for ever", "automatically" }) do
-        assert(not changelog:find(said, 1, true), "CHANGELOG says \"" .. said .. "\"")
+        "fastest", "faster", "FPS", "fps", "frames per second", "no lag", "lag-free", "always", "the best", "all nodes", "forever", "for ever", "automatically",
+        "never", "fair share", "nothing is lost" }) do
+        assert(not shown:find(said, 1, true), "CHANGELOG says \"" .. said .. "\"")
     end
     for _, said in ipairs({
-        "**Your ways are shared smartly:**", "with \"Use shared ways\" on, new information goes first.",
-        "Ways already reported by two other characters can follow in a second pass.",
-        "Nothing is left out, and the limits stay as they are: at most three short messages a minute and 4,800 steps a day.",
-        "**/gcr ways tells you more:**", "(\"Own ways: 29400 of at most 60000\")", "how many sends failed this session and the game's last answer",
-        "**Room for twice as many of your own ways:** 60,000 path pieces instead of 30,000 (8,000 a zone, as before).",
-        "the tenth used longest ago is deleted as before – and now a chat line tells you",
-        "**No ways are sent in instances and battlegrounds.**", "Before, three sends failed there and sending paused for 10 minutes.",
-        "**Fewer double pins from the Questie data:**", "your own, a shared one, one that came with the addon or another Questie spot – lies within 10 yards of it",
-        "Fewer pins to draw in the affected zones.",
-        "**Every language:** the new texts are translated into all ten languages." }) do
+        "**/gcr perf on shows where a route's new plan takes its time:**", "for one minute it notes each new plan of your farm run by what caused it",
+        "A Loop round's size reckoned anew and a route preview have entries of their own.", "While it is off, none of this runs.",
+        "**/gcr ways tells you about the limits:**",
+        "**Room for twice as many shared ways:** 60,000 path pieces from other players instead of 30,000 (8,000 a zone, as before).",
+        "**At the limits, ways you have yourself go first:**", "As before, ways reported by two or more characters are not pushed out.",
+        "**Fairer between zones:**", "the piece to go now comes from the zone that holds the most pieces reported by one character only",
+        "**Every language:** the new text of /gcr ways is translated into all ten languages." }) do
         assert(changelog:find(said, 1, true), "CHANGELOG: nothing about \"" .. said .. "\"")
     end
-    -- (Codex' release check, M1) no promise on the order the code does not keep in every case, and no speed nobody
-    -- measured at a player's world map
-    for _, said in ipairs({ "nobody else has reported", "are held back and follow", "once the others are sent", "opens faster", "faster" }) do
-        assert(not changelog:find(said, 1, true), "CHANGELOG promises: \"" .. said .. "\"")
-    end
-    -- the numbers it gives are the code's; the names and lines it quotes are the ones the addon shows
+    -- the numbers it gives are the code's; the line it speaks of is the one the addon shows
+    local receive = Read("WaysReceive.lua")
+    assert(receive:find("\n    zone = 8000, total = 60000,\n", 1, true) and receive:find("(0.2.8-geteilt1) 30,000 in all before", 1, true),
+        "test setup: 60,000 shared pieces (30,000 before), 8,000 a zone")
+    local waysLine = "Shared ways reported by one character only: %d. You have %d of the shared ways yourself (they are pushed out first). At the limits: %d pushed out (%d of them yours), %d not stored."
+    assert(receive:find(waysLine, 1, true) and ns.Locales.deDE[waysLine], "the changelog speaks of a line of /gcr ways the addon does not show, or not in every language")
+    assert(Read("Route.lua"):find('"start", "arrival", "harvest", "moved", "skip"', 1, true) and Read("Route.lua"):find("costliest frame of this work", 1, true),
+        "test setup: the causes and the costliest frame of /gcr perf on")
+    -- (the step's old checks of the code's numbers: the README still quotes them)
     assert(Read("WaysSend.lua"):find("\nlocal WINDOW, WINDOW_MSGS, WINDOW_STEPS, DAY_STEPS = 60, 3, 240, 4800\n", 1, true), "test setup: 3 messages a minute, 4,800 steps a day")
     local paths = Read("Paths.lua")
-    assert(paths:find("\nlocal MAX_TOTAL = 60000 ", 1, true) and paths:find("\nlocal MAX_ZONE = 8000 ", 1, true) and paths:find("\nlocal PRUNE_SHARE = 0.1 ", 1, true),
-        "test setup: 60,000 pieces, 8,000 a zone, a tenth goes")
-    for _, name in ipairs({ "Use shared ways", "Own ways: %d of at most %d. Outside the map grid: %d.", "Failed sends this session: %d, the game's last answer: %s.",
-        "you are in an instance or a battleground", "Path pieces: the limit of %d is reached - the %d used longest ago were deleted.",
-        "  Of them sent first: %d, held back and sent later: %d. Held back and waiting: %d." }) do
-        assert(ns.Locales.deDE[name], "the changelog quotes \"" .. name .. "\", which the addon does not show")
-    end
-    assert(("Own ways: %d of at most %d. Outside the map grid: %d."):format(29400, 60000, 0):find("Own ways: 29400 of at most 60000", 1, true), "test setup: the line the changelog quotes")
+    assert(paths:find("\nlocal MAX_TOTAL = 60000 ", 1, true) and paths:find("\nlocal MAX_ZONE = 8000 ", 1, true), "test setup: 60,000 own pieces, 8,000 a zone")
     local keepMeta, keepVersion, keepFresh = C_AddOns.GetAddOnMetadata, ns.db.lastVersion, ns.freshInstall
     local ok, err = pcall(function()
         C_AddOns.GetAddOnMetadata = function() return version end
@@ -32668,7 +32683,7 @@ end)
 -- import, also in zones never visited (the first spots on 11 December), and
 -- it is gone (A1). It does not say starter spots are parked: the sync
 -- self-healing parks spots that came by sync only, never a starter spot.
-step("Starter data: the data are the release 0.2.4's (against 0.2.3's: 185 gathering spots in the new Forever zones, none lost); the changelog of 0.2.7 names no starter spots, no promise of completeness, nothing of parking (0.2.2, 0.2.3, 0.2.4, 0.2.6)", function()
+step("Starter data: the data are the release 0.2.4's (against 0.2.3's: 185 gathering spots in the new Forever zones, none lost); the changelog of 0.2.8 names no starter spots, no promise of completeness, nothing of parking (0.2.2, 0.2.3, 0.2.4, 0.2.6)", function()
     -- 0.2.2 P1 point 5: the starter data refreshed from the saved data of 21.11.2026, 797 -> 897 rows; the 0.2.3
     -- release again, from 25.11.2026, 897 -> 1181 rows; the 0.2.4 release, from 28.11.2026, 1181 -> 1366 rows, none
     -- lost (tools/starter_shipped.txt). What 0.2.2 and 0.2.3 said of it is in the history (tags v0.2.2, v0.2.3); the
@@ -32698,7 +32713,7 @@ step("Starter data: the data are the release 0.2.4's (against 0.2.3's: 185 gathe
     end
     for z in pairs(zones) do assert(FOREVER_ZONES[z], ("new starter spots in zone %d, not a new Forever zone"):format(z)) end
     assert(new == 185 and count == 3, ("test setup: %d new spots in %d zones, the data commit e6fa1af has 185 in 3"):format(new, count))
-    -- (0.2.6, 0.2.7) the starter spots were 0.2.4's news: the changelog of 0.2.6 and of 0.2.7 has no line on them
+    -- (0.2.6, 0.2.7) the starter spots were 0.2.4's news: the changelog of 0.2.6, 0.2.7 and 0.2.8 has no line on them
     assert(not changelog:find("starter spot", 1, true) and not changelog:find("More starter", 1, true), "CHANGELOG: a line on starter spots - the data are 0.2.4's")
     -- no promise of completeness, not parked: no word of it, nor of the self-healing
     local low = changelog:lower()
@@ -33115,7 +33130,7 @@ step("Version 0.2.1: the TOC says it, /gcr shows it, the What's new window of 0.
     assert(entry, "Welcome.lua has no What's new entry for 0.2.1")
     assert(not welcome:find('["0.2.1-a1"]', 1, true), "Welcome.lua has a What's new entry for the test build")
     -- the changelog is the next release's: 0.2.1's section is in the history (tag v0.2.1)
-    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.7 – 2026-12-04", "the changelog is not 0.2.7's")
+    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.8 – 2026-12-08", "the changelog is not 0.2.8's")
     -- /gcr: the main window shows the TOC version ("v" and it)
     assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
@@ -34485,7 +34500,7 @@ step("Version 0.2.2: the TOC says it, /gcr shows it, the What's new window of 0.
         assert(not welcome:find('["' .. mark .. '"]', 1, true), "Welcome.lua has a What's new entry for the test build " .. mark)
     end
     -- the changelog is the next release's: 0.2.2's section is in the history (tag v0.2.2)
-    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.7 – 2026-12-04", "the changelog is not 0.2.7's")
+    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.8 – 2026-12-08", "the changelog is not 0.2.8's")
     -- /gcr: the main window shows the TOC version ("v" and it)
     assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
@@ -34528,7 +34543,7 @@ step("Version 0.2.3: the TOC says it, /gcr shows it, the What's new window of 0.
     end
     assert(welcome:find('["0.2.2"]', 1, true), "the What's new of 0.2.2 is gone")
     -- the changelog has its section, with the date
-    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.7 – 2026-12-04", "the changelog is not 0.2.7's")
+    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.8 – 2026-12-08", "the changelog is not 0.2.8's")
     -- /gcr: the main window shows the TOC version ("v" and it)
     assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
@@ -34597,7 +34612,7 @@ step("Version 0.2.4: the TOC says it, /gcr shows it, the What's new window of 0.
     end
     assert(welcome:find('["0.2.3"]', 1, true) and welcome:find('["0.2.2"]', 1, true), "the What's new of 0.2.3 or 0.2.2 is gone")
     -- the changelog has its section, with the date
-    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.7 – 2026-12-04", "the changelog is not 0.2.7's (0.2.4's is in the history, tag v0.2.4)")
+    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.8 – 2026-12-08", "the changelog is not 0.2.8's (0.2.4's is in the history, tag v0.2.4)")
     -- /gcr: the main window shows the TOC version ("v" and it)
     assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
@@ -34705,7 +34720,7 @@ step("Version 0.2.6: the TOC says it, /gcr shows it, the What's new window of 0.
     assert(welcome:find('["0.2.4"]', 1, true) and welcome:find('["0.2.3"]', 1, true) and welcome:find('["0.2.2"]', 1, true),
         "the What's new of 0.2.4, 0.2.3 or 0.2.2 is gone")
     -- the changelog is the next release's: 0.2.6's section is in the history (tag v0.2.6)
-    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.7 – 2026-12-04", "the changelog is not 0.2.7's (0.2.6's is in the history, tag v0.2.6)")
+    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.8 – 2026-12-08", "the changelog is not 0.2.8's (0.2.6's is in the history, tag v0.2.6)")
     -- /gcr: the main window shows the TOC version ("v" and it)
     assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
@@ -34760,7 +34775,7 @@ step("Version 0.2.7: the TOC says it, /gcr shows it, the What's new window of 0.
     assert(welcome:find('["0.2.6"]', 1, true) and welcome:find('["0.2.4"]', 1, true) and welcome:find('["0.2.3"]', 1, true) and welcome:find('["0.2.2"]', 1, true),
         "the What's new of 0.2.6, 0.2.4, 0.2.3 or 0.2.2 is gone")
     -- the changelog has its section, with the date (0.2.6's is in the history, tag v0.2.6)
-    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.7 – 2026-12-04", "the changelog has no section for 0.2.7")
+    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.8 – 2026-12-08", "the changelog has no section for 0.2.8")
     -- /gcr: the main window shows the TOC version ("v" and it)
     assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
@@ -34801,9 +34816,10 @@ step("Version 0.2.8-a1: the TOC says it, /gcr shows it, no What's new window aft
         assert(not welcome:find('["' .. mark .. '"]', 1, true), "Welcome.lua has a What's new entry for " .. mark)
     end
     assert(welcome:find('["0.2.7"]', 1, true), "the What's new of 0.2.7 is gone")
-    -- the changelog is still 0.2.7's
+    -- (release preparation, 08.12.2026) the changelog is 0.2.8's already, written before the release commit; no
+    -- section of an older version in it
     local changelog = Read("CHANGELOG.md")
-    assert(changelog:match("^(## v[^\r\n]*)") == "## v0.2.7 – 2026-12-04" and not changelog:find("0.2.8", 1, true), "the changelog has a 0.2.8 section")
+    assert(changelog:match("^(## v[^\r\n]*)") == "## v0.2.8 – 2026-12-08" and not changelog:find("## v0.2.7", 1, true), "the changelog is not 0.2.8's alone")
     -- /gcr: the main window shows the TOC version ("v" and it)
     assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
