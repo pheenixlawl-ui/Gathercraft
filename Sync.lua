@@ -1458,12 +1458,20 @@ local function OnQuery(body, sender, distribution)
         -- (0.2.8 sync2b; Codex' check of sync2, M2) Only when the same player asked in the channel (his name without the
         -- realm: the guild's sender may come without it). Another guild member's question took the public asker's
         -- whole answer: it stays, and the guild is answered apart after it, as far as the budget lets (a.guild).
+        -- ... and the other way round: a public question from another player while a guild answer waits (the guild's
+        -- question came first) - the answer goes to the channel, as before sync2 (the public asker keeps his 30), and
+        -- the guild is answered apart after it. The same player asking both: the guild keeps it.
         local a = answering[mapID]
-        if distribution == "GUILD" and a.to ~= "GUILD" and not a.started then
-            if a.asker == Ask.Base(sender) then
-                a.to, a.their = "GUILD", theirCount
-            elseif not a.guild then
-                a.guild = theirCount
+        if not a.started then
+            local same = a.asker == Ask.Base(sender)
+            if distribution == "GUILD" and a.to ~= "GUILD" then
+                if same then
+                    a.to, a.their = "GUILD", theirCount
+                elseif not a.guild then
+                    a.guild = theirCount
+                end
+            elseif distribution ~= "GUILD" and a.to == "GUILD" and not same and not a.guild then
+                a.guild, a.to, a.their, a.asker = a.their, "CHANNEL", theirCount, Ask.Base(sender)
             end
         end
         return
