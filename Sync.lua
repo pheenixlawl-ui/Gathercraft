@@ -334,6 +334,57 @@ function Budget.Spend(cost, now)
     book[#book + 1] = { at = now, cost = cost }
     Budget.sum = Budget.Spent(now) + cost
     if Budget.sum > stats.budgetPeak then stats.budgetPeak = Budget.sum end
+    -- (0.2.8 sync2b) and in the saved variables (Budget.Load), the window's only
+    local saved = Budget.saved
+    if saved then
+        local t = time()
+        saved[#saved + 1] = t
+        saved[#saved + 1] = cost
+        while saved[1] and t - saved[1] >= Budget.window do
+            table.remove(saved, 1)
+            table.remove(saved, 1)
+        end
+    end
+end
+-- (0.2.8 sync2b; Codex' check of sync2, M1) The book over a /reload or a new login. It was in memory only and began
+-- empty, while every receiver that stayed logged in kept its window for us (RateOK): in Codex' mock 27 of 120 nodes
+-- of the next answer arrived, and the harvest after it was refused for good. Now what goes is also kept in the saved
+-- variables - db.sync.budgetBook[name-realm] = { when (time()), cost, when, cost, ... }, the last SEND_WINDOW seconds
+-- only - and the login takes it back: each entry as young as it may be (time() counts whole seconds), so the window
+-- we keep is never shorter than the receivers'. Entries later than now (a clock set back) go, as in Budget.Spent;
+-- other characters' entries stay for their login while they are in the window. Old versions leave the key alone.
+-- A harvest after the /reload waits in the queue for room (Budget.Fits), as any message does.
+function Budget.Load()
+    local s = DB()
+    if not s then return end
+    if type(s.budgetBook) ~= "table" then s.budgetBook = {} end
+    local books, now, at = s.budgetBook, time(), GetTime()
+    local me = (UnitName("player") or "?") .. "-" .. (GetNormalizedRealmName() or "")
+    for key, list in pairs(books) do
+        if type(list) ~= "table" then
+            books[key] = nil
+        else
+            local j = 0
+            for i = 1, #list - 1, 2 do
+                local t, c = tonumber(list[i]), tonumber(list[i + 1])
+                if t and c and c > 0 and t <= now and now - t < Budget.window then
+                    list[j + 1], list[j + 2] = t, c
+                    j = j + 2
+                end
+            end
+            for i = #list, j + 1, -1 do list[i] = nil end
+            if j == 0 and key ~= me then books[key] = nil end
+        end
+    end
+    books[me] = books[me] or {}
+    local list = books[me]
+    Budget.saved = list
+    Budget.book, Budget.sum = {}, 0
+    for i = 1, #list - 1, 2 do
+        Budget.book[#Budget.book + 1] = { at = at - math.max(0, now - list[i] - 1), cost = list[i + 1] }
+        Budget.sum = Budget.sum + list[i + 1]
+    end
+    table.sort(Budget.book, function(x, y) return x.at < y.at end)
 end
 -- whether a message may go now (a message the receivers do not count always may)
 function Budget.Fits(item, now)
@@ -851,14 +902,19 @@ end
 
 -- an answer is two nodes or more in its first message (one node is a harvest); one player counts once; in full: more
 -- nodes than an answer made as big as we can use (or an answer's most) - its sender was not short of room
+-- (0.2.8 sync2b; Codex' check of sync2, M3) Only answer packets count - a message of two nodes or more. A single node
+-- is a harvest (or can't be told from one): before, after an answer of 75 a harvest of the same player made it 76, "in
+-- full", and the question was not asked again. (The last packet of an answer with a single node is not counted
+-- either: the answer then counts one node less - at worst the question goes again.)
+-- (0.2.8 sync2b) a player's name without the realm (one player asking in the channel and in the guild, M2)
+function Ask.Base(sender)
+    return (ShortName(sender or "") or ""):match("^[^%-]*")
+end
 function Ask.Heard(mapID, sender, nodes)
     local q = Ask.zones[mapID]
-    if not q then return end
+    if not q or nodes < ANSWER_MIN_NODES then return end
     local had = q.heard[sender]
-    if not had then
-        if nodes < ANSWER_MIN_NODES then return end
-        q.n = q.n + 1
-    end
+    if not had then q.n = q.n + 1 end
     q.heard[sender] = (had or 0) + nodes
     if (had or 0) < q.fullAt and q.heard[sender] >= q.fullAt then q.full = q.full + 1 end
 end
@@ -1398,9 +1454,18 @@ local function OnQuery(body, sender, distribution)
     if distribution ~= "GUILD" then heardQuery[mapID] = time() end
     if answering[mapID] then
         -- (0.2.8 sync2) the guild asks for the zone we wait to answer in the channel (a guild member asks both, the
-        -- channel first): the answer goes to the guild - trusted there, taken whole, none of the 30 a stranger keeps
+        -- channel first): the answer goes to the guild - trusted there, taken whole, none of the 30 a stranger keeps.
+        -- (0.2.8 sync2b; Codex' check of sync2, M2) Only when the same player asked in the channel (his name without the
+        -- realm: the guild's sender may come without it). Another guild member's question took the public asker's
+        -- whole answer: it stays, and the guild is answered apart after it, as far as the budget lets (a.guild).
         local a = answering[mapID]
-        if distribution == "GUILD" and a.to ~= "GUILD" and not a.started then a.to, a.their = "GUILD", theirCount end
+        if distribution == "GUILD" and a.to ~= "GUILD" and not a.started then
+            if a.asker == Ask.Base(sender) then
+                a.to, a.their = "GUILD", theirCount
+            elseif not a.guild then
+                a.guild = theirCount
+            end
+        end
         return
     end
     if time() - (answeredAt[mapID] or 0) < ANSWER_COOLDOWN then return end
@@ -1413,15 +1478,11 @@ local function OnQuery(body, sender, distribution)
     -- answer is kept in `answering` until its last packet is out: the others'
     -- answers are counted for it up to the moment our place is known.
     local a = { mapID = mapID, responders = {}, ahead = 0, went = 0, before = 0, sent = 0, packets = 0,
-        to = distribution == "GUILD" and "GUILD" or "CHANNEL", their = theirCount } -- (sync2: where it goes, see above)
+        to = distribution == "GUILD" and "GUILD" or "CHANNEL", their = theirCount, -- (sync2: where it goes, see above)
+        asker = Ask.Base(sender) } -- (sync2b: who asked)
     answering[mapID] = a
-    C_Timer.After(ANSWER_WAIT_MIN + math.random() * (ANSWER_WAIT_MAX - ANSWER_WAIT_MIN), function()
-        a.started = true
-        local distribution, theirCount = a.to, a.their
-        if a.ahead >= MAX_RESPONDERS then
-            if answering[mapID] == a then answering[mapID] = nil end
-            return
-        end
+    -- one answer to one recipient: as big as it may be, begun only with room (see below); the packets it queued
+    local function Start(distribution, theirCount, own)
         -- (0.2.8 sync1) the send budget: what it has room for now, with everything that waits to go. Not worth an
         -- answer with that: none starts - quiet, and the zone's ANSWER_COOLDOWN is not taken (the next question for it
         -- may be answered); others answer meanwhile (we are none of the first three).
@@ -1439,9 +1500,8 @@ local function OnQuery(body, sender, distribution)
         local need = distribution ~= "GUILD" and math.min(#own, theirCount + PENDING_PER_REPORTER, Budget.answers) or 0
         if room < need or not WorthAnswering(math.min(#own, room, fit), theirCount) then
             stats.budgetNotStarted = stats.budgetNotStarted + 1
-            if answering[mapID] == a then answering[mapID] = nil end
             Debug(("not answering zone %d: the send budget has room for %d nodes now (we know %d, they knew %d)"):format(mapID, room, #own, theirCount))
-            return
+            return 0
         end
         answeredAt[mapID] = time()
         -- others take at most RATE_MAX_NODES from one player a minute, and the budget leaves an answer at most
@@ -1459,9 +1519,22 @@ local function OnQuery(body, sender, distribution)
             table.sort(own, function(x, y) return (x.count or 0) > (y.count or 0) end)
             for i = #own, most + 1, -1 do own[i] = nil end
         end
-        a.packets = SendNodes(mapID, own, { distribution }, a)
-        if a.packets == 0 and answering[mapID] == a then answering[mapID] = nil end
-        Debug(("answering zone %d with %d nodes in %d packets (they knew %d)"):format(mapID, #own, a.packets, theirCount))
+        local packets = SendNodes(mapID, own, { distribution }, a)
+        Debug(("answering zone %d with %d nodes in %d packets (they knew %d)"):format(mapID, #own, packets, theirCount))
+        return packets
+    end
+    C_Timer.After(ANSWER_WAIT_MIN + math.random() * (ANSWER_WAIT_MAX - ANSWER_WAIT_MIN), function()
+        a.started = true
+        if a.ahead >= MAX_RESPONDERS then
+            if answering[mapID] == a then answering[mapID] = nil end
+            return
+        end
+        local packets = Start(a.to, a.their, own)
+        -- (sync2b) another guild member asked meanwhile: the guild apart, after the channel's answer, with what the
+        -- budget leaves (none of the 30 there: as big as it may be)
+        if a.guild and a.to ~= "GUILD" and IsInGuild() then packets = packets + Start("GUILD", a.guild, OwnNodes(mapID)) end
+        a.packets = packets
+        if packets == 0 and answering[mapID] == a then answering[mapID] = nil end
     end)
 end
 
@@ -2180,6 +2253,7 @@ frame:SetScript("OnEvent", function(self, event, ...)
         if s.public == nil then s.public = true end
         s.pending = s.pending or {}
         s.blocked = s.blocked or {}
+        Budget.Load() -- (0.2.8 sync2b) what went in the last 65 s before a /reload still counts
         -- per realm and faction: an alt elsewhere talks to other players
         local scope = (GetNormalizedRealmName() or "") .. "-" .. (UnitFactionGroup and UnitFactionGroup("player") or "")
         if type(s.lastQuery) ~= "table" then s.lastQuery = {} end
@@ -2283,6 +2357,7 @@ ns.SyncSetAnnounce = SetAnnounce
 ns.SyncPerf = Perf
 ns.SyncStatsRef = stats -- (the tests: what the node budget let through and dropped)
 -- (0.2.8 sync1; the tests and tools/sync_stress.lua) the send budget: its numbers, what it counts now, and what it held back
+ns.SyncBudgetLoad = Budget.Load -- (0.2.8 sync2b; the tests) what a login does with the budget
 ns.SyncBudget = function()
     return { budget = Budget.limit, window = Budget.window, answers = Budget.answers, spent = Budget.Spent(GetTime()), peak = stats.budgetPeak,
         notStarted = stats.budgetNotStarted, shortened = stats.budgetShortened, waited = stats.budgetWaited,
