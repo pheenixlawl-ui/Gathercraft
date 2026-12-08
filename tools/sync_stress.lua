@@ -174,6 +174,8 @@ local function deliver(from, prefix, msg, dist, onlyOwn)
 end
 
 local function serverSend(from, prefix, msg, dist)
+    -- (0.2.8 sync2b) an addon instance gone with a /reload (Reload) sends nothing more - its timers may still run here
+    if from.dead then return 0 end
     if #msg > 255 then addError("message too long (" .. #msg .. ") from " .. from.name) end
     local sec = math.floor(NOW)
     net.bySecond[sec] = (net.bySecond[sec] or 0) + (dist == "CHANNEL" and 1 or 0)
@@ -419,6 +421,7 @@ local function NewClient(name, guild, root)
     E.GathercraftQuestieData = QUESTIE -- shared, read only
 
     c.fire = function(event, ...)
+        if c.dead then return end -- (0.2.8 sync2b: gone with a /reload)
         local t0 = os.clock()
         for f in pairs(eventFrames[event] or {}) do
             local fn = f.__scripts.OnEvent
@@ -493,7 +496,22 @@ local function NewClient(name, guild, root)
     return c
 end
 
-local function Login(c)
+-- (0.2.8 sync2b) A /reload: the game tells the old instance PLAYER_LOGOUT and keeps its saved variables; a new
+-- instance of the same player (name, guild, folder, place) loads with them and logs in. Everybody else goes on as
+-- before - their windows for this player too.
+local Login
+local function Reload(c)
+    c.fire("PLAYER_LOGOUT")
+    c.dead, c.online = true, false
+    local n = NewClient(c.name, c.guild, c.root)
+    n.E.GathercraftDB, n.E.WoWFFarmDB = c.E.GathercraftDB, c.E.WoWFFarmDB
+    n.player.map, n.player.x, n.player.y = c.player.map, c.player.x, c.player.y
+    for i, other in ipairs(clients) do if other == c then clients[i] = n end end
+    Login(n)
+    return n
+end
+
+function Login(c)
     c.online = true
     Trace("logins", NOW * 1000, c.name)
     c.fire("ADDON_LOADED", "Gathercraft")
@@ -1373,7 +1391,98 @@ scenarios.budget = function()
     BudgetCase("Send budget, shared world: mixed with GC_OLD_ROOT (every second knower and asker old)", { knowers = 4, shared = 300, old = function(i) return i % 2 == 1 end, seed = 45 })
 end
 
-local order = { "fuzz", "normal", "mixed", "attack", "launch", "mega", "mega3k", "answers", "echo", "budget" }
+---------------------------------------------------------------------------
+-- (0.2.8 sync2b; Codex' check of sync2, M1) A /reload of the sender. The send budget's book was in memory only: after
+-- a /reload it began empty, while every receiver that stayed logged in kept its window for this player (RateOK, 150 a
+-- minute) - in Codex' mock 27 of 120 nodes of the next answer arrived, and the harvest after it was refused for good.
+-- Here: one player knows two zones (200 nodes each); a guild member with 0.2.7 (GC_OLD_ROOT) and one with this
+-- folder ask for the first zone (channel and guild) and get the answer; the knower reloads at once; the second asks
+-- for the second zone; then the knower harvests one new node in a third zone.
+--   Checked: no receiver refuses any of the knower's messages (before and after the reload); the harvest reaches
+-- both receivers, sent exactly once to the channel and once to the guild; the budget after the reload counts what
+-- went before it.
+---------------------------------------------------------------------------
+local function ReloadCase(title, opts)
+    Reset()
+    Seed(opts.seed or 61)
+    local OLD = os.getenv("GC_OLD_ROOT")
+    local old = OLD and OLD ~= "" and OLD or nil
+    local zones = { 1415, 1416, 1417 }
+    local knower = NewClient("K1", "G1")
+    local r1 = NewClient("R1", "G1", old)
+    local r2 = NewClient("R2", "G1")
+    clients = { knower, r1, r2 }
+    for _, c in ipairs(clients) do Login(c) end
+    runUntil(NOW + 20 * 60) -- (the questions at login are over and forgotten)
+    local id = 7100000
+    for z = 1, 2 do
+        local list = {}
+        for _ = 1, 200 do
+            id = id + 1
+            list[#list + 1] = { id = "o" .. id, type = "herb", x = 0.1 + wrandom() * 0.8, y = 0.1 + wrandom() * 0.8, name = "Forever Herb", item = 2447, count = wrandom(1, 9) }
+        end
+        knower.ns.db.nodes[zones[z]] = list
+    end
+    knower.ns.NotifyNodesChanged()
+    knower.answers, knower.stopped = {}, {}
+    net.all, net.refused = {}, {}
+    -- the first zone: both ask (the channel and the guild)
+    r1.player.map, r2.player.map = zones[1], zones[1]
+    r1.ns.SyncCommand("ask")
+    runUntil(NOW + 1)
+    r2.ns.SyncCommand("ask")
+    runUntil(NOW + (opts.before or 40))
+    local spentBefore = knower.ns.SyncBudget and knower.ns.SyncBudget().spent or 0
+    -- the /reload, and right after it the question for the second zone
+    knower = Reload(knower)
+    local spentAfter = knower.ns.SyncBudget and knower.ns.SyncBudget().spent or 0
+    runUntil(NOW + 2)
+    r2.player.map = zones[2]
+    r2.ns.SyncCommand("ask")
+    runUntil(NOW + (opts.harvest or 12))
+    -- a harvest of a node nobody knows, in the third zone
+    knower.player.map = zones[3]
+    id = id + 1
+    local spot = { id = id, x = 0.5, y = 0.5, type = "herb", name = "Forever Herb", item = 2447 }
+    Gather(knower, spot)
+    runUntil(NOW + 180)
+
+    print(("\n=== %s ==="):format(title))
+    local refused = 0
+    for _, r in ipairs(net.refused) do if r.from.name == "K1" then refused = refused + 1 end end
+    local channel, guild = 0, 0
+    for _, m in ipairs(net.all) do
+        if m.from.name == "K1" and m.msg:find(";o" .. id .. ",", 1, true) then
+            if m.dist == "CHANNEL" then channel = channel + 1 else guild = guild + 1 end
+        end
+    end
+    local function Has(c, mapID)
+        local n = 0
+        for _ in pairs(c.ns.db.nodes[mapID] or {}) do n = n + 1 end
+        local p = c.ns.SyncPending(mapID)
+        return n + (p and #p or 0)
+    end
+    local function Knows3(c)
+        for _, n in ipairs(c.ns.db.nodes[zones[3]] or {}) do if n.id == "o" .. id then return true end end
+        for _, p in ipairs(c.ns.SyncPending(zones[3]) or {}) do if p.id == "o" .. id then return true end end
+        return false
+    end
+    print(("  Receivers: R1 (%s) zone 1: %d, R2 zone 1: %d, zone 2: %d; the knower's budget before the reload %d, after it %d"):format(
+        old and "0.2.7" or "this folder", Has(r1, zones[1]), Has(r2, zones[1]), Has(r2, zones[2]), spentBefore, spentAfter))
+    print(("  Refused for the limit per player (deliveries of the knower's messages): %d; the harvest sent to the channel %d, to the guild %d time(s); known to R1 %s, R2 %s"):format(
+        refused, channel, guild, tostring(Knows3(r1)), tostring(Knows3(r2))))
+    if refused > 0 then addError(("%s: %d deliveries of the knower's messages refused for the limit per player"):format(title, refused)) end
+    if channel ~= 1 or guild ~= 1 then addError(("%s: the harvest went %d time(s) to the channel and %d to the guild, want once each"):format(title, channel, guild)) end
+    if not (Knows3(r1) and Knows3(r2)) then addError(("%s: the harvest after the reload did not reach every receiver"):format(title)) end
+    if spentAfter < spentBefore - 10 then addError(("%s: the budget began at %d after the reload, it counted %d before"):format(title, spentAfter, spentBefore)) end
+end
+
+scenarios.reload = function()
+    ReloadCase("Reload: the knower reloads right after an answer, the receivers stay", {})
+    ReloadCase("Reload: the knower reloads while the answer still goes out", { before = 18, seed = 62 })
+end
+
+local order = { "fuzz", "normal", "mixed", "attack", "launch", "mega", "mega3k", "answers", "echo", "budget", "reload" }
 for _, name in ipairs(order) do
     if (ONLY == "all" and name ~= "mega3k") or ONLY == name then
         local t0 = os.clock()

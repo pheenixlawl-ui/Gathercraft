@@ -14597,6 +14597,250 @@ step("Sync 0.2.8 sync2: one question in a quiet channel answered as before (120)
     advance(700)
     if not ok then error(err, 0) end
 end)
+step("Sync 0.2.8 sync2b M2: the guild's question turns a waiting channel answer to the guild only when the same player asked in the channel - another guild member is answered apart, as far as the budget lets", function()
+    -- Codex' check of sync2 (08.12.2026), M2: another guild member's question took the public asker's whole answer
+    -- (0 for him, 100 for the guild member; 4805449: 30 for him).
+    local saved = { enabled = ns.db.sync.enabled, send = C_ChatInfo.SendAddonMessage, random = math.random }
+    slash("sync on")
+    advance(700)
+    math.random = function(a, b) if a then return a end return 0 end
+    local out = {}
+    C_ChatInfo.SendAddonMessage = function(prefix, msg, chan, target)
+        if prefix == "Gathercraft" then out[#out + 1] = { at = GetTime(), msg = msg, chan = chan } end
+        return saved.send(prefix, msg, chan, target)
+    end
+    local function Answer(mapID, from)
+        local nodes = { CHANNEL = 0, GUILD = 0 }
+        for i = from + 1, #out do
+            if out[i].msg:find("^N:" .. mapID .. ";") then
+                local _, k = out[i].msg:gsub(";", ";")
+                nodes[out[i].chan] = (nodes[out[i].chan] or 0) + k
+            end
+        end
+        return nodes
+    end
+    local function Questions(mapID, from)
+        local n = 0
+        for i = from + 1, #out do
+            if out[i].chan == "CHANNEL" and out[i].msg:find("^Q:" .. mapID .. ":") then n = n + 1 end
+        end
+        return n
+    end
+    local function Guild(text, who) fire("CHAT_MSG_ADDON", "Gathercraft", text, "GUILD", who) end
+    local serial = 0
+    -- another player's packet for the zone: `count` nodes nobody else sent
+    local function Packet(mapID, who, count)
+        local parts = {}
+        for k = 1, count do
+            serial = serial + 1
+            parts[k] = ("o95%d,h,%d,%d,2447"):format(10000 + serial, 100 + (serial * 37) % 9800, 100 + (serial * 53) % 9800)
+        end
+        S22Msg("N:" .. mapID .. ";" .. table.concat(parts, ";"), who)
+    end
+    local zones = { 1671, 1672, 1673 }
+    local here = ns.PlayerMap()
+    local keep = { nodes = ns.db.nodes[here], pending = ns.db.sync.pending and ns.db.sync.pending[here] }
+    local ok, err = pcall(function()
+        for _, z in ipairs(zones) do S22Zone(z, 100) end
+        -- M2. a public asker, and in the answer's wait another guild member asks for the zone: the channel's answer
+        -- stays (all 100 - one question, a quiet channel), the guild gets what the budget leaves (20)
+        local from = #out
+        S22Msg(("Q:%d:0"):format(zones[1]), "Public Asker-Realm")
+        Guild(("Q:%d:0"):format(zones[1]), "Other Kin")
+        advance(40)
+        local a1 = Answer(zones[1], from)
+        assert(a1.CHANNEL == 100, ("a public question, then another guild member's: %d nodes to the channel, want 100 (the public asker's answer stays)"):format(a1.CHANNEL))
+        assert(a1.GUILD == 20, ("... and %d to the guild, want 20 (what the budget leaves)"):format(a1.GUILD))
+        -- ... the same player asking in the channel and in the guild: the answer goes to the guild, whole
+        advance(80)
+        from = #out
+        S22Msg(("Q:%d:0"):format(zones[2]), "Same Kin-Realm")
+        Guild(("Q:%d:0"):format(zones[2]), "Same Kin")
+        advance(40)
+        local a2 = Answer(zones[2], from)
+        assert(a2.GUILD == 100 and a2.CHANNEL == 0, ("one player asking in both: %d to the guild, %d to the channel, want 100 and 0"):format(a2.GUILD, a2.CHANNEL))
+        note(("MEASURE sync2b M2: another guild member - 100 to the channel, %d to the guild"):format(a1.GUILD))
+    end)
+    C_ChatInfo.SendAddonMessage, math.random = saved.send, saved.random
+    for _, z in ipairs(zones) do ns.db.nodes[z] = nil end
+    ns.db.nodes[here] = keep.nodes
+    if ns.db.sync.pending then ns.db.sync.pending[here] = keep.pending end
+    ns.NotifyNodesChanged()
+    if not saved.enabled then slash("sync off") end
+    advance(700)
+    if not ok then error(err, 0) end
+end)
+
+
+step("Sync 0.2.8 sync2b M1: the send budget is kept over a /reload - saved with the time each message went, the last 65 s loaded; other characters' and old entries let go", function()
+    -- Codex' check of sync2 (08.12.2026), M1: the budget began empty after a /reload while the receivers kept their
+    -- window for us (27 of 120 nodes of the next answer arrived, the harvest after it was refused). The whole case with
+    -- separate addon instances: tools/sync_stress.lua reload.
+    local saved = { enabled = ns.db.sync.enabled, send = C_ChatInfo.SendAddonMessage, random = math.random }
+    slash("sync on")
+    advance(700)
+    math.random = function(a, b) if a then return a end return 0 end
+    local out = {}
+    C_ChatInfo.SendAddonMessage = function(prefix, msg, chan, target)
+        if prefix == "Gathercraft" then out[#out + 1] = { at = GetTime(), msg = msg, chan = chan } end
+        return saved.send(prefix, msg, chan, target)
+    end
+    local function Answer(mapID, from)
+        local nodes = { CHANNEL = 0, GUILD = 0 }
+        for i = from + 1, #out do
+            if out[i].msg:find("^N:" .. mapID .. ";") then
+                local _, k = out[i].msg:gsub(";", ";")
+                nodes[out[i].chan] = (nodes[out[i].chan] or 0) + k
+            end
+        end
+        return nodes
+    end
+    local function Questions(mapID, from)
+        local n = 0
+        for i = from + 1, #out do
+            if out[i].chan == "CHANNEL" and out[i].msg:find("^Q:" .. mapID .. ":") then n = n + 1 end
+        end
+        return n
+    end
+    local function Guild(text, who) fire("CHAT_MSG_ADDON", "Gathercraft", text, "GUILD", who) end
+    local serial = 0
+    -- another player's packet for the zone: `count` nodes nobody else sent
+    local function Packet(mapID, who, count)
+        local parts = {}
+        for k = 1, count do
+            serial = serial + 1
+            parts[k] = ("o95%d,h,%d,%d,2447"):format(10000 + serial, 100 + (serial * 37) % 9800, 100 + (serial * 53) % 9800)
+        end
+        S22Msg("N:" .. mapID .. ";" .. table.concat(parts, ";"), who)
+    end
+    local zones = { 1671, 1672, 1673 }
+    local here = ns.PlayerMap()
+    local keep = { nodes = ns.db.nodes[here], pending = ns.db.sync.pending and ns.db.sync.pending[here] }
+    local ok, err = pcall(function()
+        for _, z in ipairs(zones) do S22Zone(z, 100) end
+        -- (an answer of 100 first: the budget counts it)
+        local from = #out
+        S22Msg(("Q:%d:0"):format(zones[2]), "Budget Asker-Realm")
+        advance(40)
+        assert(Answer(zones[2], from).CHANNEL == 100, "test setup: the answer of 100")
+        -- M1. the budget after a /reload: what went in the last 65 s is still counted (saved with the time it went)
+        local b = assert(ns.SyncBudget, "no ns.SyncBudget")()
+        assert(ns.SyncBudgetLoad, "no ns.SyncBudgetLoad: the budget is not kept over a /reload")
+        local spent = b.spent
+        assert(spent >= 100, "test setup: the budget counts " .. spent .. " after an answer of 100")
+        ns.SyncBudgetLoad() -- (what the login after a /reload does with the budget)
+        assert(ns.SyncBudget().spent == spent, ("after a /reload the budget counts %d, before it %d"):format(ns.SyncBudget().spent, spent))
+        -- ... in the saved variables per character; entries older than the window, or later than now (a clock set back),
+        -- and other characters' old entries are let go
+        local book = ns.db.sync.budgetBook
+        assert(type(book) == "table", "no budgetBook in the saved variables")
+        local mine
+        for key, list in pairs(book) do mine = mine or (key:find("Forever", 1, true) and list) end
+        assert(mine, "no entry for this character in budgetBook")
+        local n0 = #mine
+        mine[#mine + 1] = time() + 50
+        mine[#mine + 1] = 30
+        table.insert(mine, 1, 40)
+        table.insert(mine, 1, time() - 100)
+        book["Someone Else-Forever"] = { time() - 300, 50 }
+        book["Another One-Forever"] = { time() - 5, 25 }
+        ns.SyncBudgetLoad()
+        assert(ns.SyncBudget().spent == spent, ("with an old and a future entry the budget counts %d, want %d"):format(ns.SyncBudget().spent, spent))
+        assert(#mine == n0, ("the saved list kept %d numbers, want %d (old and future ones gone)"):format(#mine, n0))
+        assert(book["Someone Else-Forever"] == nil, "another character's old entries stayed")
+        assert(book["Another One-Forever"] and book["Another One-Forever"][2] == 25, "another character's entries of the last 65 s were taken away")
+        book["Another One-Forever"] = nil
+        advance(66)
+        ns.SyncBudgetLoad()
+        assert(ns.SyncBudget().spent == 0, "65 s later, after a /reload: the budget counts " .. ns.SyncBudget().spent)
+        note(("MEASURE sync2b M1: the budget kept over the reload: %d"):format(spent))
+    end)
+    C_ChatInfo.SendAddonMessage, math.random = saved.send, saved.random
+    for _, z in ipairs(zones) do ns.db.nodes[z] = nil end
+    ns.db.nodes[here] = keep.nodes
+    if ns.db.sync.pending then ns.db.sync.pending[here] = keep.pending end
+    ns.NotifyNodesChanged()
+    if not saved.enabled then slash("sync off") end
+    advance(700)
+    if not ok then error(err, 0) end
+end)
+
+
+step("Sync 0.2.8 sync2b M3: only answer packets count for a zone question asked again - a single harvest after an answer of 75 does not make it full", function()
+    -- Codex' check of sync2 (08.12.2026), M3: answers of 75, 2 and 2, then a single harvest of the first (76 >= 76):
+    -- the question was not asked again, and a fourth player's 10 nodes never came.
+    local saved = { enabled = ns.db.sync.enabled, send = C_ChatInfo.SendAddonMessage, random = math.random }
+    slash("sync on")
+    advance(700)
+    math.random = function(a, b) if a then return a end return 0 end
+    local out = {}
+    C_ChatInfo.SendAddonMessage = function(prefix, msg, chan, target)
+        if prefix == "Gathercraft" then out[#out + 1] = { at = GetTime(), msg = msg, chan = chan } end
+        return saved.send(prefix, msg, chan, target)
+    end
+    local function Answer(mapID, from)
+        local nodes = { CHANNEL = 0, GUILD = 0 }
+        for i = from + 1, #out do
+            if out[i].msg:find("^N:" .. mapID .. ";") then
+                local _, k = out[i].msg:gsub(";", ";")
+                nodes[out[i].chan] = (nodes[out[i].chan] or 0) + k
+            end
+        end
+        return nodes
+    end
+    local function Questions(mapID, from)
+        local n = 0
+        for i = from + 1, #out do
+            if out[i].chan == "CHANNEL" and out[i].msg:find("^Q:" .. mapID .. ":") then n = n + 1 end
+        end
+        return n
+    end
+    local function Guild(text, who) fire("CHAT_MSG_ADDON", "Gathercraft", text, "GUILD", who) end
+    local serial = 0
+    -- another player's packet for the zone: `count` nodes nobody else sent
+    local function Packet(mapID, who, count)
+        local parts = {}
+        for k = 1, count do
+            serial = serial + 1
+            parts[k] = ("o95%d,h,%d,%d,2447"):format(10000 + serial, 100 + (serial * 37) % 9800, 100 + (serial * 53) % 9800)
+        end
+        S22Msg("N:" .. mapID .. ";" .. table.concat(parts, ";"), who)
+    end
+    local zones = { 1671, 1672, 1673 }
+    local here = ns.PlayerMap()
+    local keep = { nodes = ns.db.nodes[here], pending = ns.db.sync.pending and ns.db.sync.pending[here] }
+    local ok, err = pcall(function()
+        for _, z in ipairs(zones) do S22Zone(z, 100) end
+        -- M3. our question: three answer with 75, 2 and 2 nodes; the first one harvests one node after it - a single
+        -- harvest is no answer packet: the question is asked again (as without the harvest), and a fourth player's 10
+        -- nodes arrive
+        ns.db.nodes[here] = {}
+        advance(700)
+        local from = #out
+        slash("sync ask")
+        advance(5)
+        Packet(here, "Answerer Big-Realm", 75)
+        Packet(here, "Answerer Small-Realm", 2)
+        Packet(here, "Answerer Tiny-Realm", 2)
+        advance(10)
+        Packet(here, "Answerer Big-Realm", 1)
+        advance(62)
+        assert(Questions(here, from) == 2, ("answers of 75, 2 and 2 and a single harvest of the first: %d questions, want 2 (asked again - the harvest is no answer)"):format(Questions(here, from)))
+        Packet(here, "Answerer Fourth-Realm", 10)
+        local fourth = 0
+        for _, p in ipairs(ns.db.sync.pending[here] or {}) do if p.by == "Answerer Fourth-Realm" then fourth = fourth + 1 end end
+        assert(fourth == 10, "the fourth player's nodes: " .. fourth .. " of 10")
+        note("MEASURE sync2b M3: asked again after a single harvest")
+    end)
+    C_ChatInfo.SendAddonMessage, math.random = saved.send, saved.random
+    for _, z in ipairs(zones) do ns.db.nodes[z] = nil end
+    ns.db.nodes[here] = keep.nodes
+    if ns.db.sync.pending then ns.db.sync.pending[here] = keep.pending end
+    ns.NotifyNodesChanged()
+    if not saved.enabled then slash("sync off") end
+    advance(700)
+    if not ok then error(err, 0) end
+end)
 
 step("Sharing: an answer stops when three others answered first, also in the middle (v0.1.22 S2)", function()
     -- Sven's debug logs, 11. and 12.11.2026: 6-7 players answered one question.
