@@ -68,7 +68,20 @@ local PENDING_MAX_AGE_NEW = 14 * 24 * 3600 -- zones without known spawn points (
 local PENDING_MAX_TOTAL = 2000 -- unconfirmed reports kept in all zones together
 local PENDING_MAX_PER_ZONE = 300 -- unconfirmed reports kept per zone (oldest go first)
 local PENDING_PER_REPORTER = 30  -- one stranger can't fill the list with fake reports
-local PENDING_PER_REPORTER_TOTAL = 100 -- ... in all zones together
+-- ... in all zones together. (0.2.8 sync3) Every listener in the channel keeps the answers to all zone questions it
+-- hears, not only to its own: a stranger's 100 were full of other players' zones before the answer to our own question
+-- came (sync2's report, section 4: all four answered zone 1420, its asker kept 2). Now reports for a zone we neither
+-- are in nor asked for (within QUERY_COOLDOWN, PendingCap.Wanted) count apart, against a smaller limit of their own
+-- (PENDING_HEARD_PER_REPORTER) - they still confirm, and they still wait for whoever goes there later. What is stored
+-- stays as it is and runs out as before; it counts by its zone, the same as a new report. Measured in
+-- tools/sync_stress.lua (budget, four worlds; normal, mixed): from 10 to 100 the askers keep the same in their own
+-- zones (the limit only takes the heard reports away from the 100), the evenings are the same; what a listener keeps
+-- grows with it. 30: one whole answer of each player (PENDING_PER_REPORTER) stays for the zone he answered - about
+-- half the waiting reports of a listener before. (one table: the file's main chunk is at Lua's 200 locals)
+local PendingCap = {
+    total = 100, -- PENDING_PER_REPORTER_TOTAL, the zones we are in or asked for
+    heard = 30,  -- PENDING_HEARD_PER_REPORTER, all the other zones together
+}
 local ANSWER_COOLDOWN = 300   -- seconds: a zone is answered at most once in this time
 -- (0.2.8 sync1) The send budget. Sven's debug log of 06.12.2026: four players answered zone questions one after
 -- another, a message every 1.2 s with about 8 nodes - up to 400 nodes a minute - while every receiver takes at most
@@ -151,7 +164,7 @@ local stats = { received = 0, imported = 0, dropped = 0, skippedKnown = 0, skipp
     -- waited for it, and the most nodes the budget counted in one window
     budgetNotStarted = 0, budgetShortened = 0, budgetWaited = 0, budgetPeak = 0,
     -- (0.2.8 sync2, since login) zone questions asked again sooner (Ask), channel answers made smaller for the asker
-    askedAgain = 0, answersSized = 0 }
+    askedAgain = 0, answersSized = 0, heardFull = 0 }
 local stress                  -- running stress test (fake data, nothing stored)
 local stays = {}              -- nodes with a healStay (self-healing, see SelfHeal), looked at while you move
 
@@ -1301,6 +1314,14 @@ local function HeardPending(mapID, list, p, who, trusted, dry)
     end
 end
 
+-- (0.2.8 sync3) A zone we want reports for from strangers up to PendingCap.total: the one we are in, or one we asked
+-- for (the channel or the guild) within QUERY_COOLDOWN - also when another player's question kept ours quiet (its
+-- answers are ours). The others' reports were only heard: up to PendingCap.heard.
+function PendingCap.Wanted(mapID, here, now)
+    return mapID == here or now - (lastQuery[mapID] or 0) < QUERY_COOLDOWN
+        or now - (lastQuery["g" .. mapID] or 0) < QUERY_COOLDOWN
+end
+
 local function HandleNode(mapID, entry, who, trusted, dry)
     -- the same entry as before (see above): straight to what it led to
     if not dry and not ns.SyncExactOff then
@@ -1357,15 +1378,22 @@ local function HandleNode(mapID, entry, who, trusted, dry)
         if not trusted and not dry then
             -- one stranger in all zones together, and all reports together:
             -- the oldest unconfirmed report goes (a flood can't block others for days)
+            -- (0.2.8 sync3) his reports for the zones we want and for the others (heard) apart
+            local here, now = ns.PlayerMap(), time()
+            local heard = not PendingCap.Wanted(mapID, here, now)
             local total, theirs, oldest, oldestMap, oldestIndex = 0, 0, nil, nil, nil
             for m, l in pairs(root) do
+                local same = heard ~= PendingCap.Wanted(m, here, now)
                 for i, q in ipairs(l) do
                     total = total + 1
-                    if q.by == who then theirs = theirs + 1 end
+                    if same and q.by == who then theirs = theirs + 1 end
                     if not oldest or (q.first or 0) < (oldest.first or 0) then oldest, oldestMap, oldestIndex = q, m, i end
                 end
             end
-            if theirs >= PENDING_PER_REPORTER_TOTAL then return end
+            if theirs >= (heard and PendingCap.heard or PendingCap.total) then
+                if heard then stats.heardFull = stats.heardFull + 1 end
+                return
+            end
             if total >= PENDING_MAX_TOTAL and oldest then
                 table.remove(root[oldestMap], oldestIndex)
                 ExactGone(oldestMap, oldest)
@@ -2379,7 +2407,9 @@ ns.SyncBudget = function()
     return { budget = Budget.limit, window = Budget.window, answers = Budget.answers, spent = Budget.Spent(GetTime()), peak = stats.budgetPeak,
         notStarted = stats.budgetNotStarted, shortened = stats.budgetShortened, waited = stats.budgetWaited,
         -- (0.2.8 sync2) the answer's share to confirm, the questions asked again, the channel answers made smaller for the asker
-        confirm = Budget.confirm, askedAgain = stats.askedAgain, sized = stats.answersSized }
+        confirm = Budget.confirm, askedAgain = stats.askedAgain, sized = stats.answersSized,
+        -- (0.2.8 sync3) the limit per player for heard zones, the new reports it turned away
+        heard = PendingCap.heard, heardFull = stats.heardFull }
 end
 -- (/gcr perf on: the event script above, measured while it is on)
 frame:SetScript("OnEvent", Wrap("Sync", frame:GetScript("OnEvent")))
