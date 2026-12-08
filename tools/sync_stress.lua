@@ -1487,7 +1487,115 @@ scenarios.reload = function()
     ReloadCase("Reload: the knower reloads while the answer still goes out", { before = 18, seed = 62 })
 end
 
-local order = { "fuzz", "normal", "mixed", "attack", "launch", "mega", "mega3k", "answers", "echo", "budget", "reload" }
+---------------------------------------------------------------------------
+-- (0.2.8 sync2b; Codex' check of sync2, M2) A guild question in the answer's wait, delivered: one knower (K1, guild
+-- G1) with 100 nodes nobody else has; a public asker (P, no guild - 0.2.7 with GC_OLD_ROOT) asks, and once his
+-- question is out another guild member (M, G1) asks - he heard P's question, so he asks the guild only (Codex' probe).
+-- Then one player (S, G1) asking in the channel and in the guild alone.
+--   Checked, 110 s after the question: P has at least the 30 a stranger keeps (sync2 gave all to the guild: 0), M
+-- has nodes too; S has all 100 (the answer went to the guild, whole); no refusal for the limit per player.
+--   `listen`: measured only, not checked - M asks first (the channel and the guild), P a second later hears M's
+-- public question and only listens to its answers (no question of his own): the answer is M's, it goes to the guild
+-- (one player asking both), and P gets none of it - 4805449 answered in the channel (P: 30). See the sync2b report.
+---------------------------------------------------------------------------
+local function GuildCase(title, seed, listen)
+    Reset()
+    Seed(seed)
+    local OLD = os.getenv("GC_OLD_ROOT")
+    local old = OLD and OLD ~= "" and OLD or nil
+    local zones = { 1418, 1419 }
+    local knower = NewClient("K1", "G1")
+    local p = NewClient("P1", nil, old)
+    local m = NewClient("M1", "G1")
+    local s = NewClient("S1", "G1")
+    clients = { knower, p, m, s }
+    for _, c in ipairs(clients) do Login(c) end
+    runUntil(NOW + 20 * 60) -- (the questions at login are over and forgotten)
+    local id = 7200000
+    for z = 1, 2 do
+        local list = {}
+        for _ = 1, 100 do
+            id = id + 1
+            list[#list + 1] = { id = "o" .. id, type = "herb", x = 0.1 + wrandom() * 0.8, y = 0.1 + wrandom() * 0.8, name = "Forever Herb", item = 2447, count = wrandom(1, 9) }
+        end
+        knower.ns.db.nodes[zones[z]] = list
+    end
+    knower.ns.NotifyNodesChanged()
+    net.all, net.refused = {}, {}
+    local function Has(c, mapID)
+        local n = 0
+        for _ in pairs(c.ns.db.nodes[mapID] or {}) do n = n + 1 end
+        local q = c.ns.SyncPending and c.ns.SyncPending(mapID)
+        return n + (q and #q or 0)
+    end
+    local function Sent(mapID, from)
+        local nodes = { CHANNEL = 0, GUILD = 0 }
+        for i = from + 1, #net.all do
+            local x = net.all[i]
+            if x.from.name == "K1" and x.msg:find("^N:" .. mapID .. ";") then
+                local _, k = x.msg:gsub(";", ";")
+                nodes[x.dist] = nodes[x.dist] + k
+            end
+        end
+        return nodes
+    end
+    -- the public asker, then (his question out) another guild member; `listen`: the guild member first
+    p.player.map, m.player.map = zones[1], zones[1]
+    local from = #net.all
+    local function Out(name)
+        for i = from + 1, #net.all do
+            local x = net.all[i]
+            if x.from.name == name and x.msg:find("^Q:" .. zones[1] .. ":") then return true end
+        end
+        return false
+    end
+    local firstAsker, second = p, m
+    if listen then firstAsker, second = m, p end
+    firstAsker.ns.SyncCommand("ask")
+    local t0 = NOW
+    while not Out(firstAsker.name) and NOW < t0 + 30 do runUntil(NOW + 0.1) end
+    if listen then runUntil(NOW + 1) end
+    second.ns.SyncCommand("ask")
+    runUntil(t0 + 110)
+    local pAsked = Out("P1")
+    local a1, hasP, hasM = Sent(zones[1], from), Has(p, zones[1]), Has(m, zones[1])
+    local first = "?"
+    for i = from + 1, #net.all do
+        local x = net.all[i]
+        if x.msg:find("^Q:" .. zones[1] .. ":") and (x.from.name == "P1" or (x.from.name == "M1" and x.dist == "GUILD")) then
+            first = x.from.name == "P1" and "the public question" or "the guild's question"
+            break
+        end
+    end
+    runUntil(NOW + 10 * 60)
+    -- one player asking in both
+    s.player.map = zones[2]
+    from = #net.all
+    s.ns.SyncCommand("ask")
+    runUntil(NOW + 110)
+    local a2, hasS = Sent(zones[2], from), Has(s, zones[2])
+
+    print(("\n=== %s ==="):format(title))
+    local refused = 0
+    for _, r in ipairs(net.refused) do if r.from.name == "K1" then refused = refused + 1 end end
+    print(("  %s (%s went first; the public player asked: %s): the knower sent %d nodes to the channel, %d to the guild; after 110 s the public player (%s) has %d, the guild member %d"):format(
+        listen and "A guild member asks in both, a public player listens" or "Another guild member asks in the wait", first, pAsked and "yes" or "no, he listened",
+        a1.CHANNEL, a1.GUILD, old and "0.2.7" or "this folder", hasP, hasM))
+    print(("  One player asks in the channel and the guild: %d nodes to the channel, %d to the guild; after 110 s the asker has %d of 100"):format(a2.CHANNEL, a2.GUILD, hasS))
+    print(("  Refused for the limit per player (deliveries of the knower's messages): %d"):format(refused))
+    if not listen and hasP < 30 then addError(("%s: the public asker has %d after another guild member's question, want at least 30"):format(title, hasP)) end
+    if hasM < 1 then addError(("%s: the other guild member got nothing"):format(title)) end
+    if hasS < 100 then addError(("%s: the player asking in both has %d of 100"):format(title, hasS)) end
+    if refused > 0 then addError(("%s: %d deliveries of the knower's messages refused for the limit per player"):format(title, refused)) end
+end
+
+scenarios.guild = function()
+    GuildCase("Guild: another guild member asks in the wait of a public question", 72)
+    GuildCase("Guild: another guild member asks in the wait of a public question (other dice)", 73)
+    GuildCase("Guild, measured only: a guild member asks in both, a public player listens", 72, true)
+end
+
+local order = { "fuzz", "normal", "mixed", "attack", "launch", "mega", "mega3k", "answers", "echo", "budget", "reload", "guild" }
 for _, name in ipairs(order) do
     if (ONLY == "all" and name ~= "mega3k") or ONLY == name then
         local t0 = os.clock()

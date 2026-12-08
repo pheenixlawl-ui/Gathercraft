@@ -14637,7 +14637,7 @@ step("Sync 0.2.8 sync2b M2: the guild's question turns a waiting channel answer 
         end
         S22Msg("N:" .. mapID .. ";" .. table.concat(parts, ";"), who)
     end
-    local zones = { 1671, 1672, 1673 }
+    local zones = { 1671, 1672, 1673, 1674 }
     local here = ns.PlayerMap()
     local keep = { nodes = ns.db.nodes[here], pending = ns.db.sync.pending and ns.db.sync.pending[here] }
     local ok, err = pcall(function()
@@ -14659,7 +14659,24 @@ step("Sync 0.2.8 sync2b M2: the guild's question turns a waiting channel answer 
         advance(40)
         local a2 = Answer(zones[2], from)
         assert(a2.GUILD == 100 and a2.CHANNEL == 0, ("one player asking in both: %d to the guild, %d to the channel, want 100 and 0"):format(a2.GUILD, a2.CHANNEL))
-        note(("MEASURE sync2b M2: another guild member - 100 to the channel, %d to the guild"):format(a1.GUILD))
+        -- ... the other way round: the guild's question first, then another player's public one - the answer goes to
+        -- the channel (the public asker keeps his 30, as before sync2), the guild gets what the budget leaves
+        advance(80)
+        from = #out
+        Guild(("Q:%d:0"):format(zones[3]), "Kin First")
+        S22Msg(("Q:%d:0"):format(zones[3]), "Public Later-Realm")
+        advance(40)
+        local a3 = Answer(zones[3], from)
+        assert(a3.CHANNEL == 100 and a3.GUILD == 20, ("a guild question, then another player's public one: %d to the channel, %d to the guild, want 100 and 20"):format(a3.CHANNEL, a3.GUILD))
+        -- ... and one player asking in the guild first, then in the channel: the guild keeps it, whole
+        advance(80)
+        from = #out
+        Guild(("Q:%d:0"):format(zones[4]), "Both Ways")
+        S22Msg(("Q:%d:0"):format(zones[4]), "Both Ways-Realm")
+        advance(40)
+        local a4 = Answer(zones[4], from)
+        assert(a4.GUILD == 100 and a4.CHANNEL == 0, ("one player asking in the guild, then in the channel: %d to the guild, %d to the channel, want 100 and 0"):format(a4.GUILD, a4.CHANNEL))
+        note(("MEASURE sync2b M2: another guild member - 100 to the channel, %d to the guild; guild first, then another public asker - %d to the channel, %d to the guild"):format(a1.GUILD, a3.CHANNEL, a3.GUILD))
     end)
     C_ChatInfo.SendAddonMessage, math.random = saved.send, saved.random
     for _, z in ipairs(zones) do ns.db.nodes[z] = nil end
@@ -14811,26 +14828,36 @@ step("Sync 0.2.8 sync2b M3: only answer packets count for a zone question asked 
     local keep = { nodes = ns.db.nodes[here], pending = ns.db.sync.pending and ns.db.sync.pending[here] }
     local ok, err = pcall(function()
         for _, z in ipairs(zones) do S22Zone(z, 100) end
-        -- M3. our question: three answer with 75, 2 and 2 nodes; the first one harvests one node after it - a single
-        -- harvest is no answer packet: the question is asked again (as without the harvest), and a fourth player's 10
-        -- nodes arrive
-        ns.db.nodes[here] = {}
-        advance(700)
-        local from = #out
-        slash("sync ask")
-        advance(5)
-        Packet(here, "Answerer Big-Realm", 75)
-        Packet(here, "Answerer Small-Realm", 2)
-        Packet(here, "Answerer Tiny-Realm", 2)
-        advance(10)
-        Packet(here, "Answerer Big-Realm", 1)
-        advance(62)
-        assert(Questions(here, from) == 2, ("answers of 75, 2 and 2 and a single harvest of the first: %d questions, want 2 (asked again - the harvest is no answer)"):format(Questions(here, from)))
-        Packet(here, "Answerer Fourth-Realm", 10)
-        local fourth = 0
-        for _, p in ipairs(ns.db.sync.pending[here] or {}) do if p.by == "Answerer Fourth-Realm" then fourth = fourth + 1 end end
-        assert(fourth == 10, "the fourth player's nodes: " .. fourth .. " of 10")
-        note("MEASURE sync2b M3: asked again after a single harvest")
+        -- M3. our question: three answer with 75, 2 and 2 nodes; then the first one harvests one node - a single harvest
+        -- is no answer packet: the question goes as without the harvest (Codex: both runs decide the same), and a
+        -- fourth player's 10 nodes arrive
+        local function Run(harvest)
+            ns.db.nodes[here] = {}
+            if ns.db.sync.pending then ns.db.sync.pending[here] = nil end
+            advance(700)
+            local from = #out
+            slash("sync ask")
+            advance(5)
+            Packet(here, "Answerer Big-Realm", 75)
+            Packet(here, "Answerer Small-Realm", 2)
+            Packet(here, "Answerer Tiny-Realm", 2)
+            advance(10)
+            if harvest then Packet(here, "Answerer Big-Realm", 1) end
+            advance(62)
+            local early = Questions(here, from)
+            Packet(here, "Answerer Fourth-Realm", 10)
+            local fourth = 0
+            for _, p in ipairs(ns.db.sync.pending[here] or {}) do if p.by == "Answerer Fourth-Realm" then fourth = fourth + 1 end end
+            advance(300)
+            return early, fourth, Questions(here, from)
+        end
+        local e0, f0, q0 = Run(false)
+        local e1, f1, q1 = Run(true)
+        assert(e0 == 2, ("test setup: answers of 75, 2 and 2 without a harvest: %d questions after 77 s, want 2"):format(e0))
+        assert(e1 == 2, ("answers of 75, 2 and 2 and a single harvest of the first: %d questions, want 2 (asked again - the harvest is no answer)"):format(e1))
+        assert(f1 == 10 and f0 == 10, ("the fourth player's nodes: %d of 10 after the harvest, %d without it"):format(f1, f0))
+        assert(q1 == q0, ("in all %d questions with the harvest, %d without it - want the same"):format(q1, q0))
+        note(("MEASURE sync2b M3: with and without a single harvest %d and %d questions after 77 s, %d and %d in all, the fourth's nodes %d and %d"):format(e1, e0, q1, q0, f1, f0))
     end)
     C_ChatInfo.SendAddonMessage, math.random = saved.send, saved.random
     for _, z in ipairs(zones) do ns.db.nodes[z] = nil end
