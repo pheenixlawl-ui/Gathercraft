@@ -57,7 +57,6 @@ local RATE_WINDOW = 60        -- seconds
 local RATE_MAX_NODES = 150    -- max nodes accepted per sender per window
 local QUERY_COOLDOWN = 600    -- seconds before asking for the same zone again
 local QUERY_HEARD = 120       -- someone else asked for the zone this recently: their answers reach us too
-local QUERY_JITTER = 15       -- seconds: wait a random moment before asking (others may ask first)
 local MAX_RESPONDERS = 3
 local ANSWER_WAIT_MIN, ANSWER_WAIT_MAX = 2, 15 -- seconds: the random wait before an answer starts
 local ANSWER_HOLD = 4        -- seconds an answer waits that was not among the first: do the first go on? (see AnswerStops)
@@ -90,6 +89,32 @@ local Budget = {
     queueAnswers = 20,
 }
 Budget.answers = Budget.limit - Budget.share -- 120 (ANSWER_BUDGET)
+-- (0.2.8 sync2) An answer in the channel as big as the asker can use. Of the nodes it does not know, an asker keeps
+-- at most PENDING_PER_REPORTER (30) new reports per zone from one player (HandleNode); what goes beyond them only
+-- confirms reports other players made (and once three named a node, it is the asker's and frees its place). So a
+-- channel answer is at most what the asker knows (it may be ours) plus those 30 plus CONFIRM_SHARE - measured in
+-- tools/sync_stress.lua (scenario "budget", the worlds the knowers share), not guessed. A guild answer is trusted
+-- (taken whole, no 30): it stays as big as the budget lets it. Before, every answer was as big as the budget let
+-- it: from about the 31st node on, the asker kept nothing of it, and it used up the budget the next zone's
+-- question needed (sync1's report, section 6).
+Budget.confirm = 45 -- CONFIRM_SHARE
+-- (0.2.8 sync2) A zone question that fewer than ASK_WANT players answered (the asker keeps 30 from each, three of
+-- them confirm a node), its times together, is asked again after ASK_AGAIN_WAIT seconds instead of QUERY_COOLDOWN
+-- (10 min), at most ASK_AGAIN_MAX times. Who answered it is still in its ANSWER_COOLDOWN then: the next question is
+-- answered by others - those that had no room in their send budget a moment ago (sync1), or were not among the
+-- first three. No storm: a question for the zone by another player meanwhile keeps ours quiet (QUERY_HEARD, as
+-- before), its answers count for ours; the wait has a random part; the times are few, all within the first
+-- answerers' ANSWER_COOLDOWN; only the public channel (the guild's answers are taken whole). ASK_WANT 4: more than
+-- the first three of one question; the answers are smaller now (75 instead of 150) - four of them are fewer nodes
+-- in the channel than three were before.
+-- (one table: the file's main chunk is at Lua's 200 locals; QUERY_JITTER moved into it)
+local Ask = {
+    jitter = 15,    -- (QUERY_JITTER) seconds: wait a random moment before asking (others may ask first)
+    wait = 75,      -- ASK_AGAIN_WAIT, seconds after a question (plus up to `jitter`)
+    again = 2,      -- ASK_AGAIN_MAX
+    want = 4,       -- ASK_WANT: players who answered, all the question's times together
+    zones = {},     -- mapID -> the last channel question for it: { heard = { sender = true }, n = answers, again }
+}
 local QUEUE_MAX = 60          -- outgoing messages waiting at most (about a minute of sending)
 local MAX_ITEM_ID = 2 ^ 31 - 1
 local JOIN_DELAY = 8          -- seconds after login at the earliest (let General/Trade join first)
@@ -123,7 +148,9 @@ local incomingRate = 0        -- smoothed messages per second
 local stats = { received = 0, imported = 0, dropped = 0, skippedKnown = 0, skippedBusy = 0, peers = {},
     -- (0.2.8 sync1, since login) answers not started for the send budget, answers shortened for it, turns a message
     -- waited for it, and the most nodes the budget counted in one window
-    budgetNotStarted = 0, budgetShortened = 0, budgetWaited = 0, budgetPeak = 0 }
+    budgetNotStarted = 0, budgetShortened = 0, budgetWaited = 0, budgetPeak = 0,
+    -- (0.2.8 sync2, since login) zone questions asked again sooner (Ask), channel answers made smaller for the asker
+    askedAgain = 0, answersSized = 0 }
 local stress                  -- running stress test (fake data, nothing stored)
 local stays = {}              -- nodes with a healStay (self-healing, see SelfHeal), looked at while you move
 
@@ -746,14 +773,15 @@ local function QueryTargets(mapID, only)
 end
 
 -- Pull: ask who knows more nodes for a zone than we do
-local function QueryZone(mapID, now, only)
+-- (0.2.8 sync2) `again`: the times this question was asked again (Ask)
+local function QueryZone(mapID, now, only, again)
     if not DB().enabled or not mapID then return end
     -- (no recipient whose pause is over - also not one still to come, the channel after the login: nothing to ask)
     if not (QueryDue(mapID, only or "CHANNEL") or (not only and QueryDue(mapID, "GUILD"))) then return end
     -- a moment later: when many log in at once (launch, a megaserver), the
     -- first one asks and the others just listen to the answers
     if not now then
-        C_Timer.After(math.random() * QUERY_JITTER, function() QueryZone(mapID, true, only) end)
+        C_Timer.After(math.random() * Ask.jitter, function() QueryZone(mapID, true, only, again) end)
         return
     end
     local heard = time() - (heardQuery[mapID] or 0) < QUERY_HEARD
@@ -776,8 +804,40 @@ local function QueryZone(mapID, now, only)
         if not (heard and t == "CHANNEL") then
             Enqueue(("Q:%d:%d"):format(mapID, known), t)
         end
+        -- (0.2.8 sync2) the channel's answers - to ours, or to the other player's question we listen to: counted
+        if t == "CHANNEL" then Ask.Watch(mapID, again or 0) end
     end
     Debug(("asked for zone %d (we know %d)%s"):format(mapID, known, heard and ", channel: listening to another player's answers" or ""))
+end
+
+-- (0.2.8 sync2) Who answers the channel question for a zone: after Ask.wait seconds (and a random moment), fewer
+-- than Ask.want players since the question (its times asked again included) - the channel's pause for the zone is
+-- over, the question goes again (at most Ask.again times; then QUERY_COOLDOWN as before). A new question for the
+-- zone (not one asked again) begins the count anew.
+function Ask.Watch(mapID, again)
+    local last = Ask.zones[mapID]
+    local q = (again > 0 and last) or { heard = {}, n = 0 }
+    q.again = again
+    Ask.zones[mapID] = q
+    C_Timer.After(Ask.wait + math.random() * Ask.jitter, function()
+        if Ask.zones[mapID] ~= q or q.again ~= again then return end
+        if q.n >= Ask.want or q.again >= Ask.again or not DB().enabled then
+            Ask.zones[mapID] = nil
+            return
+        end
+        lastQuery[QueryKey(mapID, "CHANNEL")] = nil
+        stats.askedAgain = stats.askedAgain + 1
+        Debug(("zone %d: %d of %d answered - asking again (%d of %d)"):format(mapID, q.n, Ask.want, q.again + 1, Ask.again))
+        QueryZone(mapID, nil, "CHANNEL", q.again + 1)
+    end)
+end
+
+-- an answer is two nodes or more in a message (one node is a harvest); one player counts once
+function Ask.Heard(mapID, sender, nodes)
+    local q = Ask.zones[mapID]
+    if not q or nodes < ANSWER_MIN_NODES or q.heard[sender] then return end
+    q.heard[sender] = true
+    q.n = q.n + 1
 end
 
 ---------------------------------------------------------------------------
@@ -1263,6 +1323,7 @@ local function OnNodes(body, sender, trusted, dry)
     -- in a message - that is no answer.
     local a = answering[mapID]
     if a and not dry then AnswerHeard(a, sender, #parts - 1) end
+    if not dry then Ask.Heard(mapID, sender, #parts - 1) end
     local who = ShortName(sender) -- (once a message, not once an entry)
     for i = 2, #parts do
         HandleNode(mapID, parts[i], who, trusted, dry)
@@ -1312,7 +1373,13 @@ local function OnQuery(body, sender, distribution)
     -- a real question in the channel: its answers reach us too (a spammer's
     -- don't count: nobody answers those)
     if distribution ~= "GUILD" then heardQuery[mapID] = time() end
-    if answering[mapID] then return end
+    if answering[mapID] then
+        -- (0.2.8 sync2) the guild asks for the zone we wait to answer in the channel (a guild member asks both, the
+        -- channel first): the answer goes to the guild - trusted there, taken whole, none of the 30 a stranger keeps
+        local a = answering[mapID]
+        if distribution == "GUILD" and a.to ~= "GUILD" and not a.started then a.to, a.their = "GUILD", theirCount end
+        return
+    end
     if time() - (answeredAt[mapID] or 0) < ANSWER_COOLDOWN then return end
     if #queue >= Budget.queueAnswers then return end
     local own = OwnNodes(mapID)
@@ -1322,9 +1389,12 @@ local function OnQuery(body, sender, distribution)
     -- Wait a random moment; if enough others answer first, stay quiet. The
     -- answer is kept in `answering` until its last packet is out: the others'
     -- answers are counted for it up to the moment our place is known.
-    local a = { mapID = mapID, responders = {}, ahead = 0, went = 0, before = 0, sent = 0, packets = 0 }
+    local a = { mapID = mapID, responders = {}, ahead = 0, went = 0, before = 0, sent = 0, packets = 0,
+        to = distribution == "GUILD" and "GUILD" or "CHANNEL", their = theirCount } -- (sync2: where it goes, see above)
     answering[mapID] = a
     C_Timer.After(ANSWER_WAIT_MIN + math.random() * (ANSWER_WAIT_MAX - ANSWER_WAIT_MIN), function()
+        a.started = true
+        local distribution, theirCount = a.to, a.their
         if a.ahead >= MAX_RESPONDERS then
             if answering[mapID] == a then answering[mapID] = nil end
             return
@@ -1332,8 +1402,15 @@ local function OnQuery(body, sender, distribution)
         -- (0.2.8 sync1) the send budget: what it has room for now, with everything that waits to go. Not worth an
         -- answer with that: none starts - quiet, and the zone's ANSWER_COOLDOWN is not taken (the next question for it
         -- may be answered); others answer meanwhile (we are none of the first three).
+        -- (0.2.8 sync2) and in the channel no bigger than the asker can use: what he knows, the 30 new reports he
+        -- keeps from us, the share that confirms other players' reports (Budget.confirm). Without room for the 30 he
+        -- keeps (`need`), a channel answer does not start: a shorter one took one of the first three places and the
+        -- zone's ANSWER_COOLDOWN for less than he keeps, and the question was not asked again for it.
+        local fit = Budget.answers
+        if distribution ~= "GUILD" then fit = math.min(fit, theirCount + PENDING_PER_REPORTER + Budget.confirm) end
         local room = Budget.Room(GetTime())
-        if not WorthAnswering(math.min(#own, room), theirCount) then
+        local need = distribution ~= "GUILD" and math.min(#own, theirCount + PENDING_PER_REPORTER, Budget.answers) or 0
+        if room < need or not WorthAnswering(math.min(#own, room, fit), theirCount) then
             stats.budgetNotStarted = stats.budgetNotStarted + 1
             if answering[mapID] == a then answering[mapID] = nil end
             Debug(("not answering zone %d: the send budget has room for %d nodes now (we know %d, they knew %d)"):format(mapID, room, #own, theirCount))
@@ -1343,17 +1420,19 @@ local function OnQuery(body, sender, distribution)
         -- others take at most RATE_MAX_NODES from one player a minute, and the budget leaves an answer at most
         -- ANSWER_BUDGET (less what went or waits to go): send the best known ones, no more - a shorter answer, never
         -- one cut off by the receivers. "Shortened" counts the answers the budget's use made smaller than a free
-        -- budget would have sent.
-        local most = math.min(room, Budget.answers)
+        -- budget would have sent; (sync2) "sized" the channel answers made as big as the asker can use.
+        local most = math.min(room, fit)
         if #own > most then
-            if room < Budget.answers then
+            if room < fit then
                 stats.budgetShortened = stats.budgetShortened + 1
                 Debug(("answer to zone %d shortened to %d of %d nodes: the send budget"):format(mapID, most, #own))
+            elseif fit < Budget.answers then
+                stats.answersSized = stats.answersSized + 1
             end
             table.sort(own, function(x, y) return (x.count or 0) > (y.count or 0) end)
             for i = #own, most + 1, -1 do own[i] = nil end
         end
-        a.packets = SendNodes(mapID, own, { distribution == "GUILD" and "GUILD" or "CHANNEL" }, a)
+        a.packets = SendNodes(mapID, own, { distribution }, a)
         if a.packets == 0 and answering[mapID] == a then answering[mapID] = nil end
         Debug(("answering zone %d with %d nodes in %d packets (they knew %d)"):format(mapID, #own, a.packets, theirCount))
     end)
@@ -2179,7 +2258,9 @@ ns.SyncStatsRef = stats -- (the tests: what the node budget let through and drop
 -- (0.2.8 sync1; the tests and tools/sync_stress.lua) the send budget: its numbers, what it counts now, and what it held back
 ns.SyncBudget = function()
     return { budget = Budget.limit, window = Budget.window, answers = Budget.answers, spent = Budget.Spent(GetTime()), peak = stats.budgetPeak,
-        notStarted = stats.budgetNotStarted, shortened = stats.budgetShortened, waited = stats.budgetWaited }
+        notStarted = stats.budgetNotStarted, shortened = stats.budgetShortened, waited = stats.budgetWaited,
+        -- (0.2.8 sync2) the answer's share to confirm, the questions asked again, the channel answers made smaller for the asker
+        confirm = Budget.confirm, askedAgain = stats.askedAgain, sized = stats.answersSized }
 end
 -- (/gcr perf on: the event script above, measured while it is on)
 frame:SetScript("OnEvent", Wrap("Sync", frame:GetScript("OnEvent")))
