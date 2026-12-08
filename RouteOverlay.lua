@@ -1026,9 +1026,15 @@ end
 O.Fr = Fr
 -- what the hand-overs still to come in this frame may cost (the dearest frame of them in about the last two seconds,
 -- less what came already)
+-- ((0.2.8-linie7, Codex' M1 of linie6) no head handed in the last two seconds - a calm map, the first head of a
+-- view, a pause - and nothing says what its next tick costs: then the most is kept, HOLD_MAX. Before, the guess was
+-- 0 there, the step filled the frame and the first late head tick came on top of it (2.112 ms). Kept, not put off to
+-- the next frame: putting off needs the head's cost, unknown in just that case, and a head waiting for the driver.)
+O.HEAD_SEEN = 2 -- s: a head handed this recently, its cost is in the guess
 local function Hold()
     local f = Fr()
     local guess = math.max(takeWin.cur, takeWin.prev)
+    if not O.headAt or GetTime() - O.headAt > O.HEAD_SEEN then guess = O.HOLD_MAX end
     return math.min(O.HOLD_MAX, math.max(0, guess - f.take))
 end
 O.Hold = Hold
@@ -1077,6 +1083,7 @@ function O.Take(name, data)
     local f = Fr()
     f.take = f.take + own
     f[name] = f[name] + own
+    if name == "head" then O.headAt = GetTime() end
     Seen(RR)
     return r
 end
