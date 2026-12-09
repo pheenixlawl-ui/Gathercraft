@@ -467,6 +467,20 @@ C_AuctionHouse = {}
 
 -- ---------------------------------------------------------------- load addon
 local ns = {}
+-- (0.2.8-linie10, Codex' M1 of linie9) the minimap's route line is drawn in portions (Route.lua's RouteRound.MiniWork, in
+-- the frames' account): its frames until it is done - each call a frame of its own, the clock of the test left as it is
+local function MiniLine()
+    local RR = ns.RouteRound
+    local real, k = GetTime, 0
+    GetTime = function() return NOW + k * 1e-6 end
+    for _ = 1, 400 do
+        if not (RR and RR.mini) then break end
+        k = k + 1
+        RR.Work()
+    end
+    GetTime = real
+    assert(not (RR and RR.mini), "the minimap's route line not drawn in 400 frames")
+end
 local toc = io.open(ROOT .. "/Gathercraft.toc"):read("*a")
 for line in toc:gmatch("[^\r\n]+") do
     if not line:match("^#") and line:match("%.lua$") and not line:match("^Libs") then
@@ -1591,7 +1605,7 @@ step("Route line: dense around you on the minimap, even all along on the map", f
     ns.StartRun("herb", Z) advance(1)
     assert(ns.run and ns.run.path and #ns.run.path >= 8, "no route")
     LINE_PTS, MINI_PTS, LINE_DOTS = {}, {}, 0
-    ns.RedrawRouteLine()
+    ns.RedrawRouteLine() MiniLine()
     local pxw, pyw = player.x * 5000 + (Z - 1400) * 6000, player.y * 3333
     local function Gaps(pts, within)
         local count, worst = 0, 0
@@ -17810,9 +17824,12 @@ step("Route 0.2.4: a plan's 2-opt and Untangle in bites - the target at once (as
         ns.RouteTune.refine = true
         GetTime = function() return FRAME end
         ns.RouteClock = function() CLK = CLK + STEP return CLK end
-        P.RemoveAllMinimapIcons = function(self, ref, ...)
-            if ref == "GathercraftRoute" then lines = lines + 1 end
-            return saved.removeAll(self, ref, ...)
+        -- ((0.2.8-linie10) the line's drawings counted (all of it; its minimap part is no RemoveAll any more - its old
+        -- dots go one by one after the new ones stand))
+        saved.draw1 = ns.RouteRound.DrawLine1
+        ns.RouteRound.DrawLine1 = function(...)
+            if select(6, ...) == nil then lines = lines + 1 end
+            return saved.draw1(...)
         end
         ns.StartRun("herb", Z) advance(1)
         local run = ns.run
@@ -17930,6 +17947,7 @@ step("Route 0.2.4: a plan's 2-opt and Untangle in bites - the target at once (as
     if ns.run then ns.StopRun(true) end
     ns.RouteClock, GetTime, ns.RouteTune.refine, debugprofilestop = saved.clock, saved.getTime, saved.refine, saved.dp
     P.RemoveAllMinimapIcons = saved.removeAll
+    if saved.draw1 then ns.RouteRound.DrawLine1 = saved.draw1 end
     H.GetWorldCoordinatesFromZone, H.GetPlayerWorldPosition = saved.zone, saved.me
     ns.db.nodes[Z] = saved.list
     ns.NotifyNodesChanged()
@@ -35060,10 +35078,12 @@ step("World map pins 0.2.2 W-B1: the route line on the world map only while the 
         player.map, player.x, player.y = Z, 0.25, 0.50
         ns.StartRun("ore", Z) advance(2)
         assert(ns.run and ns.run.target and ns.run.path, "no run with a path")
-        -- the world map closed: the line is drawn again - on the minimap as before, not on the world map
+        -- the world map closed: the line is drawn again - not on the world map. ((0.2.8-linie10, Codex' M1 of linie9) the
+        -- minimap's line stays as it is: up to linie9 it was drawn anew in the call, every dot of it)
+        MiniLine()
         local lineMini0 = HBD_ADDS[LINE] and HBD_ADDS[LINE].mini or 0
         WorldMapFrame:Hide() advance(1)
-        assert((HBD_ADDS[LINE] and HBD_ADDS[LINE].mini or 0) > lineMini0, "the world map closed: the route line on the minimap was not drawn again")
+        assert((HBD_ADDS[LINE] and HBD_ADDS[LINE].mini or 0) == lineMini0, "the world map closed: the route line on the minimap was drawn again")
         -- riding with it closed: no world map dots, the head on the minimap goes on
         local function Mini() return HBD_ADDS[HEAD] and HBD_ADDS[HEAD].mini or 0 end
         local a0 = { head = W.adds[HEAD] or 0, line = W.adds[LINE] or 0, mini = Mini(), all = W.rmAll[HEAD] or 0 }
