@@ -189,6 +189,7 @@ ns.Locales.zhTW = {
     -- (0.2.8-ahscan1) the scan: how far it is, closed too early, the last scan in /gcr prices
     ["Scanning... %d%%"] = "掃描中…… %d%%",
     ["Scanning the auction house: %d%% - keep it open."] = "正在掃描拍賣場：%d%% - 請不要關閉視窗。",
+    ["Waiting for the auction house server... keep it open."] = "正在等待拍賣場伺服器……請不要關閉視窗。", -- (0.2.8-ahscan2)
     ["Scan cancelled, the auction house was closed too early. Next scan in %d:%02d."] = "掃描已取消：拍賣場關閉得太早。下次掃描還需 %d:%02d。",
     ["The auction house was closed too early: %d%% was read, prices for %d items updated. Next scan in %d:%02d."] = "拍賣場關閉得太早：已讀取 %d%%，更新了 %d 件物品的價格。下次掃描還需 %d:%02d。",
     ["  Last scan: %s, %d min ago, %d s (waiting %d s, reading %d s, prices %d s), %d of %d auctions read in %d steps, longest step %d ms"] = "  上次掃描：%s，%d 分鐘前，%d 秒（等待 %d 秒，讀取 %d 秒，計算價格 %d 秒），讀取了 %d / %d 筆拍賣，共 %d 步，最長一步 %d 毫秒",

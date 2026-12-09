@@ -189,6 +189,7 @@ ns.Locales.koKR = {
     -- (0.2.8-ahscan1) the scan: how far it is, closed too early, the last scan in /gcr prices
     ["Scanning... %d%%"] = "검색 중... %d%%",
     ["Scanning the auction house: %d%% - keep it open."] = "경매장 검색 중: %d%% - 창을 열어 두세요.",
+    ["Waiting for the auction house server... keep it open."] = "경매장 서버를 기다리는 중... 창을 열어 두세요.", -- (0.2.8-ahscan2)
     ["Scan cancelled, the auction house was closed too early. Next scan in %d:%02d."] = "검색이 취소되었습니다. 경매장을 너무 일찍 닫았습니다. 다음 검색까지 %d:%02d.",
     ["The auction house was closed too early: %d%% was read, prices for %d items updated. Next scan in %d:%02d."] = "경매장을 너무 일찍 닫았습니다: %d%%를 읽었고 아이템 %d개의 가격을 갱신했습니다. 다음 검색까지 %d:%02d.",
     ["  Last scan: %s, %d min ago, %d s (waiting %d s, reading %d s, prices %d s), %d of %d auctions read in %d steps, longest step %d ms"] = "  마지막 검색: %s, %d분 전, %d초 (대기 %d초, 읽기 %d초, 가격 %d초), 경매 %d / %d개 읽음, %d단계, 가장 긴 단계 %d ms",

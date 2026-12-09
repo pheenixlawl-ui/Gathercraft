@@ -15,7 +15,12 @@ local L = ns.L or setmetatable({}, { __index = function(_, k) return k end })
 ---------------------------------------------------------------------------
 local CALLER = ADDON_NAME
 local SCAN_COOLDOWN = 15 * 60   -- the server allows one full scan per 15 minutes
-local SCAN_TIMEOUT = 90         -- seconds to wait for the server's answer
+-- (0.2.8-ahscan2; Sven, 09.12.2026: the list of 406,267 auctions came after more than two minutes) A scan waits for
+-- the server's answer as long as the window is open; chat says so every WAIT_EVERY seconds. SCAN_TIMEOUT is the
+-- way out when no answer comes at all: then the scan ends, and says so (90 before - and quiet for a scan that
+-- had started by itself, so closing the window after that was told nothing).
+local SCAN_TIMEOUT = 300        -- seconds to wait for the server's answer at most
+local WAIT_EVERY = 30
 local SCAN_CHUNK = 1500         -- auctions read per step at most (keeps the game smooth)
 -- ... and a step ends after this many milliseconds (v0.1.23 P5: the scan
 -- starts by itself now, and Sven's auction house had 313,401 auctions - a
@@ -471,9 +476,11 @@ end
 -- was closed too early - that is said in chat for a scan that started by
 -- itself too, with the wait: the server's 15 minutes are used up, and old
 -- prices would stay without a word why (Sven, 08.12.2026).
-local function ScanFailed(message, result, closed)
+-- (0.2.8-ahscan2) loud: said whoever started the scan - the five minutes
+-- without an answer, after chat has named the wait nine times.
+local function ScanFailed(message, result, closed, loud)
     FlushIgnored()
-    local quiet = scan and scan.auto
+    local quiet = scan and scan.auto and not loud
     NoteTry(scan, result or "error")
     scan = nil
     if quiet and closed then
@@ -757,14 +764,22 @@ local function StartScan(auto)
     if not auto then ns.Print(L["Scanning the auction house... (this takes a few seconds)"]) end
     UpdateButton()
     local mine = scan
-    C_Timer.After(SCAN_TIMEOUT, function()
-        if scan == mine and scan.state == "waiting" then
+    -- (0.2.8-ahscan2) every WAIT_EVERY seconds while this scan waits: a line in chat, and at SCAN_TIMEOUT the end
+    local waited = 0
+    local function Waiting()
+        if scan ~= mine or scan.state ~= "waiting" then return end
+        waited = waited + WAIT_EVERY
+        if waited >= SCAN_TIMEOUT then
             ns.Debug(("SCAN timeout: no answer after %d s"):format(SCAN_TIMEOUT))
             lateAnswer = mine.auto and "auto" or "asked"
             lateFrom = { started = mine.started, at = mine.at }
-            ScanFailed(L["The auction house didn't answer. Try again later."], "timeout")
+            ScanFailed(L["The auction house didn't answer. Try again later."], "timeout", false, true)
+            return
         end
-    end)
+        ns.Print(L["Waiting for the auction house server... keep it open."])
+        C_Timer.After(WAIT_EVERY, Waiting)
+    end
+    C_Timer.After(WAIT_EVERY, Waiting)
 end
 
 -- Options > Rares & prices: "Scan the auction house automatically when I

@@ -189,6 +189,7 @@ ns.Locales.ptBR = {
     -- (0.2.8-ahscan1) the scan: how far it is, closed too early, the last scan in /gcr prices
     ["Scanning... %d%%"] = "Varrendo... %d%%",
     ["Scanning the auction house: %d%% - keep it open."] = "Varrendo a casa de leilões: %d%% - mantenha-a aberta.",
+    ["Waiting for the auction house server... keep it open."] = "Aguardando o servidor da casa de leilões... mantenha-a aberta.", -- (0.2.8-ahscan2)
     ["Scan cancelled, the auction house was closed too early. Next scan in %d:%02d."] = "Varredura cancelada: a casa de leilões foi fechada cedo demais. Próxima varredura em %d:%02d.",
     ["The auction house was closed too early: %d%% was read, prices for %d items updated. Next scan in %d:%02d."] = "A casa de leilões foi fechada cedo demais: %d%% lido, preços de %d itens atualizados. Próxima varredura em %d:%02d.",
     ["  Last scan: %s, %d min ago, %d s (waiting %d s, reading %d s, prices %d s), %d of %d auctions read in %d steps, longest step %d ms"] = "  Última varredura: %s, há %d min, %d s (espera %d s, leitura %d s, preços %d s), %d de %d leilões lidos em %d passos, passo mais longo %d ms",

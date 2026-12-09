@@ -189,6 +189,7 @@ ns.Locales.frFR = {
     -- (0.2.8-ahscan1) the scan: how far it is, closed too early, the last scan in /gcr prices
     ["Scanning... %d%%"] = "Scan en cours... %d%%",
     ["Scanning the auction house: %d%% - keep it open."] = "Scan de l'hôtel des ventes : %d%% - laissez-le ouvert.",
+    ["Waiting for the auction house server... keep it open."] = "En attente du serveur de l'hôtel des ventes... laissez-le ouvert.", -- (0.2.8-ahscan2)
     ["Scan cancelled, the auction house was closed too early. Next scan in %d:%02d."] = "Scan annulé, l'hôtel des ventes a été fermé trop tôt. Prochain scan dans %d:%02d.",
     ["The auction house was closed too early: %d%% was read, prices for %d items updated. Next scan in %d:%02d."] = "L'hôtel des ventes a été fermé trop tôt : %d%% lus, prix de %d objets mis à jour. Prochain scan dans %d:%02d.",
     ["  Last scan: %s, %d min ago, %d s (waiting %d s, reading %d s, prices %d s), %d of %d auctions read in %d steps, longest step %d ms"] = "  Dernier scan : %s, il y a %d min, %d s (attente %d s, lecture %d s, prix %d s), %d enchères lues sur %d en %d étapes, étape la plus longue %d ms",

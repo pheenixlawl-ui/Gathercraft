@@ -189,6 +189,7 @@ ns.Locales.ruRU = {
     -- (0.2.8-ahscan1) the scan: how far it is, closed too early, the last scan in /gcr prices
     ["Scanning... %d%%"] = "Сканирование... %d%%",
     ["Scanning the auction house: %d%% - keep it open."] = "Сканирование аукциона: %d%% - не закрывайте окно.",
+    ["Waiting for the auction house server... keep it open."] = "Ожидание сервера аукциона... не закрывайте окно.", -- (0.2.8-ahscan2)
     ["Scan cancelled, the auction house was closed too early. Next scan in %d:%02d."] = "Сканирование отменено: аукцион закрыт слишком рано. Следующее сканирование через %d:%02d.",
     ["The auction house was closed too early: %d%% was read, prices for %d items updated. Next scan in %d:%02d."] = "Аукцион закрыт слишком рано: прочитано %d%%, обновлены цены %d предметов. Следующее сканирование через %d:%02d.",
     ["  Last scan: %s, %d min ago, %d s (waiting %d s, reading %d s, prices %d s), %d of %d auctions read in %d steps, longest step %d ms"] = "  Последнее сканирование: %s, %d мин назад, %d с (ожидание %d с, чтение %d с, цены %d с), прочитано %d из %d лотов за %d шагов, самый долгий шаг %d мс",
