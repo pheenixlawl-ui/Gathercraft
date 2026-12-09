@@ -1809,7 +1809,9 @@ return function(part, H)
                 end
                 local function Ready()
                     local r, h = O.groups.route, O.groups.head
+                    -- ((0.2.8-linie9) and the route's signature done: until then its old line stands)
                     return O.view and O.view.ready and not O.view.dots and r.mode == "line" and r.state == "done" and h.mode == "line" and h.state == "done"
+                        and not r.sigJob
                 end
                 local function UntilLine(where)
                     for i = 1, 120 do
@@ -1911,6 +1913,40 @@ return function(part, H)
                 HBD.GetPlayerWorldPosition = function() return path[1].wx + 30, path[1].wy + 40, 1 end
                 keep.redraw()
                 UntilLine("the path again")
+
+                -- 3d. (0.2.8-linie9, Codex' check of linie8: "the head missing for one frame after a late redraw") the
+                -- whole line handed anew by Route.lua's redraw (ns.RedrawRouteLine) on the open map - after our step in
+                -- the frame and before it, the same route and target, then with you moved on: at the end of every frame
+                -- the head shown (its line, or its dots), never both, never none; with you moved its line at the new place
+                -- by the frame after
+                local function HeadOne(where)
+                    local n, d = Shown("head"), Dots("head")
+                    assert((n == 1 and d == 0) or (n == 0 and d > 0), ("%s: the head %d pieces, %d dots (want one of them)"):format(where, n, d))
+                end
+                local function Work() if RR.driver and RR.driver:IsShown() then RR.Work() end end
+                for _, order in ipairs({ "after", "before" }) do
+                    for k = 1, 3 do
+                        local where = ("redraw %s the step %d"):format(order, k)
+                        if order == "after" then Frame(Work, where, keep.redraw) else Frame(function() Work() keep.redraw() end, where) end
+                        HeadOne(where)
+                        F(where .. ", the frame after", true)
+                        HeadOne(where .. ", the frame after")
+                    end
+                    local px, py = path[1].wx + 30 + 60, path[1].wy + 40
+                    HBD.GetPlayerWorldPosition = function() return px, py, 1 end
+                    local where = "redraw " .. order .. " the step, you moved on"
+                    if order == "after" then Frame(Work, where, keep.redraw) else Frame(function() Work() keep.redraw() end, where) end
+                    HeadOne(where)
+                    F(where .. ", the frame after", true)
+                    HeadOne(where .. ", the frame after")
+                    local o = Visible("head")[1]
+                    local d = O.groups.head.data
+                    assert(d and d.px == px and d.py == py and o.__start, where .. ": the head not at the new place")
+                    HBD.GetPlayerWorldPosition = function() return path[1].wx + 30, path[1].wy + 40, 1 end
+                    keep.redraw()
+                    UntilLine(where .. ", back")
+                end
+                note("overlay route: the whole line handed anew after and before our step - the head shown at the end of every frame")
 
                 -- 4. dots that wait in RR's queue (dear calls: a few a frame), then the line: not one of them comes later
                 env.cost.tick = 0.05
