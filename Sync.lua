@@ -87,6 +87,10 @@ local PENDING_PER_REPORTER = 30  -- one stranger can't fill the list with fake r
 -- list of votes (sync3b kept the turned away reports apart: Codex found a third vote lost, a spot moved 18 yd, the
 -- newest vote lost at its limit, used ones kept). A report confirmed (a node), our own nodes, his reports in the zones
 -- we want and other players' reports are never pushed out; the other players' votes on the one pushed out go with it.
+-- (0.2.8 sync3d; Codex' check of sync3c, Sven's rule) A new report takes at most one waiting report away. With the target
+-- zone full (PENDING_MAX_PER_ZONE) its oldest goes, as in 0.2.7, and the push out over his own limit is left out - before,
+-- both went (his oldest elsewhere and the zone's oldest, another player's). His heard reports can then pass the limit by
+-- the ones he puts into full zones; those stay bounded by the 30 per zone, the 300 and the 2000.
 local PendingCap = {
     total = 100, -- PENDING_PER_REPORTER_TOTAL, the zones we are in or asked for
     heard = 30,  -- PENDING_HEARD_PER_REPORTER, all the other zones together
@@ -1409,15 +1413,18 @@ local function HandleNode(mapID, entry, who, trusted, dry)
                 -- the zones we want: no more of his, as before. (sync3c) The heard ones: his oldest heard report goes,
                 -- the new one waits (a vote it would have been for another player's report is counted above, by FindNear)
                 if not (heard and his) then return end
-                table.remove(root[hisMap], hisIndex)
-                ExactGone(hisMap, his)
-                if ns.OnPendingChanged then ns.OnPendingChanged(hisMap, his, "remove") end
-                stats.heardFull = stats.heardFull + 1
-                total = total - 1
-                if oldest == his then
-                    oldest = nil
-                elseif oldestMap == hisMap and oldestIndex > hisIndex then
-                    oldestIndex = oldestIndex - 1
+                -- (sync3d) one entry per new report: a full zone makes room below (its oldest, as in 0.2.7), not his
+                if #list < PENDING_MAX_PER_ZONE then
+                    table.remove(root[hisMap], hisIndex)
+                    ExactGone(hisMap, his)
+                    if ns.OnPendingChanged then ns.OnPendingChanged(hisMap, his, "remove") end
+                    stats.heardFull = stats.heardFull + 1
+                    total = total - 1
+                    if oldest == his then
+                        oldest = nil
+                    elseif oldestMap == hisMap and oldestIndex > hisIndex then
+                        oldestIndex = oldestIndex - 1
+                    end
                 end
             end
             if total >= PENDING_MAX_TOTAL and oldest then
