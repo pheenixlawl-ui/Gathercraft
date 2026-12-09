@@ -33,6 +33,12 @@ O.PRIORITY = 0.5   -- ms: the abort threshold of the new pins' check at the star
 O.BLOCK = 64       -- entries between two looks at the clock while a pool is copied (V1.5a)
 O.RESCAN = 1       -- s: every pool looked at again while the map is open (V1.5)
 O.WAYS_MAP, O.WAYS_REDRAW = 48, 50 -- as Route.lua (0.2.7): segments ahead on the world map; yards before a new drawing
+-- ((0.2.8-linie9, Sven's play test of linie8: "view 11.861 ms" with 800 pieces) a frame is shown or hidden with every
+-- piece of line under it at once - the game lays out each piece that comes into sight (Show), and takes each from the
+-- screen (Hide). So the line's frames are switched by their alpha (no piece laid out anew), and the pieces of a group sit
+-- in frames of CHUNK pieces: after the map was closed these are shown again one by one, each in the frame's account.
+-- The route's signature (every point) is made in portions of SIG_POINTS in the step, not in Route.lua's hand-over.
+O.CHUNK, O.SIG_POINTS = 32, 100
 O.STRATA = { BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5, FULLSCREEN = 6, FULLSCREEN_DIALOG = 7, TOOLTIP = 8 }
 O.stats = {}
 local hookedMan = setmetatable({}, { __mode = "k" })
@@ -172,27 +178,79 @@ local function Disabled()
     return nil
 end
 
+-- ((0.2.8-linie9) on or off by the alpha: the pieces under it stay laid out, nothing is shown or hidden at once)
+-- (the state kept in a table of ours, by frame: nothing written into a frame handed in)
+local onOf = setmetatable({}, { __mode = "k" })
+local function SetOn(f, on)
+    on = on and true or false
+    if onOf[f] ~= on then
+        onOf[f] = on
+        f:SetAlpha(on and 1 or 0)
+    end
+end
+O.SetOn = SetOn
 local function FrameOf(g)
     if g.frame then return g.frame end
     local f = CreateFrame("Frame", nil, holder)
     f:SetAllPoints(holder)
     f:EnableMouse(false)
     if f.EnableMouseWheel then f:EnableMouseWheel(false) end
-    f:Hide()
-    g.frame = f
+    -- ((0.2.8-linie9) shown from the start, while it is still empty; off by its alpha)
+    SetOn(f, false)
+    f:Show()
+    g.frame, g.chunks, g.hid = f, {}, 0
     return f
+end
+-- ((0.2.8-linie9) the frame of CHUNK pieces the next piece of line is made in (shown while empty)
+local function ChunkOf(g)
+    local f = FrameOf(g)
+    local c = g.fill
+    if not c or c.gcN >= O.CHUNK then
+        c = CreateFrame("Frame", nil, f)
+        c:SetAllPoints(f)
+        c:EnableMouse(false)
+        if c.EnableMouseWheel then c:EnableMouseWheel(false) end
+        if L then c:SetFrameLevel(L) end
+        c:Show()
+        c.gcN = 0
+        g.chunks[#g.chunks + 1] = c
+        g.fill = c
+    end
+    c.gcN = c.gcN + 1
+    return c
+end
+-- ((0.2.8-linie9) while the holder is hidden (the map was closed): every chunk hidden - nothing is in sight, so nothing
+-- is laid out; the step shows them again one by one (O.Step, in the account)
+local function HideChunks()
+    for _, n in ipairs(O.ORDER) do
+        local g = G(n)
+        for _, c in ipairs(g.chunks or {}) do
+            if not c.gcHid then
+                c:Hide()
+                c.gcHid = true
+                g.hid = g.hid + 1
+            end
+        end
+    end
 end
 
 -- V1.6: the level set on the holder AND every group frame (a child would otherwise get its parent's + 1), read back
+-- ((0.2.8-linie9) and on every chunk; only where it is not that level yet)
+local function Level(f)
+    if f:GetFrameLevel() ~= L then f:SetFrameLevel(L) end
+    return f:GetFrameLevel()
+end
 local function SetLevels()
     if not (holder and L) then return end
-    holder:SetFrameLevel(L)
-    local top = holder:GetFrameLevel()
+    local top = Level(holder)
     for _, n in ipairs(O.ORDER) do
-        local f = FrameOf(G(n))
-        f:SetFrameLevel(L)
-        local l = f:GetFrameLevel()
+        local g = G(n)
+        local l = Level(FrameOf(g))
         if l > top then top = l end
+        for _, c in ipairs(g.chunks) do
+            l = Level(c)
+            if l > top then top = l end
+        end
     end
     Ldraw = top
     strata = holder:GetFrameStrata()
@@ -207,10 +265,10 @@ end
 local function ShowCheck(g)
     local f = g.frame
     if not f then return end
+    -- ((0.2.8-linie9) and every chunk of it shown again after the map was closed: the line comes whole)
     local want = g.mode == "line" and HolderShouldShow() and g.altVisible == 0 and g.set and g.set > 0
-        and g.stamp == (view and view.stamp)
-    if want and not f:IsShown() then f:Show()
-    elseif not want and f:IsShown() then f:Hide() end
+        and g.stamp == (view and view.stamp) and (g.hid or 0) == 0 and not g.zoomOff
+    SetOn(f, want)
 end
 O.ShowCheck = ShowCheck
 
@@ -219,7 +277,7 @@ O.ShowCheck = ShowCheck
 -- a view on the dots)
 local function NewSeries(g)
     g.serial = g.serial + 1
-    if g.frame then g.frame:Hide() end
+    if g.frame then SetOn(g.frame, false) end
     if #g.objs > 0 then
         local list = g.objs
         for _, o in ipairs(list) do if o.gcShown then g.altVisible = g.altVisible + 1 end end
@@ -266,7 +324,7 @@ end
 
 local function Clear(g)
     NewSeries(g)
-    g.data, g.want, g.mode, g.rec, g.ahead, g.aheadKey = nil, nil, nil, nil, nil, nil
+    g.data, g.want, g.mode, g.rec, g.ahead, g.aheadKey, g.sigJob, g.wantHead, g.dhead = nil, nil, nil, nil, nil, nil, nil, nil, nil
 end
 function O.Clear(name)
     local g = O.groups[name]
@@ -529,7 +587,8 @@ local function Take1(g)
     local o = table.remove(g.free)
     if o then return o end
     if g.made >= O.SHARE[g.name] then return nil end -- waits for its group's giving back (V2.6)
-    local f = FrameOf(g)
+    -- ((0.2.8-linie9) made in a chunk of the group's frame)
+    local f = ChunkOf(g)
     local ok, l = pcall(f.CreateLine, f, nil, "ARTWORK")
     if not (ok and l) then return nil end
     g.made = g.made + 1
@@ -606,18 +665,42 @@ end
 ---------------------------------------------------------------------------
 local function Look(d) return ("%s|%s|%.3f,%.3f,%.3f|%s"):format(tostring(d.style), tostring(d.size), d.rgb[1], d.rgb[2], d.rgb[3], tostring(d.instance)) end
 local Sig = {}
-function Sig.route(d)
-    -- (the places to a tenth of a yard, as numbers: table.concat writes them without a format call each)
-    local t, floor = { Look(d), d.round and "round" or "path", d.choice or "" }, math.floor
-    for _, p in ipairs(d.points) do
-        if p.wx then
-            t[#t + 1] = floor(p.wx * 10 + 0.5)
-            t[#t + 1] = floor(p.wy * 10 + 0.5)
-        else
-            t[#t + 1] = "-"
-        end
+-- ((0.2.8-linie9, Sven's "hand-overs: route 1.696 ms") the route's signature in two parts: its look, kind and count at
+-- once (RouteSig), the places of its points (to a tenth of a yard) as two sums in portions of O.SIG_POINTS (SigStep) - in
+-- the step, not in the hand-over of Route.lua. A route over its share needs no places: the dots, whatever they are
+local function RouteSig(d)
+    local n = #d.points
+    local count = d.round and n or math.max(0, n - 1)
+    local head = ("%s|%s|%s|%d"):format(Look(d), d.round and "round" or "path", tostring(d.choice or ""), n)
+    if count > O.SHARE.route or n == 0 then return head .. "|-", nil end
+    return nil, { d = d, pts = d.points, head = head, i = 1, h1 = 0, h2 = 0 }
+end
+-- up to `max` points of the job summed; true when it is done (job.want)
+local function SigStep(job, max)
+    local pts, floor = job.pts, math.floor
+    local h1, h2, i = job.h1, job.h2, job.i
+    local last = math.min(#pts, i + max - 1)
+    for k = i, last do
+        local p = pts[k]
+        local x, y = -1, -2
+        if p.wx then x, y = floor(p.wx * 10 + 0.5), floor(p.wy * 10 + 0.5) end
+        h1 = (h1 * 31 + x * 7 + y) % 2147483647
+        h2 = (h2 * 131 + y * 3 + x) % 1000000007
     end
-    return table.concat(t, "|")
+    job.h1, job.h2, job.i = h1, h2, last + 1
+    if job.i > #pts then
+        job.want = ("%s|%d:%d"):format(job.head, h1, h2)
+        return true
+    end
+    return false
+end
+O.SigStep = SigStep
+-- the whole signature at once (the tests; the same as the step's)
+function Sig.route(d)
+    local want, job = RouteSig(d)
+    if want then return want end
+    SigStep(job, math.huge)
+    return job.want
 end
 function Sig.head(d) return ("%s|%.1f,%.1f|%.1f,%.1f|%s"):format(Look(d), d.px, d.py, d.tx, d.ty, tostring(d.alpha)) end
 -- (the way is handed at every head tick: its signature made anew only when its look, net way or near changed - no
@@ -660,6 +743,7 @@ local function Begin(g, startArc)
         if ns.RouteDotsOff then ns.RouteDotsOff(g.name) end
     end
     g.mode = "line"
+    g.dhead = g.wantHead
     g.pieces, g.i, g.set = pieces, 1, 0
     g.state = g.geo and "geo" or ((#pieces > 0) and "build" or "done")
     g.stamp, g.dsig = view.stamp, g.want
@@ -806,8 +890,13 @@ end
 local function ViewDots(why)
     if not view or view.dots then return end
     view.dots, view.why = true, why
+    -- ((0.2.8-linie9, Sven's "the head goes over to dots now and then") counted by cause for the status
+    local w = O.stats.dotsWhy or {}
+    w[why] = (w[why] or 0) + 1
+    O.stats.dotsWhy, O.stats.dotsViews = w, (O.stats.dotsViews or 0) + 1
     O.prioHidden = false
-    if holder then holder:Hide() end
+    -- ((0.2.8-linie9) off by its alpha: the pieces go back in portions, none is hidden at once)
+    if holder then SetOn(holder, false) end
     for _, n in ipairs(O.ORDER) do
         local g = G(n)
         if g.mode == "line" then NewSeries(g) end
@@ -909,8 +998,9 @@ local function HookManager(man)
 end
 
 -- a view begins: the level, the frames, the stamp, the whole check before the first piece
+-- ((0.2.8-linie9) the holder off by its alpha (no piece hidden at once), its anchors set only on a new canvas)
 local function ViewStart()
-    if holder then holder:Hide() end
+    if holder then SetOn(holder, false) end
     local canvas = Canvas()
     local map = MapID()
     view = { map = map, w = canvas and canvas:GetWidth() or 0, h = canvas and canvas:GetHeight() or 0, ready = false }
@@ -932,24 +1022,33 @@ local function ViewStart()
         holder = CreateFrame("Frame", nil, canvas)
         holder:EnableMouse(false)
         if holder.EnableMouseWheel then holder:EnableMouseWheel(false) end
+        holder:Hide()
+        SetOn(holder, false)
+        holder:SetAllPoints(canvas)
         O.holder = holder
     elseif holder:GetParent() ~= canvas then
+        holder:Hide()
+        HideChunks()
         holder:SetParent(canvas)
+        holder:ClearAllPoints()
+        holder:SetAllPoints(canvas)
     end
-    holder:ClearAllPoints()
-    holder:SetAllPoints(canvas)
     if type(holder.CreateLine) ~= "function" then view.dots, view.why = true, "noline" holder:Hide() return end
     SetLevels()
     view.kref, view.now = KRef()
     view.stamp = ("%s|%.5f"):format(view.key, view.kref)
-    holder:Hide()
-    for _, n in ipairs(O.ORDER) do if G(n).frame then G(n).frame:Hide() end end
+    for _, n in ipairs(O.ORDER) do
+        local g = G(n)
+        g.zoomOff = nil
+        if g.frame then SetOn(g.frame, false) end
+    end
     O.QueueAll()
     O.nextScan = GetTime() + O.RESCAN
     O.Driver()
 end
 -- the view of the map now (nil: closed); a new one for another map, size, or after the closing
-function O.EnsureView()
+-- ((0.2.8-linie9) inStep: called by the step itself - no step inside it)
+function O.EnsureView(inStep)
     if not MapOpen() then return nil end
     local canvas = Canvas()
     -- (the map and its size compared as they are: no key string at every tick; O.Stale clears the key)
@@ -963,30 +1062,37 @@ function O.EnsureView()
             -- another view: every group's frame off now (its data kept: drawn anew for this view once it is clear)
             for _, n in ipairs(O.ORDER) do
                 local g = G(n)
-                if g.frame then g.frame:Hide() end
+                if g.frame then SetOn(g.frame, false) end
             end
         end
-        if not view.dots then O.Step(true) end
+        if not view.dots and not inStep then O.Step(true) end
     end
     return view
 end
+-- ((0.2.8-linie9) the map's hook only marks: the line off by its alpha now (it stood for the map before), the new view
+-- in the next step - in its order and its account)
 function O.Stale()
     if view then view.key = nil end
     if MapOpen() and (G("route").data or G("head").data or G("ways").data) then
-        -- ((0.2.8-linie5) the map's hook, outside our step: in the frame's account, its own part booked as the view's)
         local RR = O.Account()
-        local t0, s0, st0 = Clock(), RR.workSpent, O.stepTotal
-        O.EnsureView()
+        local t0 = Clock()
+        if holder then SetOn(holder, false) end
+        O.Driver()
         local el = Clock() - t0
-        RR.workSpent = s0 + el
+        RR.workSpent = RR.workSpent + el
         local f = O.Fr()
-        f.view = f.view + math.max(0, el - (O.stepTotal - st0))
+        f.view, f.vstart = f.view + el, f.vstart + el
         O.Seen(RR)
     end
 end
+-- ((0.2.8-linie9) the map is hidden already (its OnHide): the holder and every chunk hidden while nothing is in sight -
+-- shown again by the step, the chunks one by one)
 function O.Closed()
     if view then view.closed = true end
-    if holder then holder:Hide() end
+    if holder then
+        holder:Hide()
+        HideChunks()
+    end
     if O.driver then O.driver:Hide() end
 end
 
@@ -1011,12 +1117,18 @@ O.Account = Account
 -- out of our work (a hand-over after the step too: before, only the end of a step was looked at).
 -- ((0.2.8-linie8, Codex' R7-M1 of linie7) no guess any more of what may still come in a frame (Hold, the head's
 -- reserve): the head is drawn in the step, first - see O.Step)
-local fr = { take = 0, route = 0, head = 0, ways = 0, headDraw = 0, check = 0, view = 0, draw = 0, width = 0 }
+-- ((0.2.8-linie9, Sven's "view 11.861 ms") the view by its parts: a new view (start), the levels anew, the groups
+-- applied when the view is clear (apply), the holder, the chunks shown again (reveal), the zoom; the route's signature
+-- (sig) a part of its own
+O.VPARTS = { "vstart", "vlevels", "vapply", "vholder", "vreveal", "vzoom" }
+local fr = { take = 0, route = 0, head = 0, ways = 0, headDraw = 0, check = 0, view = 0, draw = 0, width = 0, sig = 0,
+    vstart = 0, vlevels = 0, vapply = 0, vholder = 0, vreveal = 0, vzoom = 0 }
 local function Fr()
     local id = GetTime()
     if fr.id ~= id then
         fr.id, fr.take, fr.route, fr.head, fr.ways, fr.over = id, 0, 0, 0, 0, false
-        fr.headDraw, fr.check, fr.view, fr.draw, fr.width = 0, 0, 0, 0, 0
+        fr.headDraw, fr.check, fr.view, fr.draw, fr.width, fr.sig = 0, 0, 0, 0, 0, 0
+        for _, k in ipairs(O.VPARTS) do fr[k] = 0 end
     end
     return fr
 end
@@ -1029,7 +1141,9 @@ local function Seen(RR)
         O.stats.frameMax = sum
         local p = O.stats.frameParts or {}
         p.route, p.head, p.ways, p.check, p.view, p.draw, p.width = f.route, f.head + f.headDraw, f.ways, f.check, f.view, f.draw, f.width
-        p.other = math.max(0, sum - (f.take + f.headDraw + f.check + f.view + f.draw + f.width))
+        p.sig = f.sig
+        for _, k in ipairs(O.VPARTS) do p[k] = f[k] end
+        p.other = math.max(0, sum - (f.take + f.headDraw + f.check + f.view + f.draw + f.width + f.sig))
         O.stats.frameParts = p
     end
     if sum > RR.BUDGET + 1e-9 and not f.over then
@@ -1053,7 +1167,25 @@ local function TakeHead(g)
     end
     return "line"
 end
+-- ((0.2.8-linie9) what a group is to show: its signature, the route's begun anew at each hand-over (Route.lua's plan
+-- changes its path in place: a job begun before may have read other places)
+function O.Want(g, data)
+    if g.name ~= "route" then
+        g.want = Sig[g.name](data)
+        return
+    end
+    local want, job = RouteSig(data)
+    g.want, g.sigJob, g.wantHead = want, job, job and job.head or nil
+end
 function O.Take(name, data)
+    local r = O.Take1(name, data)
+    -- ((0.2.8-linie9) the head and the way handed as dots in a view that is not on the dots: never (counted for the status)
+    if r == "dots" and (name == "head" or name == "ways") and not (view and view.dots) and not Disabled() then
+        O.stats[name .. "Dots"] = (O.stats[name .. "Dots"] or 0) + 1
+    end
+    return r
+end
+function O.Take1(name, data)
     if Disabled() then
         if O.groups[name] and (O.groups[name].mode == "line" or O.groups[name].data) then Clear(O.groups[name]) end
         return "dots"
@@ -1061,13 +1193,13 @@ function O.Take(name, data)
     local g = G(name)
     g.data = data
     if not MapOpen() then
-        g.want = Sig[name](data)
+        O.Want(g, data)
         return "wait"
     end
     local RR = Account()
     local t0, s0, st0 = Clock(), RR.workSpent, O.stepTotal
-    -- ((0.2.8-linie5) the signature in the account too: the route's goes over every point of it)
-    g.want = Sig[name](data)
+    -- ((0.2.8-linie5) the signature in the account too; (0.2.8-linie9) the route's places in the step)
+    O.Want(g, data)
     O.inTake = name
     O.EnsureView()
     local r
@@ -1094,6 +1226,18 @@ function O.Apply(g)
     end
     if not view.ready then return "wait" end
     if not g.data then return "wait" end
+    -- ((0.2.8-linie9) the route's signature not done yet: the line stays as it is until it is (the step goes on with it)
+    -- (its dots off the map now, as Begin does: "line" is the answer; the round's part ahead carried on the pieces there
+    -- are when the look and count are the same - drawn anew anyway if the places differ)
+    if g.sigJob then
+        if g.mode ~= "line" then
+            if ns.RouteDotsOff then ns.RouteDotsOff(g.name) end
+        elseif g.data.ahead and g.data.ahead ~= g.ahead and g.dhead == g.sigJob.head and g.pieces then
+            Ahead(g, g.data.ahead)
+        end
+        O.Driver()
+        return "line"
+    end
     -- (the dots are this view's decision: a new view - the map shown again, the cause maybe gone - decides anew; the
     -- line is carried into a view of the same stamp)
     -- (the way's count anew when its window changed: a smaller one may fit the share again)
@@ -1138,6 +1282,24 @@ local function Cost(RR, c0)
     local c = Clock() - c0
     if c > (RR.costMax or 0) then RR.costMax = c end
 end
+-- the route's signature in portions while there is room; done: the route applied with it
+function O.SigWork(RR, t0)
+    local g = G("route")
+    local job = g.sigJob
+    while job do
+        if RR and not Room(RR, t0) then return end
+        local c0 = Clock()
+        local done = SigStep(job, O.SIG_POINTS)
+        Cost(RR, c0)
+        if done then
+            g.sigJob, g.want = nil, job.want
+            if view and view.ready and not view.dots and not view.closed and MapOpen() and g.data then
+                if O.Apply(g) == "dots" then O.needRedraw = true end
+            end
+            return
+        end
+    end
+end
 -- one group's giving back and building, while there is room (RR nil: all of it, now)
 function O.Work(g, RR, t0)
     while g.returns[1] do
@@ -1154,7 +1316,8 @@ function O.Work(g, RR, t0)
         Cost(RR, c0)
         if done then g.state = (#g.pieces > 0) and "build" or "done" end
     end
-    if g.mode == "line" and g.pieces and g.state == "build" and view and view.ready and not view.dots and g.stamp == view.stamp then
+    if g.mode == "line" and g.pieces and g.state == "build" and view and view.ready and not view.dots and g.stamp == view.stamp
+        and not g.sigJob then
         while g.i <= #g.pieces do
             if RR and not Room(RR, t0) then break end
             local c0 = Clock()
@@ -1181,14 +1344,19 @@ end
 -- V4.3: the error of each group against the zoom now; over a pixel: off in this call, drawn anew for it
 -- ((0.2.8-linie4, Codex' M3 of linie3) a geometry not done yet is thinned against k_ref (its error at most 1/k_ref): over
 -- k_ref that is more than a pixel - drawn anew for the zoom now before its first piece is shown, not after it)
+-- ((0.2.8-linie9) whether a group is over a pixel at the zoom now)
+local function ZoomOver(g, now, over)
+    return g.mode == "line" and ((over and g.geo) or (g.pieces and g.e * now > 1 + 1e-9))
+end
 local function ZoomCheck()
     if not (view and view.ready and not view.dots) then return end
+    for _, n in ipairs(O.ORDER) do G(n).zoomOff = nil end
     local now = PixelsPerUnit()
     view.now = now
     local over = now > view.kref * (1 + 1e-9)
     for _, n in ipairs(O.ORDER) do
         local g = G(n)
-        if g.mode == "line" and ((over and g.geo) or (g.pieces and g.e * now > 1 + 1e-9)) then
+        if ZoomOver(g, now, over) then
             view.kref = math.max(KRef(), view.kref)
             view.stamp = ("%s|%.5f"):format(tostring(view.key), view.kref)
             O.stats.zoomRedraw = (O.stats.zoomRedraw or 0) + 1
@@ -1205,17 +1373,28 @@ local function ZoomCheck()
 end
 O.ZoomCheck = ZoomCheck
 -- the canvas' scale changed: the check now, before the frame is drawn; the widths in portions
+-- ((0.2.8-linie9) the hook only looks: a group over a pixel off by its alpha now - drawn anew by the step (ZoomCheck
+-- there, in its order and its account)
 function O.Zoomed()
     if not (view and view.ready and not view.dots) then return end
     -- ((0.2.8-linie5) in the frame's account: the map's hook, outside our step)
     local RR, t0 = Account(), Clock()
-    ZoomCheck()
+    local now = PixelsPerUnit()
+    local over = now > view.kref * (1 + 1e-9)
+    for _, n in ipairs(O.ORDER) do
+        local g = G(n)
+        if g.frame and ZoomOver(g, now, over) then
+            g.zoomOff = true
+            SetOn(g.frame, false)
+        end
+    end
     O.widthJob = { g = 1, i = 1, spent = 0, frames = 0, biggest = 0 }
     O.stats.zooms = (O.stats.zooms or 0) + 1
+    O.Driver()
     local el = Clock() - t0
     RR.workSpent = RR.workSpent + el
     local f = Fr()
-    f.view = f.view + el
+    f.view, f.vzoom = f.view + el, f.vzoom + el
     Seen(RR)
 end
 local function WidthWork(RR, t0)
@@ -1249,6 +1428,7 @@ end
 -- the step of a frame (V3): ((0.2.8-linie8) the head handed since the last step first - whole, whatever it costs), the
 -- new pins (priority), the rest of the check, each group's giving back and building head -> ways -> route, the widths,
 -- then the dots' drawer of Route.lua (RouteRound.Work) with what is left: one order a frame from one account
+local stepParts = {}
 function O.Step(sync)
     if not view or view.closed then
         if O.driver and not sync then O.driver:Hide() end
@@ -1257,20 +1437,31 @@ function O.Step(sync)
     local RR = Account()
     local t0 = Clock()
     local f = Fr()
-    local chk, hd = 0, 0
+    local chk, hd, sg = 0, 0, 0
+    -- ((0.2.8-linie9) the view's parts of this step, by name (see O.VPARTS; one table, no garbage a frame))
+    local vp = stepParts
+    vp.vstart, vp.vlevels, vp.vapply, vp.vholder, vp.vreveal, vp.vzoom = 0, 0, 0, 0, 0, 0
+    -- ((0.2.8-linie9) the map's hook marked the view stale (O.Stale): the new view here, in the step
+    if not view.key and not sync and MapOpen() then
+        local c0 = Clock()
+        O.EnsureView(true)
+        vp.vstart = Clock() - c0
+        if not view or view.closed then return end
+    end
     -- ((0.2.8-linie4) the hidden switch off with the map open: this view on the dots - no more checks of the pins, the
     -- old pieces given back; on again: a new view, EnsureView)
     if not view.dots and Disabled() then
         view.dots, view.why, O.prioHidden = true, "off", false
-        if holder then holder:Hide() end
+        if holder then SetOn(holder, false) end
     end
-    local c1 = Clock()
     if not view.dots then
         if O.levelDirty then
             -- (a manager's hook or ReapplyPinFrameLevels: L and L_draw anew, then the whole check, V1.5)
+            local c0 = Clock()
             O.levelDirty = false
             local l = ns.MapLineLevel(WorldMapFrame)
             if not l then ViewDots("level") else L = l SetLevels() O.QueueAll() end
+            vp.vlevels = Clock() - c0
         end
         -- ((0.2.8-linie8) a time ahead of the clock counts as past: the next scan never waits longer than RESCAN)
         local now = GetTime()
@@ -1293,11 +1484,12 @@ function O.Step(sync)
         end
     end
     if not view.dots then
-        -- 0. the priority: the templates not clear yet, up to the threshold; still open after it - the holder off now
+        -- 0. the priority: the templates not clear yet, up to the threshold; still open after it - the line off now
         -- ((0.2.8-linie4, Codex' M2 of linie3) within the frame's account: what was spent before our step counts - the
         -- threshold at most what is left of BUDGET - RESERVE (the reserve for the last block of 64 read past it); nothing
         -- left: no copy, no comparison in this frame, the line off while a new pin is not checked, the check in a frame
         -- with room. A copy is "too big" (the dots) only when the whole threshold was there for it)
+        -- ((0.2.8-linie9) "check" is the check alone now - before, it held the levels and the head too)
         local p0 = Clock()
         local prio = math.min(O.PRIORITY, RR.BUDGET - RR.RESERVE - (RR.workSpent + (p0 - t0)))
         local more
@@ -1308,7 +1500,6 @@ function O.Step(sync)
             O.stats.prioWait = (O.stats.prioWait or 0) + 1
         end
         local pr = Clock() - p0
-        chk = Clock() - c1
         O.stats.prio = pr
         if pr > (O.stats.prioMax or 0) then O.stats.prioMax = pr end
         RR.workBegun = true
@@ -1320,26 +1511,61 @@ function O.Step(sync)
                 if left > 0 then ScanWork(Clock() + left, false) end
                 O.prioHidden = Unresolved()
             end
-            chk = Clock() - c1
-            if not view.ready and not scan.q[1] then
-                -- the view is clear: every group with data is drawn for it (or carried forward), before it is shown
-                view.ready = true
-                O.prioHidden = false
-                for _, n in ipairs(O.ORDER) do
-                    local g = G(n)
-                    if g.data then
-                        if O.Apply(g) == "dots" and O.inTake ~= n then O.needRedraw = true end
-                    end
+        end
+        chk = Clock() - p0
+        if not view.dots and not view.ready and not scan.q[1] then
+            -- the view is clear: every group with data is drawn for it (or carried forward), before it is shown
+            local c0 = Clock()
+            view.ready = true
+            O.prioHidden = false
+            for _, n in ipairs(O.ORDER) do
+                local g = G(n)
+                if g.data then
+                    if O.Apply(g) == "dots" and O.inTake ~= n then O.needRedraw = true end
                 end
             end
+            vp.vapply = Clock() - c0
         end
     end
     if holder then
-        if HolderShouldShow() then holder:Show() else holder:Hide() end
+        -- ((0.2.8-linie9) shown (a flag) only after the map was closed - every chunk hidden then; on or off by its alpha
+        -- (a new pin not checked yet, a view not clear, the dots) - no piece of line hidden or shown at once
+        local c0 = Clock()
+        if not view.dots and MapOpen() and not holder:IsShown() then holder:Show() end
+        SetOn(holder, HolderShouldShow())
+        vp.vholder = Clock() - c0
     end
     local drw, wid = 0, 0
     if view.ready and not view.dots then
+        -- ((0.2.8-linie9) the chunks hidden at the closing shown again one by one, while there is room (each lays out its
+        -- pieces: CHUNK of them at most in one call)
+        if holder and holder:IsShown() then
+            local c0 = Clock()
+            for _, n in ipairs(O.ORDER) do
+                local g = G(n)
+                if (g.hid or 0) > 0 then
+                    for _, c in ipairs(g.chunks) do
+                        if c.gcHid then
+                            if not Room(RR, t0) then break end
+                            local u0 = Clock()
+                            c:Show()
+                            c.gcHid = nil
+                            g.hid = g.hid - 1
+                            Cost(RR, u0)
+                        end
+                    end
+                end
+            end
+            vp.vreveal = Clock() - c0
+        end
+        if G("route").sigJob then
+            local c0 = Clock()
+            O.SigWork(RR, t0)
+            sg = Clock() - c0
+        end
+        local z0 = Clock()
         ZoomCheck()
+        vp.vzoom = Clock() - z0
         for _, n in ipairs(O.ORDER) do
             local g = G(n)
             local building = g.state == "build" or g.state == "geo"
@@ -1369,7 +1595,14 @@ function O.Step(sync)
     f.check = f.check + chk
     f.draw = f.draw + drw
     f.width = f.width + wid
-    f.view = f.view + math.max(0, used - hd - chk - drw - wid)
+    f.sig = f.sig + sg
+    -- ((0.2.8-linie9) the view: its named parts and what is left of the step (the clock's calls, the tests)
+    local named = 0
+    for _, k in ipairs(O.VPARTS) do
+        f[k] = f[k] + vp[k]
+        named = named + vp[k]
+    end
+    f.view = f.view + math.max(named, used - hd - chk - drw - wid - sg)
     -- ((0.2.8-linie8) last: the dots of Route.lua that wait (its drawer leaves them to this step while it runs, see
     -- O.DrivesRound) - its own rule of the account: a dot only while there is room after all of the above)
     local round = ns.RouteRound
@@ -1515,8 +1748,18 @@ function O.StatusLines()
     local st = O.stats
     local fp = st.frameParts or {}
     -- ((0.2.8-linie8) the head: its hand-over and its drawing at the start of the step together)
-    Add(("times: frame sum max %.3f ms (hand-overs: route %.3f, ways %.3f; head %.3f; check %.3f; view %.3f; drawing %.3f; widths %.3f; others %.3f), frames over 2 ms %d"):format(
-        st.frameMax or 0, fp.route or 0, fp.ways or 0, fp.head or 0, fp.check or 0, fp.view or 0, fp.draw or 0, fp.width or 0, fp.other or 0, st.over or 0))
+    -- ((0.2.8-linie9, Sven's "the head goes over to dots now and then") the views on the dots by cause; the head and the
+    -- way handed as dots in a view on the line (the count rule of the way's window - else none)
+    local why = {}
+    for k, n in pairs(st.dotsWhy or {}) do why[#why + 1] = ("%s %d"):format(k, n) end
+    table.sort(why)
+    Add(("dots: views on the dots since the login %d (%s)%s; the head handed as dots %d times, the way %d times (outside a view on the dots)"):format(
+        st.dotsViews or 0, #why > 0 and table.concat(why, ", ") or "none", st.low and (", last too low: " .. tostring(st.low.tpl)) or "",
+        st.headDots or 0, st.waysDots or 0))
+    -- ((0.2.8-linie9) the view by its parts, the route's signature)
+    Add(("times: frame sum max %.3f ms (hand-overs: route %.3f, ways %.3f; head %.3f; check %.3f; view %.3f [new view %.3f, levels %.3f, applied %.3f, holder %.3f, chunks shown %.3f, zoom %.3f]; route signature %.3f; drawing %.3f; widths %.3f; others %.3f), frames over 2 ms %d"):format(
+        st.frameMax or 0, fp.route or 0, fp.ways or 0, fp.head or 0, fp.check or 0, fp.view or 0, fp.vstart or 0, fp.vlevels or 0, fp.vapply or 0,
+        fp.vholder or 0, fp.vreveal or 0, fp.vzoom or 0, fp.sig or 0, fp.draw or 0, fp.width or 0, fp.other or 0, st.over or 0))
     Add(("times: step max %.3f ms, copy last %.4f ms (max %.4f, last block %.4f), checks %.3f ms in all, widths %s, aborted copies %d, drawings anew for the zoom %d, for the tolerance %d"):format(
         st.stepMax or 0, st.copy or 0, st.copyMax or 0, st.lastBlock or 0, st.cmp or 0,
         st.width and ("%.3f ms in %d frames"):format(st.width.ms, st.width.frames) or "-", st.copyAbort or 0, st.zoomRedraw or 0, st.tolRedraw or 0))

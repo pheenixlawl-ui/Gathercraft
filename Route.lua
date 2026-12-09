@@ -73,9 +73,11 @@ local LINE_STYLES = {
     { code = "fine", name = "Fine dots", map = 3, mini = 3, near = 10, far = 15 },
     -- (0.2.8-linie6) the line in three strengths: thin and thick are saved as the line ("line") with routeLineWidth -
     -- 0.2.7 and older know dots, fine, line and big only and take an unknown style for their first (the dots)
-    { code = "thin", name = "Thin line", map = 3, mini = 2, near = 4, far = 12 },
-    { code = "line", name = "Line", map = 4, mini = 3, near = 4, far = 12 },
-    { code = "thick", name = "Thick line", map = 6, mini = 4, near = 4, far = 12 },
+    -- ((0.2.8-linie9, Sven's play test of linie8) line: the world map draws these as a line (RouteOverlay.lua); the dot
+    -- styles as dots, as 0.2.7 did)
+    { code = "thin", name = "Thin line", map = 3, mini = 2, near = 4, far = 12, line = true },
+    { code = "line", name = "Line", map = 4, mini = 3, near = 4, far = 12, line = true },
+    { code = "thick", name = "Thick line", map = 6, mini = 4, near = 4, far = 12, line = true },
     { code = "big", name = "Big dots", map = 8, mini = 6, near = 40, far = 40 },
 }
 local LINE_WIDTHS = { thin = true, thick = true }
@@ -1720,8 +1722,9 @@ ns.RouteWaysOverlay = (function()
     local d = {}
     return function(way, instance)
         local O = ns.RouteOverlay
-        if not O then return "dots" end
         local style = LineStyle()
+        -- ((0.2.8-linie9) a style of dots: the way's dots, as 0.2.7)
+        if not O or not style.line then return "dots" end
         d.way, d.near, d.instance, d.rgb, d.size = way, style.near, instance, LineColor().rgb, style.map
         d.style, d.alpha, d.pale = style.code, DOT_ALPHA, PALE_ALPHA
         return O.Take("ways", d)
@@ -1801,7 +1804,7 @@ local function DrawHead(px, py, instance, worldToo)
     -- (0.2.8) on the open world map the head is a piece of line of the overlay (RouteOverlay.lua); its dots there only
     -- when it says "dots"
     local headLine = false
-    if world and worldToo and ns.RouteOverlay then
+    if world and worldToo and ns.RouteOverlay and style.line then
         headLine = ns.RouteOverlay.Take("head", { px = px, py = py, tx = tp.wx, ty = tp.wy, instance = instance, rgb = rgb,
             size = style.map, style = style.code, alpha = alpha }) ~= "dots"
     end
@@ -2000,7 +2003,10 @@ local function DrawLine(path, length, instance, px, py)
         and LineLength() == "all" and WorldLineShown() and WorldMapOpen() and ns.RouteRound.Fits(run, path) or false
     ClearLine(true, keepRound)
     -- (0.2.8) the world map's line hidden (or none at all): the overlay's groups go
-    if ns.RouteOverlay and (not WorldLineShown() or not path or #path == 0 or LineLength() == "off") then ns.RouteOverlay.ClearAll() end
+    -- ((0.2.8-linie9) and for a style of dots: the world map's dots of 0.2.7)
+    if ns.RouteOverlay and (not WorldLineShown() or not path or #path == 0 or LineLength() == "off" or not LineStyle().line) then
+        ns.RouteOverlay.ClearAll()
+    end
     if not path or #path == 0 or not (WorldLineShown() or MiniLineShown()) or LineLength() == "off" then
         -- (0.2.4 S1) no line: the dots of a way along your paths go too (DrawHead below looks after them otherwise)
         if wh.top > 0 or wh.job then WaysHide() end
@@ -2052,7 +2058,7 @@ local function DrawLine(path, length, instance, px, py)
     -- (0.2.8) on the open world map the route is drawn by the overlay as pieces of line (RouteOverlay.lua): the shown
     -- part of the route - Next 10, the whole route, a loop's round with its part ahead; its dots only when it says "dots"
     local routeLine = false
-    if WorldLineShown() and WorldMapOpen() and ns.RouteOverlay then
+    if WorldLineShown() and WorldMapOpen() and ns.RouteOverlay and style.line then
         local d = { instance = instance, rgb = rgb, size = style.map, style = style.code, alpha = DOT_ALPHA, choice = LineLength(), points = path }
         if keepRound then d.points, d.ahead, d.round = RR.RoundOf(run, path) end
         routeLine = ns.RouteOverlay.Take("route", d) ~= "dots"
