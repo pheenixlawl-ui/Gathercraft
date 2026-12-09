@@ -244,6 +244,8 @@ local scan -- running scan: { state, started, index, total, acc, noItem, noCount
 -- or /gcr scan (R1-N1): the scan that reads the late answer is the same
 -- kind, so a quiet one stays quiet
 local lateAnswer = false
+-- (0.2.8-ahscan1) ... and when that scan had started: the wait /gcr prices names is the whole one
+local lateFrom
 local scanButton
 
 local function Cooldown()
@@ -688,6 +690,7 @@ local function OnReplicateReady()
         ns.Debug("SCAN the answer came after the timeout, reading it")
         scan = NewScan()
         scan.auto = lateAnswer == "auto" or nil
+        if lateFrom then scan.started, scan.at = lateFrom.started, lateFrom.at end
     end
     lateAnswer = false
     if not scan or scan.state ~= "waiting" then
@@ -758,6 +761,7 @@ local function StartScan(auto)
         if scan == mine and scan.state == "waiting" then
             ns.Debug(("SCAN timeout: no answer after %d s"):format(SCAN_TIMEOUT))
             lateAnswer = mine.auto and "auto" or "asked"
+            lateFrom = { started = mine.started, at = mine.at }
             ScanFailed(L["The auction house didn't answer. Try again later."], "timeout")
         end
     end)

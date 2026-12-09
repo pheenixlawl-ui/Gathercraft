@@ -26687,9 +26687,18 @@ step("Auction house 0.2.8-ahscan1: a scan that started by itself says when closi
         clock = clock + 120
         advance(120)
         assert(#Said(mark) == 0, "no answer to a scan that started by itself: " .. tostring(Said(mark)[1]))
-        assert(p.lastTry.result == "timeout", "no answer: noted as " .. tostring(p.lastTry.result))
+        assert(p.lastTry.result == "timeout" and p.lastTry.wait == 120, "no answer: noted as " .. tostring(p.lastTry.result) .. ", waited " .. tostring(p.lastTry.wait))
+        -- ... the answer comes after all, 150 seconds after the start: it is read, and the wait noted is the
+        -- whole one (Sven's scan took more than two minutes - the timeout is 90 seconds)
+        clock = clock + 30
+        fire("REPLICATE_ITEM_LIST_UPDATE")
+        Pump(1000)
+        advance(1)
+        assert(p.lastTry.result == "ok" and p.lastTry.wait == 150 and p.lastTry.read == 79 and p.lastTry.auto == true,
+            ("the late answer: noted %s, waited %s, read %s s"):format(tostring(p.lastTry.result), tostring(p.lastTry.wait), tostring(p.lastTry.read)))
+        local lines = #Said(mark)
         Close()
-        assert(#Said(mark) == 0, "closed after a scan that had ended: " .. tostring(Said(mark)[1]))
+        assert(#Said(mark) == lines, "closed after a scan that had ended: " .. tostring(Said(mark)[lines + 1]))
 
         -- 7. a scan you clicked and closed too early: its two lines as before - or the one about what was used
         Old()
