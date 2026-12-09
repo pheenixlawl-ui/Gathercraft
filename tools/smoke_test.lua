@@ -24473,7 +24473,10 @@ step("Sync 0.2.6 kanal2: the login's zone question and its public catch-up - one
         end
         local function Login(plan, draws)
             slash("sync off")
-            advance(30) -- (what waits from the steps before goes out before the counting begins)
+            -- (what waits from the steps before goes out before the counting begins; 0.2.8-sync3b: also the zone question
+            -- asked again of the case before - 75 s and a moment of up to 15 s after its last question, which can come
+            -- late in a case's 150 s. With 30 s it could go after this login, draw its moment and ask in the channel.)
+            advance(120)
             listed = {}
             ns.db.sync.enabled, ns.db.sync.public = true, true
             ns.db.sync.lastQuery = {}
