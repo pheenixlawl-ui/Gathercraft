@@ -1606,12 +1606,14 @@ function O.Step(sync)
     -- ((0.2.8-linie8) last: the dots of Route.lua that wait (its drawer leaves them to this step while it runs, see
     -- O.DrivesRound) - its own rule of the account: a dot only while there is room after all of the above)
     local round = ns.RouteRound
-    if not sync and round and round.q and round.qi <= #round.q and round.qArgs and round.Work then round.Work() end
+    -- ((0.2.8-linie10) and the minimap's line drawn anew in portions, after them: Route.lua's job)
+    if not sync and round and round.Work and (round.q and round.qi <= #round.q and round.qArgs or round.mini) then round.Work() end
     Seen(RR)
     -- the dots of a group that went over to them: Route.lua draws them (not from inside its own drawing)
     if O.needRedraw and not O.inTake and not sync then
         O.needRedraw = false
-        if ns.RedrawRouteLine then ns.RedrawRouteLine() end
+        -- ((0.2.8-linie10) the world map's part: the minimap's line is not touched by it)
+        if ns.RedrawRouteLine then ns.RedrawRouteLine("world") end
     end
     -- ((0.2.8-linie4, Codex' M1 of linie3) on the dots the driver goes off only once every old piece is given back)
     if O.driver and view.dots and not O.needRedraw and not Pending() then O.driver:Hide() end
