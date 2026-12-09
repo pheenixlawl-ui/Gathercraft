@@ -14988,8 +14988,11 @@ step("Sync 0.2.8 sync3: reports heard for zones we did not ask for and are not i
         advance(40)
         Answer(asked, "Heard Talker-Realm", 30)
         assert(Kept(asked, "Heard Talker-Realm") == 30, ("his reports for a zone we asked for: %d kept, want 30"):format(Kept(asked, "Heard Talker-Realm")))
+        -- (0.2.8 sync3c) ... his new ones push out his oldest: 20 more for a zone nobody asked for, still H in all
         Answer(other, "Heard Talker-Realm", 20)
-        assert(Kept(other, "Heard Talker-Realm") == 0, ("his heard reports past the limit: %d more kept"):format(Kept(other, "Heard Talker-Realm")))
+        local heardAll = Kept(other, "Heard Talker-Realm")
+        for _, z in ipairs(heardZones) do heardAll = heardAll + Kept(z, "Heard Talker-Realm") end
+        assert(Kept(other, "Heard Talker-Realm") == 20 and heardAll == H, ("his heard reports past the limit: %d of 20 kept, %d heard in all, want 20 and %d"):format(Kept(other, "Heard Talker-Realm"), heardAll, H))
         -- ... another player's heard reports: his own limit
         Answer(other, "Second Talker-Realm", 20)
         assert(Kept(other, "Second Talker-Realm") == math.min(20, H), ("another player's heard reports: %d kept, want %d"):format(Kept(other, "Second Talker-Realm"), math.min(20, H)))
@@ -15002,10 +15005,10 @@ step("Sync 0.2.8 sync3: reports heard for zones we did not ask for and are not i
         assert(wanted == 100, ("his reports for zones we are in or asked for: %d kept, want 100 (the limit in all zones)"):format(wanted))
         -- 5. what was stored before is still there (no migration; it runs out as before)
         assert(Kept(old, "Old Talker-Realm") == 3, "reports stored before were taken away: " .. Kept(old, "Old Talker-Realm") .. " of 3")
-        -- ... and counts as heard: that player gets H - 3 more heard reports (of 30 he sends for one zone - all 30 if
-        -- what was stored did not count)
+        -- ... and counts as heard: of 30 he sends for one zone, H - 3 fit, the last 3 push out his 3 stored ones (the
+        -- oldest; 0.2.8 sync3c) - all 30 and the 3 stored if what was stored did not count
         Answer(other, "Old Talker-Realm", 30)
-        assert(Kept(other, "Old Talker-Realm") == math.min(30, H - 3), ("heard reports of a player with 3 stored: %d kept of 30, want %d"):format(Kept(other, "Old Talker-Realm"), math.min(30, H - 3)))
+        assert(Kept(other, "Old Talker-Realm") == math.min(30, H) and Kept(old, "Old Talker-Realm") == 0, ("heard reports of a player with 3 stored: %d kept of 30, %d stored left, want %d and 0"):format(Kept(other, "Old Talker-Realm"), Kept(old, "Old Talker-Realm"), math.min(30, H)))
         assert(b.heard == 30, "the limit for heard zones (PENDING_HEARD_PER_REPORTER): " .. tostring(b.heard) .. ", want 30 (measured)")
         note(("MEASURE sync3 smoke: heard kept %d of 150, own zone 30, asked zone 30, the zones we want 100; limit %d"):format(heard, H))
     end)
@@ -15073,9 +15076,9 @@ step("Sync 0.2.8 sync3b: the limit for heard zones takes no vote - a first repor
         One(zones[2], "Full Pot-Realm", "o9790002", 6000)
         One(zones[2], "Third Voter-Realm", "o9790002", 6000)
         assert(Imported(zones[2], "o9790002"), "another player first, then the one with his heard reports full, then a third: not confirmed")
-        -- ... the limit still holds what waits: his new spot alone is not kept
+        -- ... the limit still holds what waits: his new spot waits, his oldest heard one goes (0.2.8 sync3c)
         One(zones[2], "Full Pot-Realm", "o9790003", 7000)
-        assert(Votes(zones[2], "o9790003") == 0 and Kept("Full Pot-Realm") == 30, ("his new spot past the limit: kept (%d of his waiting, want 30)"):format(Kept("Full Pot-Realm")))
+        assert(Votes(zones[2], "o9790003") == 1 and Kept("Full Pot-Realm") == 30, ("his new spot past the limit: %d votes waiting, %d of his waiting, want 1 and 30"):format(Votes(zones[2], "o9790003"), Kept("Full Pot-Realm")))
         -- M2. a farm run's zone asked for, then /gcr sync ask for the zone we are in: the run's zone stays ours
         ns.db.sync.pending = {}
         advance(700)
@@ -15118,6 +15121,196 @@ step("Sync 0.2.8 sync3b: the limit for heard zones takes no vote - a first repor
     math.random, C_ChatInfo.SendAddonMessage, IsInGuild = saved.random, saved.send, saved.guild
     ns.db.sync.pending = saved.pending
     for _, z in ipairs(zones) do ns.db.nodes[z] = keepNodes[z] end
+    ns.NotifyNodesChanged()
+    if not saved.enabled then slash("sync off") end
+    advance(700)
+    if not ok then error(err, 0) end
+end)
+
+step("Sync 0.2.8 sync3c: a player's heard reports full - his new spot pushes out his oldest heard waiting report and waits as a real one; three players confirm in every order, a spot more than 10 yd away never; no second list of votes; what is pushed out is never confirmed, own or wanted", function()
+    -- Codex' check of sync3b (09.12.2026): the votes kept apart (PendingCap.votes) lost a third vote when all three
+    -- reporters were full, moved a spot 18 yd, lost the newest vote at 2,000 and kept used ones in their order. Sven
+    -- 09.12.: no second bookkeeping - a full heard limit pushes out the player's oldest heard waiting report.
+    local saved = { enabled = ns.db.sync.enabled, pending = ns.db.sync.pending }
+    slash("sync on")
+    advance(700)
+    local here = ns.PlayerMap()
+    local zones = { 1680, 1681, 1682, 1683, 1684, 1685, 1686, 1687, 1688, 1689 }
+    local keepNodes, keepHere = {}, ns.db.nodes[here]
+    for _, z in ipairs(zones) do keepNodes[z] = ns.db.nodes[z]; ns.db.nodes[z] = nil end
+    ns.db.nodes[here] = {}
+    local serial = 0
+    -- `count` heard reports of a player in zone z (a zone nobody here asked for), each a spot nobody knows; 61 s later
+    local function Fill(z, who, count)
+        local parts = {}
+        for k = 1, count or 30 do
+            serial = serial + 1
+            parts[k] = ("o994%d,h,%d,%d,2447"):format(10000 + serial, 100 + (serial * 37) % 9800, 100 + (serial * 53) % 9800)
+        end
+        S22Msg("N:" .. z .. ";" .. table.concat(parts, ";"), who)
+        advance(61)
+    end
+    local function One(z, who, id, x, y) S22Msg(("N:%d;%s,h,%d,%d,2447"):format(z, id, x, y or 5000), who) end
+    local function Nodes(z, id)
+        local n, at = 0, nil
+        for _, node in ipairs(ns.db.nodes[z] or {}) do if not id or node.id == id then n, at = n + 1, node end end
+        return n, at
+    end
+    local function Waiting(z, id)
+        local n = 0
+        for _, q in ipairs(ns.db.sync.pending[z] or {}) do if q.id == id then n = n + 1 end end
+        return n
+    end
+    local function Heard(who) -- his waiting reports in the heard zones (all but `here`)
+        local n = 0
+        for z, list in pairs(ns.db.sync.pending) do
+            if z ~= here then for _, q in ipairs(list) do if q.by == who then n = n + 1 end end end
+        end
+        return n
+    end
+    local function PendingCapTable()
+        for i = 1, 60 do
+            local name, value = debug.getupvalue(ns.SyncBudget, i)
+            if not name then break end
+            if name == "PendingCap" then return value end
+        end
+    end
+    local function Size(t, seen)
+        seen = seen or {}
+        if type(t) ~= "table" or seen[t] then return 0 end
+        seen[t] = true
+        local n = 0
+        for k, v in pairs(t) do
+            if k ~= "asked" then n = n + 1 + Size(k, seen) + Size(v, seen) end -- (the zones asked for: not the limit's)
+        end
+        return n
+    end
+    local orders = { { 1, 2, 3 }, { 1, 3, 2 }, { 2, 1, 3 }, { 2, 3, 1 }, { 3, 1, 2 }, { 3, 2, 1 } }
+    local ok, err = pcall(function()
+        -- 1. (Codex' H) all three reporters with their heard limit full, the same new spot once each: confirmed, in
+        -- all six orders - one node, nothing left waiting for it
+        for k, order in ipairs(orders) do
+            ns.db.sync.pending = {}
+            advance(700)
+            local names = { "Full One-Realm", "Full Two-Realm", "Full Three-Realm" }
+            for i, who in ipairs(names) do Fill(zones[i], who) end
+            for i, who in ipairs(names) do assert(Heard(who) == 30, ("test setup: %s has %d heard reports waiting, want 30"):format(who, Heard(who))) end
+            local id = "o99300" .. k
+            for _, i in ipairs(order) do One(zones[4], names[i], id, 5000) end
+            local n = Nodes(zones[4], id)
+            assert(n == 1 and Waiting(zones[4], id) == 0, ("three players, all with their heard reports full, order %d%d%d: %d node(s), %d waiting - want one node"):format(order[1], order[2], order[3], n, Waiting(zones[4], id)))
+            -- ... one player three times is one vote (Codex' negative control: A, A, A, B is two)
+            local twice = "o99310" .. k
+            One(zones[4], names[1], twice, 7000)
+            One(zones[4], names[1], twice, 7000)
+            One(zones[4], names[1], twice, 7000)
+            One(zones[4], names[2], twice, 7000)
+            assert(Nodes(zones[4], twice) == 0, "one player's report three times and another's: confirmed with two players")
+            ns.db.nodes[zones[4]] = nil
+        end
+        -- 2. (Codex' M, the 18 yd) one object at x 0.4100 (A), 0.4118 (B, 9 yd right) and 0.4082 (C, 9 yd left); A and
+        -- B full, C with room. Confirmed only around a stable first spot with all three within 10 yd: A first, at 0.4100;
+        -- with B or C first the third is 18 yd away - never confirmed (as on sync2c)
+        for k, order in ipairs(orders) do
+            ns.db.sync.pending = {}
+            advance(700)
+            local names = { "Geo One-Realm", "Geo Two-Realm", "Geo Three-Realm" }
+            Fill(zones[1], names[1])
+            Fill(zones[2], names[2])
+            local xs = { 4100, 4118, 4082 }
+            local id = "o99320" .. k
+            for _, i in ipairs(order) do One(zones[5], names[i], id, xs[i]) end
+            local n, node = Nodes(zones[5], id)
+            if order[1] == 1 then
+                assert(n == 1 and math.abs(node.x - 0.41) < 1e-6, ("A in the middle first, order %d%d%d: %d node(s)%s - want one at 0.4100"):format(order[1], order[2], order[3], n, node and (" at %.4f"):format(node.x) or ""))
+            else
+                assert(n == 0, ("order %d%d%d: confirmed at %.4f - the third report is 18 yd from the first"):format(order[1], order[2], order[3], node and node.x or 0))
+            end
+            ns.db.nodes[zones[5]] = nil
+        end
+        -- 3. no second list of votes, no limit of its own to lose the newest: a full player's new spots all wait, the
+        -- newest always; his 30 are his newest 30
+        local cap = assert(PendingCapTable(), "test setup: PendingCap not found")
+        assert(cap.votes == nil and cap.order == nil and ns.SyncBudget().votes == nil, "a second list of votes is still kept (PendingCap.votes)")
+        ns.db.sync.pending = {}
+        advance(700)
+        Fill(zones[1], "Many New-Realm")
+        local newest = {}
+        for k = 1, 40 do
+            newest[k] = ("o99330%02d"):format(k)
+            One(zones[2 + k % 4], "Many New-Realm", newest[k], 100 + k * 200, 100 + k * 150)
+            assert(Waiting(zones[2 + k % 4], newest[k]) == 1, ("a full player's new spot %d of 40: not waiting"):format(k))
+            advance(1)
+        end
+        assert(Heard("Many New-Realm") == 30, ("a full player's heard reports after 40 new spots: %d, want 30"):format(Heard("Many New-Realm")))
+        for k = 11, 40 do assert(Waiting(zones[2 + k % 4], newest[k]) == 1, ("his newest 30: spot %d is gone"):format(k)) end
+        -- 4. (Codex' order of votes) the counter matches what is kept: 75 times "A full reports a new spot, B and C
+        -- confirm it" - 75 nodes, A never past 30, every waiting report's count of reporters is its reporters, and the
+        -- receiver keeps nothing more for it (PendingCap stays its size)
+        ns.db.sync.pending = {}
+        advance(700)
+        Fill(zones[1], "Cycle One-Realm")
+        local size0, full0 = Size(cap), ns.SyncBudget().heardFull or 0
+        for k = 1, 75 do
+            local id = ("o99340%02d"):format(k)
+            local z = zones[6 + k % 3]
+            One(z, "Cycle One-Realm", id, 100 + k * 120, 300 + k * 90)
+            One(z, "Cycle Two-Realm", id, 100 + k * 120, 300 + k * 90)
+            One(z, "Cycle Three-Realm", id, 100 + k * 120, 300 + k * 90)
+            assert(Nodes(z, id) == 1, ("cycle %d: not confirmed"):format(k))
+            advance(1) -- (a receiver takes 40 messages a second)
+            if k % 25 == 0 then advance(61) end -- (... and 150 reports a minute from one player)
+        end
+        assert(Heard("Cycle One-Realm") <= 30, "the full player's heard reports: " .. Heard("Cycle One-Realm"))
+        for z, list in pairs(ns.db.sync.pending) do
+            for _, q in ipairs(list) do
+                local n = 0
+                for _ in pairs(q.reporters) do n = n + 1 end
+                assert(n == q.rc, ("zone %d, %s: count %d, reporters %d"):format(z, q.id, q.rc, n))
+            end
+        end
+        assert(Size(cap) == size0, ("the receiver keeps more for the heard limit after 75 rounds: %d entries, before %d"):format(Size(cap), size0))
+        assert((ns.SyncBudget().heardFull or 0) - full0 == 1, ("reports that pushed out an older one: %d, want 1 (the first round; then he had room)"):format((ns.SyncBudget().heardFull or 0) - full0))
+        -- 5. what is pushed out: only the player's own oldest waiting report of a heard zone - never a node (confirmed,
+        -- own), never his reports in a zone we want, never another player's. What goes with it: the other players'
+        -- votes on that report (here B's; B's next report of the spot begins anew)
+        ns.db.sync.pending = {}
+        advance(700)
+        local A, B, D = "Push One-Realm", "Push Two-Realm", "Push Four-Realm"
+        ns.db.nodes[zones[9]] = { { id = "o9935001", type = "herb", x = 0.2, y = 0.2, item = 2447, count = 1, last = time() } } -- own
+        ns.db.nodes[zones[10]] = {}
+        One(zones[10], A, "o9935002", 3000); One(zones[10], B, "o9935002", 3000); One(zones[10], D, "o9935002", 3000) -- confirmed
+        assert(Nodes(zones[10], "o9935002") == 1, "test setup: the spot of three players not confirmed")
+        for k = 1, 5 do One(here, A, "o993510" .. k, 1000 + k * 500) end -- his oldest: in the zone we are in
+        advance(1)
+        One(zones[9], A, "o9935201", 6000); One(zones[9], B, "o9935201", 6000) -- his oldest heard report, B's vote on it
+        One(zones[9], D, "o9935202", 6500); One(zones[9], A, "o9935202", 6500) -- D's report, A's vote on it
+        advance(1)
+        Fill(zones[1], A, 29)
+        assert(Heard(A) == 30, "test setup: " .. Heard(A) .. " heard reports of A, want 30")
+        local before = {}
+        for _, z in ipairs({ here, zones[9], zones[10] }) do before[z] = Nodes(z) end
+        local full1 = ns.SyncBudget().heardFull or 0
+        One(zones[2], A, "o9935301", 4000)
+        assert(Waiting(zones[2], "o9935301") == 1, "A's new spot with his heard reports full: not waiting")
+        assert(Waiting(zones[9], "o9935201") == 0, "A's oldest heard waiting report not pushed out")
+        assert(Heard(A) == 30, "A's heard reports after the new one: " .. Heard(A))
+        local mineHere = 0
+        for _, q in ipairs(ns.db.sync.pending[here] or {}) do if q.by == A then mineHere = mineHere + 1 end end
+        assert(mineHere == 5, ("A's reports in the zone we are in: %d of 5 left - a wanted zone's report pushed out"):format(mineHere))
+        assert(Waiting(zones[9], "o9935202") == 1, "D's waiting report (with A's vote) pushed out")
+        for z, n in pairs(before) do assert(Nodes(z) == n, ("zone %d: %d nodes, before %d - a node was touched"):format(z, Nodes(z), n)) end
+        assert(Nodes(zones[9], "o9935001") == 1 and Nodes(zones[10], "o9935002") == 1, "an own or a confirmed node is gone")
+        assert((ns.SyncBudget().heardFull or 0) - full1 == 1, "the pushed out report not counted")
+        One(zones[9], B, "o9935201", 6000)
+        local p
+        for _, q in ipairs(ns.db.sync.pending[zones[9]] or {}) do if q.id == "o9935201" then p = q end end
+        assert(p and p.rc == 1 and p.by == B, "B's vote on the pushed out report: B's next report of it does not begin anew")
+        note("MEASURE sync3c smoke: three full players confirm in 6/6 orders, 18 yd never, 40 new spots of a full player all waiting, 75 rounds without growth, only the player's oldest heard report pushed out")
+    end)
+    ns.db.sync.pending = saved.pending
+    for _, z in ipairs(zones) do ns.db.nodes[z] = keepNodes[z] end
+    ns.db.nodes[here] = keepHere
     ns.NotifyNodesChanged()
     if not saved.enabled then slash("sync off") end
     advance(700)
