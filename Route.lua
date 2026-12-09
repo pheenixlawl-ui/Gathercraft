@@ -1409,7 +1409,10 @@ local function ClearLine(keepWays, keepRound)
     if not HBDPins then return end
     -- (0.2.8) the overlay line's groups (RouteOverlay.lua) with it: all of them when nothing is kept
     if not keepWays and ns.RouteOverlay then ns.RouteOverlay.ClearAll() end
-    if keepWays then ClearStraight() else ClearHead() end
+    -- ((0.2.8-linie9, Codex' check of linie8) the line drawn anew (keepWays): the overlay's head line stays until DrawHead
+    -- below hands the new one - its step replaces it, the old one shown until then (no frame without a head); where no
+    -- head comes, DrawHead clears it (ClearHead), and DrawLine's ClearAll goes first where the world map has no line
+    if keepWays then ClearStraight(true) else ClearHead() end
     -- (0.2.6-karte3) the round kept - but the path's own drawer had its dots on the world map (Next 10 before, the
     -- stand-ins of the whole round, a target skipped): all off first, the round drawn anew
     local round = ns.RouteRound
@@ -1750,9 +1753,9 @@ function ns.RouteDotsOff(name)
     end
 end
 
-ClearStraight = function()
+ClearStraight = function(keepLine)
     if not HBDPins then return end
-    if ns.RouteOverlay then ns.RouteOverlay.Clear("head") end
+    if ns.RouteOverlay and not keepLine then ns.RouteOverlay.Clear("head") end
     -- (0.2.2 W5) in one call, and only when there are some: each call goes over every pin the map holds
     if headOnMap then HBDPins:RemoveAllWorldMapIcons(HEAD_REF) headOnMap = false end
     for i = 1, headShown do
