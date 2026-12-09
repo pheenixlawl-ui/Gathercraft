@@ -78,17 +78,19 @@ local PENDING_PER_REPORTER = 30  -- one stranger can't fill the list with fake r
 -- zones (the limit only takes the heard reports away from the 100), the evenings are the same; what a listener keeps
 -- grows with it. 30: one whole answer of each player (PENDING_PER_REPORTER) stays for the zone he answered - about
 -- half the waiting reports of a listener before. (one table: the file's main chunk is at Lua's 200 locals)
--- (0.2.8 sync3b; Codex' check of sync3) The limit takes no vote: a first report it turns away is kept as a vote only
--- (PendingCap.Remember, in memory, not saved), and the spot's first waiting report from another player takes it - three
--- players' reports confirm a spot as before sync3, whoever came first (M1). And a zone we asked for stays ours for the
--- whole QUERY_COOLDOWN: PendingCap.asked keeps every zone we asked for or put in a farm run, apart from the questions'
--- pauses (lastQuery), which /gcr sync ask and a question asked again empty (M2).
+-- (0.2.8 sync3b; Codex' check of sync3, M2) A zone we asked for stays ours for the whole QUERY_COOLDOWN: PendingCap.asked
+-- keeps every zone we asked for or put in a farm run, apart from the questions' pauses (lastQuery), which /gcr sync ask
+-- and a question asked again empty.
+-- (0.2.8 sync3c; Codex' checks of sync3 M1 and sync3b) The limit takes no vote: with a player's heard limit full, his new
+-- report pushes out his oldest waiting report of a heard zone and waits as a real one - three players' reports confirm a
+-- spot as before sync3, in any order and around the first report's place (all within MERGE_RADIUS of it). No second
+-- list of votes (sync3b kept the turned away reports apart: Codex found a third vote lost, a spot moved 18 yd, the
+-- newest vote lost at its limit, used ones kept). A report confirmed (a node), our own nodes, his reports in the zones
+-- we want and other players' reports are never pushed out; the other players' votes on the one pushed out go with it.
 local PendingCap = {
     total = 100, -- PENDING_PER_REPORTER_TOTAL, the zones we are in or asked for
     heard = 30,  -- PENDING_HEARD_PER_REPORTER, all the other zones together
     asked = {},  -- mapID -> time() we last asked for it (or put it in a farm run)
-    votes = {},  -- mapID -> the first reports the limit turned away: { id, x, y, reporters, rc }
-    voteN = 0, votesMax = 2000, first = 1, last = 0, order = {}, -- (the votes, oldest first; the oldest go past 2000)
 }
 local ANSWER_COOLDOWN = 300   -- seconds: a zone is answered at most once in this time
 -- (0.2.8 sync1) The send budget. Sven's debug log of 06.12.2026: four players answered zone questions one after
@@ -1330,42 +1332,6 @@ function PendingCap.Wanted(mapID, here, now)
     return mapID == here or now - (PendingCap.asked[mapID] or 0) < QUERY_COOLDOWN
         or now - (lastQuery[mapID] or 0) < QUERY_COOLDOWN or now - (lastQuery["g" .. mapID] or 0) < QUERY_COOLDOWN
 end
--- (sync3b) a first report the limit turned away: its vote (one per player and spot)
-function PendingCap.Remember(mapID, id, x, y, who)
-    local list = PendingCap.votes[mapID] or {}
-    PendingCap.votes[mapID] = list
-    local v = FindNear(list, id, mapID, x, y)
-    if v then
-        if not v.reporters[who] then v.reporters[who], v.rc = true, v.rc + 1 end
-        return
-    end
-    while PendingCap.voteN >= PendingCap.votesMax and PendingCap.first <= PendingCap.last do
-        local old = PendingCap.order[PendingCap.first]
-        PendingCap.order[PendingCap.first], PendingCap.first = nil, PendingCap.first + 1
-        if not old.gone then PendingCap.Drop(old) end
-    end
-    v = { id = id, x = x, y = y, map = mapID, reporters = { [who] = true }, rc = 1 }
-    list[#list + 1] = v
-    PendingCap.voteN, PendingCap.last = PendingCap.voteN + 1, PendingCap.last + 1
-    PendingCap.order[PendingCap.last] = v
-end
-function PendingCap.Drop(v)
-    local list = PendingCap.votes[v.map] or {}
-    for i, q in ipairs(list) do
-        if q == v then table.remove(list, i) break end
-    end
-    if not next(list) then PendingCap.votes[v.map] = nil end
-    v.gone, PendingCap.voteN = true, PendingCap.voteN - 1
-end
--- (sync3b) a spot's first waiting report takes the votes kept for it
-function PendingCap.Take(mapID, p)
-    local v = FindNear(PendingCap.votes[mapID], p.id, mapID, p.x, p.y)
-    if not v then return end
-    PendingCap.Drop(v)
-    for who in pairs(v.reporters) do
-        if not p.reporters[who] then p.reporters[who], p.rc = true, p.rc + 1 end
-    end
-end
 
 local function HandleNode(mapID, entry, who, trusted, dry)
     -- the same entry as before (see above): straight to what it led to
@@ -1427,20 +1393,32 @@ local function HandleNode(mapID, entry, who, trusted, dry)
             local here, now = ns.PlayerMap(), time()
             local heard = not PendingCap.Wanted(mapID, here, now)
             local total, theirs, oldest, oldestMap, oldestIndex = 0, 0, nil, nil, nil
+            local his, hisMap, hisIndex -- (sync3c) his oldest of the same kind (heard or wanted)
             for m, l in pairs(root) do
                 local same = heard ~= PendingCap.Wanted(m, here, now)
                 for i, q in ipairs(l) do
                     total = total + 1
-                    if same and q.by == who then theirs = theirs + 1 end
+                    if same and q.by == who then
+                        theirs = theirs + 1
+                        if not his or (q.first or 0) < (his.first or 0) then his, hisMap, hisIndex = q, m, i end
+                    end
                     if not oldest or (q.first or 0) < (oldest.first or 0) then oldest, oldestMap, oldestIndex = q, m, i end
                 end
             end
             if theirs >= (heard and PendingCap.heard or PendingCap.total) then
-                if heard then
-                    stats.heardFull = stats.heardFull + 1
-                    PendingCap.Remember(mapID, id, x, y, who) -- (sync3b: not kept, but its vote counts)
+                -- the zones we want: no more of his, as before. (sync3c) The heard ones: his oldest heard report goes,
+                -- the new one waits (a vote it would have been for another player's report is counted above, by FindNear)
+                if not (heard and his) then return end
+                table.remove(root[hisMap], hisIndex)
+                ExactGone(hisMap, his)
+                if ns.OnPendingChanged then ns.OnPendingChanged(hisMap, his, "remove") end
+                stats.heardFull = stats.heardFull + 1
+                total = total - 1
+                if oldest == his then
+                    oldest = nil
+                elseif oldestMap == hisMap and oldestIndex > hisIndex then
+                    oldestIndex = oldestIndex - 1
                 end
-                return
             end
             if total >= PENDING_MAX_TOTAL and oldest then
                 table.remove(root[oldestMap], oldestIndex)
@@ -1465,7 +1443,6 @@ local function HandleNode(mapID, entry, who, trusted, dry)
         end
         p = { id = id, type = nodeType, x = x, y = y, item = item, reporters = {}, rc = 0, first = time(), by = who }
         table.insert(list, p)
-        if not dry and not trusted then PendingCap.Take(mapID, p) end -- (sync3b: the votes the limit kept for it)
         -- new zones show single reports as grey pins (Pins.lua); an instant
         -- import (guild, friends) doesn't need one
         if not dry and not trusted and ns.OnPendingChanged then ns.OnPendingChanged(mapID, p, "add") end
@@ -2458,8 +2435,8 @@ ns.SyncBudget = function()
         notStarted = stats.budgetNotStarted, shortened = stats.budgetShortened, waited = stats.budgetWaited,
         -- (0.2.8 sync2) the answer's share to confirm, the questions asked again, the channel answers made smaller for the asker
         confirm = Budget.confirm, askedAgain = stats.askedAgain, sized = stats.answersSized,
-        -- (0.2.8 sync3) the limit per player for heard zones, the new reports it turned away
-        heard = PendingCap.heard, heardFull = stats.heardFull, votes = PendingCap.voteN }
+        -- (0.2.8 sync3) the limit per player for heard zones; (sync3c) the reports that pushed out an older one there
+        heard = PendingCap.heard, heardFull = stats.heardFull }
 end
 -- (/gcr perf on: the event script above, measured while it is on)
 frame:SetScript("OnEvent", Wrap("Sync", frame:GetScript("OnEvent")))
