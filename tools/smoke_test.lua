@@ -36644,7 +36644,9 @@ end)
 -- (0.2.8-linie6) "taint": nothing of the map written by us (tools/taint_trace.lua), Sven's ADDON_ACTION_BLOCKED.
 -- (0.2.8-linie6) "widths": thin, line and thick line - widths, account and thinning at every strength.
 -- (0.2.8-linie9) "views": the changes of the view at their real price - Sven's "view 11.861 ms" with 800 pieces.
-for _, part in ipairs({ "level", "scan", "prio", "copy", "groups", "ways", "zoom", "time", "route", "status", "widths", "taint", "views" }) do
+-- (0.2.8-linie10) "redraw": Route.lua's whole redraw (map opened, closed, the minimap's zoom) - every whole frame by the
+-- clock, with the minimap's line and a preview of 800 places (Codex' M1 of linie9).
+for _, part in ipairs({ "level", "scan", "prio", "copy", "groups", "ways", "zoom", "time", "route", "status", "widths", "taint", "views", "redraw" }) do
     step("Overlay line 0.2.8: " .. part, function()
         assert(loadfile(ROOT .. "/tools/overlay_test.lua"))()(part, { ns = ns, methods = methods, newObject = newObject, slash = slash,
             log = log, fire = fire, advance = advance, note = note, root = ROOT })
