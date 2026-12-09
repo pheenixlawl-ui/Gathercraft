@@ -6813,7 +6813,7 @@ step("Skill plan 2.0: texts in every language, the release 0.2.0 - its what's ne
     -- which stays for players who skip a version. The changelog holds the
     -- current version only: the 0.2.0 section is in the history (tag v0.2.0).
     -- the changelog is the next release's, 0.2.8's (0.2.7's is in the history, tag v0.2.7); the TOC says the build's version
-    assert(version == "0.2.8-ahscan2", "TOC version: " .. tostring(version))
+    assert(version == "0.2.8-ahscan3", "TOC version: " .. tostring(version))
     version = "0.2.0"
     -- the two files of building block 2 load last: they read the data files only after login
     assert(toc:gsub("\r", ""):match("\nStarter%.lua\nSpawnCounts%.lua\nItemTooltip%.lua\n?$"), "the TOC does not end with Starter.lua, SpawnCounts.lua, ItemTooltip.lua")
@@ -21393,7 +21393,7 @@ step("What's new: 0.2.7 after an update, in this language and all translations; 
     -- the release 0.2.7 (Sven, 04.12.2026: without the overlay line; the texts of the release preparation of
     -- 04.12.2026, both candidates for Fixed under Changed); a 0.2.8 test build: the TOC says its mark (own step), the
     -- window checked is 0.2.7's
-    assert(version == "0.2.8-ahscan2", "TOC version: " .. tostring(version))
+    assert(version == "0.2.8-ahscan3", "TOC version: " .. tostring(version))
     version = "0.2.7"
     assert(toc:match("## Interface: (%d+)") == "16001", "TOC interface changed")
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
@@ -21634,7 +21634,7 @@ step("What's new: 0.2.8 prepared - once after 0.2.7 or older, not after a test b
         end
         note("what's new 0.2.8", win.body:GetText())
         -- after a test build of 0.2.8: not at all, and the release is remembered
-        for _, before in ipairs({ "0.2.8-ahscan2", "0.2.8-ahscan1", "0.2.8-a1", "0.2.8-linie7", "0.2.8-linie6", "0.2.8-geteilt5", "0.2.8-perf3", "0.2.8-sync1", "0.2.8" }) do
+        for _, before in ipairs({ "0.2.8-ahscan3", "0.2.8-ahscan2", "0.2.8-ahscan1", "0.2.8-a1", "0.2.8-linie7", "0.2.8-linie6", "0.2.8-geteilt5", "0.2.8-perf3", "0.2.8-sync1", "0.2.8" }) do
             win:Hide()
             ns.db.lastVersion = before
             ns.WelcomeOnLogin()
@@ -26691,8 +26691,8 @@ step("Auction house 0.2.8-ahscan1: a scan that started by itself says when closi
         Old()
         Open()
         mark = #log
-        clock = clock + 300
-        advance(301)
+        for _ = 1, 10 do clock = clock + 30 advance(30) end -- (0.2.8-ahscan3: the five minutes are time, not calls)
+        advance(1)
         assert(#Said(mark) == 11 and Said(mark)[10]:find(ns.L["The auction house didn't answer. Try again later."], 1, true), "five minutes without an answer: " .. #Said(mark) .. " lines")
         assert(p.lastTry.result == "timeout" and p.lastTry.wait == 300, "no answer: noted as " .. tostring(p.lastTry.result) .. ", waited " .. tostring(p.lastTry.wait))
         -- ... the answer comes after all, 330 seconds after the start: it is read, and the wait noted is the
@@ -26876,6 +26876,308 @@ step("Auction house 0.2.8-ahscan2: a scan waits for the server's list as long as
         end
         assert(LOCALE == "enUS" or ns.L[K_WAIT] ~= K_WAIT, "English text in " .. LOCALE)
     end)
+    fire("AUCTION_HOUSE_CLOSED") advance(1)
+    AHX.ReplicateItems, AHX.GetNumReplicateItems, AHX.GetReplicateItemInfo = keep.rep, keep.num, keep.info
+    ns.db.autoScanOff, ns.db.debug = keep.off, keep.debug
+    p.lastScanStart, p.scanned, p.items, p.qty, p.seen, p.meta, p.history, p.lastTry = keep.last, keep.scanned, keep.items, keep.qty, keep.seen, keep.meta, keep.history, keep.try
+    assert(ok, err)
+end)
+-- (0.2.8-ahscan3; Codex on ahscan1+2, 09.12.2026, M1) A price of an older price list has no time of its own: its
+-- time is that of the full scan it came from (PriceAge). The half-read list looked at the price's own time only,
+-- so a price of ten minutes ago was "old" and overwritten: 7 copper became 100.
+step("Auction house 0.2.8-ahscan3: a half-read list replaces a price only when it is known to be old - a price without a time of its own has the full scan's, one without any time stays", function()
+    local AHX = C_AuctionHouse
+    ns.GetPrice(2447)
+    local p = ns.db.prices[next(ns.db.prices)]
+    local keep = { rep = AHX.ReplicateItems, num = AHX.GetNumReplicateItems, info = AHX.GetReplicateItemInfo, off = ns.db.autoScanOff,
+        last = p.lastScanStart, scanned = p.scanned, items = p.items, qty = p.qty, seen = p.seen, meta = p.meta, try = p.lastTry,
+        debug = ns.db.debug, after = C_Timer.After, clock = debugprofilestop, history = {} }
+    for id, text in pairs(p.history) do keep.history[id] = text end
+    local N = 4000
+    local ms, pending = 0, {}
+    local function Pump(n)
+        for _ = 1, n do
+            local fn = table.remove(pending, 1)
+            if not fn then return end
+            fn()
+        end
+    end
+    -- the window closes with exactly 2,000 of 4,000 auctions read (steps of 50: a millisecond an auction)
+    local function HalfScan(setup)
+        p.items, p.qty, p.seen, p.meta = {}, {}, {}, {}
+        setup()
+        local scanned = p.scanned
+        p.lastScanStart = 0
+        fire("AUCTION_HOUSE_SHOW") advance(1)
+        fire("REPLICATE_ITEM_LIST_UPDATE")
+        Pump(39)
+        fire("AUCTION_HOUSE_CLOSED")
+        Pump(1000)
+        advance(1)
+        assert(p.lastTry.result == "partial" and p.lastTry.index == 2000, ("test setup: the scan closed at half is noted as %s, %s read"):format(tostring(p.lastTry.result), tostring(p.lastTry.index)))
+        assert(p.scanned == scanned, "a half-read list changed the time of the full scan")
+    end
+    local ok, err = pcall(function()
+        AHX.ReplicateItems = function() end
+        AHX.GetNumReplicateItems = function() return N end
+        AHX.GetReplicateItemInfo = function(i)
+            if i < 0 or i >= N then return nil end
+            ms = ms + 1
+            local count = i % 5 + 1
+            return "Item", 1, count, 1, true, 1, 0, 0, 0, 100 * count, 0, false, nil, "Seller", nil, 0, ({ 2447, 765, 2449, 2770 })[i % 4 + 1], true
+        end
+        debugprofilestop = function() return ms end
+        C_Timer.After = function(s, fn) if s == 0 then pending[#pending + 1] = fn else keep.after(s, fn) end end
+        AuctionHouseFrame = AuctionHouseFrame or CreateFrame("Frame", "AuctionHouseFrame", UIParent)
+        ns.db.autoScanOff, ns.db.debug = nil, nil
+        fire("AUCTION_HOUSE_CLOSED") advance(1)
+
+        -- 1. Codex' case: the full scan was ten minutes ago, the price has no time of its own - it is fresh
+        HalfScan(function()
+            p.scanned = time() - 600
+            p.items[2447] = 7                                        -- no time of its own: ten minutes old
+            p.items[765], p.seen[765] = 7, time() - 7 * 3600         -- its own time says: old
+            p.items[2770], p.seen[2770] = 7, time() - 600            -- its own time says: fresh
+        end)                                                         -- (2449: no price yet)
+        assert(p.items[2447] == 7, "a price of the full scan ten minutes ago was replaced by the half-read list: " .. tostring(p.items[2447]))
+        assert(p.seen[2447] == nil, "the price that stayed got a time: " .. tostring(p.seen[2447]))
+        assert(p.items[765] == 100, "a price whose own time is seven hours old stayed: " .. tostring(p.items[765]))
+        assert(p.items[2770] == 7, "a price whose own time is ten minutes old was replaced: " .. tostring(p.items[2770]))
+        assert(p.items[2449] == 100 and p.seen[2449] and time() - p.seen[2449] <= 2, "an item without a price got none from the half-read list: " .. tostring(p.items[2449]))
+        assert(p.lastTry.items == 2, "prices used from the half-read list: " .. tostring(p.lastTry.items) .. " (two: the old one and the new one)")
+
+        -- 2. the full scan is seven hours old: the price without a time of its own is old, and replaced
+        HalfScan(function()
+            p.scanned = time() - 7 * 3600
+            p.items[2447] = 7
+            p.items[765], p.seen[765] = 7, time() - 600
+        end)
+        assert(p.items[2447] == 100, "a price of the full scan seven hours ago stayed: " .. tostring(p.items[2447]))
+        assert(p.items[765] == 7, "a fresh price of its own time was replaced beside an old full scan: " .. tostring(p.items[765]))
+
+        -- 3. no time at all (no full scan known, none of its own): how old it is nobody knows - it is not
+        -- called old, and stays
+        HalfScan(function()
+            p.scanned = 0
+            p.items[2447] = 7
+        end)
+        assert(p.items[2447] == 7, "a price without any time was replaced by the half-read list: " .. tostring(p.items[2447]))
+        HalfScan(function()
+            p.scanned = nil
+            p.items[2447] = 7
+        end)
+        assert(p.items[2447] == 7, "a price without any time (no full scan at all) was replaced: " .. tostring(p.items[2447]))
+    end)
+    C_Timer.After, debugprofilestop = keep.after, keep.clock
+    fire("AUCTION_HOUSE_CLOSED") advance(1)
+    AHX.ReplicateItems, AHX.GetNumReplicateItems, AHX.GetReplicateItemInfo = keep.rep, keep.num, keep.info
+    ns.db.autoScanOff, ns.db.debug = keep.off, keep.debug
+    p.lastScanStart, p.scanned, p.items, p.qty, p.seen, p.meta, p.history, p.lastTry = keep.last, keep.scanned, keep.items, keep.qty, keep.seen, keep.meta, keep.history, keep.try
+    assert(ok, err)
+end)
+-- (Codex, M3) The five minutes were counted in calls of the timer, 30 seconds each: when the game delivered the
+-- first call 310 seconds late, the scan went on waiting and ended after 580.7 seconds. The time since the start
+-- is what counts.
+step("Auction house 0.2.8-ahscan3: the five minutes of waiting are measured from the scan's start - a timer that comes late does not make them longer", function()
+    local K_WAIT = "Waiting for the auction house server... keep it open."
+    local K_NONE = "The auction house didn't answer. Try again later."
+    local AHX = C_AuctionHouse
+    ns.GetPrice(2447)
+    local p = ns.db.prices[next(ns.db.prices)]
+    local keep = { rep = AHX.ReplicateItems, off = ns.db.autoScanOff, last = p.lastScanStart, try = p.lastTry, debug = ns.db.debug, after = C_Timer.After }
+    local function Said(mark)
+        local out = {}
+        for i = mark + 1, #log do if type(log[i]) == "string" and log[i]:find("^PRINT") then out[#out + 1] = log[i] end end
+        return out
+    end
+    local function Count(lines, text)
+        local n = 0
+        for _, l in ipairs(lines) do if l:find(text, 1, true) then n = n + 1 end end
+        return n
+    end
+    local function Label() local b = _G.GathercraftScanButton return b and b:GetText() end
+    -- the first timer of 30 seconds after the window opened comes after `late` seconds instead
+    local function OpenLate(late)
+        local first = true
+        p.lastScanStart = 0
+        fire("AUCTION_HOUSE_SHOW")
+        C_Timer.After = function(s, fn)
+            if s == 30 and first then
+                first = false
+                return keep.after(late, fn)
+            end
+            return keep.after(s, fn)
+        end
+        advance(1)
+        assert(not first, "test setup: the scan asked for no timer of 30 seconds")
+    end
+    local ok, err = pcall(function()
+        AHX.ReplicateItems = function() end
+        AuctionHouseFrame = AuctionHouseFrame or CreateFrame("Frame", "AuctionHouseFrame", UIParent)
+        ns.db.autoScanOff, ns.db.debug = nil, nil
+        fire("AUCTION_HOUSE_CLOSED") advance(1)
+        advance(140)
+
+        -- 1. Codex' case: the first call comes after 310 seconds - the five minutes are over, the scan ends there
+        local mark = #log
+        OpenLate(310)
+        advance(308)
+        assert(#Said(mark) == 0 and p.lastTry.result == "running", "test setup: before the late timer " .. #Said(mark) .. " lines, " .. tostring(p.lastTry.result))
+        advance(3)
+        local said = Said(mark)
+        assert(p.lastTry.result == "timeout", "the timer came after 310 seconds, and the scan is noted as " .. tostring(p.lastTry.result))
+        assert(Count(said, ns.L[K_NONE]) == 1 and Count(said, ns.L[K_WAIT]) == 0 and #said == 2,
+            ("the timer came after 310 seconds: %d lines, %s"):format(#said, tostring(said[1])))
+        assert(Label() ~= ns.L["Scanning..."], "the timer came after 310 seconds, and the tab still says scanning")
+        assert(p.lastTry.wait >= 309 and p.lastTry.wait <= 312, "waited, as noted: " .. tostring(p.lastTry.wait))
+        advance(300)
+        assert(#Said(mark) == 2, "a line after the scan had ended: " .. tostring(Said(mark)[3]))
+        fire("AUCTION_HOUSE_CLOSED") advance(1)
+
+        -- 2. the first call comes 15 seconds late (after 45): the end is at 300 seconds all the same, not at 315
+        mark = #log
+        OpenLate(45)
+        advance(296)
+        assert(p.lastTry.result == "running" and Label() == ns.L["Scanning..."], "three seconds before the five minutes: " .. tostring(p.lastTry.result))
+        advance(5)
+        said = Said(mark)
+        assert(p.lastTry.result == "timeout" and Count(said, ns.L[K_NONE]) == 1, "a timer 15 seconds late: after 302 seconds the scan is noted as " .. tostring(p.lastTry.result))
+        assert(p.lastTry.wait >= 299 and p.lastTry.wait <= 302, "a timer 15 seconds late: waited, as noted, " .. tostring(p.lastTry.wait))
+        assert(Count(said, ns.L[K_WAIT]) == 9, "a timer 15 seconds late: " .. Count(said, ns.L[K_WAIT]) .. " lines that it waits (nine: at 45, 75, ... 285)")
+        fire("AUCTION_HOUSE_CLOSED") advance(1)
+    end)
+    C_Timer.After = keep.after
+    fire("AUCTION_HOUSE_CLOSED") advance(1)
+    AHX.ReplicateItems = keep.rep
+    ns.db.autoScanOff, ns.db.debug = keep.off, keep.debug
+    p.lastScanStart, p.lastTry = keep.last, keep.try
+    assert(ok, err)
+end)
+-- (Codex, M2) GetNumReplicateItems raised an error once: the scan stood in "reading" without a number of auctions,
+-- its timer had nothing to do any more, closing the window raised an error of its own, and "Scanning..." stayed
+-- until /reload. An error on any way of the scan ends it: said in chat, noted, and the next scan can start.
+step("Auction house 0.2.8-ahscan3: an error in the scan - asking for the number of auctions, reading, working out the prices, putting them in place - ends it with a line, and the next scan runs", function()
+    local K_FAIL = "Scan failed: "
+    local AHX = C_AuctionHouse
+    ns.GetPrice(2447)
+    local p = ns.db.prices[next(ns.db.prices)]
+    local keep = { rep = AHX.ReplicateItems, num = AHX.GetNumReplicateItems, info = AHX.GetReplicateItemInfo, off = ns.db.autoScanOff,
+        last = p.lastScanStart, scanned = p.scanned, items = p.items, qty = p.qty, seen = p.seen, meta = p.meta, try = p.lastTry,
+        debug = ns.db.debug, note = ns.NoteReagentName, instant = C_Item.GetItemInfoInstant, dbg = ns.Debug, history = {} }
+    for id, text in pairs(p.history) do keep.history[id] = text end
+    local function Said(mark)
+        local out = {}
+        for i = mark + 1, #log do if type(log[i]) == "string" and log[i]:find("^PRINT") then out[#out + 1] = log[i] end end
+        return out
+    end
+    local function Count(lines, text)
+        local n = 0
+        for _, l in ipairs(lines) do if l:find(text, 1, true) then n = n + 1 end end
+        return n
+    end
+    local function Label() local b = _G.GathercraftScanButton return b and b:GetText() end
+    local N = 400
+    local function Open() p.lastScanStart = 0 fire("AUCTION_HOUSE_SHOW") advance(1) end
+    local reported = #errors
+    -- what the scan raised and the game would show (the mock collects it): taken out, and counted
+    local function Raised()
+        local n = 0
+        while #errors > reported do
+            local e = table.remove(errors)
+            assert(tostring(e):find("Gathercraft scan: ", 1, true), "an error that is not the scan's own: " .. tostring(e))
+            n = n + 1
+        end
+        return n
+    end
+    -- after `what` went wrong: the scan is over (said once, noted, the tab free), closing raises nothing, and
+    -- a scan after the 15 minutes runs to its end
+    local function Over(what, mark, shown)
+        advance(2)
+        local said = Said(mark)
+        assert(Count(said, ns.L[K_FAIL]) == 1, ("%s: \"%s\" is said %d times, %d lines"):format(what, ns.L[K_FAIL], Count(said, ns.L[K_FAIL]), #said))
+        assert(p.lastTry.result == "error", what .. ": the scan is noted as " .. tostring(p.lastTry.result))
+        assert(Label() ~= ns.L["Scanning..."] and not tostring(Label()):find("%d%%"), what .. ": the tab says " .. tostring(Label()))
+        local n = Raised()
+        assert(n == shown, ("%s: %d errors shown, %d expected"):format(what, n, shown))
+        fire("AUCTION_HOUSE_CLOSED") advance(1)
+        assert(#errors == reported, what .. ": closing the window raised " .. tostring(errors[#errors]))
+        AHX.GetNumReplicateItems = function() return N end
+        ns.NoteReagentName, C_Item.GetItemInfoInstant, ns.Debug = keep.note, keep.instant, keep.dbg
+        advance(905)
+        p.scanned = 0
+        mark = #log
+        Open()
+        assert(Label() == ns.L["Scanning..."], what .. ": the scan after it did not start, the tab says " .. tostring(Label()))
+        fire("REPLICATE_ITEM_LIST_UPDATE") advance(2)
+        assert(p.scanned > 0 and p.lastTry.result == "ok" and #errors == reported, what .. ": the scan after it is noted as " .. tostring(p.lastTry.result))
+        assert(Count(Said(mark), (ns.L["Auction house scanned: %d auctions, prices for %d items."]):format(N, 4)) == 1, what .. ": the scan after it did not say its result")
+        fire("AUCTION_HOUSE_CLOSED") advance(1)
+    end
+    local ok, err = pcall(function()
+        AHX.ReplicateItems = function() end
+        AHX.GetNumReplicateItems = function() return N end
+        AHX.GetReplicateItemInfo = function(i)
+            if i < 0 or i >= N then return nil end
+            return "Item", 1, i % 5 + 1, 1, true, 1, 0, 0, 0, (100 + i % 7) * (i % 5 + 1), 0, false, nil, "Seller", nil, 0, ({ 2447, 765, 2449, 2770 })[i % 4 + 1], true
+        end
+        AuctionHouseFrame = AuctionHouseFrame or CreateFrame("Frame", "AuctionHouseFrame", UIParent)
+        ns.db.autoScanOff, ns.db.debug = nil, nil
+        fire("AUCTION_HOUSE_CLOSED") advance(1)
+        advance(140)
+
+        -- 1. Codex' case: the game raises an error when asked for the number of auctions (the game's error, not
+        -- ours: said, not raised again)
+        Open()
+        local mark = #log
+        AHX.GetNumReplicateItems = function() error("no list") end
+        fire("REPLICATE_ITEM_LIST_UPDATE")
+        Over("the number of auctions raised an error", mark, 0)
+
+        -- ... or gives something that is no number of auctions
+        for _, odd in ipairs({ "many", -1, 0 / 0, false }) do
+            Open()
+            mark = #log
+            AHX.GetNumReplicateItems = function() return odd end
+            fire("REPLICATE_ITEM_LIST_UPDATE")
+            Over("the number of auctions was " .. tostring(odd), mark, 0)
+        end
+
+        -- 2. an error of ours while the list is read
+        Open()
+        mark = #log
+        ns.NoteReagentName = function() error("read broke") end
+        fire("REPLICATE_ITEM_LIST_UPDATE")
+        Over("an error while reading", mark, 1)
+
+        -- 3. ... while the prices are worked out
+        Open()
+        mark = #log
+        C_Item.GetItemInfoInstant = function() error("price broke") end
+        fire("REPLICATE_ITEM_LIST_UPDATE")
+        Over("an error while the prices were worked out", mark, 1)
+
+        -- 4. ... while they are put in place (the scan stood in "pricing" for good: closing does not end that)
+        Open()
+        mark = #log
+        ns.Debug = function(text, ...)
+            if tostring(text):find("^SCAN read ") then error("place broke") end
+            return keep.dbg(text, ...)
+        end
+        fire("REPLICATE_ITEM_LIST_UPDATE")
+        Over("an error while the prices were put in place", mark, 1)
+
+        -- 5. the answer after the five minutes, and the number of auctions raises an error: no late answer
+        -- is waited for after that
+        Open()
+        advance(305)
+        assert(p.lastTry.result == "timeout", "test setup: five minutes without an answer are noted as " .. tostring(p.lastTry.result))
+        mark = #log
+        AHX.GetNumReplicateItems = function() error("no list") end
+        fire("REPLICATE_ITEM_LIST_UPDATE")
+        Over("the late answer's number of auctions raised an error", mark, 0)
+    end)
+    Raised()
+    ns.NoteReagentName, C_Item.GetItemInfoInstant, ns.Debug = keep.note, keep.instant, keep.dbg
     fire("AUCTION_HOUSE_CLOSED") advance(1)
     AHX.ReplicateItems, AHX.GetNumReplicateItems, AHX.GetReplicateItemInfo = keep.rep, keep.num, keep.info
     ns.db.autoScanOff, ns.db.debug = keep.off, keep.debug
@@ -30705,7 +31007,7 @@ step("Farm for plan: every text in nine languages with the same placeholders, th
     -- The order's part 6; concept test 10 (long names in all 11 language
     -- codes). Since the release 0.2.0 the changelog and "What's new" name it.
     local toc = assert(io.open(ROOT .. "/Gathercraft.toc")):read("*a")
-    assert(toc:match("## Version: ([%w%.%-]+)") == "0.2.8-ahscan2", "TOC version: " .. tostring(toc:match("## Version: ([%w%.%-]+)"))) -- (0.2.2, 0.2.3, 0.2.4)
+    assert(toc:match("## Version: ([%w%.%-]+)") == "0.2.8-ahscan3", "TOC version: " .. tostring(toc:match("## Version: ([%w%.%-]+)"))) -- (0.2.2, 0.2.3, 0.2.4)
     local function Read(name) return assert(io.open(ROOT .. "/" .. name)):read("*a") end
     local farm = Read("PlanFarm.lua")
     -- ---- the texts: every L["..."] of PlanFarm.lua, the reasons it looks up, and the three in Route.lua and UI.lua
@@ -33592,7 +33894,7 @@ end)
 step("Version 0.2.1: the TOC says it, /gcr shows it, the What's new window of 0.2.1 once after an older version and not after its own test builds - 0.2.0, 0.2.1-a1 or 0.1.23 (0.2.1)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- the TOC says the build's version (own step); the window checked is 0.2.1's
-    assert(version == "0.2.8-ahscan2", "TOC version: " .. tostring(version))
+    assert(version == "0.2.8-ahscan3", "TOC version: " .. tostring(version))
     version = "0.2.1"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.1, none for the test build
@@ -34965,7 +35267,7 @@ end)
 step("Version 0.2.2: the TOC says it, /gcr shows it, the What's new window of 0.2.2 once after an older version and not after its own test builds - 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.2)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.8 test build: the TOC says its mark (own step); the window checked is 0.2.2's
-    assert(version == "0.2.8-ahscan2", "TOC version: " .. tostring(version))
+    assert(version == "0.2.8-ahscan3", "TOC version: " .. tostring(version))
     version = "0.2.2"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.2, none for a test build
@@ -35012,7 +35314,7 @@ end)
 step("Version 0.2.3: the TOC says it, /gcr shows it, the What's new window of 0.2.3 once after an older version and not after its own test builds - 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.3)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.8 test build: the TOC says its mark (own step); the window checked is 0.2.3's
-    assert(version == "0.2.8-ahscan2", "TOC version: " .. tostring(version))
+    assert(version == "0.2.8-ahscan3", "TOC version: " .. tostring(version))
     version = "0.2.3"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.3, none for a test build; 0.2.2's stays
@@ -35086,7 +35388,7 @@ end)
 step("Version 0.2.4: the TOC says it, /gcr shows it, the What's new window of 0.2.4 once after an older version and not after its own test builds - 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.4)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.8 test build: the TOC says its mark (own step); the window checked is 0.2.4's
-    assert(version == "0.2.8-ahscan2", "TOC version: " .. tostring(version))
+    assert(version == "0.2.8-ahscan3", "TOC version: " .. tostring(version))
     version = "0.2.4"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.4, none for a test build; 0.2.3's and 0.2.2's stay
@@ -35198,7 +35500,7 @@ end)
 step("Version 0.2.6: the TOC says it, /gcr shows it, the What's new window of 0.2.6 once after an older version and not after its own test builds - 0.2.6-m7, 0.2.6-grenzen2, 0.2.6-grenzen1, 0.2.6-kanal2, 0.2.6-m6, 0.2.6-m5, 0.2.6-kanal1, 0.2.6-m4c, 0.2.6-m4b, 0.2.6-m4, 0.2.6-syncfix1, 0.2.6-syncdiag, 0.2.6-t2e, 0.2.6-t2d, 0.2.6-t2c, 0.2.6-karte1, 0.2.6-m3, 0.2.6-t2b, 0.2.6-m2, 0.2.6-t2a, 0.2.6-luft2, 0.2.6-m1c, 0.2.6-terrain2, 0.2.6-m1b, 0.2.6-m1, 0.2.6-luft1, 0.2.6-terrain1, 0.2.6-pins6, 0.2.6-pins5, 0.2.6-pins4, 0.2.6-pins3, 0.2.6-pins2, 0.2.6-pins1, 0.2.6-s4a4-4, 0.2.6-s4a4-3, 0.2.6-s4a4-2, 0.2.6-a1, 0.2.5-a10, 0.2.5-a9, 0.2.5-a8, 0.2.5-a7, 0.2.5-a6, 0.2.5-a5, 0.2.5-a4, 0.2.5-a3, 0.2.5-a2, 0.2.5-a1, 0.2.4, 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0, 0.1.23", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.8 test build: the TOC says its mark (own step); the window checked is 0.2.6's
-    assert(version == "0.2.8-ahscan2", "TOC version: " .. tostring(version))
+    assert(version == "0.2.8-ahscan3", "TOC version: " .. tostring(version))
     version = "0.2.6"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.6, none for 0.2.5 (never released) or a test build; 0.2.4's, 0.2.3's and 0.2.2's stay
@@ -35258,7 +35560,7 @@ end)
 step("Version 0.2.7: the TOC says it, /gcr shows it, the What's new window of 0.2.7 once after an older version and not after its own test builds - 0.2.7-questie3, 0.2.7-questie2, 0.2.7-a3, 0.2.7-a2, 0.2.7-wege2, 0.2.7-wege1, 0.2.7-questie1, 0.2.7-teilen9, 0.2.7-teilen8, 0.2.7-teilen7, 0.2.7-teilen6, 0.2.7-a1, 0.2.6, 0.2.6-m7, 0.2.6-m6, 0.2.5-a10, 0.2.4 or 0.2.3 (release 0.2.7)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.8 test build: the TOC says its mark (own step); the window checked is 0.2.7's
-    assert(version == "0.2.8-ahscan2", "TOC version: " .. tostring(version))
+    assert(version == "0.2.8-ahscan3", "TOC version: " .. tostring(version))
     version = "0.2.7"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.7, none for a test build; 0.2.6's, 0.2.4's, 0.2.3's and 0.2.2's stay
@@ -35308,14 +35610,14 @@ end)
 -- its time); 0.2.8-a1 for dev-0.2.8 with both merged. No What's new window for them. (08.12.2026) The changelog and
 -- the What's new entry of 0.2.8 are prepared; the window shows when the TOC says 0.2.8 (own step).
 -- 0.2.8-ahscan1 for dev-0.2.8-ahscan: the auction house scan says when closing the window ends it; 0.2.8-ahscan2:
--- it waits for the server's list as long as the window is open.
-step("Version 0.2.8-ahscan2: the TOC says it, /gcr shows it, no What's new window after 0.2.8-ahscan1, 0.2.8-a1, 0.2.8-geteilt5, 0.2.8-perf3, 0.2.8-perf2, 0.2.8-perf1, 0.2.8-geteilt4, 0.2.8-geteilt3, 0.2.8-geteilt2, 0.2.8-geteilt1, 0.2.7, 0.2.7-questie3, 0.2.7-a3, 0.2.7-a1, 0.2.6, 0.2.4 or 0.2.3 (0.2.8: shared ways and the re-plan's measuring merged)", function()
+-- it waits for the server's list as long as the window is open; 0.2.8-ahscan3: Codex' three findings on the two.
+step("Version 0.2.8-ahscan3: the TOC says it, /gcr shows it, no What's new window after 0.2.8-ahscan2, 0.2.8-ahscan1, 0.2.8-a1, 0.2.8-geteilt5, 0.2.8-perf3, 0.2.8-perf2, 0.2.8-perf1, 0.2.8-geteilt4, 0.2.8-geteilt3, 0.2.8-geteilt2, 0.2.8-geteilt1, 0.2.7, 0.2.7-questie3, 0.2.7-a3, 0.2.7-a1, 0.2.6, 0.2.4 or 0.2.3 (0.2.8: shared ways and the re-plan's measuring merged)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
-    assert(version == "0.2.8-ahscan2", "TOC version: " .. tostring(version))
+    assert(version == "0.2.8-ahscan3", "TOC version: " .. tostring(version))
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has no entry for it nor for another test build; 0.2.8's is prepared (own step), 0.2.7's stays
     local welcome = Read("Welcome.lua")
-    for _, mark in ipairs({ "0.2.8-ahscan2", "0.2.8-ahscan1", "0.2.8-a1", "0.2.8-perf3", "0.2.8-perf2", "0.2.8-perf1", "0.2.8-geteilt5", "0.2.8-geteilt4", "0.2.8-geteilt3", "0.2.8-geteilt2", "0.2.8-geteilt1", "0.2.8-linie7", "0.2.8-linie6" }) do
+    for _, mark in ipairs({ "0.2.8-ahscan3", "0.2.8-ahscan2", "0.2.8-ahscan1", "0.2.8-a1", "0.2.8-perf3", "0.2.8-perf2", "0.2.8-perf1", "0.2.8-geteilt5", "0.2.8-geteilt4", "0.2.8-geteilt3", "0.2.8-geteilt2", "0.2.8-geteilt1", "0.2.8-linie7", "0.2.8-linie6" }) do
         assert(not welcome:find('["' .. mark .. '"]', 1, true), "Welcome.lua has a What's new entry for " .. mark)
     end
     assert(welcome:find('["0.2.7"]', 1, true), "the What's new of 0.2.7 is gone")
@@ -35330,14 +35632,14 @@ step("Version 0.2.8-ahscan2: the TOC says it, /gcr shows it, no What's new windo
     local ok, err = pcall(function()
         C_AddOns.GetAddOnMetadata = function(_, field) if field == "Version" then return version end end
         ns.freshInstall = false
-        for _, before in ipairs({ "0.2.8-ahscan1", "0.2.8-a1", "0.2.8-geteilt5", "0.2.8-perf3", "0.2.8-perf2", "0.2.8-perf1", "0.2.8-geteilt4", "0.2.8-geteilt3", "0.2.8-geteilt2", "0.2.8-geteilt1", "0.2.7", "0.2.7-questie3", "0.2.7-a3", "0.2.7-a1", "0.2.6", "0.2.4", "0.2.3" }) do
+        for _, before in ipairs({ "0.2.8-ahscan2", "0.2.8-ahscan1", "0.2.8-a1", "0.2.8-geteilt5", "0.2.8-perf3", "0.2.8-perf2", "0.2.8-perf1", "0.2.8-geteilt4", "0.2.8-geteilt3", "0.2.8-geteilt2", "0.2.8-geteilt1", "0.2.7", "0.2.7-questie3", "0.2.7-a3", "0.2.7-a1", "0.2.6", "0.2.4", "0.2.3" }) do
             local win = _G.GathercraftWhatsNew
             if win then win:Hide() end
             ns.db.lastVersion = before
             ns.WelcomeOnLogin()
             win = _G.GathercraftWhatsNew
             assert(not (win and win:IsShown()), "a What's new window after " .. before)
-            assert(ns.db.lastVersion == "0.2.8-ahscan2", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
+            assert(ns.db.lastVersion == "0.2.8-ahscan3", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
         end
     end)
     local win = _G.GathercraftWhatsNew
