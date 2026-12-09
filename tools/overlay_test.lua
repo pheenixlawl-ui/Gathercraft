@@ -129,14 +129,16 @@ return function(part, H)
     -- ((0.2.8-linie8, Codex' R7-M1 of linie7) the test's clock only goes forward, over all parts: each part begins after
     -- the last one ended (before, each began at 7,000,000 again - a time the overlay kept from a part before lay ahead)
     local env = { T = math.max(7000000, (rawget(_G, "GC_OV_T_LAST") or 0) + 1), clk = 0, fake = true, open = true, map = 1400, W = 5000, Hh = 3333, scale = 1, ui = 1, physH = 768,
-        maxZoom = 1, minZoom = 1, cost = { line = 0, hide = 0, level = 0, copy = 0, tick = 0, width = 0, head = nil, profile = nil }, calls = 0, frameSums = {} }
+        maxZoom = 1, minZoom = 1, cost = { line = 0, hide = 0, level = 0, copy = 0, tick = 0, width = 0, head = nil, profile = nil,
+            layout = 0, clean = 0, vhide = 0, point = 0 }, calls = 0, frameSums = {} }
     _G.GC_OV_ENV = env
     local W = WorldMapFrame
     local FIELDS = { "GetCanvas", "GetCanvasScale", "GetMapID", "GetPinFrameLevelsManager", "pinPools", "AcquirePin", "ReapplyPinFrameLevels",
         "OnMapChanged", "OnCanvasScaleChanged", "OnCanvasSizeChanged", "ScrollContainer", "IsShown", "RemovePin" }
     local keep = { fields = {}, getTime = GetTime, dps = debugprofilestop, phys = GetPhysicalScreenSize, line = methods.CreateLine,
         color = methods.SetColorTexture, all = methods.SetAllPoints, wheel = methods.EnableMouseWheel, setLevel = methods.SetFrameLevel,
-        off = ns.db.routeOverlayOff, redraw = ns.RedrawRouteLine }
+        off = ns.db.routeOverlayOff, redraw = ns.RedrawRouteLine, getLevel = methods.GetFrameLevel, show = methods.Show, hide = methods.Hide,
+        clear = methods.ClearAllPoints }
     for _, k in ipairs(FIELDS) do keep.fields[k] = rawget(W, k) end
     local function Spend(ms) if env.fake then env.clk = env.clk + ms end end
     -- the real clock: QueryPerformanceCounter where the runner has it (os.clock is 1 ms on Windows)
@@ -170,11 +172,80 @@ return function(part, H)
     -- (a line made in an earlier part is used again by the overlay: its calls go to the part now - GC_OV_CALL/HIDE)
     GC_OV_CALL = Call
     GC_OV_HIDE = function() Spend(env.cost.hide) end
+    -- ((0.2.8-linie9, Sven's play test of linie8: "view 11.861 ms" with 800 pieces) the game's work for what is to be seen:
+    -- a piece of line is laid out when it is in sight - at once when its anchors or width change while it is
+    -- (env.cost.layout, once a frame), else when it comes into sight (a frame shown over it: env.cost.layout for a piece
+    -- changed while out of sight, env.cost.clean for one that was not); a frame hidden takes each piece in sight under it
+    -- from the screen (env.cost.vhide). The alpha changes nothing of it. The zoom and another map: every piece out of
+    -- sight is laid out anew when it comes into sight (those in sight are laid out by the game in its own frame)
+    local function InSight(o)
+        local f = o
+        while f and f ~= W do
+            if not f.__shown then return false end
+            f = f.__parent
+        end
+        return env.open and true or false
+    end
+    local function Under(o, fr)
+        local f = o.__parent
+        while f do
+            if f == fr then return true end
+            f = f.__parent
+        end
+        return false
+    end
+    local function CostsOn() return env.cost.layout > 0 or env.cost.clean > 0 or env.cost.vhide > 0 end
+    env.InSight = InSight
+    -- a piece's anchors or width changed: laid out now (in sight) or when it comes into sight
+    local function Changed(s)
+        if not CostsOn() then return end
+        if InSight(s) then
+            if s.__laid ~= env.T then
+                s.__laid = env.T
+                Spend(env.cost.layout)
+            end
+            s.__dirty = nil
+        else
+            s.__dirty = true
+        end
+    end
+    -- every piece below `fr` (or every piece at all) out of sight: laid out anew when it comes into sight
+    local function Dirty(fr)
+        for _, o in ipairs(LINES) do
+            if (not fr or Under(o, fr)) and not InSight(o) then o.__dirty = true end
+        end
+    end
+    env.Dirty = Dirty
+    local function Into(o)
+        Spend(o.__dirty and env.cost.layout or env.cost.clean)
+        o.__dirty, o.__laid = nil, env.T
+    end
+    env.costs = { into = 0, out = 0 }
+    methods.Show = function(s)
+        if not CostsOn() or s.__shown then return keep.show(s) end
+        local was = InSight(s)
+        keep.show(s)
+        if was or not InSight(s) then return end
+        if s.__kind == "Line" then Into(s) env.costs.into = env.costs.into + 1 return end
+        for _, o in ipairs(LINES) do
+            if Under(o, s) and InSight(o) then Into(o) env.costs.into = env.costs.into + 1 end
+        end
+    end
+    methods.Hide = function(s)
+        if not CostsOn() or not s.__shown or not InSight(s) then return keep.hide(s) end
+        local n = 0
+        if s.__kind == "Line" then n = 1
+        else for _, o in ipairs(LINES) do if Under(o, s) and InSight(o) then n = n + 1 end end end
+        keep.hide(s)
+        Spend(n * env.cost.vhide)
+        env.costs.out = env.costs.out + n
+    end
     methods.CreateLine = function(self, _, layer)
         local o = H.newObject("Line", nil, self)
         -- (the anchors kept in one table each: the game makes no garbage here, the garbage checks count the overlay's)
         o.SetStartPoint = function(s, at, rel, x, y)
             GC_OV_CALL(s)
+            GC_OV_CHANGED(s)
             local t = s.__start or {}
             t.at, t.rel, t.x, t.y = at, rel, x, y
             s.__start = t
@@ -184,15 +255,29 @@ return function(part, H)
             t.at, t.rel, t.x, t.y = at, rel, x, y
             s.__stop = t
         end
-        o.SetThickness = function(s, w) Spend(env.cost.width) s.__thick = w end -- ((0.2.8-linie6) a price of its own: "widths")
+        o.SetThickness = function(s, w) Spend(env.cost.width) GC_OV_CHANGED(s) s.__thick = w end -- ((0.2.8-linie6) a price of its own: "widths")
         o.SetColorTexture = function(s, r, g, b, a) s.__rgba = { r, g, b, a } end
         o.Hide = function(s) GC_OV_HIDE() methods.Hide(s) end
+        o.Show = function(s) methods.Show(s) end
         o.ClearAllPoints = function(s) s.__start, s.__stop = nil, nil end
         LINES[#LINES + 1] = o
         env.made = (env.made or 0) + 1
         return o
     end
-    methods.SetAllPoints = function(s, rel) s.__all = rel end
+    -- ((0.2.8-linie9) GC_OV_CHANGED: see the game's work above; a frame anchored anew: every piece below it)
+    GC_OV_CHANGED = Changed
+    methods.SetAllPoints = function(s, rel)
+        if rel ~= s.__all and CostsOn() then
+            for _, o in ipairs(LINES) do if Under(o, s) then Changed(o) end end
+        end
+        s.__all = rel
+    end
+    -- ((0.2.8-linie9) env.childPlus: the game's level of a frame below the holder, read back - its parent's + 1)
+    methods.GetFrameLevel = function(s)
+        local l = keep.getLevel(s)
+        if env.childPlus and O.holder and s ~= O.holder and s.__parent == O.holder then l = max(l, keep.getLevel(O.holder) + 1) end
+        return l
+    end
     methods.EnableMouseWheel = function(s, on) s.__wheel = on and true or false end
     -- (a child frame of a parent on another level: the game places a frame of its own level - the mock's SetFrameLevel
     -- as it is; env.childPlus: a frame below the holder gets its parent's level + 1 at the least)
@@ -286,9 +371,10 @@ return function(part, H)
         GetTime, debugprofilestop, GetPhysicalScreenSize = keep.getTime, keep.dps, keep.phys
         methods.CreateLine, methods.SetColorTexture, methods.SetAllPoints = keep.line, keep.color, keep.all
         methods.EnableMouseWheel, methods.SetFrameLevel = keep.wheel, keep.setLevel
+        methods.GetFrameLevel, methods.Show, methods.Hide = keep.getLevel, keep.show, keep.hide
         ns.db.routeOverlayOff = keep.off
         ns.RedrawRouteLine = keep.redraw
-        GC_OV_CALL, GC_OV_HIDE = function() end, function() end
+        GC_OV_CALL, GC_OV_HIDE, GC_OV_CHANGED = function() end, function() end, function() end
     end
     -- the overlay as after a login: nothing drawn, every old piece given back, the counts anew
     local function Reset()
@@ -305,11 +391,21 @@ return function(part, H)
     -------------------------------------------------------------------------------------------------------------------
     local function ToCanvas(wx, wy) return (wx - (env.map - 1400) * 6000) / 5000 * canvas:GetWidth(), -(wy / 3333) * canvas:GetHeight() end
     local function K() return env.ui * env.scale * env.physH / 768 end
+    -- ((0.2.8-linie9) to be seen: shown, its frames shown, and none of them at alpha 0 (the line's frames go on and off by
+    -- their alpha now)
+    local function Clear(o)
+        local f = o
+        while f do
+            if (f.__alpha or 1) <= 0 then return false end
+            f = f.__parent
+        end
+        return true
+    end
     local function Visible(name)
         local out = {}
         if not env.open then return out end
         for _, o in ipairs(LINES) do
-            if o.gcOwner == name and o:IsShown() and o:IsVisible() then out[#out + 1] = o end
+            if o.gcOwner == name and o:IsShown() and o:IsVisible() and Clear(o) then out[#out + 1] = o end
         end
         return out
     end
@@ -377,7 +473,8 @@ return function(part, H)
         local all = 0
         for _, n in ipairs(O.ORDER) do all = all + O.groups[n].made end
         assert(all <= 1500, where .. ": " .. all .. " lines made")
-        if env.fake then
+        -- ((0.2.8-linie9) env.ownBudget: the part looks at the account itself, case by case - see "views")
+        if env.fake and not env.ownBudget then
             assert(RR.workSpent <= RR.BUDGET + 1e-9, where .. (": the frame's account %.3f ms"):format(RR.workSpent))
         end
         if RR.workSpent > stat.frameMax then stat.frameMax = RR.workSpent end
@@ -1680,7 +1777,7 @@ return function(part, H)
             -- frame: one look per group (Check), RR's driver and our step in it
             local HBD = LibStub("HereBeDragons-2.0")
             local kr = { run = ns.run, pos = rawget(HBD, "GetPlayerWorldPosition"), len = ns.db.routeLineLength, hid = ns.db.routeLineHidden,
-                mini = ns.db.routeLineMiniHidden, tick = env.cost.tick }
+                mini = ns.db.routeLineMiniHidden, tick = env.cost.tick, style = ns.db.routeLineStyle, width = ns.db.routeLineWidth }
             -- (the minimap's icons of the route by the library's calls: added in world coordinates, off one or all)
             local P = LibStub("HereBeDragons-Pins-2.0")
             local kp = { add = P.AddMinimapIconWorld, rem = P.RemoveMinimapIcon, all = P.RemoveAllMinimapIcons }
@@ -1762,6 +1859,59 @@ return function(part, H)
                 UntilLine("overlay on")
                 assert(Shown("route") == 30 and Shown("head") == 1, "overlay on: not the line")
 
+                -- 3b. (0.2.8-linie9, Sven's play test of linie8: the dot styles drew a line on the world map) Fine dots,
+                -- Dots, Big dots: the world map's dots of 0.2.7 (the same number as without the overlay), not one piece of
+                -- line; Thin line, Line, Thick line: the line, no dot
+                for _, code in ipairs({ "fine", "dots", "big" }) do
+                    ns.SetRouteLineStyle(code)
+                    ns.RouteOverlay = nil
+                    keep.redraw()
+                    UntilDots(code .. " without the overlay")
+                    local want = { route = Dots("route"), head = Dots("head"), mini = Mini() }
+                    ns.RouteOverlay = O
+                    keep.redraw()
+                    UntilDots(code)
+                    assert(Shown("route") == 0 and Shown("head") == 0 and Shown("ways") == 0,
+                        ("%s: pieces of line on the world map (route %d, head %d)"):format(code, Shown("route"), Shown("head")))
+                    assert(want.route > 0 and Dots("route") == want.route and Dots("head") == want.head and Mini() == want.mini,
+                        ("%s: %d / %d / %d dots, want the 0.2.7 %d / %d / %d"):format(code, Dots("route"), Dots("head"), Mini(), want.route, want.head, want.mini))
+                end
+                for _, code in ipairs({ "thin", "thick", "line" }) do
+                    ns.SetRouteLineStyle(code)
+                    keep.redraw()
+                    UntilLine(code)
+                    assert(Shown("route") == 30 and Shown("head") == 1 and Dots("route") == 0 and Dots("head") == 0,
+                        ("%s: %d + %d pieces, %d + %d dots (want the line, no dot)"):format(code, Shown("route"), Shown("head"), Dots("route"), Dots("head")))
+                end
+                note("overlay route: Fine dots, Dots, Big dots as the dots of 0.2.7 on the world map; Thin line, Thick line, Line as the line")
+
+                -- 3c. (0.2.8-linie9, Sven's play test of linie8: "the head line goes over to dots now and then") the
+                -- target changes ten times, as Route.lua's plan does it (the path without the target reached, the next one
+                -- the target, you near the old one, the line drawn anew): in every frame the head a line, not one dot of
+                -- it on the world map (F's check), and its line back within the frame after the change
+                local trip = {}
+                for i = 1, #path do trip[i] = path[i] end
+                for k = 1, 10 do
+                    local was = trip[1]
+                    table.remove(trip, 1)
+                    local now = {}
+                    for i = 1, #trip do now[i] = trip[i] end
+                    ns.run.path, ns.run.targetPoint = now, now[1]
+                    HBD.GetPlayerWorldPosition = function() return was.wx + 3, was.wy + 2, 1 end
+                    keep.redraw()
+                    assert(Dots("head") == 0, "target " .. k .. ": the head's dots on the world map")
+                    F("target " .. k, true)
+                    assert(Shown("head") == 1, ("target %d: %d pieces of the head after the frame of the change"):format(k, Shown("head")))
+                    UntilLine("target " .. k)
+                    assert(Shown("route") == #now - 1, ("target %d: %d pieces of the route, want %d"):format(k, Shown("route"), #now - 1))
+                end
+                assert((O.stats.headDots or 0) == 0, "the head answered as dots " .. tostring(O.stats.headDots) .. " times")
+                note("overlay route: ten changes of the target - the head a line in every frame, back in the frame of the change")
+                ns.run.path, ns.run.targetPoint = path, path[1]
+                HBD.GetPlayerWorldPosition = function() return path[1].wx + 30, path[1].wy + 40, 1 end
+                keep.redraw()
+                UntilLine("the path again")
+
                 -- 4. dots that wait in RR's queue (dear calls: a few a frame), then the line: not one of them comes later
                 env.cost.tick = 0.05
                 slash("mapdiag line overlay off")
@@ -1819,10 +1969,160 @@ return function(part, H)
             ns.db.routeLineLength = "off"
             pcall(keep.redraw)
             ns.run, ns.db.routeLineLength, ns.db.routeLineHidden, ns.db.routeLineMiniHidden = kr.run, kr.len, kr.hid, kr.mini
+            ns.db.routeLineStyle, ns.db.routeLineWidth = kr.style, kr.width
             rawset(HBD, "GetPlayerWorldPosition", kr.pos)
             P.AddMinimapIconWorld, P.RemoveMinimapIcon, P.RemoveAllMinimapIcons = kp.add, kp.rem, kp.all
             env.cost.tick = kr.tick
             ns.RouteOverlay = O
+            if not ok2 then error(err2, 0) end
+        ---------------------------------------------------------------------------------------------------------------
+        elseif part == "views" then
+            -- (0.2.8-linie9, Sven's play test of linie8 in the Badlands, Whole route with 800 pieces: "frame sum max
+            -- 13.683 ms (... route 1.696 ... view 11.861 ...)", most likely at a change of the style) the changes of the
+            -- view at their real price: the game's work for what is to be seen (see InSight: a piece laid out when it is
+            -- in sight and changes, else when it comes into sight - 0.014 ms, the price of Sven's 11.861 ms over 800
+            -- pieces; one that did not change 0.001 ms; each taken from the screen by a frame hidden over it 0.0015 ms),
+            -- each read of a place of the route 0.00025 ms (its signature: Sven's 1.696 ms of the hand-over with the
+            -- 800 pieces taken from the screen). Each case alone, from a line of 800 pieces that stands whole: the style
+            -- changed with the map open (Thin line -> Line -> Thick line -> Thin line), the map closed and opened (as it
+            -- was; after another style; after a zoom while it was closed), zoomed with the map open, another map and
+            -- back, a new pin checked (the line off while it is), a zoom while a new pin is checked. In every frame of
+            -- each the account within 2 ms, the hand-over of the route within 0.3 ms, the line whole at the end
+            local kc = {}
+            for k, v in pairs(env.cost) do kc[k] = v end
+            env.cost.line, env.cost.width, env.cost.tick = 0.004, 0.001, 0
+            env.cost.layout, env.cost.clean, env.cost.vhide, env.cost.point = 0.014, 0.001, 0.0015, 0.00025
+            env.maxZoom, env.minZoom = 2.5, 0.8
+            W.pinPools = {}
+            local ok2, err2 = pcall(function()
+                -- the route as Route.lua hands it: 800 connections, the same points each time (its path), each read of
+                -- a place priced
+                local raw = Route(800).points
+                local pts = {}
+                for i, p in ipairs(raw) do
+                    pts[i] = setmetatable({}, { __index = function(_, k)
+                        if k == "wx" or k == "wy" then Spend(env.cost.point) end
+                        return p[k]
+                    end })
+                end
+                local SIZES = { thin = 3, line = 4, thick = 6 }
+                local function Data(code)
+                    return { points = pts, instance = 1, rgb = RGB, size = SIZES[code], style = code, alpha = 0.9, choice = "all" }
+                end
+                local res, takes = {}, {}
+                local function Whole()
+                    local g = O.groups.route
+                    return O.view and O.view.ready and not O.view.dots and not O.prioHidden and g.state == "done" and Ret("route") == 0
+                        and Shown("route") == 800
+                end
+                -- one case: its first frame (what happens before our step in it: `first`), then frames until the line is
+                -- whole again; the largest account of them and its parts
+                local function Case(what, first, limit)
+                    O.stats.frameMax, O.stats.frameParts, O.stats.over = 0, nil, 0
+                    env.costs.into, env.costs.out = 0, 0
+                    env.ownBudget = true
+                    local worst, at, n = 0, 0, 0
+                    local okC, errC = pcall(function()
+                        repeat
+                            n = n + 1
+                            Frame(n == 1 and first or nil, what .. " " .. n)
+                            if n == 1 then
+                                local f = O.Fr()
+                                takes[#takes + 1] = { what = what, ms = f.route or 0 }
+                            end
+                            if RR.workSpent > worst then worst, at = RR.workSpent, n end
+                        until (n > 1 and Whole()) or n >= (limit or 400)
+                    end)
+                    env.ownBudget = nil
+                    if not okC then error(errC, 0) end
+                    assert(Whole(), what .. ": the line not whole after " .. n .. " frames (" .. Shown("route") .. " pieces shown)")
+                    local fp = O.stats.frameParts or {}
+                    res[#res + 1] = { what = what, worst = worst, at = at, n = n, into = env.costs.into, out = env.costs.out,
+                        parts = ("route %.3f, check %.3f, view %.3f, drawing %.3f, widths %.3f, others %.3f"):format(fp.route or 0, fp.check or 0,
+                            fp.view or 0, fp.draw or 0, fp.width or 0, fp.other or 0) }
+                end
+                -- the line of 800 pieces, Thin line, standing whole
+                Reset()
+                O.Take("route", Data("thin"))
+                Until(Whole, 400, nil, "the line of 800")
+
+                -- 1. the style changed with the map open (Options: the minus and plus of Line style; Route.lua hands the
+                -- route anew at once)
+                for _, code in ipairs({ "line", "thick", "thin" }) do
+                    Case("style -> " .. code, function() O.Take("route", Data(code)) end)
+                end
+                -- 2. the map closed and opened as it was (Route.lua hands the route again at the map's OnShow)
+                Close()
+                Case("opened as it was", function() env.open = true O.Take("route", Data("thin")) end)
+                -- 3. closed, another style, opened
+                Close()
+                assert(O.Take("route", Data("line")) == "wait", "closed: the route not kept for later")
+                Case("another style while closed, opened", function() env.open = true O.Take("route", Data("line")) end)
+                -- 4. closed at a zoom, opened at another (the map opens at its own zoom: every piece laid out anew)
+                Close()
+                env.scale = 1.5
+                env.Dirty()
+                Case("opened at another zoom", function()
+                    env.open = true
+                    W:OnCanvasScaleChanged()
+                    O.Take("route", Data("line"))
+                end)
+                -- 5. zoomed with the map open (the game lays out what is in sight; the widths in portions)
+                Case("zoomed with the map open", function()
+                    env.scale = 1
+                    W:OnCanvasScaleChanged()
+                end)
+                -- 6. another map and back (the map's OnMapChanged)
+                Case("another map", function()
+                    env.map = 1401
+                    env.Dirty()
+                    W:OnMapChanged()
+                end)
+                Case("back to the map", function()
+                    env.map = 1400
+                    env.Dirty()
+                    W:OnMapChanged()
+                end)
+                -- 7. a new pin (600 symbols of another addon, above the line, in a pool read through EnumerateActive at
+                -- 0.0007 ms a pin; the dots' drawer took 1.2 ms of the frame before our step): the line off while they are
+                -- checked, on again
+                env.cost.copy = 0.0007
+                for _, c in ipairs({ { "a new pin checked", "NewAddonPinTemplate" }, { "zoomed while a new pin is checked", "OtherAddonPinTemplate", 1.4 } }) do
+                    env.slow[c[2]] = true
+                    -- 8. the same with a zoom in its frame (the line off then)
+                    Case(c[1], function()
+                        RR.workFrame, RR.workSpent, RR.workBegun = env.T, 1.2, true
+                        for i = 1, 600 do W:AcquirePin(c[2], "PIN_FRAME_LEVEL_QUEST_PIN") end
+                        if c[3] then
+                            env.scale = c[3]
+                            W:OnCanvasScaleChanged()
+                        end
+                    end)
+                end
+                env.scale = 1
+                -- the account of every frame, the hand-overs of the route
+                local bad, all = {}, {}
+                for _, r in ipairs(res) do
+                    local s = ("%s: %d frames, max %.3f ms in frame %d (%s; pieces into sight %d, off the screen %d)"):format(r.what, r.n, r.worst, r.at, r.parts, r.into, r.out)
+                    all[#all + 1] = s
+                    if r.worst > RR.BUDGET + 1e-9 then bad[#bad + 1] = s end
+                end
+                local slow = {}
+                for _, t in ipairs(takes) do
+                    if t.ms > 0.3 + 1e-9 then slow[#slow + 1] = ("%s %.3f ms"):format(t.what, t.ms) end
+                end
+                note("overlay views: " .. table.concat(all, "; "))
+                assert(#bad == 0 and #slow == 0, ("%d of %d changes of the view over 2 ms in a frame: %s | the hand-over of the route over 0.3 ms: %s"):format(
+                    #bad, #res, table.concat(bad, "; "), #slow > 0 and table.concat(slow, "; ") or "none"))
+                -- 9. the status names the view's parts and the route's signature (Sven's next play test)
+                Status("view ", "new view ", "applied ", "holder ", "chunks shown ", "zoom ", "route signature ")
+            end)
+            env.ownBudget = nil
+            for k, v in pairs(kc) do env.cost[k] = v end
+            env.slow.NewAddonPinTemplate, env.slow.OtherAddonPinTemplate = nil, nil
+            W.pinPools = {}
+            env.scale, env.map, env.maxZoom, env.minZoom = 1, 1400, 1, 1
+            O.ClearAll()
             if not ok2 then error(err2, 0) end
         ---------------------------------------------------------------------------------------------------------------
         elseif part == "status" then
@@ -1852,6 +2152,8 @@ return function(part, H)
             Status("group head: -, empty", "the way along your paths is the head now (group ways)")
             O.Clear("ways")
             Status("group head: -, empty", "no head now")
+            -- ((0.2.8-linie9) the views on the dots by cause, the head and the way handed as dots outside them)
+            Status("dots: views on the dots since the login", "the head handed as dots 0 times")
         ---------------------------------------------------------------------------------------------------------------
         elseif part == "widths" then
             -- (0.2.8-linie6, Nachtrag 2 point 3) the line's strengths of Route.lua's LINE_STYLES - Thin 3, Line 4, Thick

@@ -36643,7 +36643,8 @@ end)
 -- R4-M1, R5-M1), the zoom and the shares (V4), the account and its times (V3), the status for Sven's play test.
 -- (0.2.8-linie6) "taint": nothing of the map written by us (tools/taint_trace.lua), Sven's ADDON_ACTION_BLOCKED.
 -- (0.2.8-linie6) "widths": thin, line and thick line - widths, account and thinning at every strength.
-for _, part in ipairs({ "level", "scan", "prio", "copy", "groups", "ways", "zoom", "time", "route", "status", "widths", "taint" }) do
+-- (0.2.8-linie9) "views": the changes of the view at their real price - Sven's "view 11.861 ms" with 800 pieces.
+for _, part in ipairs({ "level", "scan", "prio", "copy", "groups", "ways", "zoom", "time", "route", "status", "widths", "taint", "views" }) do
     step("Overlay line 0.2.8: " .. part, function()
         assert(loadfile(ROOT .. "/tools/overlay_test.lua"))()(part, { ns = ns, methods = methods, newObject = newObject, slash = slash,
             log = log, fire = fire, advance = advance, note = note, root = ROOT })
