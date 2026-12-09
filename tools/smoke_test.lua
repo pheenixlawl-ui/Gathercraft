@@ -2928,10 +2928,20 @@ step("Sync: floods are cut off (v0.1.12)", function()
         ns.db.sync.pending[3000 + i] = { { id = "o9" .. i, type = "herb", x = 0.5, y = 0.5, item = 0,
             reporters = { ["Flooder-Realm"] = true }, rc = 1, first = time(), by = "Flooder-Realm" } }
     end
+    ns.db.sync.pending[3001][1].first = time() - 60 -- (his oldest)
+    -- (0.2.8 sync3c) his new report for a zone nobody asked for pushes out his own oldest: he never has more
+    local function His()
+        local n = 0
+        for _, l in pairs(ns.db.sync.pending) do for _, p in ipairs(l) do if p.by == "Flooder-Realm" then n = n + 1 end end end
+        return n
+    end
     msg("N:2522;o990777,h,4000,4000,2447", "Flooder-Realm")
-    assert(not ns.db.sync.pending[2522] or #ns.db.sync.pending[2522] == 0, "flooder got past the limit")
+    assert(His() <= 100, "flooder got past the limit: " .. His() .. " waiting")
+    assert(#(ns.db.sync.pending[3001] or {}) == 0, "the flooder's new report did not push out his own oldest")
     msg("N:2522;o990778,h,4100,4100,2447", "Honest Player")
-    assert(ns.db.sync.pending[2522] and #ns.db.sync.pending[2522] == 1, "an honest report was refused")
+    local honest = 0
+    for _, p in ipairs(ns.db.sync.pending[2522] or {}) do if p.by == "Honest Player" then honest = honest + 1 end end
+    assert(honest == 1, "an honest report was refused")
     ns.db.sync.pending = saved
     -- self-healing: a first empty visit long ago doesn't count any more
     local n = { id = "o1731", name = "Copper Vein", type = "ore", x = 0.3, y = 0.3, count = 1, last = 1, source = "sync", heard = 1,
