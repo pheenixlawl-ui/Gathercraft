@@ -1279,7 +1279,7 @@ local ClearHead, ClearStraight -- below
 -- as up to m3: the line is always the planned path. Drawn anew, off in one call and on again, only for another round (a new or shortened loop, a node
 -- moved), another look of the line (style, colour, size), another world; off with the map's closing, as all of the line.
 -- (Route.lua's main chunk is at Lua's 200 locals: the round's state and its two functions in one table of the namespace)
-ns.RouteRound = { sig = nil, dots = {}, miniOld = {} }
+ns.RouteRound = { sig = nil, dots = {}, miniOld = {}, worldOld = {} }
 -- (0.2.6-karte3, Sven's measurement on m4 in Winterspring: a loop of 575 nodes, the world map open, "Whole route" -
 -- 1,605 world map pins, ~1,030 of them the line's, 256 of 8,347 frames over 33 ms, Route longest 41.6 ms)
 --   (a) LINE_PX: the line's world map dots at least this many dot widths apart on the screen; HEAD_PX: the head's world
@@ -1326,7 +1326,14 @@ function ns.RouteRound.QueueOff()
     local RR = ns.RouteRound
     wipe(RR.q)
     RR.qi = 1
-    if RR.driver and not RR.mini then RR.driver:Hide() end -- ((0.2.8-linie10) not while the minimap's job waits)
+    -- ((0.2.8-linie10) not while the minimap's job waits; (0.2.9-l1) nor the world map's job or its old dots)
+    if RR.driver and not RR.mini and not RR.wjob and not RR.worldOld[1] then RR.driver:Hide() end
+end
+-- ((0.2.9-l1) work waits: dots queued, the minimap's job, the world map's job, its old dots - the overlay's step calls
+-- Work at its end while it does)
+function ns.RouteRound.Busy()
+    local RR = ns.RouteRound
+    return (RR.qi <= #RR.q and RR.qArgs ~= nil) or RR.mini ~= nil or RR.wjob ~= nil or RR.worldOld[1] ~= nil
 end
 -- ((0.2.8-linie10) the frame's account begun - one rule for the dots, the minimap's job, a drawing of the line and the
 -- overlay (O.Account): a new frame, the account from 0, the guess of a call halved)
@@ -1352,30 +1359,209 @@ function ns.RouteRound.Work()
     -- ((Codex' M3 of m4c) the next call guessed as the dearest of this drawing so far, also when called again in the
     -- frame; at most BUDGET - RESERVE planned)
     local t0, limit = debugprofilestop(), RR.BUDGET - RR.RESERVE
-    while a and RR.qi <= #q do
+    -- ((0.2.9-l1) a dot queued first; none waiting, a unit of the world map's job queues the next ones)
+    while (a and RR.qi <= #q) or RR.wjob do
         local now = debugprofilestop()
         if RR.workBegun and (RR.workSpent + (now - t0) + (RR.costMax or 0) > limit
             or RR.BUDGET - (RR.workSpent + (now - t0)) < RR.FREE) then break end
         RR.workBegun = true
-        local i = RR.qi
-        RR.qi = i + 3
-        local dot = GetDot(a.size, a.rgb)
-        local seg = q[i + 2]
-        if seg then
-            usedDots[#usedDots] = nil -- (the round's own, not the drawing's of a moment)
-            dot.seg, dot.on = seg, RR.ahead[seg] == true
-            dot.tex:SetShown(dot.on)
-            RR.dots[#RR.dots + 1] = dot
+        if a and RR.qi <= #q then
+            local i = RR.qi
+            RR.qi = i + 3
+            local dot = GetDot(a.size, a.rgb)
+            local seg = q[i + 2]
+            if seg then
+                usedDots[#usedDots] = nil -- (the round's own, not the drawing's of a moment)
+                dot.seg, dot.on = seg, RR.ahead[seg] == true
+                dot.tex:SetShown(dot.on)
+                RR.dots[#RR.dots + 1] = dot
+            end
+            HBDPins:AddWorldMapIconWorld(LINE_REF, dot, a.instance, q[i], q[i + 1], a.flag)
+        else
+            RR.WorldUnit()
+            a = RR.qArgs
         end
-        HBDPins:AddWorldMapIconWorld(LINE_REF, dot, a.instance, q[i], q[i + 1], a.flag)
         local cost = debugprofilestop() - now
         if cost > (RR.costMax or 0) then RR.costMax = cost end
     end
     -- ((0.2.8-linie10) then the minimap's line, in the same account)
     if RR.mini then RR.MiniWork(t0, limit) end
+    -- ((0.2.9-l1) the world map's dots of before, once the new ones stand (none come: at once)
+    if RR.worldOld[1] and not RR.wjob and RR.qi > #q then RR.WorldOldWork(t0, limit) end
     RR.workSpent = RR.workSpent + (debugprofilestop() - t0)
-    if RR.qi > #q then RR.QueueOff() end
-    if RR.qi <= #q or RR.mini then RR.DriverOn() end
+    if RR.qi > #q and not RR.wjob then RR.QueueOff() end
+    if RR.qi <= #q or RR.mini or RR.wjob or RR.worldOld[1] then RR.DriverOn() end
+end
+-- ((0.2.9-l1, the rest of Codex' M1 of linie9 - as in 0.2.7, a style of dots reckoned the world map's dots of the whole
+-- path in the call: 800 places, up to 5.5 ms in the model's frame) The world map's dots of the line in portions, one
+-- unit a call (Work, in the frames' account). The job (DrawLine):
+--   "len"  the length of the path, 50 places a unit - the dots' spacing, as before;
+--   "walk" the dots at that spacing along the path, 50 places a unit, into the queue (Work puts them on the map) - the
+--          same places as before.
+function ns.RouteRound.WorldUnit()
+    local RR = ns.RouteRound
+    local j = RR.wjob
+    if j.round then return RR.RoundUnit(j) end
+    local path = j.path
+    local n = #path
+    local last = math.min(n, j.i + 49)
+    if j.phase == "len" then
+        local cx, cy, len = j.cx, j.cy, j.len
+        for i = j.i, last do
+            local p = path[i]
+            local bx, by = p.wx, p.wy
+            len = len + WDist(cx, cy, bx, by)
+            cx, cy = bx, by
+        end
+        j.cx, j.cy, j.len, j.i = cx, cy, len, last + 1
+        if last >= n then
+            j.phase, j.i, j.along = "walk", 2, 0
+            j.spacing = RR.Spacing(j.style, len, j.ypp)
+            j.nextAt = j.spacing
+            j.cx, j.cy = path[1].wx, path[1].wy
+        end
+        return
+    end
+    -- ((0.2.6-karte3, Codex' M2 of m4c) fill: a part between two nodes whose every sample fell within 6 yd of them gets
+    -- one dot in its middle - thinned on the world map, nodes about one spacing apart left whole connections bare)
+    local along, nextAt, spacing, cx, cy, fill = j.along, j.nextAt, j.spacing, j.cx, j.cy, j.fill
+    for i = j.i, last do
+        local p = path[i]
+        local bx, by = p.wx, p.wy
+        local seg = WDist(cx, cy, bx, by)
+        local placed = false
+        while nextAt < along + seg do
+            local d = nextAt - along
+            local t = seg > 0 and d / seg or 0
+            -- keep the node pins themselves clear
+            if d > 6 and seg - d > 6 then
+                RR.Queue(cx + (bx - cx) * t, cy + (by - cy) * t)
+                placed = true
+            end
+            nextAt = nextAt + spacing
+        end
+        if fill and not placed and seg > 12 then RR.Queue((cx + bx) / 2, (cy + by) / 2) end
+        along = along + seg
+        cx, cy = bx, by
+    end
+    j.along, j.nextAt, j.cx, j.cy, j.i = along, nextAt, cx, cy, last + 1
+    if last >= n then RR.wjob = nil end
+end
+-- ((0.2.9-l1) a loop run's whole round (RouteRound.Draw), one unit a call:
+--   "sig"  its signature, 50 places a unit - the same as before: unchanged, nothing to draw (the job ends); changed, the
+--          round's dots so far stay until the new ones stand (RouteRound.worldOld);
+--   "len"  its length, 50 of its parts a unit;
+--   "walk" its dots along it, 50 parts a unit, into the queue with their part (shown as the part ahead says) - the same
+--          places as before.
+function ns.RouteRound.RoundUnit(j)
+    local RR = ns.RouteRound
+    local pts, n = j.pts, j.n
+    local last = math.min(n, j.i + 49)
+    if j.phase == "sig" then
+        local parts = j.parts
+        for i = j.i, last do
+            local p = pts[i]
+            parts[#parts + 1] = p and (("%.1f,%.1f"):format(p.wx, p.wy)) or "-"
+        end
+        j.i = last + 1
+        if last < n then return end
+        local sig = table.concat(parts, "|")
+        if RR.sig == sig then
+            RR.wjob = nil
+            return
+        end
+        if RR.dots[1] or RR.qi <= #RR.q then
+            local old = RR.worldOld
+            for _, dot in ipairs(RR.dots) do old[#old + 1] = dot end
+            wipe(RR.dots)
+            RR.QueueOff()
+        end
+        RR.sig = sig
+        RR.qArgs = { size = j.style.map, rgb = j.rgb, instance = j.instance, flag = j.flag }
+        j.phase, j.i, j.len = "len", 1, 0
+        return
+    elseif j.phase == "len" then
+        local len = j.len
+        for i = j.i, last do
+            local a, b = pts[i], pts[i % n + 1]
+            if a and b then len = len + WDist(a.wx, a.wy, b.wx, b.wy) end
+        end
+        j.len, j.i = len, last + 1
+        if last >= n then
+            j.phase, j.i, j.along = "walk", 1, 0
+            j.spacing = RR.Spacing(j.style, len, j.ypp)
+            j.nextAt = j.spacing
+        end
+        return
+    end
+    local along, nextAt, spacing = j.along, j.nextAt, j.spacing
+    for i = j.i, last do
+        local a, b = pts[i], pts[i % n + 1]
+        if a and b then
+            local ax, ay, bx, by = a.wx, a.wy, b.wx, b.wy
+            local seg = WDist(ax, ay, bx, by)
+            local placed = false
+            while nextAt < along + seg do
+                local d = nextAt - along
+                -- keep the node pins themselves clear
+                if d > 6 and seg - d > 6 then
+                    local t = seg > 0 and d / seg or 0
+                    RR.Queue(ax + (bx - ax) * t, ay + (by - ay) * t, i)
+                    placed = true
+                end
+                nextAt = nextAt + spacing
+            end
+            -- ((Codex' M2 of m4c) thinned, every sample of this part fell within 6 yd of its nodes: one dot in its
+            -- middle, so no connection between two nodes goes without one)
+            if not placed and seg > 12 then RR.Queue((ax + bx) / 2, (ay + by) / 2, i) end
+            along = along + seg
+        end
+    end
+    j.along, j.nextAt, j.i = along, nextAt, last + 1
+    if last >= n then RR.wjob = nil end
+end
+-- ((0.2.9-l1) the world map's dots of the line before (ClearLine, Draw kept them: RouteRound.worldOld) off the map once
+-- the new ones stand: first all of them out of sight, 200 a unit (RouteRound.oldHid of them so far) - no frame with both
+-- drawings for longer than that; then off the map, one a unit (the library goes through every pin on the map for each)
+function ns.RouteRound.WorldOldWork(t0, limit)
+    local RR = ns.RouteRound
+    local old = RR.worldOld
+    while old[1] do
+        local now = debugprofilestop()
+        if RR.workBegun and (RR.workSpent + (now - t0) + (RR.costMax or 0) > limit
+            or RR.BUDGET - (RR.workSpent + (now - t0)) < RR.FREE) then return end
+        RR.workBegun = true
+        local hid = RR.oldHid or 0
+        if hid < #old then
+            local last = math.min(#old, hid + 200)
+            for i = hid + 1, last do old[i]:Hide() end
+            RR.oldHid = last
+        else
+            local dot = old[#old]
+            old[#old] = nil
+            RR.oldHid = #old
+            HBDPins:RemoveWorldMapIcon(LINE_REF, dot)
+            dot:Hide()
+            dot.tex:Show()
+            dot.seg, dot.on = nil, nil
+            freeDots[#freeDots + 1] = dot
+        end
+        local cost = debugprofilestop() - now
+        if cost > (RR.costMax or 0) then RR.costMax = cost end
+    end
+end
+-- ((0.2.9-l1) the old dots back into the pool at once - a RemoveAllWorldMapIcons of the line took them off the map)
+function ns.RouteRound.WorldOldOff()
+    local old = ns.RouteRound.worldOld
+    ns.RouteRound.oldHid = 0
+    for i = #old, 1, -1 do
+        local dot = old[i]
+        old[i] = nil
+        dot:Hide()
+        dot.tex:Show()
+        dot.seg, dot.on = nil, nil
+        freeDots[#freeDots + 1] = dot
+    end
 end
 function ns.RouteRound.DriverOn()
     local RR = ns.RouteRound
@@ -1422,6 +1608,7 @@ local function ClearLine(keepWays, keepRound, part)
     -- (0.2.8) the overlay line's groups (RouteOverlay.lua) with it: all of them when nothing is kept
     if not keepWays and ns.RouteOverlay then ns.RouteOverlay.ClearAll() end
     local round = ns.RouteRound
+    local old -- ((0.2.9-l1) the world map's dots kept until the new ones stand: RouteRound.worldOld)
     if part ~= "mini" then
         -- ((0.2.8-linie9, Codex' check of linie8) the line drawn anew (keepWays): the overlay's head line stays until
         -- DrawHead below hands the new one - its step replaces it, the old one shown until then (no frame without a head);
@@ -1431,9 +1618,21 @@ local function ClearLine(keepWays, keepRound, part)
         -- (0.2.6-karte3) the round kept - but the path's own drawer had its dots on the world map (Next 10 before, the
         -- stand-ins of the whole round, a target skipped): all off first, the round drawn anew
         if not keepRound or round.plain then
-            HBDPins:RemoveAllWorldMapIcons(LINE_REF)
+            round.wjob = nil
+            if keepWays then
+                -- ((0.2.9-l1) drawn anew (the map opened, closed, its zoom, the look): the world map's dots stay on it
+                -- until the new ones stand, then off in portions (RouteRound.worldOld, WorldOldWork) - up to 0.2.8 all
+                -- of them in the call (with 800 places 2.2 ms in the model's frame at the map's closing)
+                old = round.worldOld
+                for _, dot in ipairs(round.dots) do old[#old + 1] = dot end
+                wipe(round.dots)
+                round.sig = nil
+            else
+                HBDPins:RemoveAllWorldMapIcons(LINE_REF)
+                round.WorldOldOff()
+                if round.dots[1] or round.sig then round.Off() end
+            end
             round.QueueOff() -- ((b) the dots not yet on the map go with the others)
-            if round.dots[1] or round.sig then round.Off() end
             round.plain = nil
         end
     end
@@ -1449,11 +1648,14 @@ local function ClearLine(keepWays, keepRound, part)
         elseif part == "mini" then
             k = k + 1
             usedDots[k] = dot
+        elseif old then
+            old[#old + 1] = dot
         else
             dot:Hide()
             freeDots[#freeDots + 1] = dot
         end
     end
+    if old and old[1] then round.DriverOn() end
     for i = #usedDots, k + 1, -1 do usedDots[i] = nil end
     if not keepWays then round.MiniOff() end
 end
@@ -1891,6 +2093,8 @@ function ns.RouteDotsOff(name)
     if name == "route" then
         local round = ns.RouteRound
         HBDPins:RemoveAllWorldMapIcons(LINE_REF)
+        round.wjob = nil -- ((0.2.9-l1) its job and its old dots with them)
+        round.WorldOldOff()
         round.QueueOff()
         if round.dots[1] or round.sig then round.Off() end
         round.plain = nil
@@ -2065,53 +2269,23 @@ function ns.RouteRound.Draw(run, path, instance, style, rgb, showFlag)
     for _, p in ipairs(run.points or {}) do at[p.node] = p end
     local loop, n = run.loop, #run.loop
     local ypp = round.yppNow
-    local parts = { tostring(loop), n, tostring(instance), tostring(style.code), style.map, style.far, rgb[1], rgb[2], rgb[3],
-        ypp and ("%.3f"):format(ypp) or "-" }
     local pts = {}
-    for i = 1, n do
-        local p = at[loop[i]]
-        pts[i] = p
-        parts[#parts + 1] = p and (("%.1f,%.1f"):format(p.wx, p.wy)) or "-"
+    for i = 1, n do pts[i] = at[loop[i]] end
+    -- ((0.2.9-l1, the rest of Codex' M1 of linie9) the round's signature, its length and its dots a job in portions
+    -- (RouteRound.WorldUnit) - up to 0.2.8 in the call: 800 places read three times over. A round still being drawn
+    -- (its signature taken, its dots coming) is drawn anew from the start; its dots so far stay until the new ones stand
+    local j = round.wjob
+    if j and j.round and j.phase ~= "sig" then
+        local old = round.worldOld
+        for _, dot in ipairs(round.dots) do old[#old + 1] = dot end
+        wipe(round.dots)
+        round.sig = nil
+        round.wjob = nil
+        round.QueueOff()
     end
-    local sig = table.concat(parts, "|")
-    if round.sig ~= sig then
-        if round.dots[1] or round.qi <= #round.q then
-            HBDPins:RemoveAllWorldMapIcons(LINE_REF)
-            round.QueueOff()
-            round.Off()
-        end
-        round.sig = sig
-        round.qArgs = { size = style.map, rgb = rgb, instance = instance, flag = showFlag }
-        local length = 0
-        for i = 1, n do
-            local a, b = pts[i], pts[i % n + 1]
-            if a and b then length = length + WDist(a.wx, a.wy, b.wx, b.wy) end
-        end
-        local spacing = round.Spacing(style, length, ypp)
-        local along, nextAt = 0, spacing
-        for i = 1, n do
-            local a, b = pts[i], pts[i % n + 1]
-            if a and b then
-                local seg = WDist(a.wx, a.wy, b.wx, b.wy)
-                local placed = false
-                while nextAt < along + seg do
-                    local d = nextAt - along
-                    -- keep the node pins themselves clear
-                    if d > 6 and seg - d > 6 then
-                        local t = seg > 0 and d / seg or 0
-                        -- ((b) through the queue: put on the map below, in portions)
-                        round.Queue(a.wx + (b.wx - a.wx) * t, a.wy + (b.wy - a.wy) * t, i)
-                        placed = true
-                    end
-                    nextAt = nextAt + spacing
-                end
-                -- ((Codex' M2 of m4c) thinned, every sample of this part fell within 6 yd of its nodes: one dot in its
-                -- middle, so no connection between two nodes goes without one)
-                if not placed and seg > 12 then round.Queue((a.wx + b.wx) / 2, (a.wy + b.wy) / 2, i) end
-                along = along + seg
-            end
-        end
-    end
+    round.wjob = { round = true, phase = "sig", pts = pts, n = n, i = 1, style = style, ypp = ypp, rgb = rgb,
+        instance = instance, flag = showFlag, parts = { tostring(loop), n, tostring(instance), tostring(style.code), style.map,
+        style.far, rgb[1], rgb[2], rgb[3], ypp and ("%.3f"):format(ypp) or "-" } }
     -- the part ahead: from each point of the path to the next, along the round
     local idx, ahead = run.loopIndex, {}
     for k = 1, #path - 1 do
@@ -2132,7 +2306,7 @@ function ns.RouteRound.Draw(run, path, instance, style, rgb, showFlag)
         end
     end
     round.ahead = ahead -- ((b) the dots still in the queue are shown by it when they come)
-    if round.qi <= #round.q then round.Work() end
+    round.Work()
 end
 
 -- (0.2.8) the round's targets in its order and the part ahead (segment -> true), as RouteRound.Draw finds them; gives
@@ -2203,33 +2377,7 @@ function ns.RouteRound.DrawLine1(path, length, instance, px, py, part)
     local style, rgb = LineStyle(), LineColor().rgb
     local RR = ns.RouteRound
     if world then
-        local cx, cy
         local showFlag = HBD_PINS_WORLDMAP_SHOW_PARENT or 1
-        -- dots at fixed distances along the whole path (not per segment)
-        -- ((0.2.6-karte3, Codex' M2 of m4c) fill: a part between two nodes whose every sample fell within 6 yd of them gets
-        -- one dot in its middle - thinned on the world map, nodes about one spacing apart left whole connections bare)
-        local function Walk(spacing, add, fill)
-            local along, nextAt = 0, spacing
-            cx, cy = path[1].wx, path[1].wy
-            for i = 2, #path do
-                local p = path[i]
-                local seg = WDist(cx, cy, p.wx, p.wy)
-                local placed = false
-                while nextAt < along + seg do
-                    local d = nextAt - along
-                    local t = seg > 0 and d / seg or 0
-                    -- keep the node pins themselves clear
-                    if d > 6 and seg - d > 6 then
-                        add(cx + (p.wx - cx) * t, cy + (p.wy - cy) * t)
-                        placed = true
-                    end
-                    nextAt = nextAt + spacing
-                end
-                if fill and not placed and seg > 12 then add((cx + p.wx) / 2, (cy + p.wy) / 2) end
-                along = along + seg
-                cx, cy = p.wx, p.wy
-            end
-        end
         -- (0.2.8) on the open world map the route is drawn by the overlay as pieces of line (RouteOverlay.lua): the shown
         -- part of the route - Next 10, the whole route, a loop's round with its part ahead; its dots only when it says "dots"
         local routeLine = false
@@ -2246,16 +2394,12 @@ function ns.RouteRound.DrawLine1(path, length, instance, px, py, part)
         elseif keepRound then
             RR.Draw(run, path, instance, style, rgb, showFlag)
         elseif WorldLineShown() and WorldMapOpen() then
-            -- ((0.2.8-linie10) the path's length only here: the spacing of these dots)
-            length, cx, cy = 0, path[1].wx, path[1].wy
-            for i = 2, #path do
-                local p = path[i]
-                length = length + WDist(cx, cy, p.wx, p.wy)
-                cx, cy = p.wx, p.wy
-            end
+            -- dots at fixed distances along the whole path (not per segment) - ((0.2.9-l1) its length and their places a
+            -- job in portions (RouteRound.WorldUnit), begun here in the frames' account
             RR.plain = true -- (0.2.6-karte3: see ClearLine)
             RR.qArgs = { size = style.map, rgb = rgb, instance = instance, flag = showFlag }
-            Walk(RR.Spacing(style, length, RR.yppNow), function(x, y) RR.Queue(x, y) end, RR.yppNow ~= nil)
+            RR.wjob = { phase = "len", path = path, i = 2, cx = path[1].wx, cy = path[1].wy, len = 0, style = style,
+                ypp = RR.yppNow, fill = RR.yppNow ~= nil }
             RR.Work()
         end
     end
