@@ -15,7 +15,12 @@ local L = ns.L or setmetatable({}, { __index = function(_, k) return k end })
 ---------------------------------------------------------------------------
 local CALLER = ADDON_NAME
 local SCAN_COOLDOWN = 15 * 60   -- the server allows one full scan per 15 minutes
-local SCAN_TIMEOUT = 90         -- seconds to wait for the server's answer
+-- (0.2.8-ahscan2; Sven, 09.12.2026: the list of 406,267 auctions came after more than two minutes) A scan waits for
+-- the server's answer as long as the window is open; chat says so every WAIT_EVERY seconds. SCAN_TIMEOUT is the
+-- way out when no answer comes at all: then the scan ends, and says so (90 before - and quiet for a scan that
+-- had started by itself, so closing the window after that was told nothing).
+local SCAN_TIMEOUT = 300        -- seconds to wait for the server's answer at most
+local WAIT_EVERY = 30
 local SCAN_CHUNK = 1500         -- auctions read per step at most (keeps the game smooth)
 -- ... and a step ends after this many milliseconds (v0.1.23 P5: the scan
 -- starts by itself now, and Sven's auction house had 313,401 auctions - a
@@ -25,6 +30,11 @@ local SCAN_CHUNK = 1500         -- auctions read per step at most (keeps the gam
 -- PRICE_LOOK offers within one item (one item can have tens of thousands).
 local SCAN_STEP_MS = 8
 local SCAN_LOOK = 50
+-- (0.2.8-ahscan1) a long scan names its per cent in chat: first when reading has taken PROGRESS_FIRST seconds (a
+-- short scan says nothing), then every PROGRESS_EVERY. And when the window closes while the list is read: from
+-- PARTIAL_MIN of the list on, what was read is used - for prices that are not fresh (see FinishScan).
+local PROGRESS_FIRST, PROGRESS_EVERY = 5, 30
+local PARTIAL_MIN = 0.5
 local PRICE_LOOK = 256
 local FRESH_PRICE = 6 * 3600    -- older own prices count as old: Auctionator goes first
 local MAX_PRICE_AGE = 7 * 86400 -- older own prices: use the fallbacks instead
@@ -68,6 +78,13 @@ local META_QTY = { true, false, true, false }
 
 local function PriceAge(p, itemID)
     return time() - (p.seen[itemID] or p.scanned or 0)
+end
+-- (0.2.8-ahscan3, Codex M1) Is the price we have known to be at least `age` seconds old? A price of an older price
+-- list has no time of its own: its time is the full scan's, as in PriceAge. A price without any time is not called
+-- old - nobody knows; what asks here wants to overwrite it with something less sure.
+local function KnownOlder(p, itemID, age)
+    local at = p.seen[itemID] or p.scanned
+    return type(at) == "number" and at > 0 and time() - at >= age
 end
 
 local function ScanPrice(itemID)
@@ -239,6 +256,8 @@ local scan -- running scan: { state, started, index, total, acc, noItem, noCount
 -- or /gcr scan (R1-N1): the scan that reads the late answer is the same
 -- kind, so a quiet one stays quiet
 local lateAnswer = false
+-- (0.2.8-ahscan1) ... and when that scan had started: the wait /gcr prices names is the whole one
+local lateFrom
 local scanButton
 
 local function Cooldown()
@@ -275,7 +294,8 @@ local function UpdateButton()
     if not scanButton then return end
     local left = Cooldown()
     if scan then
-        SetButton(L["Scanning..."], false)
+        -- (0.2.8-ahscan1) while the list is read: how far it is
+        SetButton(scan.state == "reading" and scan.pct and (L["Scanning... %d%%"]):format(scan.pct) or L["Scanning..."], false)
     elseif left > 0 then
         SetButton((L["Gathercraft %d:%02d"]):format(math.floor(left / 60), left % 60), false)
     else
@@ -434,15 +454,46 @@ local function LeftOut(why)
     ns.Debug("SCAN REPLICATE_ITEM_LIST_UPDATE left out: " .. why)
 end
 
+-- (0.2.8-ahscan1) The last scan, for /gcr prices: when, how it ended ("ok", "partial", "cancelled", "timeout",
+-- "empty", "error"; "running" until then) and how long each part took - waiting for the server's list, reading it,
+-- working out the prices (seconds) - with the number of reading steps and the longest of them (milliseconds).
+-- Kept with the prices of the realm; a build before this one does not read it.
+local function Secs(x) return math.floor(x * 10 + 0.5) / 10 end
+local function NoteTry(mine, result)
+    local p = PriceDB()
+    if not (p and mine) then return end
+    local now = GetTime()
+    local readAt, priceAt = mine.readAt, mine.priceAt
+    p.lastTry = {
+        at = mine.at, auto = mine.auto and true or nil, result = result,
+        wait = Secs((readAt or now) - mine.started),
+        read = readAt and Secs((priceAt or now) - readAt) or 0,
+        price = priceAt and Secs(now - priceAt) or 0,
+        total = Secs(now - mine.started),
+        index = mine.index or 0, auctions = mine.total or 0, items = mine.count or 0,
+        steps = mine.steps or 0, slow = math.floor((mine.slow or 0) + 0.5),
+    }
+end
+
 -- A scan without a result: the prices stay, and the 15 minutes count from the
 -- start. Nobody knows when the server would take the next one, so we wait.
 -- A scan that started by itself (see StartScan) fails without a word in
 -- chat: you did not ask for it. The debug tab has the line.
-local function ScanFailed(message)
+-- (0.2.8-ahscan1) result: what is noted for /gcr prices. closed: the window
+-- was closed too early - that is said in chat for a scan that started by
+-- itself too, with the wait: the server's 15 minutes are used up, and old
+-- prices would stay without a word why (Sven, 08.12.2026).
+-- (0.2.8-ahscan2) loud: said whoever started the scan - the five minutes
+-- without an answer, after chat has named the wait nine times.
+local function ScanFailed(message, result, closed, loud)
     FlushIgnored()
-    local quiet = scan and scan.auto
+    local quiet = scan and scan.auto and not loud
+    NoteTry(scan, result or "error")
     scan = nil
-    if quiet then
+    if quiet and closed then
+        local left = Cooldown()
+        ns.Print((L["Scan cancelled, the auction house was closed too early. Next scan in %d:%02d."]):format(math.floor(left / 60), left % 60))
+    elseif quiet then
         ns.Debug("SCAN (started on opening) without a result, not said in chat: " .. tostring(message))
     else
         ns.Print(message)
@@ -450,6 +501,26 @@ local function ScanFailed(message)
         ns.Print((L["Your prices stay as they are. Next scan in %d:%02d."]):format(math.floor(left / 60), left % 60))
     end
     UpdateButton()
+end
+
+-- (0.2.8-ahscan3, Codex M2) An error of ours on a way of the scan - reading the list, working out the prices,
+-- putting them in place: the scan is over. Without this it stood in its state with no timer left to move it,
+-- "Scanning..." stayed, and no scan could start until /reload. It is said in chat, whoever started the scan,
+-- noted for /gcr prices, no late answer is waited for, and the error is raised again: the game shows it.
+local OURS = "Gathercraft scan: "
+local function Guarded(fn, ...)
+    local ok, err = pcall(fn, ...)
+    if ok then return end
+    err = tostring(err)
+    if err:sub(1, #OURS) == OURS then error(err, 0) end -- (seen to further in: a step called from a step)
+    lateAnswer = false
+    ns.Debug("SCAN ended by an error: " .. err)
+    if scan then
+        pcall(ScanFailed, L["Scan failed: "] .. err, "error", false, true)
+        scan = nil
+    end
+    pcall(UpdateButton)
+    error(OURS .. err, 0)
 end
 
 -- Every auction is read: a market price and the history for each item, in
@@ -462,7 +533,7 @@ end
 -- in has had its SCAN_STEP_MS - after any item, and inside a long one.
 -- stepStart: when the step that is running began (a step = one call from
 -- the game: the event with the list, or a timer of ours).
-local FinishScan
+local FinishScan, PriceStep
 local stepStart = 0
 local function Rest()
     if debugprofilestop() - stepStart >= SCAN_STEP_MS then coroutine.yield() end
@@ -484,24 +555,22 @@ local function PriceAll(mine)
 end
 -- sameStep: called at the end of the last reading step - the time that step
 -- has used counts (is it over, the prices start in the next one)
-local function PriceStep(sameStep)
+local function PriceStepRaw(sameStep)
     if not scan or scan.state ~= "pricing" then return end
     if sameStep ~= true then stepStart = debugprofilestop() end
     local mine = scan
     mine.pricing = mine.pricing or coroutine.create(PriceAll)
     local ok, err = coroutine.resume(mine.pricing, mine)
     if not ok then
-        -- an error of ours: the scan is over (no prices stored), and the error is shown
-        FlushIgnored()
-        scan = nil
-        UpdateButton()
-        error("Gathercraft scan: " .. tostring(err), 0)
+        -- an error of ours: the scan is over (no prices stored), and the error is shown (Guarded)
+        error(err, 0)
     elseif coroutine.status(mine.pricing) == "dead" then
         FinishScan()
     else
         C_Timer.After(0, PriceStep)
     end
 end
+PriceStep = function(sameStep) Guarded(PriceStepRaw, sameStep) end
 
 FinishScan = function()
     local p = PriceDB()
@@ -511,7 +580,34 @@ FinishScan = function()
     ns.Debug(("SCAN read %d of %d: %d items, skipped %d without itemID, %d with count 0, %d with buyout 0, %d could not be read"):format(
         scan.index, scan.total, count, scan.noItem, scan.noCount, scan.noBuyout, scan.readErrors))
     if count == 0 then
-        ScanFailed(L["The auction house sent no auctions. Try again in a moment."])
+        ScanFailed(L["The auction house sent no auctions. Try again in a moment."], "empty", scan.closedAt ~= nil)
+        return
+    end
+    if scan.closedAt then
+        -- (0.2.8-ahscan1) the window was closed while the list was read, with at least PARTIAL_MIN of it read.
+        -- What was read are real offers, but of an item maybe only some: the price can be off where an item
+        -- has few offers, and the stock is not known. So a price read replaces only its item's, and only one
+        -- that is not fresh (none, or FRESH_PRICE old - a price of a moment ago is the better one); it is kept
+        -- without a quantity; it does not go into the history and raises no price alert; every other price
+        -- stays, and this is no full scan.
+        -- (0.2.8-ahscan3) How old a price is, is asked as everywhere: one without a time of its own has the
+        -- full scan's (it was called old, and a price of ten minutes ago was overwritten - Codex M1).
+        local used = 0
+        for itemID, price in pairs(items) do
+            if not p.items[itemID] or KnownOlder(p, itemID, FRESH_PRICE) then
+                p.items[itemID], p.seen[itemID], p.meta[itemID] = price, now, (scan.kind[itemID] or MARKET) + NO_QTY
+                used = used + 1
+            end
+        end
+        if used > 0 then priceRev = priceRev + 1 end
+        scan.count = used
+        local left = Cooldown()
+        ns.Print((L["The auction house was closed too early: %d%% was read, prices for %d items updated. Next scan in %d:%02d."]):format(
+            math.floor(scan.closedAt * 100), used, math.floor(left / 60), left % 60))
+        NoteTry(scan, "partial")
+        FlushIgnored()
+        scan = nil
+        UpdateButton()
         return
     end
     for itemID, text in pairs(scan.hist) do p.history[itemID] = text or nil end
@@ -524,6 +620,7 @@ FinishScan = function()
             p.items[itemID], p.qty[itemID], p.seen[itemID], p.meta[itemID] = price, qty[itemID], now, scan.kind[itemID] or MARKET
         end
         ns.Print((L["Scan incomplete: %d auctions could not be read, old prices kept (%d updated)."]):format(scan.readErrors, count))
+        NoteTry(scan, "partial")
         FlushIgnored()
         scan = nil
         UpdateButton()
@@ -535,6 +632,7 @@ FinishScan = function()
     for itemID in pairs(items) do meta[itemID] = scan.kind[itemID] or MARKET end
     p.items, p.qty, p.seen, p.meta, p.scanned = items, qty, seen, meta, now
     ns.Print((L["Auction house scanned: %d auctions, prices for %d items."]):format(scan.total, count))
+    NoteTry(scan, "ok")
     FlushIgnored()
     scan = nil
     UpdateButton()
@@ -554,7 +652,8 @@ local function ReadInfo(index)
     return Picked(pcall(AH.GetReplicateItemInfo, index))
 end
 
-local function ReadStep()
+local ReadStep
+local function ReadStepRaw()
     if not scan or scan.state ~= "reading" then return end
     local last = math.min(scan.index + SCAN_CHUNK, scan.total) - 1
     local t0 = debugprofilestop()
@@ -586,18 +685,37 @@ local function ReadStep()
         end
     end
     scan.index = last + 1
+    -- (0.2.8-ahscan1) for /gcr prices: how many steps, and the longest
+    local took = debugprofilestop() - t0
+    scan.steps = scan.steps + 1
+    if took > scan.slow then scan.slow = took end
     ns.Debug(("SCAN step: %d of %d read"):format(scan.index, scan.total))
     if scan.index >= scan.total then
         -- all read: from here on the auction house is not needed any more
         scan.state, scan.items, scan.qty, scan.hist, scan.count, scan.kind = "pricing", {}, {}, {}, 0, {}
+        scan.priceAt = GetTime()
         PriceStep(true)
     else
+        -- (0.2.8-ahscan1) how far it is: on the button with every per cent; in chat when it takes long - the
+        -- window has to stay open until the list is read
+        local pct = math.floor(scan.index * 100 / scan.total)
+        if pct ~= scan.pct then
+            scan.pct = pct
+            UpdateButton()
+        end
+        local now = GetTime()
+        if now - scan.readAt >= PROGRESS_FIRST and now - (scan.saidAt or -math.huge) >= PROGRESS_EVERY then
+            scan.saidAt = now
+            ns.Print((L["Scanning the auction house: %d%% - keep it open."]):format(pct))
+        end
         C_Timer.After(0, ReadStep)
     end
 end
+ReadStep = function() Guarded(ReadStepRaw) end
 
 local function NewScan()
-    return { state = "waiting", started = GetTime(), acc = {}, noItem = 0, noCount = 0, noBuyout = 0, readErrors = 0 }
+    return { state = "waiting", started = GetTime(), at = time(), steps = 0, slow = 0,
+        acc = {}, noItem = 0, noCount = 0, noBuyout = 0, readErrors = 0 }
 end
 
 local function OnReplicateReady()
@@ -606,21 +724,36 @@ local function OnReplicateReady()
         ns.Debug("SCAN the answer came after the timeout, reading it")
         scan = NewScan()
         scan.auto = lateAnswer == "auto" or nil
+        if lateFrom then scan.started, scan.at = lateFrom.started, lateFrom.at end
     end
     lateAnswer = false
     if not scan or scan.state ~= "waiting" then
         LeftOut(scan and "already reading" or "no scan of ours (another addon?)")
         return
     end
+    -- (0.2.8-ahscan3, Codex M2) the number of auctions first, asked with care: only with a number the scan goes
+    -- on to reading. The game raised an error here once in Codex' probe - the scan stood in "reading" without a
+    -- number, and closing the window raised the next error.
+    local total = 0
+    if AH.GetNumReplicateItems then
+        local ok, n = pcall(AH.GetNumReplicateItems)
+        if not (ok and type(n) == "number" and n >= 0 and n < math.huge) then
+            ns.Debug("SCAN GetNumReplicateItems: " .. tostring(n))
+            ScanFailed(L["Scan failed: "] .. (ok and L["The auction house sent no auctions. Try again in a moment."] or tostring(n)), "error", false, true)
+            return
+        end
+        total = math.floor(n)
+    end
     scan.state = "reading"
-    scan.total = AH.GetNumReplicateItems and AH.GetNumReplicateItems() or 0
+    scan.readAt = GetTime()
+    scan.total = total
     -- the list starts at 0 on the modern auction house; fall back to 1
     scan.base = ReadInfo(0) and 0 or 1
     scan.index = 0
     ns.Debug(("SCAN REPLICATE_ITEM_LIST_UPDATE after %.1f s: %d auctions, first index %d"):format(
         GetTime() - scan.started, scan.total, scan.base))
     if scan.total == 0 then
-        ScanFailed(L["The auction house sent no auctions. Try again in a moment."])
+        ScanFailed(L["The auction house sent no auctions. Try again in a moment."], "empty")
         return
     end
     ReadStep()
@@ -667,16 +800,29 @@ local function StartScan(auto)
     PriceDB().lastScanStart = time()
     scan, lateAnswer = NewScan(), false
     scan.auto = auto or nil
+    local mine = scan
+    -- (0.2.8-ahscan2) every WAIT_EVERY seconds while this scan waits: a line in chat, and at SCAN_TIMEOUT the end
+    -- (0.2.8-ahscan3, Codex M3) SCAN_TIMEOUT is time since the scan's start, not a number of calls: a call the
+    -- game delivers late does not make the wait longer (30 seconds were added a call, whenever it came - the end
+    -- came after 580 seconds once). The last call comes at the end of the time, not WAIT_EVERY after the one
+    -- before. (And the timer is asked for first: whatever goes wrong below, this scan has its way out.)
+    local function Waiting()
+        if scan ~= mine or scan.state ~= "waiting" then return end
+        local left = SCAN_TIMEOUT - (GetTime() - mine.started)
+        if left < 0.5 then
+            ns.Debug(("SCAN timeout: no answer after %d s"):format(GetTime() - mine.started))
+            lateAnswer = mine.auto and "auto" or "asked"
+            lateFrom = { started = mine.started, at = mine.at }
+            ScanFailed(L["The auction house didn't answer. Try again later."], "timeout", false, true)
+            return
+        end
+        C_Timer.After(math.min(WAIT_EVERY, left), Waiting)
+        ns.Print(L["Waiting for the auction house server... keep it open."])
+    end
+    C_Timer.After(WAIT_EVERY, Waiting)
+    NoteTry(scan, "running")
     if not auto then ns.Print(L["Scanning the auction house... (this takes a few seconds)"]) end
     UpdateButton()
-    local mine = scan
-    C_Timer.After(SCAN_TIMEOUT, function()
-        if scan == mine and scan.state == "waiting" then
-            ns.Debug(("SCAN timeout: no answer after %d s"):format(SCAN_TIMEOUT))
-            lateAnswer = mine.auto and "auto" or "asked"
-            ScanFailed(L["The auction house didn't answer. Try again later."])
-        end
-    end)
 end
 
 -- Options > Rares & prices: "Scan the auction house automatically when I
@@ -914,11 +1060,23 @@ ahEvents:SetScript("OnEvent", function(_, event, arg)
             -- every auction is read, only the prices are being worked out: that goes on
             ns.Debug("SCAN auction house closed, the auctions are all read: finishing")
         elseif scan then -- also while reading: what is left of the list is gone
-            ns.Debug(("SCAN cancelled, auction house closed (%s)"):format(scan.state))
-            ScanFailed(L["Auction house closed, scan cancelled."])
+            local share = scan.state == "reading" and (scan.total or 0) > 0 and (scan.index or 0) / scan.total or 0
+            if share >= PARTIAL_MIN then
+                -- (0.2.8-ahscan1) most of the list is read: its prices are worked out and used with care
+                -- (FinishScan); the 15 minutes would be lost for nothing otherwise
+                ns.Debug(("SCAN auction house closed at %d of %d: using what was read"):format(scan.index, scan.total))
+                scan.closedAt = share
+                scan.state, scan.items, scan.qty, scan.hist, scan.count, scan.kind = "pricing", {}, {}, {}, 0, {}
+                scan.priceAt = GetTime()
+                UpdateButton()
+                C_Timer.After(0, PriceStep)
+            else
+                ns.Debug(("SCAN cancelled, auction house closed (%s)"):format(scan.state))
+                ScanFailed(L["Auction house closed, scan cancelled."], "cancelled", true)
+            end
         end
     elseif event == "REPLICATE_ITEM_LIST_UPDATE" then
-        OnReplicateReady()
+        Guarded(OnReplicateReady)
     elseif not AH then
         return
     elseif event == "COMMODITY_SEARCH_RESULTS_UPDATED" then
@@ -1051,6 +1209,10 @@ ns.ItemName = ItemName
 ---------------------------------------------------------------------------
 local SAMPLES = { 2447, 765, 2449, 785, 2770, 2771, 2835, 2589 } -- herbs, ores, stone, linen
 
+-- (0.2.8-ahscan1) how the last scan ended, in words (translated in Locales)
+local TRY_RESULT = { ok = "complete", cancelled = "cancelled, auction house closed", timeout = "no answer from the server",
+    partial = "partly read", empty = "no auctions", error = "ended by an error", running = "still running" }
+
 local function Check(label, value)
     print(("  %s: %s"):format(label, value and "|cff00ff00yes|r" or "|cffff5555no|r"))
 end
@@ -1078,6 +1240,14 @@ local function PriceTest()
             n, math.floor((time() - p.scanned) / 60), learned))
     else
         print("  Own scan: none yet (button at the auction house or /gcr scan)")
+    end
+    -- (0.2.8-ahscan1) the last scan, however it ended, with its times
+    local t = p and p.lastTry
+    if t then
+        print((L["  Last scan: %s, %d min ago, %d s (waiting %d s, reading %d s, prices %d s), %d of %d auctions read in %d steps, longest step %d ms"]):format(
+            L[TRY_RESULT[t.result] or TRY_RESULT.error], math.floor((time() - (t.at or 0)) / 60), math.floor((t.total or 0) + 0.5),
+            math.floor((t.wait or 0) + 0.5), math.floor((t.read or 0) + 0.5), math.floor((t.price or 0) + 0.5),
+            t.index or 0, t.auctions or 0, t.steps or 0, t.slow or 0))
     end
     for _, id in ipairs(SAMPLES) do
         local name = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)) or ("item " .. id)
