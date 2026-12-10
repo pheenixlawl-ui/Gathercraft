@@ -2207,9 +2207,16 @@ return function(part, H)
                 miniReg[ref] = {}
                 return kp.all(self, ref, ...)
             end
-            -- ((0.2.9-l1) a world map icon of the library priced the same: the dots of the styles of dots)
+            -- ((0.2.9-l1) a world map icon of the library priced the same: the dots of the styles of dots. Taking icons off
+            -- goes through every pin of the library on the map once (worldmapProvider:RemovePinByIcon / RemovePinsByRef):
+            -- 0.0001 ms a pin registered, for each RemoveWorldMapIcon and once for a RemoveAllWorldMapIcons)
             local kw = { add = P.AddWorldMapIconWorld, rem = P.RemoveWorldMapIcon, all = P.RemoveAllWorldMapIcons }
-            local worldReg = {}
+            local worldReg, ENUM = {}, 0.0001
+            local function Enum()
+                local n = 0
+                for _, set in pairs(worldReg) do for _ in pairs(set) do n = n + 1 end end
+                Spend(ENUM * n)
+            end
             P.AddWorldMapIconWorld = function(self, ref, icon, ...)
                 Spend(MINI_ADD)
                 worldReg[ref] = worldReg[ref] or {}
@@ -2218,12 +2225,14 @@ return function(part, H)
             end
             P.RemoveWorldMapIcon = function(self, ref, icon, ...)
                 if worldReg[ref] and worldReg[ref][icon] then
+                    Enum()
                     Spend(MINI_OFF)
                     worldReg[ref][icon] = nil
                 end
                 return kw.rem(self, ref, icon, ...)
             end
             P.RemoveAllWorldMapIcons = function(self, ref, ...)
+                if worldReg[ref] then Enum() end
                 for _ in pairs(worldReg[ref] or {}) do Spend(MINI_OFF) end
                 worldReg[ref] = {}
                 return kw.all(self, ref, ...)
