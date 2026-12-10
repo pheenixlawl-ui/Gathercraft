@@ -600,7 +600,7 @@ ns.Locales.zhTW = {
     -- (release 0.2.7) What's new
     ["Your ways are shared smartly: new information goes first, ways already reported by two other characters can follow in a second pass. Room for 60,000 of your own path pieces instead of 30,000, and chat tells you when old ones are deleted. Fewer double pins where the Questie data and a node you know meet."] = "路徑分享更聰明：新的資訊優先傳送，另外兩個角色已經回報過的路徑可以在第二輪再傳。自己的路徑段上限從 30,000 提高到 60,000，刪除舊路徑段時聊天視窗會提示。Questie 資料與已知採集點重疊的地方，重複的圖標更少了。",
     -- (0.2.8) What's new
-    ["Shared ways are stored more fairly: room for 60,000 path pieces from other players instead of 30,000. When that is full, ways you have ridden yourself make room first, then the zone that holds the most - before, zones with a low number kept almost nothing. /gcr perf on shows where a route's new plan takes its time."] = "共享路徑的儲存更公平：其他玩家的路徑段上限從 30,000 提高到 60,000。存滿後，你自己走過的路徑最先讓位，然後是存得最多的區域；以前編號小的區域幾乎留不下什麼。/gcr perf on 會顯示重新規劃路線時時間花在哪裡。",
+    ["Your route is now a line on the world map instead of dots: pick Thin line, Line or Thick line under Options, Farm runs. The dot styles still show dots; the minimap is as before. Shared ways are stored more fairly: room for 60,000 path pieces from other players instead of 30,000, and ways you have ridden yourself make room first. /gcr perf on shows where a route's new plan takes its time."] = "路線在世界地圖上現在是一條線，不再是圓點：在選項，採集路線中選擇細線、線條或粗線。圓點樣式仍顯示圓點；小地圖保持不變。共享路徑的儲存更公平：其他玩家的路徑段上限從 30,000 提高到 60,000，你自己走過的路徑最先讓位。/gcr perf on 會顯示重新規劃路線時時間花在哪裡。",
     ["(%s of it estimated)"] = "（其中 %s 為估算）",
     ["%s can only be made from itself here: it is not made."] = "%s 在這裡只能用它自己製作：不製作。",
     ["%s trainer"] = "%s訓練師",

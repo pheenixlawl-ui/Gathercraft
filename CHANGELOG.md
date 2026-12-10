@@ -1,9 +1,9 @@
 ## v0.2.8 – 2026-12-08
 
 ### Added
+- **Your route is a line on the world map:** a farm run's route and the way to your next node are drawn as a line instead of a row of dots. Choose its width under Options › Farm runs › Route line: Thin line, Line or Thick line. The styles Dots, Fine dots and Big dots show dots as before, and the minimap shows the route as before.
 - **/gcr perf on shows where a route's new plan takes its time:** for one minute it notes each new plan of your farm run by what caused it – the start, an arrival, a harvest, a skip and so on: how many spawn points, the time to reckon it and to draw the line, the calls into the map library, the improvement in the frames after it, and the costliest frame. A Loop round's size reckoned anew and a route preview have entries of their own. The result comes as one line to copy. While it is off, none of this runs.
 - **/gcr ways tells you about the limits:** how many shared ways only one character reported, how many of the shared ways you have yourself, and how many were pushed out or not stored at the limits.
-<!-- PLATZHALTER linie6 (Added): the route line on the world map - a line instead of dots, its width Thin / Line / Thick. To be written when linie6 is released by Codex. -->
 
 ### Changed
 - **Room for twice as many shared ways:** 60,000 path pieces from other players instead of 30,000 (8,000 a zone, as before).

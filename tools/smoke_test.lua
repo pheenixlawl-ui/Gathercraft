@@ -21435,7 +21435,7 @@ step("What's new: 0.2.7 after an update, in this language and all translations; 
     end
     -- README (the release order, Nachtrag 1): the line on top, the new sections, Live now, Next up, the FAQ
     local readme = Read("README.md"):gsub("\r", "")
-    assert(readme:find("\n**New in 0.2.8:** room for 60,000 shared ways, stored more fairly between zones · the ways you have yourself make room first · `/gcr perf on` shows where a route's new plan takes its time.\n", 1, true),
+    assert(readme:find("\n**New in 0.2.8:** your route as a line on the world map instead of dots – thin, normal or thick · room for 60,000 shared ways, stored more fairly between zones · the ways you have yourself make room first · `/gcr perf on` shows where a route's new plan takes its time.\n", 1, true),
         "README: no line New in 0.2.8 under the banner")
     for _, said in ipairs({ "anonymous", "safe", "/1", "behind General", "before General", "up to four", "Ready-made", "grabs /1", "takes /1",
         "no longer grabs", "no longer takes", "2,400" }) do
@@ -21462,13 +21462,15 @@ step("What's new: 0.2.7 after an update, in this language and all translations; 
         "- **Shared ways** – ", "- **Routes around steep slopes and deep water** – ", "- **A faint line where the way is a guess** – ",
         "- **Skip the whole spot** – ", "- **The world map opens without freezing** – ",
         -- (the shop description of 05.12.2026, and 0.2.8)
-        "- **Smart sharing** – ", "- **Fairer storage for shared ways** – ", "- **Fewer double pins** – " }) do
+        "- **Smart sharing** – ", "- **Fairer storage for shared ways** – ", "- **Fewer double pins** – ",
+        -- (0.2.8-b1) the line on the world map is in: under Live now, no longer under Next up
+        "- **Your route as a line on the world map** – a clean line instead of dots: Thin line, Line or Thick line" }) do
         assert(live:find(said, 1, true), "README, Live now: no line " .. said)
     end
     local nextUp = readme:match("Next up.-\n\n(.-)\n\n")
     assert(nextUp and nextUp:find("- **Whole route around terrain** – the whole route around water and mountains, not just the way to your next target", 1, true)
         and nextUp:find("- **Bridges and buildings**", 1, true) and nextUp:find("- **Planning around water** – route planning that avoids water and mountains", 1, true)
-        and nextUp:find("- **A new main window**", 1, true) and nextUp:find("- **Route lines on the world map** – a clean line instead of dots", 1, true)
+        and nextUp:find("- **A new main window**", 1, true) and not nextUp:find("Route line", 1, true) and not nextUp:find("line instead of dots", 1, true) and not live:find("Route lines on the world map", 1, true)
         and not nextUp:find("Fairer storage", 1, true) and nextUp:find("new Forever zones", 1, true) and nextUp:find("- **Disenchant values**", 1, true)
         and not nextUp:find("Ways shared", 1, true) and not nextUp:find("Skip a whole group", 1, true) and not nextUp:find("Routes around steep slopes", 1, true),
         "README: Next up")
@@ -21490,10 +21492,11 @@ step("What's new: 0.2.7 after an update, in this language and all translations; 
         "- **Room for 60,000 shared ways** (8,000 a zone). When that is full, shared ways you have ridden yourself make room first, then the zone that holds the most; ways reported by two or more characters stay." }) do
         assert(readme:find(said, 1, true), "README: nothing about \"" .. said .. "\"")
     end
-    -- the world map line is not released yet: it stays under Next up, and both texts carry the mark for it
-    local _, marks = readme:gsub("<!%-%- PLATZHALTER linie6", "")
-    assert(marks == 2, "README: not the two marks PLATZHALTER linie6: " .. marks)
-    assert(not readme:find("Thin", 1, true) or readme:find("<!%-%- PLATZHALTER linie6[^\n]*Thin"), "README: the line's width outside the marks")
+    -- (0.2.8-b1; Sven, 10.12.2026: linie9 is the line of 0.2.8) the world map line is in: the marks that waited
+    -- for it are gone, the line on top names it first
+    assert(not readme:find("PLATZHALTER", 1, true), "README: a mark PLATZHALTER is left")
+    assert(readme:find("\n**New in 0.2.8:** your route as a line on the world map instead of dots – thin, normal or thick · room for 60,000 shared ways,", 1, true),
+        "README: the line on top does not lead with the route line")
     assert(not readme:find("roadmap.jpg", 1, true) and not io.open(ROOT .. "/docs/roadmap.jpg"), "README: the roadmap picture is back")
     -- the changelog: 0.2.8 only (release preparation, 08.12.2026 - the date is set anew with the release commit);
     -- Added and Changed, no Fixed: "Fixed" is for errors Sven saw in a published version
@@ -21504,12 +21507,25 @@ step("What's new: 0.2.7 after an update, in this language and all translations; 
     local added, changed = changelog:find("\n### Added\n", 1, true), changelog:find("\n### Changed\n", 1, true)
     assert(added and changed and added < changed and not changelog:find("### Fixed", 1, true), "CHANGELOG: not the groups Added and Changed")
     local function Points(part) local n = 0 for _ in ("\n" .. part):gmatch("\n%- %*%*") do n = n + 1 end return n end
-    assert(Points(changelog:sub(added, changed - 1)) == 2 and Points(changelog:sub(changed)) == 4, "CHANGELOG: not two Added and four Changed")
-    -- the world map line (linie6) is not released: one mark for it under Added, nothing of it said yet
-    local _, marks = changelog:gsub("\n<!%-%- PLATZHALTER linie6 %(Added%): [^\n]* %-%->\n", "")
-    assert(marks == 1 and changelog:find("PLATZHALTER linie6", 1, true) < changed, "CHANGELOG: not the one mark PLATZHALTER linie6 under Added")
-    local shown = changelog:gsub("<!%-%-.-%-%->", "")
-    assert(not shown:find("world map", 1, true) and not shown:find("Thick", 1, true), "CHANGELOG: the world map line outside its mark")
+    assert(Points(changelog:sub(added, changed - 1)) == 3 and Points(changelog:sub(changed)) == 4, "CHANGELOG: not three Added and four Changed")
+    -- (0.2.8-b1) the world map line is in: its mark is gone, it is the first point under Added - a line instead of
+    -- dots, the three widths, the dot styles as dots, the minimap as before
+    assert(not changelog:find("PLATZHALTER", 1, true) and not changelog:find("<!--", 1, true), "CHANGELOG: a mark is left")
+    local shown = changelog
+    assert(changelog:find("\n### Added\n- **Your route is a line on the world map:** a farm run's route and the way to your next node are drawn as a line instead of a row of dots. "
+        .. "Choose its width under Options › Farm runs › Route line: Thin line, Line or Thick line. "
+        .. "The styles Dots, Fine dots and Big dots show dots as before, and the minimap shows the route as before.\n", 1, true), "CHANGELOG: the world map line is not the first point under Added")
+    do
+        -- the names are the options': the page, the setting, the six styles - and which of them are lines
+        local options, route = Read("Options.lua"), Read("Route.lua")
+        assert(options:find('name = "Farm runs"', 1, true) and options:find('ns.LText(label, "Route line")', 1, true), "test setup: the page Farm runs and its setting Route line")
+        for name, line in pairs({ ["Dots"] = false, ["Fine dots"] = false, ["Big dots"] = false, ["Thin line"] = true, ["Line"] = true, ["Thick line"] = true }) do
+            local found
+            for _, st in ipairs(ns.ROUTE_LINE_STYLES) do if st.name == name then found = st end end
+            assert(found and (found.line == true) == line, "the style " .. name .. " is " .. (line and "no line" or "a line") .. " or not there")
+        end
+        assert(#ns.ROUTE_LINE_STYLES == 6 and route:find('local code = ns.db.routeLineStyle or "line"', 1, true), "test setup: six styles, the line where none is chosen")
+    end
     for _, said in ipairs({ "anonymous", "safe", "/1", "behind General", "before General", "up to four", "Ready-made", "2,400",
         "fastest", "faster", "FPS", "fps", "frames per second", "no lag", "lag-free", "always", "the best", "all nodes", "forever", "for ever", "automatically",
         "never", "fair share", "nothing is lost" }) do
@@ -21564,20 +21580,22 @@ step("What's new: 0.2.7 after an update, in this language and all translations; 
     if not ok then error(err, 0) end
 end)
 
--- (0.2.8, prepared 08.12.2026 on Sven's word) the What's new window of 0.2.8: the shared ways' fairer store and
--- /gcr perf on; the route line on the world map leads it once the line is released and merged (mark PLATZHALTER
--- linie7). It shows once after an update from 0.2.7 or older - not after a test build of 0.2.8 (0.2.8-a1,
--- 0.2.8-linie7 ...). The TOC still says the test build's mark, so the step sets the version itself.
-step("What's new: 0.2.8 prepared - once after 0.2.7 or older, not after a test build of 0.2.8; in this language and all translations; the world map line waits behind its mark", function()
+-- (0.2.8, prepared 08.12.2026 on Sven's word) the What's new window of 0.2.8: the route line on the world map leads
+-- it (0.2.8-b1; Sven, 10.12.2026: linie9 is the line of 0.2.8 - the mark that waited for it is gone), then the shared
+-- ways' fairer store and /gcr perf on. It shows once after an update from 0.2.7 or older - not after a test build of
+-- 0.2.8 (0.2.8-a1, 0.2.8-linie9, 0.2.8-b1 ...). The TOC still says the test build's mark, so the step sets the
+-- version itself.
+step("What's new: 0.2.8 prepared - once after 0.2.7 or older, not after a test build of 0.2.8; in this language and all translations; the world map line leads it, no mark is left", function()
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return (s:gsub("\r", "")) end
     local src = Read("Welcome.lua")
     local key = src:match('%["0%.2%.8"%] = "([^"]+)"')
-    assert(key == "Shared ways are stored more fairly: room for 60,000 path pieces from other players instead of 30,000. When that is full, ways you have ridden yourself make room first, then the zone that holds the most - before, zones with a low number kept almost nothing. /gcr perf on shows where a route's new plan takes its time.", "the What's new entry of 0.2.8: " .. tostring(key))
-    -- in this order: the room, who makes room, the measuring
-    local a = key:find("Shared ways are stored more fairly: room for 60,000 path pieces from other players instead of 30,000.", 1, true)
-    local b = key:find("When that is full, ways you have ridden yourself make room first, then the zone that holds the most", 1, true)
-    local c = key:find("/gcr perf on shows where a route's new plan takes its time.", 1, true)
-    assert(a == 1 and b and c and a < b and b < c, "what's new 0.2.8: not the three points in their order")
+    assert(key == "Your route is now a line on the world map instead of dots: pick Thin line, Line or Thick line under Options, Farm runs. The dot styles still show dots; the minimap is as before. Shared ways are stored more fairly: room for 60,000 path pieces from other players instead of 30,000, and ways you have ridden yourself make room first. /gcr perf on shows where a route's new plan takes its time.", "the What's new entry of 0.2.8: " .. tostring(key))
+    -- in this order: the line and its widths, the dot styles and the minimap, the shared ways, the measuring
+    local a = key:find("Your route is now a line on the world map instead of dots: pick Thin line, Line or Thick line under Options, Farm runs.", 1, true)
+    local b = key:find("The dot styles still show dots; the minimap is as before.", 1, true)
+    local c = key:find("Shared ways are stored more fairly: room for 60,000 path pieces from other players instead of 30,000, and ways you have ridden yourself make room first.", 1, true)
+    local d = key:find("/gcr perf on shows where a route's new plan takes its time.", 1, true)
+    assert(a == 1 and b and c and d and a < b and b < c and c < d, "what's new 0.2.8: not the four points in their order")
     for _, said in ipairs({ "anonymous", "safe", "/1", "behind General", "before General", "up to four", "Ready-made",
         "cheapest", "fastest", "faster", "guarantee", "fps", "no lag", "lag-free", "%", "every node", "correct", "forever", "for ever", "always", "automatic",
         "never", "nothing is lost" }) do
@@ -21586,12 +21604,16 @@ step("What's new: 0.2.8 prepared - once after 0.2.7 or older, not after a test b
     assert(#key <= 404, "what's new 0.2.8 is long: " .. #key .. " characters")
     -- the numbers are the code's
     assert(Read("WaysReceive.lua"):find("\n    zone = 8000, total = 60000,\n", 1, true), "test setup: 60,000 shared pieces")
-    -- the world map line is not in it yet: one mark for it, nothing of it in the text or a translation; and while the
-    -- mark is there, the TOC does not say 0.2.8 - the window must not go out without its first point
-    local _, marks = src:gsub("PLATZHALTER linie7", "")
-    assert(marks == 1 and src:find("PLATZHALTER linie7", 1, true) < src:find('["0.2.8"]', 1, true), "Welcome.lua: not the one mark PLATZHALTER linie7 before the entry")
-    assert(not key:find("world map", 1, true) and not key:find("Thin", 1, true) and not key:find("Thick", 1, true), "what's new 0.2.8 speaks of the world map line")
-    assert(toc:match("## Version: ([%w%.%-]+)") ~= "0.2.8", "the TOC says 0.2.8 while the What's new still waits for the world map line (PLATZHALTER linie7)")
+    -- (0.2.8-b1) the world map line is in it: no mark waits any more - in Welcome.lua, the changelog or the README.
+    -- (While one stood there, the TOC was not to say 0.2.8; that lock is: no mark, whatever the TOC says.)
+    for _, name in ipairs({ "Welcome.lua", "CHANGELOG.md", "README.md" }) do
+        assert(not Read(name):find("PLATZHALTER", 1, true), name .. ": a mark PLATZHALTER is left - 0.2.8 must not go out with it")
+    end
+    assert(Read("RouteOverlay.lua"):find("ns.RouteOverlay", 1, true) and toc:find("\nRouteOverlay.lua", 1, true), "the world map line is not in this build")
+    -- the words are the options': the three line styles, the page
+    for _, word in ipairs({ "Thin line", "Line", "Thick line", "Farm runs" }) do
+        assert(key:find(word, 1, true), "what's new 0.2.8 does not name " .. word)
+    end
     for _, code in ipairs({ "deDE", "esES", "frFR", "itIT", "koKR", "ptBR", "ruRU", "zhCN", "zhTW" }) do
         local loc = ns.Locales[code]
         local tr = loc and loc[key]
@@ -21600,7 +21622,13 @@ step("What's new: 0.2.8 prepared - once after 0.2.7 or older, not after a test b
         assert(not tr:find('"', 1, true) and not tr:find("\\", 1, true) and not tr:find("%", 1, true), code .. ": a sign that does not belong into the text")
         assert(tr:find("/gcr perf on", 1, true), code .. ": the command is not as it is typed: " .. tr)
         assert(tr:find("60[%., ]?000") and tr:find("30[%., ]?000"), code .. ": not both numbers: " .. tr)
-        assert(#tr <= 700, code .. ": long: " .. #tr .. " bytes")
+        -- (0.2.8-b1: four points; 700 bytes before, with three)
+        assert(#tr <= 820, code .. ": long: " .. #tr .. " bytes")
+        -- the line's styles and the page by the names the options show in that language
+        for _, word in ipairs({ "Thin line", "Line", "Thick line", "Farm runs" }) do
+            local shown = loc[word]
+            assert(type(shown) == "string" and tr:find(shown, 1, true), code .. ": not the options' word for " .. word .. ": " .. tr)
+        end
     end
     local version = "0.2.8"
     local keepMeta, keepVersion, keepFresh = C_AddOns.GetAddOnMetadata, ns.db.lastVersion, ns.freshInstall

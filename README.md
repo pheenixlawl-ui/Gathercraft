@@ -2,8 +2,7 @@
   <img src="docs/banner.png" alt="Gathercraft – Gather. Route. Profit." width="100%">
 </p>
 
-**New in 0.2.8:** room for 60,000 shared ways, stored more fairly between zones · the ways you have yourself make room first · `/gcr perf on` shows where a route's new plan takes its time.
-<!-- PLATZHALTER linie6: the route line on the world map (a line instead of dots, Thin / Line / Thick) joins this line when linie6 is released. -->
+**New in 0.2.8:** your route as a line on the world map instead of dots – thin, normal or thick · room for 60,000 shared ways, stored more fairly between zones · the ways you have yourself make room first · `/gcr perf on` shows where a route's new plan takes its time.
 
 <h3 align="center"><i>Peacebloom fears you now.</i></h3>
 
@@ -194,6 +193,7 @@ Gathercraft is **actively developed** – expect **updates every week**. Here's 
 - **Shared ways** – your ways of earlier days go to other Gathercraft players; ways two other characters reported guide your route
 - **Smart sharing** – new information goes first, and room for 60,000 of your own path pieces
 - **Fairer storage for shared ways** – room for 60,000, and no zone goes short because of its number
+- **Your route as a line on the world map** – a clean line instead of dots: Thin line, Line or Thick line
 - **Routes around steep slopes and deep water** – estimated from the game's terrain, drawn faint
 - **A faint line where the way is a guess** – ride there and donate your ways
 - **Skip the whole spot** – Skip leaves out the other spawn points right there too
@@ -204,8 +204,6 @@ Gathercraft is **actively developed** – expect **updates every week**. Here's 
 
 **🔨 Next up**
 
-<!-- PLATZHALTER linie6: when linie6 is released, the next line moves to "Live now" (a line instead of dots, Thin / Line / Thick). -->
-- **Route lines on the world map** – a clean line instead of dots
 - **Whole route around terrain** – the whole route around water and mountains, not just the way to your next target
 - **Bridges and buildings** in the terrain
 - **Planning around water** – route planning that avoids water and mountains
