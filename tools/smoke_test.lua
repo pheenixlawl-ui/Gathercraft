@@ -6816,7 +6816,7 @@ step("Skill plan 2.0: texts in every language, the release 0.2.0 - its what's ne
     -- which stays for players who skip a version. The changelog holds the
     -- current version only: the 0.2.0 section is in the history (tag v0.2.0).
     -- the changelog is the next release's, 0.2.8's (0.2.7's is in the history, tag v0.2.7); the TOC says the build's version
-    assert(version == "0.2.8-b2", "TOC version: " .. tostring(version))
+    assert(version == "0.2.8", "TOC version: " .. tostring(version))
     version = "0.2.0"
     -- the two files of building block 2 load last: they read the data files only after login
     assert(toc:gsub("\r", ""):match("\nStarter%.lua\nSpawnCounts%.lua\nItemTooltip%.lua\n?$"), "the TOC does not end with Starter.lua, SpawnCounts.lua, ItemTooltip.lua")
@@ -6837,7 +6837,7 @@ step("Skill plan 2.0: texts in every language, the release 0.2.0 - its what's ne
         "Coming next is not the three points of Next up")
     assert(not welcome:find("Shopping list on the map", 1, true), "Coming next still names what 0.2.0 ships")
     local heading = changelog:match("^(## v[^\r\n]*)")
-    assert(heading == "## v0.2.8 – 2026-12-08", "CHANGELOG heading: " .. tostring(heading))
+    assert(heading == "## v0.2.8 – 2026-12-11", "CHANGELOG heading: " .. tostring(heading))
     -- the release shows "what's new" at the first login after 0.1.23, with the text of 0.2.0
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
     C_AddOns.GetAddOnMetadata = function() return version end
@@ -21391,12 +21391,12 @@ step("Welcome, what's new and the run summary (v0.1.13)", function()
     ns.db.summaryOff = nil
     SendChatMessage = nil
 end)
-step("What's new: 0.2.7 after an update, in this language and all translations; the README and the changelog of 0.2.8 (prepared before its release)", function()
+step("What's new: 0.2.7 after an update, in this language and all translations; the README and the changelog of 0.2.8", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- the release 0.2.7 (Sven, 04.12.2026: without the overlay line; the texts of the release preparation of
-    -- 04.12.2026, both candidates for Fixed under Changed); a 0.2.8 test build: the TOC says its mark (own step), the
+    -- 04.12.2026, both candidates for Fixed under Changed); the release 0.2.8: the TOC says 0.2.8 (own step), the
     -- window checked is 0.2.7's
-    assert(version == "0.2.8-b2", "TOC version: " .. tostring(version))
+    assert(version == "0.2.8", "TOC version: " .. tostring(version))
     version = "0.2.7"
     assert(toc:match("## Interface: (%d+)") == "16001", "TOC interface changed")
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
@@ -21504,7 +21504,7 @@ step("What's new: 0.2.7 after an update, in this language and all translations; 
     local changelog = Read("CHANGELOG.md"):gsub("\r", "")
     assert(changelog:find("^## v0%.2%.8") and not changelog:find("## v0.2.7", 1, true) and not changelog:find("## v0.2.6", 1, true), "CHANGELOG: not 0.2.8 only")
     local heading = changelog:match("^(## v0%.2%.8[^\n]*)")
-    assert(heading == "## v0.2.8 – 2026-12-08", "CHANGELOG heading: " .. tostring(heading))
+    assert(heading == "## v0.2.8 – 2026-12-11", "CHANGELOG heading: " .. tostring(heading))
     local added, changed = changelog:find("\n### Added\n", 1, true), changelog:find("\n### Changed\n", 1, true)
     local fixed = changelog:find("\n### Fixed\n", 1, true)
     assert(added and changed and fixed and added < changed and changed < fixed, "CHANGELOG: not the groups Added, Changed and Fixed")
@@ -21597,7 +21597,7 @@ end)
 -- ways' fairer store and /gcr perf on. It shows once after an update from 0.2.7 or older - not after a test build of
 -- 0.2.8 (0.2.8-a1, 0.2.8-linie9, 0.2.8-b1 ...). The TOC still says the test build's mark, so the step sets the
 -- version itself.
-step("What's new: 0.2.8 prepared - once after 0.2.7 or older, not after a test build of 0.2.8; in this language and all translations; the world map line leads it, no mark is left", function()
+step("What's new: 0.2.8 - once after 0.2.7 or older, not after a test build of 0.2.8; in this language and all translations; the world map line leads it, no mark is left", function()
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return (s:gsub("\r", "")) end
     local src = Read("Welcome.lua")
     local key = src:match('%["0%.2%.8"%] = "([^"]+)"')
@@ -21703,7 +21703,7 @@ end)
 step("What's new: a window with a box \"Coming next\", once per update, /gcr news (v0.1.19 Q5)", function()
     local L = ns.L
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall, height = methods.GetStringHeight }
-    local version = "0.2.7" -- the release: its text is the one that has to fit the window
+    local version = "0.2.8" -- the release: its text is the one that has to fit the window
     local ok, err = pcall(function()
         C_AddOns.GetAddOnMetadata = function() return version end
         ns.freshInstall = false
@@ -31038,7 +31038,7 @@ step("Farm for plan: every text in nine languages with the same placeholders, th
     -- The order's part 6; concept test 10 (long names in all 11 language
     -- codes). Since the release 0.2.0 the changelog and "What's new" name it.
     local toc = assert(io.open(ROOT .. "/Gathercraft.toc")):read("*a")
-    assert(toc:match("## Version: ([%w%.%-]+)") == "0.2.8-b2", "TOC version: " .. tostring(toc:match("## Version: ([%w%.%-]+)"))) -- (0.2.2, 0.2.3, 0.2.4)
+    assert(toc:match("## Version: ([%w%.%-]+)") == "0.2.8", "TOC version: " .. tostring(toc:match("## Version: ([%w%.%-]+)"))) -- (0.2.2, 0.2.3, 0.2.4)
     local function Read(name) return assert(io.open(ROOT .. "/" .. name)):read("*a") end
     local farm = Read("PlanFarm.lua")
     -- ---- the texts: every L["..."] of PlanFarm.lua, the reasons it looks up, and the three in Route.lua and UI.lua
@@ -33925,7 +33925,7 @@ end)
 step("Version 0.2.1: the TOC says it, /gcr shows it, the What's new window of 0.2.1 once after an older version and not after its own test builds - 0.2.0, 0.2.1-a1 or 0.1.23 (0.2.1)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- the TOC says the build's version (own step); the window checked is 0.2.1's
-    assert(version == "0.2.8-b2", "TOC version: " .. tostring(version))
+    assert(version == "0.2.8", "TOC version: " .. tostring(version))
     version = "0.2.1"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.1, none for the test build
@@ -33934,7 +33934,7 @@ step("Version 0.2.1: the TOC says it, /gcr shows it, the What's new window of 0.
     assert(entry, "Welcome.lua has no What's new entry for 0.2.1")
     assert(not welcome:find('["0.2.1-a1"]', 1, true), "Welcome.lua has a What's new entry for the test build")
     -- the changelog is the next release's: 0.2.1's section is in the history (tag v0.2.1)
-    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.8 – 2026-12-08", "the changelog is not 0.2.8's")
+    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.8 – 2026-12-11", "the changelog is not 0.2.8's")
     -- /gcr: the main window shows the TOC version ("v" and it)
     assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
@@ -35297,8 +35297,8 @@ end)
 -- with the date.
 step("Version 0.2.2: the TOC says it, /gcr shows it, the What's new window of 0.2.2 once after an older version and not after its own test builds - 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.2)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
-    -- a 0.2.8 test build: the TOC says its mark (own step); the window checked is 0.2.2's
-    assert(version == "0.2.8-b2", "TOC version: " .. tostring(version))
+    -- the release 0.2.8: the TOC says 0.2.8 (own step); the window checked is 0.2.2's
+    assert(version == "0.2.8", "TOC version: " .. tostring(version))
     version = "0.2.2"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.2, none for a test build
@@ -35309,7 +35309,7 @@ step("Version 0.2.2: the TOC says it, /gcr shows it, the What's new window of 0.
         assert(not welcome:find('["' .. mark .. '"]', 1, true), "Welcome.lua has a What's new entry for the test build " .. mark)
     end
     -- the changelog is the next release's: 0.2.2's section is in the history (tag v0.2.2)
-    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.8 – 2026-12-08", "the changelog is not 0.2.8's")
+    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.8 – 2026-12-11", "the changelog is not 0.2.8's")
     -- /gcr: the main window shows the TOC version ("v" and it)
     assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
@@ -35344,8 +35344,8 @@ end)
 -- changelog with the date: the first login after any of them shows the window of 0.2.3, once.
 step("Version 0.2.3: the TOC says it, /gcr shows it, the What's new window of 0.2.3 once after an older version and not after its own test builds - 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.3)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
-    -- a 0.2.8 test build: the TOC says its mark (own step); the window checked is 0.2.3's
-    assert(version == "0.2.8-b2", "TOC version: " .. tostring(version))
+    -- the release 0.2.8: the TOC says 0.2.8 (own step); the window checked is 0.2.3's
+    assert(version == "0.2.8", "TOC version: " .. tostring(version))
     version = "0.2.3"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.3, none for a test build; 0.2.2's stays
@@ -35357,7 +35357,7 @@ step("Version 0.2.3: the TOC says it, /gcr shows it, the What's new window of 0.
     end
     assert(welcome:find('["0.2.2"]', 1, true), "the What's new of 0.2.2 is gone")
     -- the changelog has its section, with the date
-    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.8 – 2026-12-08", "the changelog is not 0.2.8's")
+    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.8 – 2026-12-11", "the changelog is not 0.2.8's")
     -- /gcr: the main window shows the TOC version ("v" and it)
     assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
@@ -35418,8 +35418,8 @@ end)
 -- with the date: the first login after any of them shows the window of 0.2.4, once.
 step("Version 0.2.4: the TOC says it, /gcr shows it, the What's new window of 0.2.4 once after an older version and not after its own test builds - 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.4)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
-    -- a 0.2.8 test build: the TOC says its mark (own step); the window checked is 0.2.4's
-    assert(version == "0.2.8-b2", "TOC version: " .. tostring(version))
+    -- the release 0.2.8: the TOC says 0.2.8 (own step); the window checked is 0.2.4's
+    assert(version == "0.2.8", "TOC version: " .. tostring(version))
     version = "0.2.4"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.4, none for a test build; 0.2.3's and 0.2.2's stay
@@ -35431,7 +35431,7 @@ step("Version 0.2.4: the TOC says it, /gcr shows it, the What's new window of 0.
     end
     assert(welcome:find('["0.2.3"]', 1, true) and welcome:find('["0.2.2"]', 1, true), "the What's new of 0.2.3 or 0.2.2 is gone")
     -- the changelog has its section, with the date
-    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.8 – 2026-12-08", "the changelog is not 0.2.8's (0.2.4's is in the history, tag v0.2.4)")
+    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.8 – 2026-12-11", "the changelog is not 0.2.8's (0.2.4's is in the history, tag v0.2.4)")
     -- /gcr: the main window shows the TOC version ("v" and it)
     assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
@@ -35530,8 +35530,8 @@ end)
 -- of 0.2.6, once.
 step("Version 0.2.6: the TOC says it, /gcr shows it, the What's new window of 0.2.6 once after an older version and not after its own test builds - 0.2.6-m7, 0.2.6-grenzen2, 0.2.6-grenzen1, 0.2.6-kanal2, 0.2.6-m6, 0.2.6-m5, 0.2.6-kanal1, 0.2.6-m4c, 0.2.6-m4b, 0.2.6-m4, 0.2.6-syncfix1, 0.2.6-syncdiag, 0.2.6-t2e, 0.2.6-t2d, 0.2.6-t2c, 0.2.6-karte1, 0.2.6-m3, 0.2.6-t2b, 0.2.6-m2, 0.2.6-t2a, 0.2.6-luft2, 0.2.6-m1c, 0.2.6-terrain2, 0.2.6-m1b, 0.2.6-m1, 0.2.6-luft1, 0.2.6-terrain1, 0.2.6-pins6, 0.2.6-pins5, 0.2.6-pins4, 0.2.6-pins3, 0.2.6-pins2, 0.2.6-pins1, 0.2.6-s4a4-4, 0.2.6-s4a4-3, 0.2.6-s4a4-2, 0.2.6-a1, 0.2.5-a10, 0.2.5-a9, 0.2.5-a8, 0.2.5-a7, 0.2.5-a6, 0.2.5-a5, 0.2.5-a4, 0.2.5-a3, 0.2.5-a2, 0.2.5-a1, 0.2.4, 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0, 0.1.23", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
-    -- a 0.2.8 test build: the TOC says its mark (own step); the window checked is 0.2.6's
-    assert(version == "0.2.8-b2", "TOC version: " .. tostring(version))
+    -- the release 0.2.8: the TOC says 0.2.8 (own step); the window checked is 0.2.6's
+    assert(version == "0.2.8", "TOC version: " .. tostring(version))
     version = "0.2.6"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.6, none for 0.2.5 (never released) or a test build; 0.2.4's, 0.2.3's and 0.2.2's stay
@@ -35544,7 +35544,7 @@ step("Version 0.2.6: the TOC says it, /gcr shows it, the What's new window of 0.
     assert(welcome:find('["0.2.4"]', 1, true) and welcome:find('["0.2.3"]', 1, true) and welcome:find('["0.2.2"]', 1, true),
         "the What's new of 0.2.4, 0.2.3 or 0.2.2 is gone")
     -- the changelog is the next release's: 0.2.6's section is in the history (tag v0.2.6)
-    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.8 – 2026-12-08", "the changelog is not 0.2.8's (0.2.6's is in the history, tag v0.2.6)")
+    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.8 – 2026-12-11", "the changelog is not 0.2.8's (0.2.6's is in the history, tag v0.2.6)")
     -- /gcr: the main window shows the TOC version ("v" and it)
     assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
@@ -35590,8 +35590,8 @@ end)
 -- the window of 0.2.7, once.
 step("Version 0.2.7: the TOC says it, /gcr shows it, the What's new window of 0.2.7 once after an older version and not after its own test builds - 0.2.7-questie3, 0.2.7-questie2, 0.2.7-a3, 0.2.7-a2, 0.2.7-wege2, 0.2.7-wege1, 0.2.7-questie1, 0.2.7-teilen9, 0.2.7-teilen8, 0.2.7-teilen7, 0.2.7-teilen6, 0.2.7-a1, 0.2.6, 0.2.6-m7, 0.2.6-m6, 0.2.5-a10, 0.2.4 or 0.2.3 (release 0.2.7)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
-    -- a 0.2.8 test build: the TOC says its mark (own step); the window checked is 0.2.7's
-    assert(version == "0.2.8-b2", "TOC version: " .. tostring(version))
+    -- the release 0.2.8: the TOC says 0.2.8 (own step); the window checked is 0.2.7's
+    assert(version == "0.2.8", "TOC version: " .. tostring(version))
     version = "0.2.7"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.7, none for a test build; 0.2.6's, 0.2.4's, 0.2.3's and 0.2.2's stay
@@ -35604,7 +35604,7 @@ step("Version 0.2.7: the TOC says it, /gcr shows it, the What's new window of 0.
     assert(welcome:find('["0.2.6"]', 1, true) and welcome:find('["0.2.4"]', 1, true) and welcome:find('["0.2.3"]', 1, true) and welcome:find('["0.2.2"]', 1, true),
         "the What's new of 0.2.6, 0.2.4, 0.2.3 or 0.2.2 is gone")
     -- the changelog has its section, with the date (0.2.6's is in the history, tag v0.2.6)
-    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.8 – 2026-12-08", "the changelog has no section for 0.2.8")
+    assert(Read("CHANGELOG.md"):match("^(## v[^\r\n]*)") == "## v0.2.8 – 2026-12-11", "the changelog has no section for 0.2.8")
     -- /gcr: the main window shows the TOC version ("v" and it)
     assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
@@ -35642,37 +35642,52 @@ end)
 -- the world map, concept 1.5); 0.2.8-b1 for dev-0.2.8-b1: a1 with linie9 merged (Sven, 10.12.2026: linie9 is the
 -- line of 0.2.8); 0.2.8-ahscan1 to -ahscan3 for dev-0.2.8-ahscan (the auction house scan says when closing the window
 -- ends it, waits for the server's list, Codex' three findings); 0.2.8-b2: b1 with ahscan3 merged (Codex' yes of
--- 10.12.2026). No What's new window for them. (08.12.2026) The changelog and the What's new entry of 0.2.8 are
--- prepared; the window shows when the TOC says 0.2.8 (own step).
-step("Version 0.2.8-b2: the TOC says it, /gcr shows it, no What's new window after 0.2.8-b1, 0.2.8-ahscan3, 0.2.8-ahscan2, 0.2.8-ahscan1, 0.2.8-a1, 0.2.8-linie9, 0.2.8-linie8, 0.2.8-linie7, 0.2.8-linie6, 0.2.8-linie5, 0.2.8-linie4, 0.2.8-linie3, 0.2.8-geteilt5, 0.2.8-perf3, 0.2.8-perf2, 0.2.8-perf1, 0.2.8-geteilt4, 0.2.8-geteilt3, 0.2.8-geteilt2, 0.2.8-geteilt1, 0.2.7, 0.2.7-questie3, 0.2.7-a3, 0.2.7-a1, 0.2.6, 0.2.4 or 0.2.3 (0.2.8: shared ways, the re-plan's measuring, the route line and the auction house scan merged)", function()
+-- 10.12.2026). No What's new window for them. (08.12.2026) The changelog and the What's new entry of 0.2.8 were
+-- prepared before the release.
+-- (11.12.2026) The release 0.2.8 (Codex' yes for 0.2.8-b2, Sven's play test passed): the TOC says 0.2.8. The first
+-- login after 0.2.7 and older shows the What's new window of 0.2.8, once; after a test build of 0.2.8 it does not
+-- show (whoever ran one has seen what is new) and the release is remembered.
+step("Version 0.2.8: the TOC says it, /gcr shows it, the What's new window of 0.2.8 once after 0.2.7, 0.2.7-questie3, 0.2.7-a3, 0.2.7-a1, 0.2.6, 0.2.4 or 0.2.3, not after its own test builds - 0.2.8-b2, 0.2.8-b1, 0.2.8-ahscan3, 0.2.8-ahscan2, 0.2.8-ahscan1, 0.2.8-a1, 0.2.8-linie9, 0.2.8-linie8, 0.2.8-linie7, 0.2.8-linie6, 0.2.8-linie5, 0.2.8-linie4, 0.2.8-linie3, 0.2.8-geteilt5, 0.2.8-perf3, 0.2.8-perf2, 0.2.8-perf1, 0.2.8-geteilt4, 0.2.8-geteilt3, 0.2.8-geteilt2, 0.2.8-geteilt1 (release 0.2.8)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
-    assert(version == "0.2.8-b2", "TOC version: " .. tostring(version))
+    assert(version == "0.2.8", "TOC version: " .. tostring(version))
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
-    -- "What's new" has no entry for it nor for another test build; 0.2.8's is prepared (own step), 0.2.7's stays
+    -- "What's new" has the entry of 0.2.8, none for a test build; 0.2.7's stays
     local welcome = Read("Welcome.lua")
-    for _, mark in ipairs({ "0.2.8-b2", "0.2.8-b1", "0.2.8-ahscan3", "0.2.8-ahscan2", "0.2.8-ahscan1", "0.2.8-a1", "0.2.8-perf3", "0.2.8-perf2", "0.2.8-perf1", "0.2.8-geteilt5", "0.2.8-geteilt4", "0.2.8-geteilt3", "0.2.8-geteilt2", "0.2.8-geteilt1", "0.2.8-linie9", "0.2.8-linie8", "0.2.8-linie7", "0.2.8-linie6", "0.2.8-linie5", "0.2.8-linie4", "0.2.8-linie3" }) do
+    local entry = welcome:match('%["0%.2%.8"%] = "([^"]+)"')
+    assert(entry, "Welcome.lua has no What's new entry for 0.2.8")
+    for _, mark in ipairs({ "0.2.8-b2", "0.2.8-b1", "0.2.8-ahscan3", "0.2.8-ahscan2", "0.2.8-ahscan1", "0.2.8-a1", "0.2.8-linie9", "0.2.8-linie8", "0.2.8-linie7", "0.2.8-linie6", "0.2.8-linie5", "0.2.8-linie4", "0.2.8-linie3", "0.2.8-geteilt5", "0.2.8-perf3", "0.2.8-perf2", "0.2.8-perf1", "0.2.8-geteilt4", "0.2.8-geteilt3", "0.2.8-geteilt2", "0.2.8-geteilt1" }) do
         assert(not welcome:find('["' .. mark .. '"]', 1, true), "Welcome.lua has a What's new entry for " .. mark)
     end
     assert(welcome:find('["0.2.7"]', 1, true), "the What's new of 0.2.7 is gone")
-    assert(welcome:find('["0.2.8"]', 1, true), "the What's new of 0.2.8 is not prepared")
-    -- (release preparation, 08.12.2026) the changelog is 0.2.8's already, written before the release commit; no
-    -- section of an older version in it
+    -- the changelog is 0.2.8's alone, with the date of the release (0.2.7's is in the history, tag v0.2.7)
     local changelog = Read("CHANGELOG.md")
-    assert(changelog:match("^(## v[^\r\n]*)") == "## v0.2.8 – 2026-12-08" and not changelog:find("## v0.2.7", 1, true), "the changelog is not 0.2.8's alone")
+    assert(changelog:match("^(## v[^\r\n]*)") == "## v0.2.8 – 2026-12-11" and not changelog:find("## v0.2.7", 1, true), "the changelog is not 0.2.8's alone")
     -- /gcr: the main window shows the TOC version ("v" and it)
     assert(Read("Main.lua"):find('version:SetText(v and ("v" .. v) or "")', 1, true), "the main window does not show the TOC version")
     local keep = { meta = C_AddOns.GetAddOnMetadata, last = ns.db.lastVersion, fresh = ns.freshInstall }
     local ok, err = pcall(function()
         C_AddOns.GetAddOnMetadata = function(_, field) if field == "Version" then return version end end
         ns.freshInstall = false
-        for _, before in ipairs({ "0.2.8-b1", "0.2.8-ahscan3", "0.2.8-ahscan2", "0.2.8-ahscan1", "0.2.8-a1", "0.2.8-linie9", "0.2.8-linie8", "0.2.8-linie7", "0.2.8-linie6", "0.2.8-linie5", "0.2.8-linie4", "0.2.8-linie3", "0.2.8-geteilt5", "0.2.8-perf3", "0.2.8-perf2", "0.2.8-perf1", "0.2.8-geteilt4", "0.2.8-geteilt3", "0.2.8-geteilt2", "0.2.8-geteilt1", "0.2.7", "0.2.7-questie3", "0.2.7-a3", "0.2.7-a1", "0.2.6", "0.2.4", "0.2.3" }) do
+        for _, before in ipairs({ "0.2.7", "0.2.7-questie3", "0.2.7-a3", "0.2.7-a1", "0.2.6", "0.2.4", "0.2.3" }) do
             local win = _G.GathercraftWhatsNew
             if win then win:Hide() end
             ns.db.lastVersion = before
             ns.WelcomeOnLogin()
             win = _G.GathercraftWhatsNew
-            assert(not (win and win:IsShown()), "a What's new window after " .. before)
-            assert(ns.db.lastVersion == "0.2.8-b2", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
+            assert(win and win:IsShown() and win.body:GetText() == ns.L[entry], "no What's new window of 0.2.8 after " .. before)
+            assert(ns.db.lastVersion == "0.2.8", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
+            win:Hide()
+            ns.WelcomeOnLogin()
+            assert(not win:IsShown(), "the What's new window again at the next login after " .. before)
+        end
+        for _, before in ipairs({ "0.2.8-b2", "0.2.8-b1", "0.2.8-ahscan3", "0.2.8-ahscan2", "0.2.8-ahscan1", "0.2.8-a1", "0.2.8-linie9", "0.2.8-linie8", "0.2.8-linie7", "0.2.8-linie6", "0.2.8-linie5", "0.2.8-linie4", "0.2.8-linie3", "0.2.8-geteilt5", "0.2.8-perf3", "0.2.8-perf2", "0.2.8-perf1", "0.2.8-geteilt4", "0.2.8-geteilt3", "0.2.8-geteilt2", "0.2.8-geteilt1" }) do
+            local win = _G.GathercraftWhatsNew
+            if win then win:Hide() end
+            ns.db.lastVersion = before
+            ns.WelcomeOnLogin()
+            win = _G.GathercraftWhatsNew
+            assert(not (win and win:IsShown()), "a What's new window after the test build " .. before)
+            assert(ns.db.lastVersion == "0.2.8", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
         end
     end)
     local win = _G.GathercraftWhatsNew

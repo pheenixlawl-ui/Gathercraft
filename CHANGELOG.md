@@ -1,4 +1,4 @@
-## v0.2.8 – 2026-12-08
+## v0.2.8 – 2026-12-11
 
 ### Added
 - **Your route is a line on the world map:** a farm run's route and the way to your next node are drawn as a line instead of a row of dots. Choose its width under Options › Farm runs › Route line: Thin line, Line or Thick line. The styles Dots, Fine dots and Big dots show dots as before, and the minimap shows the route as before.
