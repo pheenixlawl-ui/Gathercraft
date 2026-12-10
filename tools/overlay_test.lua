@@ -2222,7 +2222,10 @@ return function(part, H)
                 Spend(MINI_ADD)
                 worldReg[ref] = worldReg[ref] or {}
                 worldReg[ref][icon] = true
-                return kw.add(self, ref, icon, ...)
+                -- (the library's pin shows its icon when it is acquired on the open map: worldmapProviderPin:OnAcquired)
+                local r = kw.add(self, ref, icon, ...)
+                if env.open then icon:Show() end
+                return r
             end
             P.RemoveWorldMapIcon = function(self, ref, icon, ...)
                 if worldReg[ref] and worldReg[ref][icon] then
@@ -2375,7 +2378,7 @@ return function(part, H)
                 local curLabel
                 local function Case(what, call, order, closed)
                     what = curLabel .. ": " .. what
-                    local worst, at, n = 0, 0, 0
+                    local worst, at, n, both, first = 0, 0, 0, 0, nil
                     env.ownBudget = true
                     local okC, errC = pcall(function()
                         repeat
@@ -2388,13 +2391,33 @@ return function(part, H)
                             end
                             if ms > worst then worst, at = ms, n end
                             assert(not ns.db.routeLineMiniHidden and MiniDots() > 0, what .. " " .. n .. ": no dot of the line on the minimap")
+                            -- ((0.2.9-l1) a style of dots on the open map: its dots in every frame - the map just opened,
+                            -- from the frame they first come in (counted, at most 3); the old ones out of sight once the new
+                            -- ones stand - counted, at most 5 frames with both, as on the minimap)
+                            if env.open and curLabel ~= "line" then
+                                local any = false
+                                for icon in pairs(worldReg[REF.route] or {}) do
+                                    if icon:IsShown() then any = true break end
+                                end
+                                if any and not first then first = n end
+                                assert(any or (not first and what:find("the map opened", 1, true) and n <= 3),
+                                    what .. " " .. n .. ": no dot of the line on the world map")
+                                local old = RR.worldOld
+                                if old and old[1] and not RR.wjob and RR.qi > #RR.q then
+                                    for _, dot in ipairs(old) do
+                                        if dot:IsShown() then both = both + 1 break end
+                                    end
+                                end
+                            end
                         until Quiet() or n >= 300
                     end)
                     env.ownBudget = nil
                     if not okC then error(errC, 0) end
                     assert(Quiet(), what .. ": not done after " .. n .. " frames")
+                    assert(both <= 5, ("%s: %d frames with the old dots and the new ones on the world map"):format(what, both))
                     MiniSame(what)
-                    local s = ("%s (%s our step): %d frames, the whole frame at most %.3f ms (frame %d)"):format(what, order, n, worst, at)
+                    local s = ("%s (%s our step): %d frames, the whole frame at most %.3f ms (frame %d), %d with old and new dots%s"):format(what, order, n, worst, at, both,
+                        first and first > 1 and (", the world map's dots from frame " .. first) or "")
                     res[#res + 1] = s
                     if worst > RR.BUDGET + 1e-9 then bad[#bad + 1] = s end
                 end
