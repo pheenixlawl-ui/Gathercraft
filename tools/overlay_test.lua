@@ -2183,7 +2183,8 @@ return function(part, H)
             local HBD = LibStub("HereBeDragons-2.0")
             local P = LibStub("HereBeDragons-Pins-2.0")
             local kr = { run = ns.run, len = ns.db.routeLineLength, hid = ns.db.routeLineHidden, mini = ns.db.routeLineMiniHidden,
-                style = ns.db.routeLineStyle, width = ns.db.routeLineWidth, color = ns.db.routeLineColor }
+                style = ns.db.routeLineStyle, width = ns.db.routeLineWidth, color = ns.db.routeLineColor,
+                pos = rawget(HBD, "GetPlayerWorldPosition") }
             local kp = { add = P.AddMinimapIconWorld, rem = P.RemoveMinimapIcon, all = P.RemoveAllMinimapIcons }
             local kc = {}
             for k, v in pairs(env.cost) do kc[k] = v end
@@ -2276,8 +2277,9 @@ return function(part, H)
                 SetPreview({ path = pts, length = 0, instance = 1, px = px, py = py })
                 -- 0.2.7's minimap dots of this path (Route.lua's DrawLine up to linie9): the places
                 -- ((0.2.9-l1) for the style's near: Line 4, Dots 25, Fine dots 10)
+                -- ((0.2.9-l1) order: the places of the path drawn, the preview's when not given)
                 local want
-                local function Want(near)
+                local function Want(near, order)
                     want = {}
                     local MY, MD = 600, 400 -- (MINI_YARDS, MINI_DOTS)
                     local function Inside(ax, ay, bx, by, ox, oy, r)
@@ -2295,9 +2297,12 @@ return function(part, H)
                         if t2 <= t1 then return 0 end
                         return (t2 - t1) * math.sqrt(len2)
                     end
-                    local path = { }
-                    for i = 1, #raw - 1 do path[i] = raw[i] end
-                    path[#path + 1] = raw[1]
+                    local path = order
+                    if not path then
+                        path = {}
+                        for i = 1, #raw - 1 do path[i] = raw[i] end
+                        path[#path + 1] = raw[1]
+                    end
                     local miniLen, cx, cy = 0, path[1].wx, path[1].wy
                     for i = 2, #path do
                         miniLen = miniLen + Inside(cx, cy, path[i].wx, path[i].wy, px, py, MY)
@@ -2350,7 +2355,7 @@ return function(part, H)
                             and not O.groups.route.sigJob and Ret("route") == 0 and Shown("route") == 800
                     else
                         -- ((0.2.9-l1) a style of dots: the world map's dots of 0.2.7, none of the overlay's pieces)
-                        line = RR.plain == true and Shown("route") == 0 and next(worldReg[REF.route] or {}) ~= nil
+                        line = (RR.plain == true or RR.dots[1] ~= nil) and Shown("route") == 0 and next(worldReg[REF.route] or {}) ~= nil
                     end
                     return line and not RR.mini and RR.qi > #RR.q and not RR.wjob and not (RR.worldOld and RR.worldOld[1])
                 end
@@ -2367,8 +2372,9 @@ return function(part, H)
                     return env.clk - c0
                 end
                 local res, bad = {}, {}
+                local curLabel
                 local function Case(what, call, order, closed)
-                    what = ns.db.routeLineStyle .. ": " .. what
+                    what = curLabel .. ": " .. what
                     local worst, at, n = 0, 0, 0
                     env.ownBudget = true
                     local okC, errC = pcall(function()
@@ -2394,14 +2400,34 @@ return function(part, H)
                 end
                 -- ((0.2.9-l1, the rest of Codex' M1 of linie9) the styles of dots too: on the open world map their dots of
                 -- 0.2.7 - the length and the places of the whole path were reckoned in the call)
-                for _, style in ipairs({ "line", "dots", "fine" }) do
+                -- ((0.2.9-l1) and a loop run's whole round with Dots (Route.lua's RouteRound.Draw): its 799 places, the round
+                -- from the target onwards as the path, you beside its first place)
+                for _, mode in ipairs({ "line", "dots", "fine", "round" }) do
+                local style = mode == "round" and "dots" or mode
+                curLabel = mode
                 ns.db.routeLineStyle = style
-                Want(({ line = 4, dots = 25, fine = 10 })[style])
+                if mode == "round" then
+                    local m = #raw - 1
+                    local loop, idx, rp, rpath, order = {}, {}, {}, {}, {}
+                    for i = 1, m do
+                        raw[i].node = raw[i].node or ("r" .. i)
+                        loop[i], idx[raw[i].node], rp[i] = raw[i].node, i, pts[i]
+                    end
+                    for i = 2, m do rpath[#rpath + 1], order[#order + 1] = pts[i], raw[i] end
+                    rpath[#rpath + 1], order[#order + 1] = pts[1], raw[1]
+                    SetPreview(nil)
+                    ns.run = { loopMode = true, loop = loop, loopIndex = idx, points = rp, instance = 1, path = rpath, length = 0,
+                        targetPoint = rpath[1] }
+                    HBD.GetPlayerWorldPosition = function() return px, py, 1 end
+                    Want(25, order)
+                else
+                    Want(({ line = 4, dots = 25, fine = 10 })[style])
+                end
                 -- the preview drawn, standing whole
                 Reset()
                 keep.redraw()
-                Until(Quiet, 300, function() local u = RR.driver and RR.driver:IsShown() and RR.driver.__scripts.OnUpdate if u then u(RR.driver, 1 / 60) end end, "the preview " .. style)
-                MiniSame("the preview drawn " .. style)
+                Until(Quiet, 300, function() local u = RR.driver and RR.driver:IsShown() and RR.driver.__scripts.OnUpdate if u then u(RR.driver, 1 / 60) end end, "the preview " .. mode)
+                MiniSame("the preview drawn " .. mode)
                 for _, order in ipairs({ "before", "after" }) do
                     -- the map closed (every OnHide hook), opened (every OnShow hook)
                     Case("the map closed", function() env.open = false Hook("OnHide") end, order)
@@ -2413,7 +2439,7 @@ return function(part, H)
                     -- the whole line drawn anew with the map closed (no step: the dots' drawer's frame)
                     env.open = false
                     Hook("OnHide")
-                    Until(Quiet, 300, nil, "closed " .. order)
+                    Until(Quiet, 300, function() local u = RR.driver and RR.driver:IsShown() and RR.driver.__scripts.OnUpdate if u then u(RR.driver, 1 / 60) end end, "closed " .. order) -- ((0.2.9-l1) the old dots go by the drawer)
                     Case("all of the line drawn anew, the map closed", function() keep.redraw() end, order)
                     env.open = true
                     Hook("OnShow")
@@ -2431,6 +2457,7 @@ return function(part, H)
             for k, v in pairs(kc) do env.cost[k] = v end
             P.AddMinimapIconWorld, P.RemoveMinimapIcon, P.RemoveAllMinimapIcons = kp.add, kp.rem, kp.all
             P.AddWorldMapIconWorld, P.RemoveWorldMapIcon, P.RemoveAllWorldMapIcons = kw.add, kw.rem, kw.all
+            rawset(HBD, "GetPlayerWorldPosition", kr.pos)
             ns.run, ns.db.routeLineLength, ns.db.routeLineHidden, ns.db.routeLineMiniHidden = kr.run, kr.len, kr.hid, kr.mini
             ns.db.routeLineStyle, ns.db.routeLineWidth, ns.db.routeLineColor = kr.style, kr.width, kr.color
             env.open = true
