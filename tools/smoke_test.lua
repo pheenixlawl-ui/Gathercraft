@@ -205,10 +205,13 @@ function methods:SetTexture(t) self.__tex = t end
 function methods:SetAlpha(a) self.__alpha = a end
 function methods:SetVertexColor(r, g, b) self.__color = { r, g, b } end
 function methods:GetAlpha() return self.__alpha or 1 end
+-- ((0.2.8) one no-op for all of them: a new function at each look was garbage the game does not make - the overlay
+-- line asks the world map for its canvas at every head tick)
+local function noopMethod() return nil end
 FrameMT.__index = function(t, k)
     if methods[k] then return methods[k] end
     if type(k) == "string" and k:match("^%u") then
-        return function() return nil end -- any other API method: harmless no-op
+        return noopMethod -- any other API method: harmless no-op
     end
     return nil
 end
@@ -6813,7 +6816,7 @@ step("Skill plan 2.0: texts in every language, the release 0.2.0 - its what's ne
     -- which stays for players who skip a version. The changelog holds the
     -- current version only: the 0.2.0 section is in the history (tag v0.2.0).
     -- the changelog is the next release's, 0.2.8's (0.2.7's is in the history, tag v0.2.7); the TOC says the build's version
-    assert(version == "0.2.8-a1", "TOC version: " .. tostring(version))
+    assert(version == "0.2.8-b1", "TOC version: " .. tostring(version))
     version = "0.2.0"
     -- the two files of building block 2 load last: they read the data files only after login
     assert(toc:gsub("\r", ""):match("\nStarter%.lua\nSpawnCounts%.lua\nItemTooltip%.lua\n?$"), "the TOC does not end with Starter.lua, SpawnCounts.lua, ItemTooltip.lua")
@@ -21393,7 +21396,7 @@ step("What's new: 0.2.7 after an update, in this language and all translations; 
     -- the release 0.2.7 (Sven, 04.12.2026: without the overlay line; the texts of the release preparation of
     -- 04.12.2026, both candidates for Fixed under Changed); a 0.2.8 test build: the TOC says its mark (own step), the
     -- window checked is 0.2.7's
-    assert(version == "0.2.8-a1", "TOC version: " .. tostring(version))
+    assert(version == "0.2.8-b1", "TOC version: " .. tostring(version))
     version = "0.2.7"
     assert(toc:match("## Interface: (%d+)") == "16001", "TOC interface changed")
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
@@ -21622,7 +21625,7 @@ step("What's new: 0.2.8 prepared - once after 0.2.7 or older, not after a test b
         end
         note("what's new 0.2.8", win.body:GetText())
         -- after a test build of 0.2.8: not at all, and the release is remembered
-        for _, before in ipairs({ "0.2.8-a1", "0.2.8-linie7", "0.2.8-linie6", "0.2.8-geteilt5", "0.2.8-perf3", "0.2.8-sync1", "0.2.8" }) do
+        for _, before in ipairs({ "0.2.8-b1", "0.2.8-a1", "0.2.8-linie9", "0.2.8-linie7", "0.2.8-linie6", "0.2.8-geteilt5", "0.2.8-perf3", "0.2.8-sync1", "0.2.8" }) do
             win:Hide()
             ns.db.lastVersion = before
             ns.WelcomeOnLogin()
@@ -30312,7 +30315,7 @@ step("Farm for plan: every text in nine languages with the same placeholders, th
     -- The order's part 6; concept test 10 (long names in all 11 language
     -- codes). Since the release 0.2.0 the changelog and "What's new" name it.
     local toc = assert(io.open(ROOT .. "/Gathercraft.toc")):read("*a")
-    assert(toc:match("## Version: ([%w%.%-]+)") == "0.2.8-a1", "TOC version: " .. tostring(toc:match("## Version: ([%w%.%-]+)"))) -- (0.2.2, 0.2.3, 0.2.4)
+    assert(toc:match("## Version: ([%w%.%-]+)") == "0.2.8-b1", "TOC version: " .. tostring(toc:match("## Version: ([%w%.%-]+)"))) -- (0.2.2, 0.2.3, 0.2.4)
     local function Read(name) return assert(io.open(ROOT .. "/" .. name)):read("*a") end
     local farm = Read("PlanFarm.lua")
     -- ---- the texts: every L["..."] of PlanFarm.lua, the reasons it looks up, and the three in Route.lua and UI.lua
@@ -33199,7 +33202,7 @@ end)
 step("Version 0.2.1: the TOC says it, /gcr shows it, the What's new window of 0.2.1 once after an older version and not after its own test builds - 0.2.0, 0.2.1-a1 or 0.1.23 (0.2.1)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- the TOC says the build's version (own step); the window checked is 0.2.1's
-    assert(version == "0.2.8-a1", "TOC version: " .. tostring(version))
+    assert(version == "0.2.8-b1", "TOC version: " .. tostring(version))
     version = "0.2.1"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.1, none for the test build
@@ -34572,7 +34575,7 @@ end)
 step("Version 0.2.2: the TOC says it, /gcr shows it, the What's new window of 0.2.2 once after an older version and not after its own test builds - 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.2)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.8 test build: the TOC says its mark (own step); the window checked is 0.2.2's
-    assert(version == "0.2.8-a1", "TOC version: " .. tostring(version))
+    assert(version == "0.2.8-b1", "TOC version: " .. tostring(version))
     version = "0.2.2"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.2, none for a test build
@@ -34619,7 +34622,7 @@ end)
 step("Version 0.2.3: the TOC says it, /gcr shows it, the What's new window of 0.2.3 once after an older version and not after its own test builds - 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.3)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.8 test build: the TOC says its mark (own step); the window checked is 0.2.3's
-    assert(version == "0.2.8-a1", "TOC version: " .. tostring(version))
+    assert(version == "0.2.8-b1", "TOC version: " .. tostring(version))
     version = "0.2.3"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.3, none for a test build; 0.2.2's stays
@@ -34693,7 +34696,7 @@ end)
 step("Version 0.2.4: the TOC says it, /gcr shows it, the What's new window of 0.2.4 once after an older version and not after its own test builds - 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.4)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.8 test build: the TOC says its mark (own step); the window checked is 0.2.4's
-    assert(version == "0.2.8-a1", "TOC version: " .. tostring(version))
+    assert(version == "0.2.8-b1", "TOC version: " .. tostring(version))
     version = "0.2.4"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.4, none for a test build; 0.2.3's and 0.2.2's stay
@@ -34805,7 +34808,7 @@ end)
 step("Version 0.2.6: the TOC says it, /gcr shows it, the What's new window of 0.2.6 once after an older version and not after its own test builds - 0.2.6-m7, 0.2.6-grenzen2, 0.2.6-grenzen1, 0.2.6-kanal2, 0.2.6-m6, 0.2.6-m5, 0.2.6-kanal1, 0.2.6-m4c, 0.2.6-m4b, 0.2.6-m4, 0.2.6-syncfix1, 0.2.6-syncdiag, 0.2.6-t2e, 0.2.6-t2d, 0.2.6-t2c, 0.2.6-karte1, 0.2.6-m3, 0.2.6-t2b, 0.2.6-m2, 0.2.6-t2a, 0.2.6-luft2, 0.2.6-m1c, 0.2.6-terrain2, 0.2.6-m1b, 0.2.6-m1, 0.2.6-luft1, 0.2.6-terrain1, 0.2.6-pins6, 0.2.6-pins5, 0.2.6-pins4, 0.2.6-pins3, 0.2.6-pins2, 0.2.6-pins1, 0.2.6-s4a4-4, 0.2.6-s4a4-3, 0.2.6-s4a4-2, 0.2.6-a1, 0.2.5-a10, 0.2.5-a9, 0.2.5-a8, 0.2.5-a7, 0.2.5-a6, 0.2.5-a5, 0.2.5-a4, 0.2.5-a3, 0.2.5-a2, 0.2.5-a1, 0.2.4, 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0, 0.1.23", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.8 test build: the TOC says its mark (own step); the window checked is 0.2.6's
-    assert(version == "0.2.8-a1", "TOC version: " .. tostring(version))
+    assert(version == "0.2.8-b1", "TOC version: " .. tostring(version))
     version = "0.2.6"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.6, none for 0.2.5 (never released) or a test build; 0.2.4's, 0.2.3's and 0.2.2's stay
@@ -34865,7 +34868,7 @@ end)
 step("Version 0.2.7: the TOC says it, /gcr shows it, the What's new window of 0.2.7 once after an older version and not after its own test builds - 0.2.7-questie3, 0.2.7-questie2, 0.2.7-a3, 0.2.7-a2, 0.2.7-wege2, 0.2.7-wege1, 0.2.7-questie1, 0.2.7-teilen9, 0.2.7-teilen8, 0.2.7-teilen7, 0.2.7-teilen6, 0.2.7-a1, 0.2.6, 0.2.6-m7, 0.2.6-m6, 0.2.5-a10, 0.2.4 or 0.2.3 (release 0.2.7)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.8 test build: the TOC says its mark (own step); the window checked is 0.2.7's
-    assert(version == "0.2.8-a1", "TOC version: " .. tostring(version))
+    assert(version == "0.2.8-b1", "TOC version: " .. tostring(version))
     version = "0.2.7"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.7, none for a test build; 0.2.6's, 0.2.4's, 0.2.3's and 0.2.2's stay
@@ -34912,15 +34915,17 @@ end)
 -- (Codex' R2-H1) 0.2.8-geteilt3, (Codex' R3-H1) 0.2.8-geteilt4 and (Codex' R4-H1) 0.2.8-geteilt5 for dev-0.2.8-geteilt
 -- (the shared ways at the limits: the pieces you have yourself first, then the zone with the most pieces of one code;
 -- 60,000 in all); 0.2.8-perf1, -perf2 and -perf3 for dev-0.2.8-perf (/gcr perf on says where a farm run's re-plan takes
--- its time); 0.2.8-a1 for dev-0.2.8 with both merged. No What's new window for them. (08.12.2026) The changelog and
--- the What's new entry of 0.2.8 are prepared; the window shows when the TOC says 0.2.8 (own step).
-step("Version 0.2.8-a1: the TOC says it, /gcr shows it, no What's new window after 0.2.8-geteilt5, 0.2.8-perf3, 0.2.8-perf2, 0.2.8-perf1, 0.2.8-geteilt4, 0.2.8-geteilt3, 0.2.8-geteilt2, 0.2.8-geteilt1, 0.2.7, 0.2.7-questie3, 0.2.7-a3, 0.2.7-a1, 0.2.6, 0.2.4 or 0.2.3 (0.2.8: shared ways and the re-plan's measuring merged)", function()
+-- its time); 0.2.8-a1 for dev-0.2.8 with both merged; 0.2.8-linie3 to -linie9 for dev-0.2.8-linie (the route line on
+-- the world map, concept 1.5); 0.2.8-b1 for dev-0.2.8-b1: a1 with linie9 merged (Sven, 10.12.2026: linie9 is the
+-- line of 0.2.8). No What's new window for them. (08.12.2026) The changelog and the What's new entry of 0.2.8 are
+-- prepared; the window shows when the TOC says 0.2.8 (own step).
+step("Version 0.2.8-b1: the TOC says it, /gcr shows it, no What's new window after 0.2.8-a1, 0.2.8-linie9, 0.2.8-linie8, 0.2.8-linie7, 0.2.8-linie6, 0.2.8-linie5, 0.2.8-linie4, 0.2.8-linie3, 0.2.8-geteilt5, 0.2.8-perf3, 0.2.8-perf2, 0.2.8-perf1, 0.2.8-geteilt4, 0.2.8-geteilt3, 0.2.8-geteilt2, 0.2.8-geteilt1, 0.2.7, 0.2.7-questie3, 0.2.7-a3, 0.2.7-a1, 0.2.6, 0.2.4 or 0.2.3 (0.2.8: shared ways, the re-plan's measuring and the route line merged)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
-    assert(version == "0.2.8-a1", "TOC version: " .. tostring(version))
+    assert(version == "0.2.8-b1", "TOC version: " .. tostring(version))
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has no entry for it nor for another test build; 0.2.8's is prepared (own step), 0.2.7's stays
     local welcome = Read("Welcome.lua")
-    for _, mark in ipairs({ "0.2.8-a1", "0.2.8-perf3", "0.2.8-perf2", "0.2.8-perf1", "0.2.8-geteilt5", "0.2.8-geteilt4", "0.2.8-geteilt3", "0.2.8-geteilt2", "0.2.8-geteilt1", "0.2.8-linie7", "0.2.8-linie6" }) do
+    for _, mark in ipairs({ "0.2.8-b1", "0.2.8-a1", "0.2.8-perf3", "0.2.8-perf2", "0.2.8-perf1", "0.2.8-geteilt5", "0.2.8-geteilt4", "0.2.8-geteilt3", "0.2.8-geteilt2", "0.2.8-geteilt1", "0.2.8-linie9", "0.2.8-linie8", "0.2.8-linie7", "0.2.8-linie6", "0.2.8-linie5", "0.2.8-linie4", "0.2.8-linie3" }) do
         assert(not welcome:find('["' .. mark .. '"]', 1, true), "Welcome.lua has a What's new entry for " .. mark)
     end
     assert(welcome:find('["0.2.7"]', 1, true), "the What's new of 0.2.7 is gone")
@@ -34935,14 +34940,14 @@ step("Version 0.2.8-a1: the TOC says it, /gcr shows it, no What's new window aft
     local ok, err = pcall(function()
         C_AddOns.GetAddOnMetadata = function(_, field) if field == "Version" then return version end end
         ns.freshInstall = false
-        for _, before in ipairs({ "0.2.8-geteilt5", "0.2.8-perf3", "0.2.8-perf2", "0.2.8-perf1", "0.2.8-geteilt4", "0.2.8-geteilt3", "0.2.8-geteilt2", "0.2.8-geteilt1", "0.2.7", "0.2.7-questie3", "0.2.7-a3", "0.2.7-a1", "0.2.6", "0.2.4", "0.2.3" }) do
+        for _, before in ipairs({ "0.2.8-a1", "0.2.8-linie9", "0.2.8-linie8", "0.2.8-linie7", "0.2.8-linie6", "0.2.8-linie5", "0.2.8-linie4", "0.2.8-linie3", "0.2.8-geteilt5", "0.2.8-perf3", "0.2.8-perf2", "0.2.8-perf1", "0.2.8-geteilt4", "0.2.8-geteilt3", "0.2.8-geteilt2", "0.2.8-geteilt1", "0.2.7", "0.2.7-questie3", "0.2.7-a3", "0.2.7-a1", "0.2.6", "0.2.4", "0.2.3" }) do
             local win = _G.GathercraftWhatsNew
             if win then win:Hide() end
             ns.db.lastVersion = before
             ns.WelcomeOnLogin()
             win = _G.GathercraftWhatsNew
             assert(not (win and win:IsShown()), "a What's new window after " .. before)
-            assert(ns.db.lastVersion == "0.2.8-a1", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
+            assert(ns.db.lastVersion == "0.2.8-b1", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
         end
     end)
     local win = _G.GathercraftWhatsNew
@@ -36992,6 +36997,604 @@ step("/gcr mapdiag: switches for a measurement - masks, rings, mouse, one source
     player.map, player.x, player.y = keep.map, keep.x, keep.y
     fire("ZONE_CHANGED_NEW_AREA") advance(1)
     ns.NotifyNodesChanged() advance(2)
+    if not ok then error(err, 0) end
+end)
+-- 0.2.7 order 2 (Sven, 02.12.2026; the m4c report's sketch 3): before the world map line becomes one overlay of its own
+-- (pieces of line on a frame in the map's canvas instead of a HereBeDragons pin a dot), a probe in the game says
+-- whether it can be done: /gcr mapdiag line draws a test line over three points of the map the world map shows - with
+-- CreateLine where the client has it, else with a turned texture (tex: always so) - and says what it cost, the frame
+-- level of its frame against the map's pins (top: over them), what a change of the map and a zoom do; many: 575
+-- pieces, as many as the real line has, placed twice. A probe only: the route line, the pins, the saved data stay.
+step("/gcr mapdiag line: a test line over three points on a frame in the world map's canvas - CreateLine or a turned texture, its time, below or over the pins, drawn anew at a change of the map, its width at a zoom, 575 pieces, off; nothing saved (0.2.7 line probe)", function()
+    local keep = { shown = WorldMapFrame:IsShown(), getMap = rawget(WorldMapFrame, "GetMapID"), canvas = rawget(WorldMapFrame, "GetCanvas"),
+        scale = rawget(WorldMapFrame, "GetCanvasScale"), enum = rawget(WorldMapFrame, "EnumeratePinsByTemplate"),
+        zoom = rawget(WorldMapFrame, "OnCanvasScaleChanged"), line = methods.CreateLine, color = methods.SetColorTexture,
+        all = methods.SetAllPoints, tex = methods.CreateTexture }
+    local ok, err = pcall(function()
+        -- the game's canvas (1,000 x 600 at zoom 2), two pins of HereBeDragons at levels 20 and 31, the map 1412
+        local canvas = CreateFrame("Frame", nil, WorldMapFrame)
+        canvas:SetSize(1000, 600) canvas:SetFrameLevel(10) canvas:Show()
+        local zoom = 2
+        local pinA, pinB = CreateFrame("Frame", nil, canvas), CreateFrame("Frame", nil, canvas)
+        pinA:SetFrameLevel(20) pinB:SetFrameLevel(31)
+        local mapID = 1412
+        WorldMapFrame.GetCanvas = function() return canvas end
+        WorldMapFrame.GetCanvasScale = function() return zoom end
+        WorldMapFrame.GetMapID = function() return mapID end
+        WorldMapFrame.EnumeratePinsByTemplate = function(_, template)
+            assert(template == "HereBeDragonsPinsTemplate", "pins asked of the template " .. tostring(template))
+            return next, { [pinA] = true, [pinB] = true }
+        end
+        local lines, texs = {}, {}
+        methods.CreateTexture = (function(orig) return function(self, ...) local o = orig(self, ...) texs[#texs + 1] = o return o end end)(methods.CreateTexture)
+        methods.SetColorTexture = function(s, r, g, b, a) s.__rgba = { r, g, b, a or 1 } end
+        methods.SetAllPoints = function(s, rel) s.__all = rel end
+        local function Said(mark, ...)
+            local out = {}
+            for i = mark + 1, #log do out[#out + 1] = log[i] end
+            out = table.concat(out, "\n")
+            for _, w in ipairs({ ... }) do assert(out:find(w, 1, true), "mapdiag line: no '" .. w .. "' in: " .. out) end
+            return out
+        end
+        -- the probe's pieces shown (its colour, gold: the map's own pins make textures too while it opens)
+        local function Shown(list)
+            local n = {}
+            for _, o in ipairs(list) do
+                local c = o.__rgba
+                if c and c[1] == 1 and c[2] == 0.82 and c[3] == 0 and o:IsShown() and o:IsVisible() then n[#n + 1] = o end
+            end
+            return n
+        end
+        local function Near(a, b) return math.abs(a - b) < 1e-6 end
+        -- (the map on 1413 once before: its known spawn points load with it, and opened once: its button is made - the
+        -- map's doing, not the probe's)
+        WorldMapFrame:Hide() WorldMapFrame:Show() advance(1)
+        mapID = 1413 WorldMapFrame:OnMapChanged() advance(1)
+        mapID = 1412 WorldMapFrame:OnMapChanged() advance(1)
+        local db0, g0 = DetestCopy(ns.db), {}
+        for k, v in pairs(_G) do g0[k] = type(v) end
+
+        -- 1. the help names it; with the world map closed it says so and draws nothing
+        local mark = #log
+        slash("mapdiag")
+        Said(mark, "/gcr mapdiag line")
+        WorldMapFrame:Hide()
+        mark = #log
+        slash("mapdiag line")
+        Said(mark, "world map is closed")
+        local gold = 0
+        for _, o in ipairs(texs) do local c = o.__rgba if c and c[1] == 1 and c[2] == 0.82 and c[3] == 0 then gold = gold + 1 end end
+        assert(#lines == 0 and gold == 0, "mapdiag line drew with the world map closed")
+        WorldMapFrame:Show()
+
+        -- 1b. no CreateLine in the client (here the mock's: it gives nothing): the turned texture, and it says so
+        mark = #log
+        slash("mapdiag line")
+        Said(mark, "CreateLine: no", "turned texture", "2 pieces")
+        assert(#Shown(texs) == 2 and #lines == 0, "without CreateLine: not two textures")
+        slash("mapdiag line off")
+
+        -- the client with CreateLine
+        methods.CreateLine = function(self, _, layer)
+            local o = newObject("Line", nil, self)
+            o.SetStartPoint = function(s, at, rel, x, y) s.__start = { at = at, rel = rel, x = x, y = y } end
+            o.SetEndPoint = function(s, at, rel, x, y) s.__stop = { at = at, rel = rel, x = x, y = y } end
+            o.SetThickness = function(s, w) s.__thick = w end
+            lines[#lines + 1] = o
+            return o
+        end
+
+        -- 2. CreateLine there: two pieces of line over (0.25, 0.25), (0.5, 0.6), (0.75, 0.35) of the canvas, from its top
+        -- left, 4 px wide on the screen (2 in the canvas at zoom 2), the second one faint; its frame in the canvas,
+        -- below the map's pins
+        mark = #log
+        slash("mapdiag line")
+        local out = Said(mark, "CreateLine: yes", "2 pieces", "3 points", " ms", "below the pins", "map 1412", "1000 x 600")
+        local on = Shown(lines)
+        assert(#on == 2, "mapdiag line: " .. #on .. " pieces of line shown, want 2")
+        local holder = on[1]:GetParent()
+        assert(holder:GetParent() == canvas and holder.__all == canvas, "the line's frame is not a child of the canvas the size of it")
+        assert(holder:GetFrameLevel() < 20, "the line's frame at level " .. holder:GetFrameLevel() .. ": not below the pins (20, 31)")
+        local want = { { 250, -150, 500, -360 }, { 500, -360, 750, -210 } }
+        for i, o in ipairs(on) do
+            local w = want[i]
+            assert(o.__start.rel == holder and o.__start.at == "TOPLEFT" and Near(o.__start.x, w[1]) and Near(o.__start.y, w[2])
+                and Near(o.__stop.x, w[3]) and Near(o.__stop.y, w[4]), "piece " .. i .. " not from the map's points")
+            assert(Near(o.__thick, 2), "piece " .. i .. ": width " .. tostring(o.__thick) .. " in the canvas, want 2 (4 px at zoom 2)")
+        end
+        assert(on[1].__rgba[4] == 1 and on[2].__rgba[4] < 1, "the second piece is not faint")
+        assert(#Shown(texs) == 0 and not out:find("turned texture", 1, true), "a texture drawn with CreateLine there")
+
+        -- 3. top: the frame over the pins
+        mark = #log
+        slash("mapdiag line top")
+        Said(mark, "over the pins")
+        assert(holder:GetFrameLevel() > 31, "top: the frame at level " .. holder:GetFrameLevel() .. ", not over the pins (31)")
+        slash("mapdiag line")
+        assert(holder:GetFrameLevel() < 20, "again without top: not below the pins")
+
+        -- 4. a change of the map: said once, the frame still in the canvas, drawn anew for the map now shown (its canvas
+        -- 800 x 500 here)
+        mark = #log
+        mapID = 1413
+        canvas:SetSize(800, 500)
+        WorldMapFrame:OnMapChanged()
+        Said(mark, "map 1412 -> 1413", "still in the canvas", "drawn anew")
+        on = Shown(lines)
+        assert(#on == 2 and Near(on[1].__start.x, 200) and Near(on[1].__start.y, -125) and Near(on[2].__stop.x, 600)
+            and Near(on[2].__stop.y, -175), "after the change of the map: not drawn anew on its canvas")
+
+        -- 5. a zoom: the width follows (4 px at zoom 4 is 1 in the canvas), the places stay; status counts it
+        zoom = 4
+        WorldMapFrame:OnCanvasScaleChanged()
+        for i, o in ipairs(Shown(lines)) do assert(Near(o.__thick, 1), "after a zoom piece " .. i .. " is " .. tostring(o.__thick) .. " wide") end
+        mark = #log
+        slash("mapdiag line status")
+        Said(mark, "zooms 1", "map 1413")
+        zoom = 2
+
+        -- 6. tex: turned textures in their place - as long as the piece, 2 wide, its middle at the middle of the piece,
+        -- turned by its angle; the pieces of line hidden
+        mark = #log
+        local made = #texs
+        slash("mapdiag line tex")
+        Said(mark, "turned texture", "2 pieces")
+        assert(#Shown(lines) == 0, "tex: the pieces of line still shown")
+        local ton = Shown(texs)
+        assert(#ton == 2, "tex: " .. #ton .. " textures shown, want 2")
+        local a = { 200, -125 }
+        local b = { 400, -300 }
+        local dx, dy = b[1] - a[1], b[2] - a[2]
+        local c = ton[1].__pts and ton[1].__pts.CENTER
+        assert(c and c[1] == holder and c[2] == "TOPLEFT" and Near(c[3], 300) and Near(c[4], -212.5), "tex: piece 1 not in the middle of its points")
+        assert(Near(ton[1].__w, math.sqrt(dx * dx + dy * dy)) and Near(ton[1].__h, 2), "tex: piece 1 not as long as its points are apart, 2 wide")
+        assert(Near(ton[1].__rot, math.atan2(dy, dx)), "tex: piece 1 not turned by its angle: " .. tostring(ton[1].__rot))
+
+        assert(#Shown(texs) == 2 and #texs == made, "tex: new textures for the same two pieces")
+
+        -- 8. many: 575 pieces of line, placed twice (the second time the same ones), with its times; CreateLine still yes
+        mark = #log
+        made = #lines
+        slash("mapdiag line many")
+        Said(mark, "575 pieces", "placed again", " ms", "CreateLine: yes")
+        assert(#Shown(lines) == 575 and #Shown(texs) == 0, "many: " .. #Shown(lines) .. " pieces of line shown, want 575")
+        assert(#lines - made <= 575, "many: placed again with new pieces")
+
+        -- 9. off: nothing of it shown; a change of the map says nothing then and draws nothing
+        slash("mapdiag line off")
+        assert(not holder:IsShown() and #Shown(lines) == 0, "off: the test line still shown")
+        mark = #log
+        mapID = 1412
+        WorldMapFrame:OnMapChanged()
+        assert(not Said(mark):find("mapdiag line", 1, true) and not holder:IsShown(), "off: a change of the map drew the line again")
+        -- /gcr mapdiag off takes it away too
+        slash("mapdiag line")
+        slash("mapdiag off")
+        assert(not holder:IsShown(), "/gcr mapdiag off left the test line")
+
+        -- nothing saved, no global made
+        local d = DetestDiff(db0, ns.db, "db")
+        assert(not d, "/gcr mapdiag line changed the saved data: " .. tostring(d))
+        for k, v in pairs(_G) do assert(g0[k] == type(v), "/gcr mapdiag line made or changed a global: " .. tostring(k)) end
+    end)
+    if ns.MapLineProbe then pcall(ns.MapLineProbe, { "line", "off" }, true) end
+    methods.CreateLine, methods.SetColorTexture, methods.SetAllPoints = keep.line, keep.color, keep.all
+    methods.CreateTexture = keep.tex
+    WorldMapFrame.GetMapID, WorldMapFrame.GetCanvas, WorldMapFrame.GetCanvasScale = keep.getMap, keep.canvas, keep.scale
+    WorldMapFrame.EnumeratePinsByTemplate, WorldMapFrame.OnCanvasScaleChanged = keep.enum, keep.zoom
+    if keep.shown then WorldMapFrame:Show() else WorldMapFrame:Hide() end
+    if not ok then error(err, 0) end
+end)
+-- (0.2.7-linie2, Codex' check of the overlay concept M1/M2 and answer 5) the probe's level of its own: way A - a level
+-- type inserted above the explored areas' (PIN_FRAME_LEVEL_MAP_EXPLORATION) in the map's manager of pin levels, once per
+-- manager; "registered before", "its type missing" and "no method" told apart; way B only on a level no type holds;
+-- else back to the dots (nothing drawn). The pins of every kind on the map counted (their levels, strata, mouse, how
+-- many below or level with the line), and three pieces cut through a clickable pin. The manager here works as the
+-- game's (Blizzard_MapCanvas, MapCanvas_PinFrameLevelsManager.lua of Classic Era): types from 2000 on, in their order.
+-- (0.2.8) way A is the overlay line's own level (ns.MapLineLevel, RouteOverlay.lua V1.1): its type right above the
+-- highlight's (PIN_FRAME_LEVEL_MAP_HIGHLIGHT), once per manager, the case in its words; way B as linie2.
+step("/gcr mapdiag line layer: a level of its own between the explored areas and the pins (way A once per manager, B only on a free level, else the dots), the pins of every kind counted, three pieces through a clickable pin, fresh pieces (0.2.7 line probe 2)", function()
+    local keep = { shown = WorldMapFrame:IsShown(), getMap = rawget(WorldMapFrame, "GetMapID"), canvas = rawget(WorldMapFrame, "GetCanvas"),
+        scale = rawget(WorldMapFrame, "GetCanvasScale"), enum = rawget(WorldMapFrame, "EnumeratePinsByTemplate"),
+        man = rawget(WorldMapFrame, "GetPinFrameLevelsManager"), pools = rawget(WorldMapFrame, "pinPools"),
+        line = methods.CreateLine, color = methods.SetColorTexture, all = methods.SetAllPoints }
+    local ok, err = pcall(function()
+        local canvas = CreateFrame("Frame", nil, WorldMapFrame)
+        canvas:SetSize(1000, 600) canvas:SetFrameLevel(3) canvas:Show()
+        local mapID = 1448
+        WorldMapFrame.GetCanvas = function() return canvas end
+        WorldMapFrame.GetCanvasScale = function() return 2 end
+        WorldMapFrame.GetMapID = function() return mapID end
+        -- the manager of pin levels, as the game's
+        local function Manager(types)
+            local m = { definitions = {}, minLevel = 2000, maxLevel = 2000, inserts = 0 }
+            m.definitions.PIN_FRAME_LEVEL_DEFAULT = { startLevel = 2000, range = 1 }
+            function m:AddFrameLevel(t, range)
+                range = range or 1
+                if self.definitions[t] then return false end
+                self.definitions[t] = { startLevel = self.maxLevel + 1, range = range }
+                self.maxLevel = self.maxLevel + range
+                return true
+            end
+            function m:InsertFrameLevelAbove(t, rel, range)
+                range = range or 1
+                local r = self.definitions[rel]
+                if self.definitions[t] or not r then return false end
+                local at = r.startLevel + r.range
+                for _, d in pairs(self.definitions) do if d.startLevel >= at then d.startLevel = d.startLevel + range end end
+                self.definitions[t] = { startLevel = at, range = range }
+                self.maxLevel = self.maxLevel + range
+                self.inserts = self.inserts + 1
+                return true
+            end
+            function m:GetValidFrameLevel(t, index)
+                local d = self.definitions[t] or self.definitions.PIN_FRAME_LEVEL_DEFAULT
+                return d.startLevel + math.max(0, math.min((index or 1), d.range) - 1)
+            end
+            for _, t in ipairs(types) do m:AddFrameLevel(t) end
+            return m
+        end
+        local TYPES = { "PIN_FRAME_LEVEL_MAP_EXPLORATION", "PIN_FRAME_LEVEL_MAP_HIGHLIGHT", "PIN_FRAME_LEVEL_QUEST_PIN", "PIN_FRAME_LEVEL_AREA_POI" }
+        local man = Manager(TYPES)
+        WorldMapFrame.GetPinFrameLevelsManager = function() return man end
+        -- the map's pins: the explored areas (one pin), a quest giver (clickable, in the middle), two of HereBeDragons and
+        -- one of an addon that set its level by hand to 2000 (the default) - each as the game's pools keep them
+        local function Pin(level, x, y, mouse)
+            local p = CreateFrame("Frame", nil, canvas)
+            p:SetFrameLevel(level) p:Show()
+            p.normalizedX, p.normalizedY = x, y
+            p:EnableMouse(mouse)
+            return p
+        end
+        local expl = Pin(2001, nil, nil, false)
+        local quest = Pin(2003, 0.45, 0.52, true)
+        local hbdA, hbdB = Pin(2004, 0.2, 0.3, true), Pin(2004, 0.8, 0.7, true)
+        local hand = Pin(2000, 0.6, 0.4, true)
+        local function Pool(list)
+            local active = {}
+            for _, p in ipairs(list) do active[p] = true end
+            return { EnumerateActive = function() return pairs(active) end }
+        end
+        WorldMapFrame.pinPools = { MapExplorationPinTemplate = Pool({ expl }), QuestPinTemplate = Pool({ quest }),
+            HereBeDragonsPinsTemplate = Pool({ hbdA, hbdB }), SomeAddonPinTemplate = Pool({ hand }) }
+        WorldMapFrame.EnumeratePinsByTemplate = function(_, template)
+            if template == "HereBeDragonsPinsTemplate" then return next, { [hbdA] = true, [hbdB] = true } end
+            return next, {}
+        end
+        local lines = {}
+        methods.CreateLine = function(self, _, layer)
+            local o = newObject("Line", nil, self)
+            o.SetStartPoint = function(s, at, rel, x, y) s.__start = { at = at, rel = rel, x = x, y = y } end
+            o.SetEndPoint = function(s, at, rel, x, y) s.__stop = { at = at, rel = rel, x = x, y = y } end
+            o.SetThickness = function(s, w) s.__thick = w end
+            lines[#lines + 1] = o
+            return o
+        end
+        methods.SetColorTexture = function(s, r, g, b, a) s.__rgba = { r, g, b, a or 1 } end
+        methods.SetAllPoints = function(s, rel) s.__all = rel end
+        local function Shown()
+            local n = {}
+            for _, o in ipairs(lines) do if o:IsShown() and o:IsVisible() then n[#n + 1] = o end end
+            return n
+        end
+        local function Said(mark, ...)
+            local out = {}
+            for i = mark + 1, #log do out[#out + 1] = log[i] end
+            out = table.concat(out, "\n")
+            for _, w in ipairs({ ... }) do assert(out:find(w, 1, true), "mapdiag line layer: no '" .. w .. "' in: " .. out) end
+            return out
+        end
+        local function Near(a, b) return math.abs(a - b) < 1e-6 end
+        -- (the maps 1452 and 1448 shown once before: their known spawn points load with them - the map's doing; then a
+        -- drawing with fresh pieces, so the pieces counted here are this step's, not ones a step before made)
+        WorldMapFrame:Hide() WorldMapFrame:Show() advance(1)
+        mapID = 1452 WorldMapFrame:OnMapChanged() advance(1)
+        mapID = 1448 WorldMapFrame:OnMapChanged() advance(1)
+        local db0 = DetestCopy(ns.db)
+        slash("mapdiag line fresh")
+        assert(#Shown() == 2 and Shown()[1]:GetParent():GetFrameLevel() == 4, "fresh: not two new pieces at the canvas' level + 1")
+
+        -- 1. way A: (0.2.8-linie6) the level read right above the highlight's (2002 -> 2003), nothing registered with the
+        -- map's manager (a type of ours there tainted Blizzard's pins: ADDON_ACTION_BLOCKED); the frame on that level - over
+        -- the explored areas' pin; the quest giver on the first level of its type (2003) is level with it and the addon's
+        -- pin at 2000 below (both named); the three points of linie1 and three pieces through the quest giver
+        local mark = #log
+        slash("mapdiag line layer")
+        local out = Said(mark, "way A", "read right above PIN_FRAME_LEVEL_MAP_HIGHLIGHT, nothing written", "MapExplorationPinTemplate", "QuestPinTemplate",
+            "HereBeDragonsPinsTemplate", "SomeAddonPinTemplate", "cut", "map 1448")
+        assert(man.inserts == 0 and not man.definitions.PIN_FRAME_LEVEL_GATHERCRAFT_LINE and man.definitions.PIN_FRAME_LEVEL_QUEST_PIN.startLevel == 2003,
+            "way A: the map's manager written (ns.MapLineLevel)")
+        local on = Shown()
+        assert(#on == 5, "layer: " .. #on .. " pieces, want 2 of the line and 3 through the pin")
+        local holder = on[1]:GetParent()
+        assert(holder:GetFrameLevel() == 2003 and holder:GetFrameLevel() > expl:GetFrameLevel(), "way A: the frame at level " .. holder:GetFrameLevel())
+        assert(out:find("strata MEDIUM", 1, true), "the frame's strata not said")
+        -- the addon's pin at 2000 and the quest giver still at its old 2003 (the game places it at 2004 with the next
+        -- map): said as below or level with the line (by template); the others not
+        assert(out:find("besides the explored areas: QuestPinTemplate, SomeAddonPinTemplate", 1, true), "the pins at 2000 and 2003 not named as below or level with the line: " .. out)
+        -- the cut: the pieces' middles at the quest giver's place (450, -312), horizontal, vertical, diagonal
+        local cuts = 0
+        for i = 3, 5 do
+            local o = on[i]
+            local mx, my = (o.__start.x + o.__stop.x) / 2, (o.__start.y + o.__stop.y) / 2
+            if Near(mx, 450) and Near(my, -312) then cuts = cuts + 1 end
+        end
+        assert(cuts == 3, "the three pieces do not cut through the quest giver: " .. cuts)
+        assert(out:find("QuestPinTemplate at level 2003", 1, true) and out:find("mouse yes", 1, true), "the cut pin not described")
+
+        -- 2. again: read again, still nothing written; a map change sets the level again and counts the pins anew (the
+        -- quest giver moved up by the game: only the addon's pin below then)
+        mark = #log
+        slash("mapdiag line layer")
+        Said(mark, "read right above")
+        assert(man.inserts == 0, "the second time: inserted")
+        mark = #log
+        mapID = 1452
+        quest:SetFrameLevel(2004)
+        WorldMapFrame:OnMapChanged()
+        Said(mark, "map 1448 -> 1452", "level 2003", "below or level with the line 1")
+
+        -- 3. fresh: new pieces of line in place of the old ones, the old hidden
+        local made = #lines
+        slash("mapdiag line layer fresh")
+        assert(#lines == made + 5 and #Shown() == 5, "fresh: " .. (#lines - made) .. " new pieces, " .. #Shown() .. " shown")
+
+        -- 4. a new manager (a new map frame): read there, nothing written
+        man = Manager(TYPES)
+        mark = #log
+        slash("mapdiag line layer")
+        Said(mark, "way A", "read right above")
+        assert(man.inserts == 0, "a new manager: written")
+
+        -- 5. way B forced: only on a level no type holds - here every level is taken: back to the dots, nothing drawn
+        mark = #log
+        slash("mapdiag line layer b")
+        Said(mark, "way B", "no free level", "dots")
+        assert(#Shown() == 0, "way B without a free level drew a line")
+        -- with a free level above the explored areas (the next type at 2005): way B there
+        local gap = Manager({ "PIN_FRAME_LEVEL_MAP_EXPLORATION" })
+        gap.definitions.PIN_FRAME_LEVEL_MAP_HIGHLIGHT = { startLevel = 2005, range = 1 }
+        gap.maxLevel = 2005
+        man = gap
+        mark = #log
+        slash("mapdiag line layer b")
+        Said(mark, "way B", "level 2002")
+        assert(gap.inserts == 0 and #Shown() == 5 and Shown()[1]:GetParent():GetFrameLevel() == 2002, "way B on the free level 2002")
+
+        -- 6. the explored areas' type missing: said so, the dots (nothing drawn); no InsertFrameLevelAbove: way B, here
+        -- without a free level - the dots too
+        man = Manager({ "PIN_FRAME_LEVEL_QUEST_PIN" })
+        mark = #log
+        slash("mapdiag line layer")
+        Said(mark, "PIN_FRAME_LEVEL_MAP_HIGHLIGHT missing", "PIN_FRAME_LEVEL_MAP_EXPLORATION missing", "dots")
+        assert(#Shown() == 0 and man.inserts == 0, "the type missing: drew or inserted")
+        -- ((0.2.8-linie6) the manager's methods are not needed any more: way A without InsertFrameLevelAbove too)
+        man = Manager(TYPES)
+        man.InsertFrameLevelAbove = nil
+        mark = #log
+        slash("mapdiag line layer")
+        Said(mark, "way A", "read right above", "level 2003")
+        assert(#Shown() == 5, "no InsertFrameLevelAbove: way A not drawn")
+        WorldMapFrame.GetPinFrameLevelsManager = nil
+        mark = #log
+        slash("mapdiag line layer")
+        Said(mark, "no GetPinFrameLevelsManager", "dots")
+
+        -- 7. without "layer" the frame stays where linie1 had it (the canvas' level + 1) - for the comparison
+        WorldMapFrame.GetPinFrameLevelsManager = function() return man end
+        slash("mapdiag line cut")
+        on = Shown()
+        assert(#on == 5 and on[1]:GetParent():GetFrameLevel() == 4, "cut without layer: not at the canvas' level + 1")
+        slash("mapdiag line off")
+        assert(#Shown() == 0, "off: pieces still shown")
+        local d = DetestDiff(db0, ns.db, "db")
+        assert(not d, "/gcr mapdiag line layer changed the saved data: " .. tostring(d))
+    end)
+    if ns.MapLineProbe then pcall(ns.MapLineProbe, { "line", "off" }, true) end
+    methods.CreateLine, methods.SetColorTexture, methods.SetAllPoints = keep.line, keep.color, keep.all
+    WorldMapFrame.GetMapID, WorldMapFrame.GetCanvas, WorldMapFrame.GetCanvasScale = keep.getMap, keep.canvas, keep.scale
+    WorldMapFrame.EnumeratePinsByTemplate, WorldMapFrame.GetPinFrameLevelsManager, WorldMapFrame.pinPools = keep.enum, keep.man, keep.pools
+    if keep.shown then WorldMapFrame:Show() else WorldMapFrame:Hide() end
+    if not ok then error(err, 0) end
+end)
+-- (0.2.8-linie3) The overlay line on the world map (RouteOverlay.lua, concept Fassung 1.5): each part of
+-- tools/overlay_test.lua a step - the level (V1.1-V1.3, V1.6, V1.8), the check of the pins (V1.4, V1.5, V1.7), the
+-- priority for new pins (V1.5a, R3-M1), the dear copy (R4-M2), the groups (V2.2-V2.6, V2.8), the way of S1 (V2.2a,
+-- R4-M1, R5-M1), the zoom and the shares (V4), the account and its times (V3), the status for Sven's play test.
+-- (0.2.8-linie6) "taint": nothing of the map written by us (tools/taint_trace.lua), Sven's ADDON_ACTION_BLOCKED.
+-- (0.2.8-linie6) "widths": thin, line and thick line - widths, account and thinning at every strength.
+-- (0.2.8-linie9) "views": the changes of the view at their real price - Sven's "view 11.861 ms" with 800 pieces.
+for _, part in ipairs({ "level", "scan", "prio", "copy", "groups", "ways", "zoom", "time", "route", "status", "widths", "taint", "views" }) do
+    step("Overlay line 0.2.8: " .. part, function()
+        assert(loadfile(ROOT .. "/tools/overlay_test.lua"))()(part, { ns = ns, methods = methods, newObject = newObject, slash = slash,
+            log = log, fire = fire, advance = advance, note = note, root = ROOT })
+    end)
+end
+-- (0.2.8-linie6, Sven's play test of linie4: ADDON_ACTION_BLOCKED, 'Gathercraft' tried to call the protected
+-- Button:SetPassThroughButtons() - QuestDataProvider:AddQuest -> AcquirePin ran tainted) Every Lua file of the TOC (not
+-- Libs/) without the known ways of taint: a writing method of the map or its manager called, a field of the game's
+-- globals or of the map's objects set, SetScript on a frame of the game, _G written with names not ours
+-- (tools/taint_check.lua). The run of the line through the watched map: "Overlay line 0.2.8: taint".
+step("Taint 0.2.8-linie6: nothing of Gathercraft writes into Blizzard's tables or calls a writing method of the map (every file of the TOC)", function()
+    local found, allowed, files = assert(loadfile(ROOT .. "/tools/taint_check.lua"))()(ROOT)
+    assert(#files > 50, "the TOC's files not found: " .. #files)
+    local out = {}
+    for _, f in ipairs(found) do out[#out + 1] = ("%s:%d %s %s"):format(f.file, f.line, f.rule, f.text) end
+    assert(#found == 0, #found .. " ways of taint: " .. table.concat(out, "; "))
+    local why = {}
+    for _, a in ipairs(allowed) do why[#why + 1] = ("%s:%d %s"):format(a.file, a.line, a.why) end
+    note(("taint: %d files of the TOC, no finding; allowed %d: %s"):format(#files, #allowed, table.concat(why, "; ")))
+    -- the check itself finds what it is to find (an addon of two files, in memory)
+    local probe = {
+        ["Gathercraft.toc"] = "## SavedVariables: GathercraftDB\nA.lua\n",
+        ["A.lua"] = table.concat({
+            "local _, ns = ...",
+            "local man = WorldMapFrame:GetPinFrameLevelsManager()",
+            "pcall(man.InsertFrameLevelAbove, man, 'X', 'Y')", -- call (pcall form)
+            "man:AddFrameLevel('X')", -- call
+            "WorldMapFrame.AcquirePin = function() end", -- field (a method replaced)
+            "if x then Minimap.y = 1 end", -- field in a line
+            "man.isDirty = true", -- alias
+            "math.huge2 = 1", -- field of a Lua library
+            "_G.SomethingOfTheGame = 1", -- _G
+            "GameTooltip:SetScript('OnShow', nil)", -- script
+            "SlashCmdList['GATHERCRAFT'] = function() end", -- allowed
+            "StaticPopupDialogs.GATHERCRAFT_X = {}", -- allowed
+            "GathercraftDB = GathercraftDB or {}", -- ours
+            "ns.x = 1 local t = {} t.y = 2 -- WorldMapFrame.z = 3", -- ours and a comment
+            "local s = 'WorldMapFrame.z = 3'", -- a string
+            "hooksecurefunc(WorldMapFrame, 'AcquirePin', function() end)", -- the safe way
+            "if a.b == c then end", -- a comparison
+            "_G['BINDING_NAME_' .. K] = 1", -- ours
+            "_G['Foo' .. x] = 1", -- _G with a key made
+            "rawset(WorldMapFrame, 'x', 1)", -- rawset
+        }, "\n"),
+    }
+    local pf, pa = assert(loadfile(ROOT .. "/tools/taint_check.lua"))()("probe", function(p) return probe[p] end)
+    local got = {}
+    for _, f in ipairs(pf) do got[#got + 1] = f.line .. ":" .. f.rule end
+    local want = "3:call 4:call 5:field 6:field 7:alias 8:field 9:_G 10:script 19:_G 20:rawset"
+    assert(table.concat(got, " ") == want, "the check's own probe: " .. table.concat(got, " ") .. ", want " .. want)
+    assert(#pa == 2, "the check's own probe: allowed " .. #pa)
+end)
+-- (0.2.8-linie6) The same at run time for the rest of Gathercraft: the game's frames the addon touches (the world map,
+-- the minimap, the tooltip, UIParent) watched (tools/taint_trace.lua) while a herb run goes on with the world map opened,
+-- changed, zoomed and closed, an item's tooltip shown and /gcr mapdiag status asked - no write of ours into them.
+step("Taint 0.2.8-linie6: the game's frames watched through a run with the world map - no write of Gathercraft", function()
+    local TT = assert(loadfile(ROOT .. "/tools/taint_trace.lua"))()
+    -- (the mock's map is shown between the steps: closed first, so the run opens it as a player does, and shown
+    -- again at the end - a map left closed changed what later steps see)
+    local wasShown = WorldMapFrame:IsShown()
+    if wasShown then WorldMapFrame:Hide() advance(1) end
+    TT.Start(ROOT)
+    local ok, err = pcall(function()
+        for _, f in ipairs({ { WorldMapFrame, "WorldMapFrame" }, { Minimap, "Minimap" }, { GameTooltip, "GameTooltip" }, { UIParent, "UIParent" } }) do
+            TT.Watch(f[1], f[2])
+        end
+        slash("run herb")
+        advance(5)
+        WorldMapFrame:Show()
+        advance(5)
+        if WorldMapFrame.OnMapChanged then WorldMapFrame:OnMapChanged() end
+        if WorldMapFrame.OnCanvasScaleChanged then WorldMapFrame:OnCanvasScaleChanged() end
+        advance(30)
+        if GameTooltip.__scripts.OnTooltipSetItem then GameTooltip.__scripts.OnTooltipSetItem(GameTooltip) end
+        slash("mapdiag status")
+        WorldMapFrame:Hide()
+        advance(20)
+        slash("stop")
+        advance(2)
+        -- (the tracer sees what it is to see: a chunk with a path in the addon writes into the world map)
+        assert(loadstring("WorldMapFrame.gcTaintProbe = 1", "@" .. ROOT .. "/TaintProbe.lua"))()
+    end)
+    local list = TT.Stop()
+    WorldMapFrame.gcTaintProbe = nil
+    if wasShown and not WorldMapFrame:IsShown() then WorldMapFrame:Show() advance(1) end
+    if not ok then error(err, 0) end
+    assert(#list >= 1 and list[#list].key == "gcTaintProbe" and list[#list].where:find("taintprobe.lua", 1, true),
+        "the tracer did not see the probe's write: " .. TT.Say(list))
+    table.remove(list)
+    assert(#list == 0, ("%d tainted writes into the game's frames: %s"):format(#list, TT.Say(list)))
+end)
+-- (0.2.8-linie6, Nachtrag 2 point 3) The route line's strength to choose: "Thin line" (map 3, minimap 2) and "Thick
+-- line" (map 6, minimap 4) beside "Line" in the style switcher of Options > Route, near and far as the line's. Saved as
+-- the line ("line") with a key of its own, routeLineWidth: 0.2.7 and older know the codes dots, fine, line and big only
+-- and take an unknown code for their first style, the dots - so a downgrade shows the line, the standard
+-- (tools/style_downgrade_test.lua runs 0.2.7 and 0.2.6 on such saved data). The names in all nine translations. The
+-- overlay's widths, its account and its thinning at every strength: "Overlay line 0.2.8: widths".
+step("Route line 0.2.8-linie6: thin and thick line in the style switcher, saved so that 0.2.7 shows the line; their names in every language", function()
+    local L = ns.L
+    local S, order = {}, {}
+    for _, st in ipairs(ns.ROUTE_LINE_STYLES) do S[st.code] = st order[#order + 1] = st.code end
+    assert(table.concat(order, ",") == "dots,fine,thin,line,thick,big", "the styles in the switcher: " .. table.concat(order, ","))
+    local line = S.line
+    assert(line.map == 4 and line.mini == 3 and line.near == 4 and line.far == 12, "the line changed")
+    for code, want in pairs({ thin = { "Thin line", 3, 2 }, thick = { "Thick line", 6, 4 } }) do
+        local st = S[code]
+        assert(st.name == want[1] and st.map == want[2] and st.mini == want[3], code .. ": not " .. want[1] .. " " .. want[2] .. "/" .. want[3])
+        assert(st.near == line.near and st.far == line.far, code .. ": near/far not the line's")
+    end
+    -- the names in every translation (and in this language)
+    for _, lang in ipairs({ "deDE", "esES", "frFR", "itIT", "koKR", "ptBR", "ruRU", "zhCN", "zhTW" }) do
+        local src = assert(io.open(ROOT .. "/Locales/" .. lang .. ".lua")):read("*a")
+        for _, key in ipairs({ "Thin line", "Thick line" }) do
+            local v = src:match('%["' .. key .. '"%]%s*=%s*"([^"]*)"')
+            assert(v and v ~= "" and v ~= key, lang .. ": no translation of " .. key)
+        end
+    end
+    local de = assert(io.open(ROOT .. "/Locales/deDE.lua")):read("*a")
+    assert(de:find('["Thin line"] = "Dünne Linie"', 1, true) and de:find('["Thick line"] = "Dicke Linie"', 1, true), "deDE: not Dünne/Dicke Linie")
+    local keep = { style = ns.db.routeLineStyle, width = ns.db.routeLineWidth, section = ns.db.optionsSection,
+        shown = GathercraftOptions and GathercraftOptions:IsShown(), main = GathercraftMain and GathercraftMain:IsShown() }
+    local ok, err = pcall(function()
+        ns.db.routeLineStyle, ns.db.routeLineWidth = nil, nil
+        assert(ns.RouteLineStyle().code == "line", "the standard is not the line")
+        -- the switcher on Options > Farm runs (its route line): "<" [style] ">"
+        -- (/gcr options toggles: the window already open on its options - an earlier step left it so - it closes;
+        -- then once more)
+        slash("options") advance(1)
+        if GathercraftMain and not GathercraftMain:IsShown() then slash("options") advance(1) end
+        -- (the page of Farm runs shown and refreshed: its switcher says the standard set just now)
+        ns.OpenOptionsAt("runs")
+        -- (the one on the page shown: a page built anew - another language chosen in an earlier step - leaves its old
+        -- switcher in the mock's list of frames)
+        local text, minus, plus, found = nil, nil, nil, 0
+        for _, f in ipairs(allFrames) do
+            local at = f.__kind == "Button" and f.__text == ">" and f.__pts and f.__pts.LEFT and f.__pts.LEFT[1]
+            if at and at.__kind == "FontString" and at.__pts and at.__pts.LEFT then
+                local m = at.__pts.LEFT[1]
+                if m and m.__kind == "Button" and m.__text == "<" and at.__text == L["Line"] then
+                    found = found + 1
+                    if f:IsVisible() then text, minus, plus = at, m, f end
+                end
+            end
+        end
+        assert(text and minus and plus, ("the style switcher not found on the page shown (%d in all)"):format(found))
+        -- 0.2.7's codes: every value this version saves in routeLineStyle is one of them
+        local OLD = { dots = true, fine = true, line = true, big = true }
+        local function Saved(where, style, width, name)
+            assert(OLD[ns.db.routeLineStyle], where .. ": saved a style 0.2.7 does not know: " .. tostring(ns.db.routeLineStyle))
+            assert(ns.db.routeLineStyle == style and ns.db.routeLineWidth == width, ("%s: saved %s/%s, want %s/%s"):format(where,
+                tostring(ns.db.routeLineStyle), tostring(ns.db.routeLineWidth), tostring(style), tostring(width)))
+            assert(text.__text == L[name], where .. ": the switcher says " .. tostring(text.__text))
+        end
+        plus.__scripts.OnClick(plus)
+        Saved("> from line", "line", "thick", "Thick line")
+        assert(ns.RouteLineStyle().code == "thick" and ns.RouteLineStyle().map == 6, "thick not read back")
+        plus.__scripts.OnClick(plus)
+        Saved("> from thick", "big", nil, "Big dots")
+        for _ = 1, 3 do minus.__scripts.OnClick(minus) end
+        Saved("< three times", "line", "thin", "Thin line")
+        assert(ns.RouteLineStyle().code == "thin" and ns.RouteLineStyle().mini == 2, "thin not read back")
+        minus.__scripts.OnClick(minus)
+        Saved("< from thin", "fine", nil, "Fine dots")
+        -- the whole round both ways: six styles, back where it began
+        for _ = 1, 6 do plus.__scripts.OnClick(plus) end
+        Saved("> six times", "fine", nil, "Fine dots")
+        -- a width without the line (saved by hand or by an older build that kept the key) is not read
+        ns.db.routeLineStyle, ns.db.routeLineWidth = "dots", "thick"
+        assert(ns.RouteLineStyle().code == "dots", "a width read beside the dots")
+        ns.db.routeLineStyle, ns.db.routeLineWidth = nil, "thin"
+        assert(ns.RouteLineStyle().code == "thin", "thin without a saved style (the standard is the line) not read")
+        ns.db.routeLineStyle, ns.db.routeLineWidth = "line", "bogus"
+        assert(ns.RouteLineStyle().code == "line", "an unknown width not the line")
+        -- what the maps get: the sizes of the chosen strength (the overlay's d.size, the minimap's dots)
+        player.map, player.x, player.y = 1412, 0.45, 0.72
+        ns.StartRun("herb") advance(2)
+        assert(ns.run, "test setup: no run")
+        for code, size in pairs({ thin = 3, line = 4, thick = 6 }) do
+            ns.SetRouteLineStyle(code)
+            ns.RedrawRouteLine() advance(1)
+            local g = ns.RouteOverlay and ns.RouteOverlay.groups.route
+            assert(g and g.data and g.data.size == size, code .. ": the overlay got size " .. tostring(g and g.data and g.data.size))
+        end
+        ns.StopRun(true)
+    end)
+    if GathercraftOptions and not keep.shown and GathercraftOptions:IsShown() then GathercraftOptions:Hide() end
+    if GathercraftMain and not keep.main and GathercraftMain:IsShown() then ns.HideMain() end
+    if ns.ShowOptionsSection then ns.ShowOptionsSection(keep.section) end
+    ns.db.routeLineStyle, ns.db.routeLineWidth, ns.db.optionsSection = keep.style, keep.width, keep.section
+    if ns.RedrawRouteLine then ns.RedrawRouteLine() end
     if not ok then error(err, 0) end
 end)
 step("Long run (10 min) for leaks", function() slash("run herb") advance(600) slash("stop") end)
@@ -44821,7 +45424,8 @@ io.write("\n--- errors: " .. #errors .. "\n")
 for _, e in ipairs(errors) do io.write("  " .. e .. "\n") end
 io.write("\n--- notable log lines:\n")
 for _, l in ipairs(log) do
-    if l:find("MEASURE", 1, true) or l:find("questie nodes") or l:find("grey pins") or l:find("recipe sources") or l:find("route line") or l:find("route goal") or l:find("fish next") or l:find("SOUNDFILE") or l:find("RAIDWARN") or l:find("sync sent") or l:find("empty test") or l:find("prices ok") or l:find("scan price") or l:find("TTPRICE") or l:find("advisor") or l:find("target changes") or l:find("JUMP") or l:find("harvest cost") or l:find("slim:") or l:find("learned prices") or l:find("fishing session") or l:find("recipe item") or l:find("craft ") or l:find("recipes") or l:find("profit") or l:find("Price alert") or l:find("scanned") or l:find("Own scan") or l:find("15 minutes") or l:find("shared spawn") or l:find("Shared spawn") or l:find("Loaded") or l:find("took over") or l:find("RECORD") or l:find("No ") or l:find("rror") then
+    -- (0.2.8-linie3) the overlay line's measurements in full (the report takes them from here)
+    if l:sub(1, 8) == "overlay " then io.write("  " .. l .. "\n") elseif l:find("MEASURE", 1, true) or l:find("questie nodes") or l:find("grey pins") or l:find("recipe sources") or l:find("route line") or l:find("route goal") or l:find("fish next") or l:find("SOUNDFILE") or l:find("RAIDWARN") or l:find("sync sent") or l:find("empty test") or l:find("prices ok") or l:find("scan price") or l:find("TTPRICE") or l:find("advisor") or l:find("target changes") or l:find("JUMP") or l:find("harvest cost") or l:find("slim:") or l:find("learned prices") or l:find("fishing session") or l:find("recipe item") or l:find("craft ") or l:find("recipes") or l:find("profit") or l:find("Price alert") or l:find("scanned") or l:find("Own scan") or l:find("15 minutes") or l:find("shared spawn") or l:find("Shared spawn") or l:find("Loaded") or l:find("took over") or l:find("RECORD") or l:find("No ") or l:find("rror") then
         io.write("  " .. l:sub(1, 160) .. "\n")
     end
 end

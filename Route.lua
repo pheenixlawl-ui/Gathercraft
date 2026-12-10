@@ -71,7 +71,13 @@ local LINE_COLORS = {
 local LINE_STYLES = {
     { code = "dots", name = "Dots", map = 5, mini = 4, near = 25, far = 25 },
     { code = "fine", name = "Fine dots", map = 3, mini = 3, near = 10, far = 15 },
-    { code = "line", name = "Line", map = 4, mini = 3, near = 4, far = 12 },
+    -- (0.2.8-linie6) the line in three strengths: thin and thick are saved as the line ("line") with routeLineWidth -
+    -- 0.2.7 and older know dots, fine, line and big only and take an unknown style for their first (the dots)
+    -- ((0.2.8-linie9, Sven's play test of linie8) line: the world map draws these as a line (RouteOverlay.lua); the dot
+    -- styles as dots, as 0.2.7 did)
+    { code = "thin", name = "Thin line", map = 3, mini = 2, near = 4, far = 12, line = true },
+    { code = "line", name = "Line", map = 4, mini = 3, near = 4, far = 12, line = true },
+    { code = "thick", name = "Thick line", map = 6, mini = 4, near = 4, far = 12, line = true },
     { code = "big", name = "Big dots", map = 8, mini = 6, near = 40, far = 40 },
 }
 local function Pick(list, code)
@@ -81,7 +87,25 @@ local function Pick(list, code)
     return list[1]
 end
 local function LineColor() return Pick(LINE_COLORS, ns.db.routeLineColor) end
-local function LineStyle() return Pick(LINE_STYLES, ns.db.routeLineStyle or "line") end -- default: a solid line
+local LineStyle
+do
+    -- (0.2.8-b1: LINE_WIDTHS in a block with the two that read it - with the re-plan's measuring (perf3) and the
+    -- line (linie6) together the main chunk had 201 locals, one more than Lua takes, and the file did not load)
+    local LINE_WIDTHS = { thin = true, thick = true }
+    function LineStyle() -- default: a solid line
+        local code = ns.db.routeLineStyle or "line"
+        if code == "line" and LINE_WIDTHS[ns.db.routeLineWidth] then code = ns.db.routeLineWidth end
+        return Pick(LINE_STYLES, code)
+    end
+    -- the style chosen (Options): thin and thick as the line with their width, every other without one
+    function ns.SetRouteLineStyle(code)
+        if LINE_WIDTHS[code] then
+            ns.db.routeLineStyle, ns.db.routeLineWidth = "line", code
+        else
+            ns.db.routeLineStyle, ns.db.routeLineWidth = code, nil
+        end
+    end
+end
 ns.ROUTE_LINE_COLORS, ns.ROUTE_LINE_STYLES = LINE_COLORS, LINE_STYLES
 ns.RouteLineColor, ns.RouteLineStyle = LineColor, LineStyle
 
@@ -1355,7 +1379,13 @@ function ns.RouteRound.Work()
     else
         if not RR.driver then
             RR.driver = CreateFrame("Frame")
-            RR.driver:SetScript("OnUpdate", Wrap("Route", function() ns.RouteRound.Work() end))
+            -- ((0.2.8-linie8) while the overlay's step runs on the open world map, the dots wait for it: it calls Work at its
+            -- end, after the head, the check of the pins and the line - one order a frame from one account)
+            RR.driver:SetScript("OnUpdate", Wrap("Route", function()
+                local O = ns.RouteOverlay
+                if O and O.DrivesRound and O.DrivesRound() then return end
+                ns.RouteRound.Work()
+            end))
         end
         RR.driver:Show()
     end
@@ -1386,7 +1416,12 @@ end
 -- whoever draws it decides about them). (0.2.6-karte2, V2) keepRound: the round's dots on the world map stay
 local function ClearLine(keepWays, keepRound)
     if not HBDPins then return end
-    if keepWays then ClearStraight() else ClearHead() end
+    -- (0.2.8) the overlay line's groups (RouteOverlay.lua) with it: all of them when nothing is kept
+    if not keepWays and ns.RouteOverlay then ns.RouteOverlay.ClearAll() end
+    -- ((0.2.8-linie9, Codex' check of linie8) the line drawn anew (keepWays): the overlay's head line stays until DrawHead
+    -- below hands the new one - its step replaces it, the old one shown until then (no frame without a head); where no
+    -- head comes, DrawHead clears it (ClearHead), and DrawLine's ClearAll goes first where the world map has no line
+    if keepWays then ClearStraight(true) else ClearHead() end
     -- (0.2.6-karte3) the round kept - but the path's own drawer had its dots on the world map (Next 10 before, the
     -- stand-ins of the whole round, a target skipped): all off first, the round drawn anew
     local round = ns.RouteRound
@@ -1469,6 +1504,7 @@ local wh = { top = 0, n = 0, first = 1, reg = 0, worldReg = false, job = false, 
 
 -- every dot hidden, now (Ways.lua calls this when it takes a way back)
 local function WaysHideRaw()
+    if ns.RouteOverlay then ns.RouteOverlay.Clear("ways") end
     for i = 1, wh.top do
         waysWorld[i].tex:Hide()
         waysMini[i].tex:Hide()
@@ -1645,7 +1681,10 @@ local function WaysStart(way, instance)
         -- as the straight head: the style's distance, wider when 150 dots would not reach
         wh.spacing = math.max(near, (b.cum[last] - way.pos) / HEAD_MAX_DOTS)
     end
-    wh.world, wh.mini, wh.instance = WorldLineShown() and WorldMapOpen(), MiniLineShown(), instance
+    -- (0.2.8) on the open world map the overlay draws the way as a line (RouteOverlay.lua); its dots there only when it
+    -- says "dots" (V2.5)
+    wh.world, wh.mini, wh.instance = WorldLineShown() and WorldMapOpen() and ns.RouteWaysOverlay(way, instance) == "dots",
+        MiniLineShown(), instance
     local last, lastMini = way.seg + WAYS_MAP, way.seg + WAYS_MINI
     if last > b.n then last = b.n end
     if lastMini > b.n then lastMini = b.n end
@@ -1672,6 +1711,11 @@ local function WaysUpdate(run, way, px, py, instance)
     end
     -- ((luft1) the same way, other faint stretches (a check of the rest changed the kinds): the dots anew)
     if way.srev ~= wh.srev then return WaysStart(way, instance) end
+    -- (0.2.8) the way as a line on the open world map: handed at each tick - the overlay carries it forward or draws it
+    -- anew (V2.2a); gone over to the dots, they are placed as before
+    if not wh.world and WorldLineShown() and WorldMapOpen() and ns.RouteWaysOverlay(way, instance) == "dots" then
+        return WaysStart(way, instance)
+    end
     if wh.job then return end
     local pos = way.pos + 4
     while wh.first <= wh.n and waysWorld[wh.first].arc < pos do
@@ -1684,9 +1728,43 @@ end
 ns.RouteWaysDrawer = { Hide = WaysHideRaw, Pending = WaysPending, Step = WaysStep }
 ns.RouteWaysHead = function() return waysWorld, waysMini, wh end -- (the tests, /gcr perf)
 ns.RouteStraightHead = function() return headWorld, headMini, headShown end -- (the tests)
-
-ClearStraight = function()
+-- (0.2.8) the way of S1 handed to the overlay line: "line", "wait" or "dots" (RouteOverlay.lua)
+-- (handed at every head tick while the map is open: one table filled anew, no garbage)
+ns.RouteWaysOverlay = (function()
+    local d = {}
+    return function(way, instance)
+        local O = ns.RouteOverlay
+        local style = LineStyle()
+        -- ((0.2.8-linie9) a style of dots: the way's dots, as 0.2.7)
+        if not O or not style.line then return "dots" end
+        d.way, d.near, d.instance, d.rgb, d.size = way, style.near, instance, LineColor().rgb, style.map
+        d.style, d.alpha, d.pale = style.code, DOT_ALPHA, PALE_ALPHA
+        return O.Take("ways", d)
+    end
+end)()
+-- (0.2.8, V2.5) a group of the line goes over from dots to the line: every dot of it off the world map in one call, its
+-- dots still queued dropped - the minimap's dots stay
+function ns.RouteDotsOff(name)
     if not HBDPins then return end
+    if name == "route" then
+        local round = ns.RouteRound
+        HBDPins:RemoveAllWorldMapIcons(LINE_REF)
+        round.QueueOff()
+        if round.dots[1] or round.sig then round.Off() end
+        round.plain = nil
+    elseif name == "head" then
+        if headOnMap then HBDPins:RemoveAllWorldMapIcons(HEAD_REF) headOnMap = false end
+        for i = 1, headShown do headWorld[i]:Hide() end
+    elseif name == "ways" then
+        if wh.worldReg then HBDPins:RemoveAllWorldMapIcons(WAYS_REF) wh.worldReg = false end
+        wh.world = false
+        for i = 1, wh.top do waysWorld[i].tex:Hide() end
+    end
+end
+
+ClearStraight = function(keepLine)
+    if not HBDPins then return end
+    if ns.RouteOverlay and not keepLine then ns.RouteOverlay.Clear("head") end
     -- (0.2.2 W5) in one call, and only when there are some: each call goes over every pin the map holds
     if headOnMap then HBDPins:RemoveAllWorldMapIcons(HEAD_REF) headOnMap = false end
     for i = 1, headShown do
@@ -1723,10 +1801,6 @@ local function DrawHead(px, py, instance, worldToo)
     if wh.top > 0 or wh.job then WaysHide() end
     local style, rgb = LineStyle(), LineColor().rgb
     local world, mini = WorldLineShown() and WorldMapOpen(), MiniLineShown()
-    -- (0.2.2 W5) the head's world map dots off in one call before they are added
-    -- again: added while still on the map, each would hold one more of its pins
-    -- ((0.2.6-karte3) (c) and only when they are drawn anew: worldToo)
-    if worldToo and headOnMap then HBDPins:RemoveAllWorldMapIcons(HEAD_REF) headOnMap = false end
     if worldToo then run.headWX, run.headWY = px, py end
     local clear = mini and MiniGapTest(px, py)
     local seg = WDist(px, py, tp.wx, tp.wy)
@@ -1739,6 +1813,21 @@ local function DrawHead(px, py, instance, worldToo)
     local alpha = DOT_ALPHA
     if pale then spacing, alpha = spacing * 2, PALE_ALPHA end
     run.headPale = pale
+    -- (0.2.8) on the open world map the head is a piece of line of the overlay (RouteOverlay.lua); its dots there only
+    -- when it says "dots"
+    local headLine = false
+    if world and worldToo and ns.RouteOverlay and style.line then
+        headLine = ns.RouteOverlay.Take("head", { px = px, py = py, tx = tp.wx, ty = tp.wy, instance = instance, rgb = rgb,
+            size = style.map, style = style.code, alpha = alpha }) ~= "dots"
+    end
+    -- (0.2.2 W5) the head's world map dots off in one call before they are added
+    -- again: added while still on the map, each would hold one more of its pins
+    -- ((0.2.6-karte3) (c) and only when they are drawn anew: worldToo)
+    -- ((0.2.8-linie8) and only when they are added again: the overlay draws the head's line at the start of its next
+    -- step - until then its old dots stay (the overlay takes them off when its line begins: RouteDotsOff), no frame
+    -- without a head)
+    if worldToo and headOnMap and not headLine then HBDPins:RemoveAllWorldMapIcons(HEAD_REF) headOnMap = false end
+    local keepOld = headLine and headOnMap -- (the old world map dots shown as they are, not hidden below)
     local showFlag = HBD_PINS_WORLDMAP_SHOW_PARENT or 1
     local n, d = 0, spacing
     while d < seg - 6 do
@@ -1756,8 +1845,8 @@ local function DrawHead(px, py, instance, worldToo)
             w.pale, m.pale = pale, pale
             local t = d / seg
             local x, y = px + (tp.wx - px) * t, py + (tp.wy - py) * t
-            if world and worldToo and (n - 1) % every == 0 then HBDPins:AddWorldMapIconWorld(HEAD_REF, w, instance, x, y, showFlag) headOnMap = true
-            elseif worldToo then w:Hide() end
+            if world and worldToo and not headLine and (n - 1) % every == 0 then HBDPins:AddWorldMapIconWorld(HEAD_REF, w, instance, x, y, showFlag) headOnMap = true
+            elseif worldToo and not keepOld then w:Hide() end
             if mini and (not clear or clear(x, y)) then HBDPins:AddMinimapIconWorld(HEAD_REF, m, instance, x, y, false)
             else HBDPins:RemoveMinimapIcon(HEAD_REF, m) m:Hide() end
         end
@@ -1765,10 +1854,10 @@ local function DrawHead(px, py, instance, worldToo)
     end
     for i = n + 1, headShown do
         HBDPins:RemoveMinimapIcon(HEAD_REF, headMini[i])
-        if worldToo then headWorld[i]:Hide() end
+        if worldToo and not keepOld then headWorld[i]:Hide() end
         headMini[i]:Hide()
     end
-    headShown = n
+    headShown = keepOld and math.max(n, headShown) or n
 end
 local function UpdateHead()
     local run = ns.run
@@ -1891,6 +1980,28 @@ function ns.RouteRound.Draw(run, path, instance, style, rgb, showFlag)
     if round.qi <= #round.q then round.Work() end
 end
 
+-- (0.2.8) the round's targets in its order and the part ahead (segment -> true), as RouteRound.Draw finds them; gives
+-- the points, the part ahead, true (a round)
+function ns.RouteRound.RoundOf(run, path)
+    local at = {}
+    for _, p in ipairs(run.points or {}) do at[p.node] = p end
+    local loop, n = run.loop, #run.loop
+    local pts = {}
+    for i = 1, n do pts[i] = at[loop[i]] or {} end
+    local idx, ahead = run.loopIndex, {}
+    for k = 1, #path - 1 do
+        local i, j = idx and idx[path[k].node], idx and idx[path[k + 1].node]
+        if i and j and i ~= j then
+            local s = i
+            repeat
+                ahead[s] = true
+                s = s % n + 1
+            until s == j
+        end
+    end
+    return pts, ahead, true
+end
+
 -- Draws the path: (you ->) first node -> ... -> last node. The part from you
 -- to the first node is the head (above).
 --   World map: the same spacing all the way, so the line never falls apart
@@ -1903,6 +2014,11 @@ local function DrawLine(path, length, instance, px, py)
     local keepRound = run ~= nil and run.loopMode and run.loop ~= nil and #run.loop > 1 and path == run.path and #path > 0
         and LineLength() == "all" and WorldLineShown() and WorldMapOpen() and ns.RouteRound.Fits(run, path) or false
     ClearLine(true, keepRound)
+    -- (0.2.8) the world map's line hidden (or none at all): the overlay's groups go
+    -- ((0.2.8-linie9) and for a style of dots: the world map's dots of 0.2.7)
+    if ns.RouteOverlay and (not WorldLineShown() or not path or #path == 0 or LineLength() == "off" or not LineStyle().line) then
+        ns.RouteOverlay.ClearAll()
+    end
     if not path or #path == 0 or not (WorldLineShown() or MiniLineShown()) or LineLength() == "off" then
         -- (0.2.4 S1) no line: the dots of a way along your paths go too (DrawHead below looks after them otherwise)
         if wh.top > 0 or wh.job then WaysHide() end
@@ -1950,11 +2066,21 @@ local function DrawLine(path, length, instance, px, py)
             cx, cy = p.wx, p.wy
         end
     end
-    -- ((a) the zoom the world map dots are drawn for: UpdateHead draws them anew when it changes)
     local RR = ns.RouteRound
-    RR.yppNow = WorldLineShown() and WorldMapOpen() and RR.YardsPerPixel() or nil
+    -- (0.2.8) on the open world map the route is drawn by the overlay as pieces of line (RouteOverlay.lua): the shown
+    -- part of the route - Next 10, the whole route, a loop's round with its part ahead; its dots only when it says "dots"
+    local routeLine = false
+    if WorldLineShown() and WorldMapOpen() and ns.RouteOverlay and style.line then
+        local d = { instance = instance, rgb = rgb, size = style.map, style = style.code, alpha = DOT_ALPHA, choice = LineLength(), points = path }
+        if keepRound then d.points, d.ahead, d.round = RR.RoundOf(run, path) end
+        routeLine = ns.RouteOverlay.Take("route", d) ~= "dots"
+    end
+    -- ((a) the zoom the world map dots are drawn for: UpdateHead draws them anew when it changes)
+    RR.yppNow = WorldLineShown() and WorldMapOpen() and not routeLine and RR.YardsPerPixel() or nil
     RR.ypp = RR.yppNow
-    if keepRound then
+    if routeLine then
+        RR.plain = nil -- (the overlay draws it; no dots of the route on the world map)
+    elseif keepRound then
         RR.Draw(run, path, instance, style, rgb, showFlag)
     elseif WorldLineShown() and WorldMapOpen() then
         RR.plain = true -- (0.2.6-karte3: see ClearLine)
