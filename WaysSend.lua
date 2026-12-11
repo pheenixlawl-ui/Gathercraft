@@ -944,7 +944,7 @@ S.Longest = Longest -- (the tests)
 -- "who is first", and for the pass that gives its place "who waited shortest": the last in that order.
 -- (0.2.9-w2) The end zones first: zones that reach level 50 or more (Classic's ranges; the net inventory of
 -- 11.12.2026: their ways are known at 0-60 % of the places, the start zones' at up to 90 % - the donations are there).
--- Their passes go before the others', in the fair order among them; the others' among them as before. Without a
+-- (Moonglade has no level of its own and no nodes: not one of them.) Their passes go before the others', in the fair order among them; the others' among them as before. Without a
 -- pass of an end zone nothing changes. The others' share (LOW_STEPS, 1,200 of the day's 4,800 steps, a quarter):
 --   the day's last 1,200 steps go to the other zones first - the work's order turns as soon as the next message of
 --   an end zone (MSG_STEPS at the most) could cut into them (S.Quota: more than 3,360 sent today): the others have
@@ -954,7 +954,7 @@ S.Longest = Longest -- (the tests)
 -- are shared in 3.3 days instead of 2.4, and about three other zones a day go on meanwhile; a zone nobody farms
 -- now never waits for days. No zone's place in the store or message changes: the receiver and the format are 0.2.8's.
 local END_ZONES = {
-    [1444] = true, [1446] = true, [1447] = true, [1448] = true, [1449] = true, [1450] = true, [1451] = true, [1452] = true, -- Feralas, Tanaris, Azshara, Felwood, Un'Goro, Moonglade, Silithus, Winterspring
+    [1444] = true, [1446] = true, [1447] = true, [1448] = true, [1449] = true, [1451] = true, [1452] = true, -- Feralas, Tanaris, Azshara, Felwood, Un'Goro, Silithus, Winterspring
     [1419] = true, [1422] = true, [1423] = true, [1425] = true, [1427] = true, [1428] = true, [1430] = true,                 -- Blasted Lands, Western/Eastern Plaguelands, The Hinterlands, Searing Gorge, Burning Steppes, Deadwind Pass
 }
 local LOW_STEPS = 1200
