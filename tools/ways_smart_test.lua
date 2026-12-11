@@ -31,7 +31,8 @@ return function(part, env)
         end
         ns.db = { paths = { zones = all }, sync = { enabled = true, public = true }, waysShareNotices = {} }
         for k in pairs(gridOff) do gridOff[k] = nil end
-        ns.PathsGrid = function(id) if id >= 1434 and id <= 1441 and not gridOff[id] then return 512, 64 end end
+        -- ((0.2.9-w2) and three end zones: Un'Goro, Eastern Plaguelands, Azshara)
+        ns.PathsGrid = function(id) if (id >= 1434 and id <= 1441 or id == 1449 or id == 1423 or id == 1447) and not gridOff[id] then return 512, 64 end end
         ns.PathsToday = function() return TODAY end
         W.WasTouched = function(_, k) return touched[k] == true end
         W.State = function() return state end
@@ -134,7 +135,114 @@ return function(part, env)
         if not ok then error(err, 0) end
     end
 
-    if part == "tiers" then
+    -- ((0.2.9-w2) the end zones of these tests (as the sender has them; 0.2.8 had none - the tests' own list then)
+    local ENDS = S.END_ZONES or { [1449] = true, [1423] = true, [1447] = true }
+    -- ((0.2.9-w2) n pieces of an earlier day in a zone, none confirmed: rows of 500 from row y0 on)
+    local function many(n, y0)
+        local e = {}
+        for i = 0, n - 1 do e[key(i % 500, y0 + math.floor(i / 500), 5)] = pack(100, 0, TODAY - 5) end
+        return e
+    end
+    local function zonesOf(msgs)
+        local t = {}
+        for i, m in ipairs(msgs) do t[i] = m.zone end
+        return t
+    end
+    local function stepsBy(msgs)
+        local ends, others = 0, 0
+        for _, m in ipairs(msgs) do
+            if m.ok then
+                if ENDS[m.zone] then ends = ends + m.steps else others = others + m.steps end
+            end
+        end
+        return ends, others
+    end
+
+    if part == "ends" then
+        -- (0.2.9-w2) Sven's case: a player with many pieces in start zones and a few in end zones shares on his first
+        -- day the end zones' pieces first - all of them before the first piece of another zone. Three end zones, four
+        -- others: the end zones hold two of the three places while the others wait; the third end zone gets a place
+        -- when one of the two closes, still before the others' pass is worked.
+        run(function()
+            setup({ [1434] = many(600, 0), [1435] = many(600, 0), [1436] = many(600, 0), [1437] = many(600, 0),
+                [1449] = many(100, 10), [1423] = many(100, 10), [1447] = many(100, 10) }, TODAY)
+            look()
+            work()
+            local ends, others = 0, 0
+            for zone, pass in pairs(ns.db.waysPass or {}) do
+                if not pass.resting then
+                    if ENDS[zone] then ends = ends + 1 else others = others + 1 end
+                end
+            end
+            assert(ends == 2 and others == 1, ("two places for end zones, one for another zone while the others wait: %d end, %d other"):format(ends, others))
+            local msgs = drain(40)
+            local lastEnd, firstOther = 0, nil
+            for i, m in ipairs(msgs) do
+                if ENDS[m.zone] then lastEnd = i elseif not firstOther then firstOther = i end
+            end
+            local e, o = stepsBy(msgs)
+            assert(e == 300, ("all 300 pieces of the end zones went: %d"):format(e))
+            assert(firstOther and lastEnd < firstOther, ("the end zones' pieces before any other's: the last end zone's message %d, the first other's %s (%s)")
+                :format(lastEnd, tostring(firstOther), table.concat(zonesOf(msgs), " ")))
+            assert(o > 0, "the others go on after the end zones")
+        end)
+    elseif part == "quota" then
+        -- (0.2.9-w2) No zone starves: end zones with more pieces than two days (12,000), another zone with 4,000. The day's
+        -- 4,800: the end zones first, until one more message of theirs could reach into the day's last 1,200 steps
+        -- (more than 3,360 sent); then the other zone - all of its room but the bit no message fits into (< 240).
+        -- The next day the same again (its first message may be the other zone's made the day before: it waited in the
+        -- queue for the day's room).
+        run(function()
+            setup({ [1449] = many(6000, 0), [1423] = many(6000, 0), [1434] = many(4000, 0) }, TODAY)
+            look()
+            local msgs = drain(100)
+            local e, o = stepsBy(msgs)
+            local function check(tag, lead)
+                local text = ("%s: %d end, %d other (%s)"):format(tag, e, o, table.concat(zonesOf(msgs), " "))
+                assert(e + o > 4800 - S.MSG_STEPS and e + o <= 4800, "the day's 4,800 steps went - " .. text)
+                -- the day's steps up to the end zones' last message: the order turned after more than 3,360
+                local upTo, after = 0, 0
+                for i, m in ipairs(msgs) do
+                    if ENDS[m.zone] then upTo = 0 for k = 1, i do upTo = upTo + msgs[k].steps end end
+                end
+                after = e + o - upTo
+                assert(upTo > 3360 and upTo <= 3600, ("the end zones until the others' 1,200 begin: the order turned after %d - "):format(upTo) .. text)
+                assert(after > 1200 - S.MSG_STEPS, ("the other zone's quarter: %d after the turn - "):format(after) .. text)
+                local seenOther = false
+                for i, m in ipairs(msgs) do
+                    if not ENDS[m.zone] then seenOther = i > (lead or 0)
+                    else assert(not seenOther, "an end zone's message after the others' began - " .. text) end
+                end
+            end
+            check("first day", 0)
+            -- the next day: the same again
+            TODAY = TODAY + 1
+            look() -- (a new day: the store is looked through anew, as the frame's receiver turn does)
+            msgs = drain(100)
+            e, o = stepsBy(msgs)
+            check("second day", 1)
+        end)
+    elseif part == "noends" then
+        -- (0.2.9-w2) Without pieces in end zones everything is as before: the same messages in the same order, with
+        -- the end zones' list and without it (as 0.2.8 had none); on a day of more than 3,600 steps too.
+        local function day()
+            setup({ [1434] = many(1500, 0), [1435] = many(1500, 0), [1436] = many(1500, 0), [1437] = many(900, 0) }, TODAY)
+            look()
+            local msgs = drain(100)
+            local t = {}
+            for i, m in ipairs(msgs) do t[i] = m.zone .. ":" .. m.steps .. ":" .. (m.keys[1] or 0) end
+            return table.concat(t, " ")
+        end
+        local now, before
+        run(function() now = day() end)
+        local saved = {}
+        local list = S.END_ZONES or {} -- (0.2.8: none)
+        for k, v in pairs(list) do saved[k] = v list[k] = nil end
+        local ok, err = pcall(function() run(function() before = day() end) end)
+        for k, v in pairs(saved) do list[k] = v end
+        if not ok then error(err, 0) end
+        assert(now == before and #now > 0, "without end zones the messages differ from 0.2.8's order:\n" .. now .. "\n" .. before)
+    elseif part == "tiers" then
         -- F2 §1, F2.2 P2/P3, F2.3 P2: which due pieces go first (step 1), which wait for the second phase (step 2).
         -- One zone, one piece a case; what the first phase sends says the step.
         local function case(name, own, foreign, expect, opts)
