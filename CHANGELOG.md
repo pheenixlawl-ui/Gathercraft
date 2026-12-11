@@ -8,7 +8,7 @@
 ### Changed
 - **Room for twice as many shared ways:** 60,000 path pieces from other players instead of 30,000 (8,000 a zone, as before).
 - **At the limits, ways you have yourself go first:** when a limit is reached and a new shared way comes in, a shared piece you have ridden yourself is pushed out before one that only another character reported. As before, ways reported by two or more characters are not pushed out.
-- **Fairer between zones:** at the limit of all, the piece to go now comes from the zone that holds the most pieces reported by one character only. Before, it came from the zone with the lowest number, and such zones kept almost nothing.
+- **The order in which shared ways make room:** When the shared store is full, pieces you've ridden yourself make room first, with older pieces first within each group. For pieces in the same group from the same day, the zone with more single-reported pieces makes room first. Previously, the lower-numbered zone made room first when the days were tied.
 - **Every language:** the new text of /gcr ways is translated into all ten languages. The line of /gcr perf on is in English, as before.
 
 ### Fixed

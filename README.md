@@ -2,7 +2,7 @@
   <img src="docs/banner.png" alt="Gathercraft – Gather. Route. Profit." width="100%">
 </p>
 
-**New in 0.2.8:** your route as a line on the world map instead of dots – thin, normal or thick · room for 60,000 shared ways, stored more fairly between zones · the ways you have yourself make room first · `/gcr perf on` shows where a route's new plan takes its time.
+**New in 0.2.8:** your route as a line on the world map instead of dots – thin, normal or thick · room for 60,000 shared ways · the ways you have yourself make room first · `/gcr perf on` shows where a route's new plan takes its time.
 
 <h3 align="center"><i>Peacebloom fears you now.</i></h3>
 
@@ -95,7 +95,7 @@ Gathercraft notes the ways you ride as 25-yard steps, so the route line and the 
 - **New information goes first.** Ways already reported by two other characters can follow in a second pass – nothing is left out.
 - **Nothing is sent in dungeons and battlegrounds** – sending waits and carries on outside.
 - **Room for 60,000 of your own path pieces.** If old ones ever have to go, chat tells you.
-- **Room for 60,000 shared ways** (8,000 a zone). When that is full, shared ways you have ridden yourself make room first, then the zone that holds the most; ways reported by two or more characters stay.
+- **Room for 60,000 shared ways** (8,000 a zone). When that is full, shared ways you have ridden yourself make room first; ways reported by two or more characters stay. When otherwise equal pieces have to make room, the zone with more single-reported pieces goes first.
 - **Use shared ways** (Options › Sharing) lets ways reported by at least two other characters fill the gaps between your own. Reports can be wrong; your own ways come first.
 - **Where the way is a guess, the line is faint** – on the world map and the minimap. When most of the way to your target is estimated, the run window says so, and the chat asks once per zone and session whether you'd like to ride there and donate your ways.
 - `/gcr ways` shows your own ways, what went out today and what came in; `/gcr ways clear` deletes what came in.
@@ -192,7 +192,7 @@ Gathercraft is **actively developed** – expect **updates every week**. Here's 
 - **Routes that follow the ways you ride** – the route line and arrow lead along paths you have actually ridden instead of straight across cliffs
 - **Shared ways** – your ways of earlier days go to other Gathercraft players; ways two other characters reported guide your route
 - **Smart sharing** – new information goes first, and room for 60,000 of your own path pieces
-- **Fairer storage for shared ways** – room for 60,000, and no zone goes short because of its number
+- **Fairer storage for shared ways** – room for 60,000, and ways you have ridden yourself make room first
 - **Your route as a line on the world map** – a clean line instead of dots: Thin line, Line or Thick line
 - **Routes around steep slopes and deep water** – estimated from the game's terrain, drawn faint
 - **A faint line where the way is a guess** – ride there and donate your ways

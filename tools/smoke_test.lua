@@ -21435,7 +21435,7 @@ step("What's new: 0.2.7 after an update, in this language and all translations; 
     end
     -- README (the release order, Nachtrag 1): the line on top, the new sections, Live now, Next up, the FAQ
     local readme = Read("README.md"):gsub("\r", "")
-    assert(readme:find("\n**New in 0.2.8:** your route as a line on the world map instead of dots – thin, normal or thick · room for 60,000 shared ways, stored more fairly between zones · the ways you have yourself make room first · `/gcr perf on` shows where a route's new plan takes its time.\n", 1, true),
+    assert(readme:find("\n**New in 0.2.8:** your route as a line on the world map instead of dots – thin, normal or thick · room for 60,000 shared ways · the ways you have yourself make room first · `/gcr perf on` shows where a route's new plan takes its time.\n", 1, true),
         "README: no line New in 0.2.8 under the banner")
     for _, said in ipairs({ "anonymous", "safe", "/1", "behind General", "before General", "up to four", "Ready-made", "grabs /1", "takes /1",
         "no longer grabs", "no longer takes", "2,400" }) do
@@ -21489,13 +21489,14 @@ step("What's new: 0.2.7 after an update, in this language and all translations; 
         "- **New information goes first.** Ways already reported by two other characters can follow in a second pass – nothing is left out.",
         "- **Nothing is sent in dungeons and battlegrounds** – sending waits and carries on outside.",
         "- **Room for 60,000 of your own path pieces.** If old ones ever have to go, chat tells you.",
-        "- **Room for 60,000 shared ways** (8,000 a zone). When that is full, shared ways you have ridden yourself make room first, then the zone that holds the most; ways reported by two or more characters stay." }) do
+        "- **Room for 60,000 shared ways** (8,000 a zone). When that is full, shared ways you have ridden yourself make room first; ways reported by two or more characters stay. When otherwise equal pieces have to make room, the zone with more single-reported pieces goes first.",
+        "- **Fairer storage for shared ways** – room for 60,000, and ways you have ridden yourself make room first" }) do
         assert(readme:find(said, 1, true), "README: nothing about \"" .. said .. "\"")
     end
     -- (0.2.8-b1; Sven, 10.12.2026: linie9 is the line of 0.2.8) the world map line is in: the marks that waited
     -- for it are gone, the line on top names it first
     assert(not readme:find("PLATZHALTER", 1, true), "README: a mark PLATZHALTER is left")
-    assert(readme:find("\n**New in 0.2.8:** your route as a line on the world map instead of dots – thin, normal or thick · room for 60,000 shared ways,", 1, true),
+    assert(readme:find("\n**New in 0.2.8:** your route as a line on the world map instead of dots – thin, normal or thick · room for 60,000 shared ways ·", 1, true),
         "README: the line on top does not lead with the route line")
     assert(not readme:find("roadmap.jpg", 1, true) and not io.open(ROOT .. "/docs/roadmap.jpg"), "README: the roadmap picture is back")
     -- the changelog: 0.2.8 only (release preparation, 08.12.2026 - the date is set anew with the release commit);
@@ -21549,9 +21550,16 @@ step("What's new: 0.2.7 after an update, in this language and all translations; 
         "**/gcr ways tells you about the limits:**",
         "**Room for twice as many shared ways:** 60,000 path pieces from other players instead of 30,000 (8,000 a zone, as before).",
         "**At the limits, ways you have yourself go first:**", "As before, ways reported by two or more characters are not pushed out.",
-        "**Fairer between zones:**", "the piece to go now comes from the zone that holds the most pieces reported by one character only",
+        -- (release 0.2.8, Codex' M1) the zone decides on a tie only - ridden yourself first, then the older day
+        "**The order in which shared ways make room:** When the shared store is full, pieces you've ridden yourself make room first, with older pieces first within each group. For pieces in the same group from the same day, the zone with more single-reported pieces makes room first. Previously, the lower-numbered zone made room first when the days were tied.",
         "**Every language:** the new text of /gcr ways is translated into all ten languages." }) do
         assert(changelog:find(said, 1, true), "CHANGELOG: nothing about \"" .. said .. "\"")
+    end
+    -- (release 0.2.8, Codex' M1) the zone is not the general rule: these said so
+    for _, said in ipairs({ "Fairer between zones", "the zone with the lowest number", "kept almost nothing", "the zone that holds the most",
+        "goes short because of its number", "fairly between zones" }) do
+        assert(not changelog:find(said, 1, true), "CHANGELOG says \"" .. said .. "\"")
+        assert(not readme:find(said, 1, true), "README says \"" .. said .. "\"")
     end
     -- the numbers it gives are the code's; the line it speaks of is the one the addon shows
     local receive = Read("WaysReceive.lua")
