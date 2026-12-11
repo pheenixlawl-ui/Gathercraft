@@ -15431,6 +15431,118 @@ step("Sync 0.2.8 sync3d: a new report takes at most one waiting report away - a 
     if not ok then error(err, 0) end
 end)
 
+step("Sync 0.2.8 sync3e: a reporter with 100 waiting reports gets no 101st, as in 0.2.7 - also when the zone is full; a vote still counts, his own exchange still works", function()
+    -- Codex' check of sync3d (10.12.2026): A has 30 heard reports in one zone, then 30, 30 and 10 in three full heard zones
+    -- (100); his next new spot in a fourth full zone was taken (101) and the zone's oldest - another player's report with
+    -- a second vote - went. 0.2.7 turned it away at 100. Sven 11.12.: the 100 of 0.2.7 stays.
+    local saved = { enabled = ns.db.sync.enabled, pending = ns.db.sync.pending }
+    slash("sync on")
+    advance(700)
+    local zones = { 1694, 1695, 1696, 1697, 1700, 1701 }
+    local keepNodes = {}
+    for _, z in ipairs(zones) do keepNodes[z] = ns.db.nodes[z]; ns.db.nodes[z] = nil end
+    local serial = 0
+    local function Many(z, who, count)
+        local parts, list = {}, {}
+        for k = 1, count do
+            serial = serial + 1
+            local x, y = 100 + (serial * 37) % 9800, 100 + (serial * 53) % 9800
+            parts[k] = ("o996%d,h,%d,%d,2447"):format(10000 + serial, x, y)
+            list[k] = { id = ("o996%d"):format(10000 + serial), x = x, y = y }
+        end
+        S22Msg("N:" .. z .. ";" .. table.concat(parts, ";"), who)
+        return list
+    end
+    local function One(z, who, id, x, y) S22Msg(("N:%d;%s,h,%d,%d,2447"):format(z, id, x, y), who) end
+    local function Find(z, id)
+        for _, q in ipairs(ns.db.sync.pending[z] or {}) do if q.id == id then return q end end
+    end
+    local function Count(z, who)
+        local n = 0
+        for _, q in ipairs(ns.db.sync.pending[z] or {}) do if not who or q.by == who then n = n + 1 end end
+        return n
+    end
+    local function All(who)
+        local n = 0
+        for _, l in pairs(ns.db.sync.pending) do for _, q in ipairs(l) do if not who or q.by == who then n = n + 1 end end end
+        return n
+    end
+    local function Filler(z, k) return ("Filler%d-%d-Realm"):format(z, k) end
+    local ok, err = pcall(function()
+        local H, Z1, Z2, Z3, Z4, Z5 = zones[1], zones[2], zones[3], zones[4], zones[5], zones[6]
+        local A, D, E = "Pusher One-Realm", "Voter Four-Realm", "Voter Five-Realm"
+        ns.db.sync.pending = {}
+        advance(700)
+        -- four heard zones full of ten other players' reports (300 each); D votes for Z4's oldest (two votes)
+        local firstOf = {}
+        for _, z in ipairs({ Z1, Z2, Z3, Z4 }) do
+            for k = 1, 10 do
+                local l = Many(z, Filler(z, k), 30)
+                if k == 1 then firstOf[z] = l[1] end
+                if k == 2 and z == Z4 then firstOf.second = l[1] end
+            end
+            advance(61)
+        end
+        local f4 = firstOf[Z4]
+        One(Z4, D, f4.id, f4.x, f4.y)
+        assert(Count(Z4) == 300 and Find(Z4, f4.id) and Find(Z4, f4.id).rc == 2, "test setup: Z4 not full, or its oldest without the second vote")
+        -- 1. (Codex' stream) A: 30 in H, then 30, 30, 10 in the full zones Z1-Z3 - 100 waiting
+        advance(61)
+        local hisFirst = Many(H, A, 30)[1]
+        advance(61)
+        Many(Z1, A, 30)
+        advance(61)
+        Many(Z2, A, 30)
+        advance(61)
+        Many(Z3, A, 10)
+        advance(61)
+        assert(All(A) == 100, "test setup: A has " .. All(A) .. " waiting, want 100")
+        One(Z4, A, "o9969001", 5000, 5000)
+        local q = Find(Z4, f4.id)
+        assert(q and q.rc == 2 and q.reporters[D], ("his 101st in a full zone: another player's report with two votes is gone (%s)"):format(q and (q.rc .. " votes") or "gone"))
+        assert(All(A) == 100 and not Find(Z4, "o9969001") and Count(Z4) == 300, ("his 101st in a full zone: want it turned away - A has %d, the new one %s, Z4 %d"):format(All(A), Find(Z4, "o9969001") and "waiting" or "not kept", Count(Z4)))
+        -- 2. at 100 a vote for a report that waits already still counts
+        local s2 = firstOf.second
+        One(Z4, A, s2.id, s2.x, s2.y)
+        q = Find(Z4, s2.id)
+        assert(q and q.rc == 2 and q.reporters[A], "at 100: A's vote for a waiting report was not counted")
+        assert(All(A) == 100, "at 100: a vote changed A's own count to " .. All(A))
+        -- 3. at 100 a new spot in a heard zone with room: his own oldest heard report goes, the new one waits (no 101st)
+        advance(61)
+        One(Z5, A, "o9969101", 6000, 6000)
+        assert(Find(Z5, "o9969101") and not Find(H, hisFirst.id) and All(A) == 100, ("at 100, a zone with room: want his oldest exchanged - new %s, his oldest %s, A has %d"):format(
+            Find(Z5, "o9969101") and "waiting" or "not kept", Find(H, hisFirst.id) and "kept" or "gone", All(A)))
+        -- 4. another player below 100 still gets into the full zone (as in 0.2.7: its oldest goes)
+        local before = Count(Z4)
+        One(Z4, E, "o9969201", 7000, 7000)
+        assert(Find(Z4, "o9969201") and Count(Z4) == before and not Find(Z4, f4.id), "a player below 100 in a full zone: not taken as in 0.2.7 (its oldest goes)")
+        -- 5. all 2000 full, A's 100 in heard zones, a new spot of his in the zone we are in (room there): turned away - it
+        -- would have taken the oldest of all, another player's; another player's new spot there still takes it (0.2.7)
+        local now, W = time(), ns.PlayerMap()
+        local function Entry(id, by, first) return { id = id, type = "herb", x = 0.5, y = 0.5, item = 0, reporters = { [by] = true }, rc = 1, first = first, by = by } end
+        ns.db.sync.pending = {}
+        for z = 4101, 4119 do
+            ns.db.sync.pending[z] = {}
+            for k = 1, 100 do table.insert(ns.db.sync.pending[z], Entry(("o99640%d%03d"):format(z - 4100, k), Filler(z, k % 10), now - 5000 + (z - 4101) * 100 + k)) end
+        end
+        ns.db.sync.pending[H] = {}
+        for k = 1, 100 do table.insert(ns.db.sync.pending[H], Entry(("o99650%03d"):format(k), A, now - 3000 + k)) end
+        assert(All() == 2000 and All(A) == 100 and Count(W) == 0, "test setup: " .. All() .. " waiting, A " .. All(A) .. ", zone " .. Count(W))
+        One(W, A, "o9969301", 1234, 8765)
+        assert(not Find(W, "o9969301") and All() == 2000 and All(A) == 100 and Find(4101, "o996401001"), ("2000 full, his 100: want his new spot turned away - new %s, all %d, A %d, the oldest of all %s"):format(
+            Find(W, "o9969301") and "waiting" or "not kept", All(), All(A), Find(4101, "o996401001") and "kept" or "gone"))
+        One(W, E, "o9969302", 1334, 8665)
+        assert(Find(W, "o9969302") and All() == 2000 and not Find(4101, "o996401001"), "2000 full, another player below 100: not taken as in 0.2.7 (the oldest of all goes)")
+        note("MEASURE sync3e smoke: 101st in a full zone turned away, votes kept; vote at 100 counted; exchange at 100 with room; others still in; 2000 full: his 101st away, others in")
+    end)
+    ns.db.sync.pending = saved.pending
+    for _, z in ipairs(zones) do ns.db.nodes[z] = keepNodes[z] end
+    ns.NotifyNodesChanged()
+    if not saved.enabled then slash("sync off") end
+    advance(700)
+    if not ok then error(err, 0) end
+end)
+
 step("Sharing: an answer stops when three others answered first, also in the middle (v0.1.22 S2)", function()
     -- Sven's debug logs, 11. and 12.11.2026: 6-7 players answered one question.
     -- The old lock only counted answers that ARRIVED before the own wait was
