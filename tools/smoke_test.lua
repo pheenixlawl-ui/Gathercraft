@@ -18003,7 +18003,7 @@ step("/gcr perf on: the re-plan in its parts - per cause (start, arrival, harves
     local S = ns.RoutePlanPerfState()
     local saved = { map = player.map, x = player.x, y = player.y, list = ns.db.nodes[Z], clock = ns.RouteClock, getTime = GetTime,
         refine = ns.RouteTune.refine, addMini = Pn.AddMinimapIconWorld, me = H.GetPlayerWorldPosition, popup = StaticPopup_Show,
-        dialogs = StaticPopupDialogs }
+        dialogs = StaticPopupDialogs, dp = debugprofilestop }
     local CLK, STEP, FRAME = 0, 0.01, GetTime()
     local looks, libCalls, selves, dear = 0, 0, {}, 0
     local function Node(x, y) return { name = "Peacebloom", type = "herb", id = "o1618", x = x, y = y, count = 1, last = time() - 86400 } end
@@ -18030,6 +18030,11 @@ step("/gcr perf on: the re-plan in its parts - per cause (start, arrival, harves
         StaticPopupDialogs, StaticPopup_Show = {}, function() end
         GetTime = function() return FRAME end
         ns.RouteClock = function() looks = looks + 1 CLK = CLK + STEP return CLK end
+        -- ((0.2.9-l2) the frames' account of the line's portions (RouteRound.Work: the minimap's dots since linie10, the
+        -- world map's dots of the styles of dots since 0.2.9-l1) on the test's clock too: on the real one the dots of a
+        -- frame were as many as the machine's speed let in, and which frame was the dearest, and how many map calls a
+        -- plan had, changed from run to run)
+        debugprofilestop = function() return CLK end
         -- every call into the two libraries, counted by the test itself; who they are called on
         H.GetPlayerWorldPosition = function(self, ...) selves[self] = true return saved.me(self, ...) end
         local keep = {}
@@ -18110,6 +18115,8 @@ step("/gcr perf on: the re-plan in its parts - per cause (start, arrival, harves
         assert(line and line:find("perf, %d+ s:"), "no result: " .. tostring(line))
         local plan = line:match("(re%-plan %(mean/longest per plan%): .-; frames of the client: %d+, mean [%d.]+ ms)")
         assert(plan, "the result has no piece of the re-plan: " .. line)
+        -- ((0.2.9-l2) on the test's clock the line is the same in every run, whatever the machine's speed: kept in the log)
+        note("MEASURE perf re-plan", plan)
         -- before the world map pins' piece and the ways', which end the line
         local at, a1 = line:find("re-plan (mean/longest per plan)", 1, true), line:find("; pins: ", 1, true) or line:find("world map pins:", 1, true)
         assert(not a1 or at < a1 or line:find("world map pins in HereBeDragons", 1, true), "the re-plan's piece is not before the pins' own")
@@ -18155,6 +18162,11 @@ step("/gcr perf on: the re-plan in its parts - per cause (start, arrival, harves
         assert(math.abs(tonumber(sum) - (tonumber(wc) + tonumber(wd) + tonumber(wi) + tonumber(wl))) <= 0.03, "the costliest frame's parts do not add up: " .. plan)
         assert(math.abs(tonumber(wc) - tonumber(calc)) <= 0.011 and math.abs(tonumber(wd) - tonumber(draw)) <= 0.011, "the costliest frame is not the goal's plan: " .. plan)
         assert(plan:find("line dots in later frames: %d+ frames [%d.]+ ms %(longest [%d.]+%)"), "no line dots of later frames: " .. plan)
+        -- ((0.2.9-l2) the line's portions of later frames (the minimap's dots of a plan since linie10) are there and each
+        -- frame of them stays in the frames' account of 2 ms, on the test's clock)
+        local dotFrames, dotLongest = plan:match("line dots in later frames: (%d+) frames [%d.]+ ms %(longest ([%d.]+)%)")
+        assert(tonumber(dotFrames) >= 1 and tonumber(dotLongest) <= ns.RouteRound.BUDGET + 1e-9,
+            ("the line's dots of later frames: %s frames, the longest %s ms - want at least one, each at most %s ms"):format(dotFrames, dotLongest, ns.RouteRound.BUDGET))
         assert(plan:find("redraws without a plan: %d+, [%d.]+ ms %(longest [%d.]+%)"), "no redraws: " .. plan)
         local seen = tonumber(plan:match("frames of the client: (%d+),"))
         assert(seen and seen >= 3, "the client's frames: " .. plan)
@@ -18198,7 +18210,7 @@ step("/gcr perf on: the re-plan in its parts - per cause (start, arrival, harves
     if ns.run then ns.StopRun(true) end
     for _, k in ipairs(saved.keep or {}) do k[1][k[2]] = k[3] end
     Pn.AddMinimapIconWorld, H.GetPlayerWorldPosition = saved.addMini, saved.me
-    ns.RouteClock, GetTime, ns.RouteTune.refine = saved.clock, saved.getTime, saved.refine
+    ns.RouteClock, GetTime, ns.RouteTune.refine, debugprofilestop = saved.clock, saved.getTime, saved.refine, saved.dp
     StaticPopup_Show, StaticPopupDialogs = saved.popup, saved.dialogs
     ns.db.nodes[Z] = saved.list
     ns.NotifyNodesChanged()
