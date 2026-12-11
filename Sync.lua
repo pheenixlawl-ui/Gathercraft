@@ -91,6 +91,10 @@ local PENDING_PER_REPORTER = 30  -- one stranger can't fill the list with fake r
 -- zone full (PENDING_MAX_PER_ZONE) its oldest goes, as in 0.2.7, and the push out over his own limit is left out - before,
 -- both went (his oldest elsewhere and the zone's oldest, another player's). His heard reports can then pass the limit by
 -- the ones he puts into full zones; those stay bounded by the 30 per zone, the 300 and the 2000.
+-- (0.2.8 sync3e; Codex' check of sync3d, Sven's rule) ... and by the 100 of 0.2.7: with 100 waiting reports of his in all
+-- zones together (heard or not) a new one is turned away when it would take another player's place (the zone's oldest
+-- or the oldest of all) - sync3d took his 101st into a full zone and lost another player's report with two votes. A
+-- vote for a waiting report and the exchange of his own oldest heard report (room left) are not new places of others.
 local PendingCap = {
     total = 100, -- PENDING_PER_REPORTER_TOTAL, the zones we are in or asked for
     heard = 30,  -- PENDING_HEARD_PER_REPORTER, all the other zones together
@@ -1396,12 +1400,13 @@ local function HandleNode(mapID, entry, who, trusted, dry)
             -- (0.2.8 sync3) his reports for the zones we want and for the others (heard) apart
             local here, now = ns.PlayerMap(), time()
             local heard = not PendingCap.Wanted(mapID, here, now)
-            local total, theirs, oldest, oldestMap, oldestIndex = 0, 0, nil, nil, nil
+            local total, theirs, all, oldest, oldestMap, oldestIndex = 0, 0, 0, nil, nil, nil
             local his, hisMap, hisIndex -- (sync3c) his oldest of the same kind (heard or wanted)
             for m, l in pairs(root) do
                 local same = heard ~= PendingCap.Wanted(m, here, now)
                 for i, q in ipairs(l) do
                     total = total + 1
+                    if q.by == who then all = all + 1 end
                     if same and q.by == who then
                         theirs = theirs + 1
                         if not his or (q.first or 0) < (his.first or 0) then his, hisMap, hisIndex = q, m, i end
@@ -1427,6 +1432,10 @@ local function HandleNode(mapID, entry, who, trusted, dry)
                     end
                 end
             end
+            -- (sync3e) 100 waiting reports of his in all zones together, as in 0.2.7: a new one that would take another
+            -- player's place (a full zone, all reports full) is turned away. Below, his heard reports pass their 30 in
+            -- full zones as in sync3d; at 100 the exchange above (his own oldest heard report goes, room left) still works.
+            if all >= PendingCap.total and (#list >= PENDING_MAX_PER_ZONE or total >= PENDING_MAX_TOTAL) then return end
             if total >= PENDING_MAX_TOTAL and oldest then
                 table.remove(root[oldestMap], oldestIndex)
                 ExactGone(oldestMap, oldest)
