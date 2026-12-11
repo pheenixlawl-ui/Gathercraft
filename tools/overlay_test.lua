@@ -1798,11 +1798,14 @@ return function(part, H)
                 ns.run = { path = path, length = len, instance = 1, targetPoint = path[1] }
                 HBD.GetPlayerWorldPosition = function() return path[1].wx + 30, path[1].wy + 40, 1 end
                 local function Mini() local n = 0 for _ in pairs(miniReg[REF.route] or {}) do n = n + 1 end return n end
-                local function Waiting() return RR.qi <= #RR.q end
+                -- ((0.2.8-linie10) and the minimap's line, drawn in portions now)
+                local function Waiting() return RR.qi <= #RR.q or RR.mini ~= nil or RR.wjob ~= nil or (RR.worldOld ~= nil and RR.worldOld[1] ~= nil) end
                 -- one frame of the game: RR's driver (the dots that wait), our step; the check; dots of a group drawn as
                 -- a line never (want: no dot of route/head while the line takes them)
                 local function F(where, noDots)
-                    Frame(function() if RR.driver and RR.driver:IsShown() then RR.Work() end end, where)
+                    -- ((0.2.8-linie10) the drawer's own OnUpdate: it leaves its work to our step while that runs, as in the game -
+                    -- with the minimap's job it would else spend the frame twice)
+                    Frame(function() local u = RR.driver and RR.driver:IsShown() and RR.driver.__scripts.OnUpdate if u then u(RR.driver, 1 / 60) end end, where)
                     if noDots then
                         assert(Dots("route") == 0 and Dots("head") == 0, where .. ": dots of the route (" .. Dots("route") .. ") or head (" .. Dots("head") .. ") on the map while the line takes them")
                     end
@@ -1866,6 +1869,9 @@ return function(part, H)
                 -- line; Thin line, Line, Thick line: the line, no dot
                 for _, code in ipairs({ "fine", "dots", "big" }) do
                     ns.SetRouteLineStyle(code)
+                    -- ((0.2.8-linie10) the overlay's line off first: Route.lua without it does not take it off, and the
+                    -- frames for the minimap's line in portions would see it beside the dots)
+                    O.ClearAll()
                     ns.RouteOverlay = nil
                     keep.redraw()
                     UntilDots(code .. " without the overlay")
@@ -1923,7 +1929,7 @@ return function(part, H)
                     local n, d = Shown("head"), Dots("head")
                     assert((n == 1 and d == 0) or (n == 0 and d > 0), ("%s: the head %d pieces, %d dots (want one of them)"):format(where, n, d))
                 end
-                local function Work() if RR.driver and RR.driver:IsShown() then RR.Work() end end
+                local function Work() local u = RR.driver and RR.driver:IsShown() and RR.driver.__scripts.OnUpdate if u then u(RR.driver, 1 / 60) end end
                 for _, order in ipairs({ "after", "before" }) do
                     for k = 1, 3 do
                         local where = ("redraw %s the step %d"):format(order, k)
@@ -1953,7 +1959,8 @@ return function(part, H)
                 slash("mapdiag line overlay off")
                 assert(Waiting() and Dots("route") > 0 and Dots("route") < ref.route, "test setup: the dots not in portions (" .. Dots("route") .. ")")
                 slash("mapdiag line overlay on")
-                assert(not Waiting() and Dots("route") == 0, "the line takes over: dots still waiting (" .. tostring(Waiting()) .. ") or on the map (" .. Dots("route") .. ")")
+                -- ((0.2.8-linie10) the world map's queue: the minimap's job may still run)
+                assert(RR.qi > #RR.q and Dots("route") == 0, "the line takes over: dots still waiting (" .. tostring(RR.qi <= #RR.q) .. ") or on the map (" .. Dots("route") .. ")")
                 UntilLine("after the portions")
                 for i = 1, 10 do F("after the portions, more frames " .. i, true) end
                 env.cost.tick = kr.tick
@@ -2158,6 +2165,326 @@ return function(part, H)
             env.slow.NewAddonPinTemplate, env.slow.OtherAddonPinTemplate = nil, nil
             W.pinPools = {}
             env.scale, env.map, env.maxZoom, env.minZoom = 1, 1400, 1, 1
+            O.ClearAll()
+            if not ok2 then error(err2, 0) end
+        ---------------------------------------------------------------------------------------------------------------
+        elseif part == "redraw" then
+            -- (0.2.8-linie10, Codex' M1 of linie9: ns.RedrawRouteLine drew the minimap's line in the call, 5.435 ms in the
+            -- model's frame, 1.201 ms of it in the account; the map's hooks call it at its opening and closing) Codex' probe:
+            -- a loop preview of 800 places, the first again as the 801st, Whole route, Line, the minimap's line on; the
+            -- clock that runs on taken before and after a whole frame - the call, the dots' drawer, our step, in both
+            -- orders (the call before our step and after it) - every whole frame within 2 ms, not only the account. The
+            -- prices of "views" (a place read 0.00025 ms, a piece laid out 0.014 ms ...), a minimap icon of the library
+            -- added 0.005 ms, taken off 0.002 ms (each of a RemoveAll too). Cases: the map opened, closed (its OnShow /
+            -- OnHide, every hook of it), the whole line drawn anew (Options: another colour), the minimap's zoom
+            -- (MINIMAP_UPDATE_ZOOM), the whole line drawn anew with the map closed. At the end of each: the line whole,
+            -- the minimap's dots at the places of 0.2.7's drawing (the same count, the same places), no job waiting; in
+            -- every frame of it the minimap's line shown
+            local HBD = LibStub("HereBeDragons-2.0")
+            local P = LibStub("HereBeDragons-Pins-2.0")
+            local kr = { run = ns.run, len = ns.db.routeLineLength, hid = ns.db.routeLineHidden, mini = ns.db.routeLineMiniHidden,
+                style = ns.db.routeLineStyle, width = ns.db.routeLineWidth, color = ns.db.routeLineColor,
+                pos = rawget(HBD, "GetPlayerWorldPosition") }
+            local kp = { add = P.AddMinimapIconWorld, rem = P.RemoveMinimapIcon, all = P.RemoveAllMinimapIcons }
+            local kc = {}
+            for k, v in pairs(env.cost) do kc[k] = v end
+            local MINI_ADD, MINI_OFF = 0.005, 0.002
+            local miniReg = {}
+            P.AddMinimapIconWorld = function(self, ref, icon, instance, x, y, ...)
+                Spend(MINI_ADD)
+                miniReg[ref] = miniReg[ref] or {}
+                miniReg[ref][icon] = { x, y }
+                return kp.add(self, ref, icon, instance, x, y, ...)
+            end
+            P.RemoveMinimapIcon = function(self, ref, icon, ...)
+                if miniReg[ref] and miniReg[ref][icon] then
+                    Spend(MINI_OFF)
+                    miniReg[ref][icon] = nil
+                end
+                return kp.rem(self, ref, icon, ...)
+            end
+            P.RemoveAllMinimapIcons = function(self, ref, ...)
+                for _ in pairs(miniReg[ref] or {}) do Spend(MINI_OFF) end
+                miniReg[ref] = {}
+                return kp.all(self, ref, ...)
+            end
+            -- ((0.2.9-l1) a world map icon of the library priced the same: the dots of the styles of dots. Taking icons off
+            -- goes through every pin of the library on the map once (worldmapProvider:RemovePinByIcon / RemovePinsByRef):
+            -- 0.0001 ms a pin registered, for each RemoveWorldMapIcon and once for a RemoveAllWorldMapIcons)
+            local kw = { add = P.AddWorldMapIconWorld, rem = P.RemoveWorldMapIcon, all = P.RemoveAllWorldMapIcons }
+            local worldReg, ENUM = {}, 0.0001
+            local function Enum()
+                local n = 0
+                for _, set in pairs(worldReg) do for _ in pairs(set) do n = n + 1 end end
+                Spend(ENUM * n)
+            end
+            P.AddWorldMapIconWorld = function(self, ref, icon, ...)
+                Spend(MINI_ADD)
+                worldReg[ref] = worldReg[ref] or {}
+                worldReg[ref][icon] = true
+                -- (the library's pin shows its icon when it is acquired on the open map: worldmapProviderPin:OnAcquired)
+                local r = kw.add(self, ref, icon, ...)
+                if env.open then icon:Show() end
+                return r
+            end
+            P.RemoveWorldMapIcon = function(self, ref, icon, ...)
+                if worldReg[ref] and worldReg[ref][icon] then
+                    Enum()
+                    Spend(MINI_OFF)
+                    worldReg[ref][icon] = nil
+                end
+                return kw.rem(self, ref, icon, ...)
+            end
+            P.RemoveAllWorldMapIcons = function(self, ref, ...)
+                if worldReg[ref] then Enum() end
+                for _ in pairs(worldReg[ref] or {}) do Spend(MINI_OFF) end
+                worldReg[ref] = {}
+                return kw.all(self, ref, ...)
+            end
+            -- the preview of Route.lua (its local, as /gcr route leaves it): set in the redraw's upvalue
+            local function SetPreview(v)
+                for i = 1, 200 do
+                    local name = debug.getupvalue(keep.redraw, i)
+                    if not name then break end
+                    if name == "preview" then
+                        debug.setupvalue(keep.redraw, i, v)
+                        return
+                    end
+                end
+                error("Route.lua's preview not found")
+            end
+            local function Hook(name)
+                local f = W.__scripts and W.__scripts[name]
+                assert(f, "the world map's " .. name .. " not hooked")
+                f(W)
+            end
+            local ok2, err2 = pcall(function()
+                env.cost.line, env.cost.width, env.cost.tick = 0.004, 0.001, 0
+                env.cost.layout, env.cost.clean, env.cost.vhide, env.cost.point = 0.014, 0.001, 0.0015, 0.00025
+                W.pinPools = {}
+                ns.RedrawRouteLine = keep.redraw
+                ns.run = nil
+                ns.db.routeLineLength, ns.db.routeLineHidden, ns.db.routeLineMiniHidden = "all", nil, nil
+                ns.db.routeLineStyle, ns.db.routeLineWidth = "line", nil
+                -- 800 places, the first again at the end; each read of a place priced
+                local raw = Route(800).points
+                local pts = {}
+                for i, p in ipairs(raw) do
+                    pts[i] = setmetatable({}, { __index = function(_, k)
+                        if k == "wx" or k == "wy" then Spend(env.cost.point) end
+                        return p[k]
+                    end })
+                end
+                pts[#pts] = pts[1]
+                local px, py = raw[1].wx + 30, raw[1].wy + 40
+                SetPreview({ path = pts, length = 0, instance = 1, px = px, py = py })
+                -- 0.2.7's minimap dots of this path (Route.lua's DrawLine up to linie9): the places
+                -- ((0.2.9-l1) for the style's near: Line 4, Dots 25, Fine dots 10)
+                -- ((0.2.9-l1) order: the places of the path drawn, the preview's when not given)
+                local want
+                local function Want(near, order)
+                    want = {}
+                    local MY, MD = 600, 400 -- (MINI_YARDS, MINI_DOTS)
+                    local function Inside(ax, ay, bx, by, ox, oy, r)
+                        local dx, dy = bx - ax, by - ay
+                        local len2 = dx * dx + dy * dy
+                        if len2 == 0 then return 0 end
+                        local fx, fy = ax - ox, ay - oy
+                        local b = 2 * (fx * dx + fy * dy)
+                        local c = fx * fx + fy * fy - r * r
+                        local disc = b * b - 4 * len2 * c
+                        if disc <= 0 then return 0 end
+                        local sq = math.sqrt(disc)
+                        local t1 = math.max(0, (-b - sq) / (2 * len2))
+                        local t2 = math.min(1, (-b + sq) / (2 * len2))
+                        if t2 <= t1 then return 0 end
+                        return (t2 - t1) * math.sqrt(len2)
+                    end
+                    local path = order
+                    if not path then
+                        path = {}
+                        for i = 1, #raw - 1 do path[i] = raw[i] end
+                        path[#path + 1] = raw[1]
+                    end
+                    local miniLen, cx, cy = 0, path[1].wx, path[1].wy
+                    for i = 2, #path do
+                        miniLen = miniLen + Inside(cx, cy, path[i].wx, path[i].wy, px, py, MY)
+                        cx, cy = path[i].wx, path[i].wy
+                    end
+                    local spacing = math.max(near, miniLen / MD)
+                    local along, nextAt = 0, spacing
+                    cx, cy = path[1].wx, path[1].wy
+                    for i = 2, #path do
+                        local p = path[i]
+                        local seg = sqrt((p.wx - cx) ^ 2 + (p.wy - cy) ^ 2)
+                        while nextAt < along + seg do
+                            local d = nextAt - along
+                            local t = seg > 0 and d / seg or 0
+                            if d > 6 and seg - d > 6 then
+                                local x, y = cx + (p.wx - cx) * t, cy + (p.wy - cy) * t
+                                if (x - px) ^ 2 + (y - py) ^ 2 <= MY * MY then want[#want + 1] = { x, y } end
+                            end
+                            nextAt = nextAt + spacing
+                        end
+                        along = along + seg
+                        cx, cy = p.wx, p.wy
+                    end
+                end
+                local function MiniDots()
+                    local n = 0
+                    for _ in pairs(miniReg[REF.route] or {}) do n = n + 1 end
+                    return n
+                end
+                local function MiniSame(where)
+                    local got = {}
+                    for _, xy in pairs(miniReg[REF.route] or {}) do got[#got + 1] = xy end
+                    assert(#got == #want, ("%s: %d dots of the line on the minimap (want 0.2.7's %d)"):format(where, #got, #want))
+                    local function Less(a, b) if a[1] ~= b[1] then return a[1] < b[1] end return a[2] < b[2] end
+                    table.sort(got, Less)
+                    local w = {}
+                    for i, xy in ipairs(want) do w[i] = xy end
+                    table.sort(w, Less)
+                    for i = 1, #w do
+                        assert(math.abs(got[i][1] - w[i][1]) < 1e-6 and math.abs(got[i][2] - w[i][2]) < 1e-6,
+                            ("%s: a dot of the minimap at %.3f, %.3f (want %.3f, %.3f)"):format(where, got[i][1], got[i][2], w[i][1], w[i][2]))
+                    end
+                end
+                local function Quiet()
+                    local line
+                    if not env.open then
+                        line = true
+                    elseif ns.db.routeLineStyle == "line" then
+                        line = O.view and O.view.ready and not O.view.dots and O.groups.route.state == "done"
+                            and not O.groups.route.sigJob and Ret("route") == 0 and Shown("route") == 800
+                    else
+                        -- ((0.2.9-l1) a style of dots: the world map's dots of 0.2.7, none of the overlay's pieces)
+                        line = (RR.plain == true or RR.dots[1] ~= nil) and Shown("route") == 0 and next(worldReg[REF.route] or {}) ~= nil
+                    end
+                    return line and not RR.mini and RR.qi > #RR.q and not RR.wjob and not (RR.worldOld and RR.worldOld[1])
+                end
+                -- one frame of the game: what comes before our step (`first` in the case's first frame, then the dots'
+                -- drawer by its OnUpdate - it leaves its work to our step while that runs), our step, what comes after it
+                -- (`after` in the first frame); the whole frame by the clock
+                local function Game(first, after, where)
+                    local c0 = env.clk
+                    Frame(function()
+                        if first then first() end
+                        local u = RR.driver and RR.driver:IsShown() and RR.driver.__scripts.OnUpdate
+                        if u then u(RR.driver, 1 / 60) end
+                    end, where, after)
+                    return env.clk - c0
+                end
+                local res, bad = {}, {}
+                local curLabel
+                local function Case(what, call, order, closed)
+                    what = curLabel .. ": " .. what
+                    local worst, at, n, both, first = 0, 0, 0, 0, nil
+                    env.ownBudget = true
+                    local okC, errC = pcall(function()
+                        repeat
+                            n = n + 1
+                            local ms
+                            if n == 1 then
+                                ms = Game(order == "before" and call or nil, order == "after" and call or nil, what .. " 1")
+                            else
+                                ms = Game(nil, nil, what .. " " .. n)
+                            end
+                            if ms > worst then worst, at = ms, n end
+                            assert(not ns.db.routeLineMiniHidden and MiniDots() > 0, what .. " " .. n .. ": no dot of the line on the minimap")
+                            -- ((0.2.9-l1) a style of dots on the open map: its dots in every frame - the map just opened,
+                            -- from the frame they first come in (counted, at most 3); the old ones out of sight once the new
+                            -- ones stand - counted, at most 5 frames with both, as on the minimap)
+                            if env.open and curLabel ~= "line" then
+                                local any = false
+                                for icon in pairs(worldReg[REF.route] or {}) do
+                                    if icon:IsShown() then any = true break end
+                                end
+                                if any and not first then first = n end
+                                assert(any or (not first and what:find("the map opened", 1, true) and n <= 3),
+                                    what .. " " .. n .. ": no dot of the line on the world map")
+                                local old = RR.worldOld
+                                if old and old[1] and not RR.wjob and RR.qi > #RR.q then
+                                    for _, dot in ipairs(old) do
+                                        if dot:IsShown() then both = both + 1 break end
+                                    end
+                                end
+                            end
+                        until Quiet() or n >= 300
+                    end)
+                    env.ownBudget = nil
+                    if not okC then error(errC, 0) end
+                    assert(Quiet(), what .. ": not done after " .. n .. " frames")
+                    assert(both <= 5, ("%s: %d frames with the old dots and the new ones on the world map"):format(what, both))
+                    MiniSame(what)
+                    local s = ("%s (%s our step): %d frames, the whole frame at most %.3f ms (frame %d), %d with old and new dots%s"):format(what, order, n, worst, at, both,
+                        first and first > 1 and (", the world map's dots from frame " .. first) or "")
+                    res[#res + 1] = s
+                    if worst > RR.BUDGET + 1e-9 then bad[#bad + 1] = s end
+                end
+                -- ((0.2.9-l1, the rest of Codex' M1 of linie9) the styles of dots too: on the open world map their dots of
+                -- 0.2.7 - the length and the places of the whole path were reckoned in the call)
+                -- ((0.2.9-l1) and a loop run's whole round with Dots (Route.lua's RouteRound.Draw): its 799 places, the round
+                -- from the target onwards as the path, you beside its first place)
+                for _, mode in ipairs({ "line", "dots", "fine", "round" }) do
+                local style = mode == "round" and "dots" or mode
+                curLabel = mode
+                ns.db.routeLineStyle = style
+                if mode == "round" then
+                    local m = #raw - 1
+                    local loop, idx, rp, rpath, order = {}, {}, {}, {}, {}
+                    for i = 1, m do
+                        raw[i].node = raw[i].node or ("r" .. i)
+                        loop[i], idx[raw[i].node], rp[i] = raw[i].node, i, pts[i]
+                    end
+                    for i = 2, m do rpath[#rpath + 1], order[#order + 1] = pts[i], raw[i] end
+                    rpath[#rpath + 1], order[#order + 1] = pts[1], raw[1]
+                    SetPreview(nil)
+                    ns.run = { loopMode = true, loop = loop, loopIndex = idx, points = rp, instance = 1, path = rpath, length = 0,
+                        targetPoint = rpath[1] }
+                    HBD.GetPlayerWorldPosition = function() return px, py, 1 end
+                    Want(25, order)
+                else
+                    Want(({ line = 4, dots = 25, fine = 10 })[style])
+                end
+                -- the preview drawn, standing whole
+                Reset()
+                keep.redraw()
+                Until(Quiet, 300, function() local u = RR.driver and RR.driver:IsShown() and RR.driver.__scripts.OnUpdate if u then u(RR.driver, 1 / 60) end end, "the preview " .. mode)
+                MiniSame("the preview drawn " .. mode)
+                for _, order in ipairs({ "before", "after" }) do
+                    -- the map closed (every OnHide hook), opened (every OnShow hook)
+                    Case("the map closed", function() env.open = false Hook("OnHide") end, order)
+                    Case("the map opened", function() env.open = true Hook("OnShow") end, order)
+                    -- the whole line drawn anew with the map open (Options: another colour)
+                    Case("all of the line drawn anew", function() keep.redraw() end, order)
+                    -- the minimap's zoom
+                    Case("the minimap's zoom", function() fire("MINIMAP_UPDATE_ZOOM") end, order)
+                    -- the whole line drawn anew with the map closed (no step: the dots' drawer's frame)
+                    env.open = false
+                    Hook("OnHide")
+                    Until(Quiet, 300, function() local u = RR.driver and RR.driver:IsShown() and RR.driver.__scripts.OnUpdate if u then u(RR.driver, 1 / 60) end end, "closed " .. order) -- ((0.2.9-l1) the old dots go by the drawer)
+                    Case("all of the line drawn anew, the map closed", function() keep.redraw() end, order)
+                    env.open = true
+                    Hook("OnShow")
+                    Until(Quiet, 300, function() local u = RR.driver and RR.driver:IsShown() and RR.driver.__scripts.OnUpdate if u then u(RR.driver, 1 / 60) end end, "open " .. order)
+                end
+                end
+                note("overlay redraw: " .. table.concat(res, "; "))
+                assert(#bad == 0, ("%d of %d cases over 2 ms in a whole frame: %s"):format(#bad, #res, table.concat(bad, "; ")))
+            end)
+            env.ownBudget = nil
+            -- (the preview's line off every map before the run of the tests comes back)
+            ns.db.routeLineLength = "off"
+            pcall(keep.redraw)
+            pcall(SetPreview, nil)
+            for k, v in pairs(kc) do env.cost[k] = v end
+            P.AddMinimapIconWorld, P.RemoveMinimapIcon, P.RemoveAllMinimapIcons = kp.add, kp.rem, kp.all
+            P.AddWorldMapIconWorld, P.RemoveWorldMapIcon, P.RemoveAllWorldMapIcons = kw.add, kw.rem, kw.all
+            rawset(HBD, "GetPlayerWorldPosition", kr.pos)
+            ns.run, ns.db.routeLineLength, ns.db.routeLineHidden, ns.db.routeLineMiniHidden = kr.run, kr.len, kr.hid, kr.mini
+            ns.db.routeLineStyle, ns.db.routeLineWidth, ns.db.routeLineColor = kr.style, kr.width, kr.color
+            env.open = true
+            W.pinPools = {}
             O.ClearAll()
             if not ok2 then error(err2, 0) end
         ---------------------------------------------------------------------------------------------------------------
