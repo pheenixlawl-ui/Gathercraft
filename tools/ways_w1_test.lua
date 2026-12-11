@@ -4,11 +4,13 @@
 -- herb estimated (faint). The 50 yd near rule and the length rule (3 times the straight line) held only for a search,
 -- never for a way shown. Now both hold for a way shown at every head tick. Called by the smoke test with the part to
 -- run, the mock's helpers and the S1 steps' helpers (WAYS). The net, the search and the navigation are the real ones.
---   bow       Sven's case: the bow is gone within 50 yd (the straight line, "near", no hint, no chat call)
+--   bow       Sven's case: the bow is gone long before the target; within 50 yd the straight line on purpose
+--             ("near", no hint); the hint "mostly estimated" never comes for the way with the bow (it comes for
+--             the straight line "long" that takes its place: that is estimated)
 --   long      the length rule while you go on: a way whose rest is more than 3 times the straight line is taken
 --             back and asked for anew from where you are - here none is shorter: the straight line ("long")
---   detour    counter-probe: a real way around an obstacle (ridden, 2.3 times the straight line) stays shown all
---             the way while you follow it, until the last 50 yd
+--   detour    counter-probe: a real way around an obstacle (ridden, 2.4 times the straight line) stays shown all
+--             the way while you follow it, to the target - within 50 yd too (luft1: a way that holds stays)
 --   same      the new search after a way taken back does not take the same way again by the "same node" allowance
 return function(part, env)
     local ns, WAYS, advance = env.ns, env.WAYS, env.advance
@@ -44,10 +46,6 @@ return function(part, env)
         Core.threadFactor, Core.displayCentreTest = keep.thread, keep.centre
         ns.Print = keep.print
         W.Done()
-    end
-    local function called()
-        for _ in pairs(ns.WaysEstimatedZones or {}) do return true end
-        return false
     end
     -- what is shown now: state, result, hint, the straight line to the target, the rest of the way shown
     local function look(W, tx, ty)
@@ -93,6 +91,7 @@ return function(part, env)
                         assert(rest <= 3 * air + 26, "length rule: the way shown is more than 3 times the straight line - " .. where(("%d/%d"):format(i, #path), r, air, rest))
                     end
                     if air >= 50 and r.state ~= "net" then longSeen = true end
+                    assert(not (r.state == "net" and r.hint), "W1: the hint for the way with the bow - " .. where(("%d/%d"):format(i, #path), r, air, rest))
                     if air < 50 then
                         nearSeen = true
                         assert(r.state ~= "net", "W1: within 50 yd of the target the way with the bow is still shown - " .. where(("%d/%d"):format(i, #path), r, air, rest))
@@ -100,9 +99,6 @@ return function(part, env)
                     end
                 end
                 assert(nearSeen, "test setup: never within 50 yd of the target")
-                if part == "bow" then
-                    assert(not called(), "W1: the chat said the way is mostly estimated (" .. (printed[#printed] or "") .. ")")
-                end
                 if part == "long" then
                     assert(longSeen, "length rule: the way with the loop was shown all the way to 50 yd")
                     r, air, rest = look(W, tx, ty)
@@ -140,13 +136,14 @@ return function(part, env)
                     W.Yards((s[1] + 0.5 + (nxt[1] - s[1]) * k / 4) * 25, (s[2] + 0.5 + (nxt[2] - s[2]) * k / 4) * 25)
                     advance(0.3)
                     r, air, rest = look(W, tx, ty)
-                    if air >= 50 then
+                    -- (closer than 25 yd the run is at the node: nothing is shown there, with or without a way)
+                    if air >= 25 then
                         assert(r.state == "net", "counter-probe: the way around the obstacle was taken back - " .. where(("square %d,%d"):format(s[1], s[2]), r, air, rest))
                         shownTo = air
                     end
                 end
             end
-            assert(shownTo and shownTo < 80, "test setup: the ride did not come near the target (last shown at " .. tostring(shownTo) .. " yd)")
+            assert(shownTo and shownTo < 50, "test setup: the ride did not come near the target (last shown at " .. tostring(shownTo) .. " yd)")
             close(W)
         else
             error("unknown part " .. tostring(part))
