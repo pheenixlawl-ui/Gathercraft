@@ -3741,6 +3741,38 @@ do
             nav.left, nav.fin, nav.asked = true, nil, false
         end
     end
+    -- (0.2.9-w1; W1, Sven's play test 11.12.2026, Felwood) A way of the net that is SHOWN keeps the rule of length
+    -- of a search at every head tick, not only when it was found. A way found from far away (its exit the nearest square
+    -- with a ridden piece, reached by a loop; the way back to the node estimated, faint) stayed shown while you went
+    -- straight to the node within 25 yd of it: at 30 yd the rest was 555 yd, a bow past you and the node.
+    --   the rule of length: its rest (+ how far off it you are) longer than MAX_DETOUR times the straight line from
+    --   here - a search would not take it from here either: it is taken back ...
+    --   ... and asked for anew from here; the new search has no "same node" allowance (core.have): it does not take
+    --   the same way again, it finds a shorter one or the straight line ("long");
+    --   ... or, within NEAR_YARDS of the node, the straight line on purpose ("near", as FS.Border has it for a
+    --   result without a way) - no search for it now (the next one when you are out of the 50 yd, as there).
+    -- A way shown that holds the rule of length stays, within 50 yd too (luft1, Codex: "within 50 yd of the target it
+    -- stays"; the arrow follows it to the node): a way around water or a cliff right before the node is kept, and a
+    -- way you follow keeps the rule (its rest gets shorter with the straight line).
+    -- Returns true when the way was taken back.
+    function FS.Keep(px, py)
+        local tp = navRun.targetPoint
+        local dx, dy = tp.wx - px, tp.wy - py
+        local air = sqrt(dx * dx + dy * dy)
+        local core = nav.core
+        if core.rest + sqrt(core.offD) <= MAX_DETOUR * air then return false end
+        if req.active then CancelRequest() end
+        Withdraw()
+        core.have = false
+        if air < NEAR_YARDS then
+            nav.fin, nav.left, nav.asked, nav.ax, nav.ay = "near", false, true, px, py
+            diag.keepNear = (diag.keepNear or 0) + 1
+        else
+            nav.fin, nav.asked = nil, false
+            diag.keepLong = (diag.keepLong or 0) + 1
+        end
+        return true
+    end
     -- At the end of every head tick (res: the result when the tick knows it, else it is worked out here)
     function FS.Judge(res, px, py)
         res = res or FS.Final(px, py)
@@ -5065,6 +5097,8 @@ local function Tick(run, px, py, instance)
         if not Follow(px, py) then
             Withdraw()
             nav.asked = false
+        else
+            FS.Keep(px, py) -- (0.2.9-w1) the near rule and the length rule hold for the way shown too
         end
     end
     if nav.asked and not req.active and nav.core.state ~= "net" and nav.ax then
