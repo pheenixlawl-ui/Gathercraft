@@ -1,6 +1,7 @@
 -- tools/style_downgrade_test.lua <this tree> <client> [<client> ...]
 -- (0.2.8-linie6, Nachtrag 2 point 3) The route line's strengths "Thin line" and "Thick line", saved by this tree, read
--- by an older build (<client>: an export of 0.2.7, 57cd490, or of 0.2.6, 0bb8c5b) and back by this one. The older
+-- by an older build (<client>: an export of 0.2.7, 57cd490, or of 0.2.6, 0bb8c5b; (0.2.9-l2) or of 0.2.8, 5840ab0, which
+-- knows the two itself) and back by this one. The older
 -- builds know the styles dots, fine, line and big only and take an unknown code for their first style (the dots); this
 -- tree saves the two as the line ("line") with a key of their own (routeLineWidth), so the older build shows the line,
 -- the standard.
@@ -84,15 +85,21 @@ for _, code in ipairs({ "thin", "thick" }) do
         ("this tree (%s): %s chosen - saved routeLineStyle %s, routeLineWidth %s; map %d px, minimap %d px"):format(A.version, code,
             tostring(A.db.routeLineStyle), tostring(A.db.routeLineWidth), st.map, st.mini))
     for _, client in ipairs(CLIENTS) do
-        -- 2. the client
+        -- (for comparison: the strength's code saved as the style itself - ((0.2.9-l2) a client that shows it knows the
+        -- strengths: 0.2.8 and later)
+        local D = World(client, Read(table.concat(Serialize({ routeLineStyle = code }))))
+        local knows = D.ns.RouteLineStyle().code == code
+        -- 2. the client: one that knows the strengths (0.2.8) shows the one chosen, as this tree does; an older one
+        -- (0.2.7, 0.2.6) the line, the standard
         local B = World(client, Read(text))
         local bs = B.ns.RouteLineStyle()
         local ok, err = pcall(B.ns.RedrawRouteLine or function() end)
-        Say(bs.code == "line" and bs.map == 4 and bs.mini == 3 and ok and #B.H.errors == 0,
-            ("the client %s with %s saved: its style %s (%s), map %d px, minimap %d px, line drawn %s, Lua errors %d"):format(B.version, code,
-                tostring(bs.code), tostring(bs.name), bs.map, bs.mini, ok and "ok" or tostring(err), #B.H.errors))
-        -- (for comparison: the strength's code saved as the style itself)
-        local D = World(client, Read(table.concat(Serialize({ routeLineStyle = code }))))
+        local want = knows and (bs.code == code and bs.map == st.map and bs.mini == st.mini)
+            or (not knows and bs.code == "line" and bs.map == 4 and bs.mini == 3)
+        Say(want and ok and #B.H.errors == 0,
+            ("the client %s with %s saved: its style %s (%s), map %d px, minimap %d px, line drawn %s, Lua errors %d%s"):format(B.version, code,
+                tostring(bs.code), tostring(bs.name), bs.map, bs.mini, ok and "ok" or tostring(err), #B.H.errors,
+                knows and " - it knows the strengths: want the one chosen" or " - want the line"))
         write(("        (the code %q saved as the style itself: the client %s would show %s)\n"):format(code, D.version, tostring(D.ns.RouteLineStyle().code)))
         -- 3. back to this tree with what the client keeps
         local back = Saved(B.db)
