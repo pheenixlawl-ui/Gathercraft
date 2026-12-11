@@ -45696,6 +45696,12 @@ for _, part in ipairs({ "result", "style", "window", "chat", "legend", "border" 
         assert(loadfile(ROOT .. "/tools/ways_estimated_test.lua"))()(part, { ns = ns, fire = fire, advance = advance, slash = slash, root = ROOT, WAYS = WAYS, player = player })
     end)
 end
+-- (0.2.9-w1) W1: a way shown keeps the near rule and the length rule of a search (no bow past the target)
+for _, part in ipairs({ "bow", "long", "same", "detour" }) do
+    step("W1: " .. part, function()
+        assert(loadfile(ROOT .. "/tools/ways_w1_test.lua"))()(part, { ns = ns, advance = advance, WAYS = WAYS })
+    end)
+end
 -- (0.2.5 a9, the merge of the release 0.2.4 - Codex' points from the look at the probe merge) the node messages'
 -- sending of 0.2.4 and the ways' P and W through the one send tick, together; the login of 0.2.4 with the ways' sync on
 for _, m in ipairs({
