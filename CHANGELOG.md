@@ -1,15 +1,12 @@
-## v0.2.8 – 2026-12-11
+## v0.2.9 – unreleased
 
 ### Added
-- **Your route is a line on the world map:** a farm run's route and the way to your next node are drawn as a line instead of a row of dots. Choose its width under Options › Farm runs › Route line: Thin line, Line or Thick line. The styles Dots, Fine dots and Big dots show dots as before, and the minimap shows the route as before.
-- **/gcr perf on shows where a route's new plan takes its time:** for one minute it notes each new plan of your farm run by what caused it – the start, an arrival, a harvest, a skip and so on: how many spawn points, the time to reckon it and to draw the line, the calls into the map library, the improvement in the frames after it, and the costliest frame. A Loop round's size reckoned anew and a route preview have entries of their own. The result comes as one line to copy. While it is off, none of this runs.
-- **/gcr ways tells you about the limits:** how many shared ways only one character reported, how many of the shared ways you have yourself, and how many were pushed out or not stored at the limits.
+- **/gcr sync shows your send budget:** a new line tells you how much of your sending room is in use, and how often an answer waited or was shortened for it.
 
 ### Changed
-- **Room for twice as many shared ways:** 60,000 path pieces from other players instead of 30,000 (8,000 a zone, as before).
-- **At the limits, ways you have yourself go first:** when a limit is reached and a new shared way comes in, a shared piece you have ridden yourself is pushed out before one that only another character reported. As before, ways reported by two or more characters are not pushed out.
-- **The order in which shared ways make room:** When the shared store is full, pieces you've ridden yourself make room first, with older pieces first within each group. For pieces in the same group from the same day, the zone with more single-reported pieces makes room first. Previously, the lower-numbered zone made room first when the days were tied.
-- **Every language:** the new text of /gcr ways is translated into all ten languages. The line of /gcr perf on is in English, as before.
-
-### Fixed
-- **A price scan no longer ends without a word when you close the auction house:** the scan that starts when you open the auction house said nothing when the window was closed before it was through - your prices stayed old, and the server's 15 minutes were used up. Chat now says so and names the wait. A scan also no longer gives up after 90 seconds: it waits for the server's list as long as the auction house is open, says in chat that it waits, and ends after five minutes without an answer. When at least half the list was read, its prices are used for items whose price is not fresh. A long scan shows its per cent on the Scan tab and now and then in chat, and /gcr prices names the last scan with its result and its times.
+- **Node sharing keeps to a pace other players' addons accept:** every Gathercraft takes only so many nodes from one player in a short time and turns the rest away. Gathercraft now counts what it sends, and an answer waits or is shortened instead of sending nodes that would be turned away. The count is kept across a /reload.
+- **Answers to a zone question are sized for the asker:** while the channel is busy with questions for several zones, an answer brings what the asker can take in and leaves room for the next zone.
+- **A zone's nodes are asked for again when few players answered:** the question is repeated sooner, a few times at most, instead of waiting out the usual pause between questions.
+- **Guild and channel:** when a guild member asks in the guild, the answer goes to the guild. Players outside the guild who asked in the public channel still get their answer there.
+- **Nodes overheard for other zones keep to a share of their own:** unconfirmed nodes you hear for zones you neither are in nor asked for have their own limit per player, so they no longer use up the room for the zones you asked for. When that share is full, the same player's oldest overheard node makes room.
+- **Every language:** the new line of /gcr sync is translated into all ten languages.
