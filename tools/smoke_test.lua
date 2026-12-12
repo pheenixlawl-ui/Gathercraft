@@ -467,6 +467,34 @@ C_AuctionHouse = {}
 
 -- ---------------------------------------------------------------- load addon
 local ns = {}
+-- (0.2.8-linie10, Codex' M1 of linie9) the minimap's route line is drawn in portions (Route.lua's RouteRound.MiniWork, in
+-- the frames' account): its frames until it is done - each call a frame of its own, the clock of the test left as it is
+local function MiniLine()
+    local RR = ns.RouteRound
+    local real, k = GetTime, 0
+    GetTime = function() return NOW + k * 1e-6 end
+    for _ = 1, 400 do
+        if not (RR and RR.mini) then break end
+        k = k + 1
+        RR.Work()
+    end
+    GetTime = real
+    assert(not (RR and RR.mini), "the minimap's route line not drawn in 400 frames")
+end
+-- ((0.2.9-l1) the world map's dots of a style of dots - their length, places, a round's signature - and the old dots
+-- taken off are a job in portions too (RouteRound.wjob, worldOld): every job of the line until it is done)
+local function LineDone()
+    local RR = ns.RouteRound
+    local real, k = GetTime, 0
+    GetTime = function() return NOW + k * 1e-6 end
+    for _ = 1, 2000 do
+        if not (RR and RR.Busy and RR.Busy()) then break end
+        k = k + 1
+        RR.Work()
+    end
+    GetTime = real
+    assert(not (RR and RR.Busy and RR.Busy()), "the route line not drawn in 2000 frames")
+end
 local toc = io.open(ROOT .. "/Gathercraft.toc"):read("*a")
 for line in toc:gmatch("[^\r\n]+") do
     if not line:match("^#") and line:match("%.lua$") and not line:match("^Libs") then
@@ -1591,7 +1619,7 @@ step("Route line: dense around you on the minimap, even all along on the map", f
     ns.StartRun("herb", Z) advance(1)
     assert(ns.run and ns.run.path and #ns.run.path >= 8, "no route")
     LINE_PTS, MINI_PTS, LINE_DOTS = {}, {}, 0
-    ns.RedrawRouteLine()
+    ns.RedrawRouteLine() MiniLine()
     local pxw, pyw = player.x * 5000 + (Z - 1400) * 6000, player.y * 3333
     local function Gaps(pts, within)
         local count, worst = 0, 0
@@ -1910,9 +1938,10 @@ step("Route 0.2.6-karte2 V2: a loop run's round on the open world map - a node r
     local Z = 1468
     local P = LibStub("HereBeDragons-Pins-2.0")
     local keep = { nodes = ns.db.nodes[Z], mode = ns.db.routeMode, len = ns.db.routeLineLength, style = ns.db.routeLineStyle,
-        add = P.AddWorldMapIconWorld, all = P.RemoveAllWorldMapIcons, x = player.x, y = player.y, map = player.map }
+        add = P.AddWorldMapIconWorld, all = P.RemoveAllWorldMapIcons, one = P.RemoveWorldMapIcon, x = player.x, y = player.y,
+        map = player.map }
     local REF = "GathercraftRoute"
-    local adds, alls, live = 0, 0, {}
+    local adds, alls, ones, live = 0, 0, 0, {}
     P.AddWorldMapIconWorld = function(self, ref, icon, inst, x, y, ...)
         if ref == REF then adds = adds + 1 live[icon] = { x, y } end
         return keep.add(self, ref, icon, inst, x, y, ...)
@@ -1920,6 +1949,11 @@ step("Route 0.2.6-karte2 V2: a loop run's round on the open world map - a node r
     P.RemoveAllWorldMapIcons = function(self, ref, ...)
         if ref == REF then alls = alls + 1 live = {} end
         return keep.all(self, ref, ...)
+    end
+    -- ((0.2.9-l1) the old dots of a drawing taken off one by one, in portions)
+    P.RemoveWorldMapIcon = function(self, ref, icon, ...)
+        if ref == REF and live[icon] then ones = ones + 1 live[icon] = nil end
+        return keep.one(self, ref, icon, ...)
     end
     local ok, err = pcall(function()
         local function vein(x, y) return { id = "o1731", name = "Copper Vein", type = "ore", x = x, y = y, count = 3, last = 1 } end
@@ -1956,18 +1990,24 @@ step("Route 0.2.6-karte2 V2: a loop run's round on the open world map - a node r
             assert(before[icon] and before[icon][1] == at[1] and before[icon][2] == at[2], "a dot of the round moved")
         end
         assert(Seen() < seen0, ("three nodes reached: %d of %d dots seen - the part behind you is not hidden"):format(Seen(), seen0))
-        -- another look of the line: drawn anew, in one call off and on again
-        local a0, r0 = adds, alls
+        -- another look of the line: drawn anew - ((0.2.9-l1) in portions: the old dots stay until the new ones stand, then
+        -- off one by one; up to 0.2.8 in one call off and on again)
+        local a0, r0, o0 = adds, alls, ones
+        local old = {}
+        for icon in pairs(live) do old[icon] = true end
         ns.db.routeLineStyle = "dots"
         ns.RedrawRouteLine()
-        assert(alls == r0 + 1 and adds > a0, ("another look: %d calls that take all off, %d dots registered - want the round anew"):format(alls - r0, adds - a0))
-        -- the map closed: the line's dots off the world map
-        r0 = alls
+        LineDone()
+        local left = 0
+        for icon in pairs(old) do if live[icon] then left = left + 1 end end
+        assert(adds > a0 and left == 0 and ones - o0 > 0, ("another look: %d dots registered, %d old ones left, %d taken off one by one - want the round anew"):format(adds - a0, left, ones - o0))
+        -- the map closed: the line's dots off the world map ((0.2.9-l1) in portions)
         WorldMapFrame:Hide()
-        assert(alls >= r0 + 1 and next(live) == nil, "the map closed: the round's dots stayed on the world map")
+        LineDone()
+        assert(next(live) == nil, "the map closed: the round's dots stayed on the world map")
         ns.StopRun()
     end)
-    P.AddWorldMapIconWorld, P.RemoveAllWorldMapIcons = keep.add, keep.all
+    P.AddWorldMapIconWorld, P.RemoveAllWorldMapIcons, P.RemoveWorldMapIcon = keep.add, keep.all, keep.one
     if ns.run then ns.StopRun() end
     ns.db.nodes[Z], ns.db.routeMode, ns.db.routeLineLength, ns.db.routeLineStyle = keep.nodes, keep.mode, keep.len, keep.style
     player.x, player.y, player.map = keep.x, keep.y, keep.map
@@ -1983,7 +2023,8 @@ step("Route 0.2.6-karte3: the world map line is the planned path - a loop's roun
     local Z = 1467
     local P = LibStub("HereBeDragons-Pins-2.0")
     local keep = { nodes = ns.db.nodes[Z], mode = ns.db.routeMode, len = ns.db.routeLineLength, style = ns.db.routeLineStyle,
-        short = ns.db.loopShort, add = P.AddWorldMapIconWorld, all = P.RemoveAllWorldMapIcons, x = player.x, y = player.y, map = player.map }
+        short = ns.db.loopShort, add = P.AddWorldMapIconWorld, all = P.RemoveAllWorldMapIcons, one = P.RemoveWorldMapIcon,
+        x = player.x, y = player.y, map = player.map }
     local REF = "GathercraftRoute"
     local adds, live = 0, {}
     P.AddWorldMapIconWorld = function(self, ref, icon, inst, x, y, ...)
@@ -1993,6 +2034,11 @@ step("Route 0.2.6-karte3: the world map line is the planned path - a loop's roun
     P.RemoveAllWorldMapIcons = function(self, ref, ...)
         if ref == REF then live = {} end
         return keep.all(self, ref, ...)
+    end
+    -- ((0.2.9-l1) the old dots of a drawing taken off one by one, in portions)
+    P.RemoveWorldMapIcon = function(self, ref, icon, ...)
+        if ref == REF then live[icon] = nil end
+        return keep.one(self, ref, icon, ...)
     end
     local cooled = {}
     local ok, err = pcall(function()
@@ -2059,7 +2105,8 @@ step("Route 0.2.6-karte3: the world map line is the planned path - a loop's roun
                 :format(what, #seen, m, stray, longest, gaps, table.concat(gapAt, "; ")))
             return #seen
         end
-        local function Redraw() ns.RedrawRouteLine() advance(1) end
+        -- ((0.2.9-l1) the drawing's job and its old dots done: LineDone)
+        local function Redraw() ns.RedrawRouteLine() advance(1) LineDone() end
         Check("the whole round")
         -- shortened: a busy zone (the passes of "Loop gets shorter")
         local rev = {}
@@ -2134,7 +2181,7 @@ step("Route 0.2.6-karte3: the world map line is the planned path - a loop's roun
         ns.StopRun(true)
     end)
     for _, node in ipairs(cooled) do node.emptyUntil = nil end
-    P.AddWorldMapIconWorld, P.RemoveAllWorldMapIcons = keep.add, keep.all
+    P.AddWorldMapIconWorld, P.RemoveAllWorldMapIcons, P.RemoveWorldMapIcon = keep.add, keep.all, keep.one
     if ns.run then ns.StopRun(true) end
     ns.db.nodes[Z], ns.db.routeMode, ns.db.routeLineLength, ns.db.routeLineStyle, ns.db.loopShort = keep.nodes, keep.mode, keep.len, keep.style, keep.short
     player.x, player.y, player.map = keep.x, keep.y, keep.map
@@ -19114,9 +19161,12 @@ step("Route 0.2.4: a plan's 2-opt and Untangle in bites - the target at once (as
         ns.RouteTune.refine = true
         GetTime = function() return FRAME end
         ns.RouteClock = function() CLK = CLK + STEP return CLK end
-        P.RemoveAllMinimapIcons = function(self, ref, ...)
-            if ref == "GathercraftRoute" then lines = lines + 1 end
-            return saved.removeAll(self, ref, ...)
+        -- ((0.2.8-linie10) the line's drawings counted (all of it; its minimap part is no RemoveAll any more - its old
+        -- dots go one by one after the new ones stand))
+        saved.draw1 = ns.RouteRound.DrawLine1
+        ns.RouteRound.DrawLine1 = function(...)
+            if select(6, ...) == nil then lines = lines + 1 end
+            return saved.draw1(...)
         end
         ns.StartRun("herb", Z) advance(1)
         local run = ns.run
@@ -19234,6 +19284,7 @@ step("Route 0.2.4: a plan's 2-opt and Untangle in bites - the target at once (as
     if ns.run then ns.StopRun(true) end
     ns.RouteClock, GetTime, ns.RouteTune.refine, debugprofilestop = saved.clock, saved.getTime, saved.refine, saved.dp
     P.RemoveAllMinimapIcons = saved.removeAll
+    if saved.draw1 then ns.RouteRound.DrawLine1 = saved.draw1 end
     H.GetWorldCoordinatesFromZone, H.GetPlayerWorldPosition = saved.zone, saved.me
     ns.db.nodes[Z] = saved.list
     ns.NotifyNodesChanged()
@@ -19256,7 +19307,7 @@ step("/gcr perf on: the re-plan in its parts - per cause (start, arrival, harves
     local S = ns.RoutePlanPerfState()
     local saved = { map = player.map, x = player.x, y = player.y, list = ns.db.nodes[Z], clock = ns.RouteClock, getTime = GetTime,
         refine = ns.RouteTune.refine, addMini = Pn.AddMinimapIconWorld, me = H.GetPlayerWorldPosition, popup = StaticPopup_Show,
-        dialogs = StaticPopupDialogs }
+        dialogs = StaticPopupDialogs, dp = debugprofilestop }
     local CLK, STEP, FRAME = 0, 0.01, GetTime()
     local looks, libCalls, selves, dear = 0, 0, {}, 0
     local function Node(x, y) return { name = "Peacebloom", type = "herb", id = "o1618", x = x, y = y, count = 1, last = time() - 86400 } end
@@ -19283,6 +19334,11 @@ step("/gcr perf on: the re-plan in its parts - per cause (start, arrival, harves
         StaticPopupDialogs, StaticPopup_Show = {}, function() end
         GetTime = function() return FRAME end
         ns.RouteClock = function() looks = looks + 1 CLK = CLK + STEP return CLK end
+        -- ((0.2.9-l2) the frames' account of the line's portions (RouteRound.Work: the minimap's dots since linie10, the
+        -- world map's dots of the styles of dots since 0.2.9-l1) on the test's clock too: on the real one the dots of a
+        -- frame were as many as the machine's speed let in, and which frame was the dearest, and how many map calls a
+        -- plan had, changed from run to run)
+        debugprofilestop = function() return CLK end
         -- every call into the two libraries, counted by the test itself; who they are called on
         H.GetPlayerWorldPosition = function(self, ...) selves[self] = true return saved.me(self, ...) end
         local keep = {}
@@ -19363,6 +19419,8 @@ step("/gcr perf on: the re-plan in its parts - per cause (start, arrival, harves
         assert(line and line:find("perf, %d+ s:"), "no result: " .. tostring(line))
         local plan = line:match("(re%-plan %(mean/longest per plan%): .-; frames of the client: %d+, mean [%d.]+ ms)")
         assert(plan, "the result has no piece of the re-plan: " .. line)
+        -- ((0.2.9-l2) on the test's clock the line is the same in every run, whatever the machine's speed: kept in the log)
+        note("MEASURE perf re-plan", plan)
         -- before the world map pins' piece and the ways', which end the line
         local at, a1 = line:find("re-plan (mean/longest per plan)", 1, true), line:find("; pins: ", 1, true) or line:find("world map pins:", 1, true)
         assert(not a1 or at < a1 or line:find("world map pins in HereBeDragons", 1, true), "the re-plan's piece is not before the pins' own")
@@ -19408,6 +19466,11 @@ step("/gcr perf on: the re-plan in its parts - per cause (start, arrival, harves
         assert(math.abs(tonumber(sum) - (tonumber(wc) + tonumber(wd) + tonumber(wi) + tonumber(wl))) <= 0.03, "the costliest frame's parts do not add up: " .. plan)
         assert(math.abs(tonumber(wc) - tonumber(calc)) <= 0.011 and math.abs(tonumber(wd) - tonumber(draw)) <= 0.011, "the costliest frame is not the goal's plan: " .. plan)
         assert(plan:find("line dots in later frames: %d+ frames [%d.]+ ms %(longest [%d.]+%)"), "no line dots of later frames: " .. plan)
+        -- ((0.2.9-l2) the line's portions of later frames (the minimap's dots of a plan since linie10) are there and each
+        -- frame of them stays in the frames' account of 2 ms, on the test's clock)
+        local dotFrames, dotLongest = plan:match("line dots in later frames: (%d+) frames [%d.]+ ms %(longest ([%d.]+)%)")
+        assert(tonumber(dotFrames) >= 1 and tonumber(dotLongest) <= ns.RouteRound.BUDGET + 1e-9,
+            ("the line's dots of later frames: %s frames, the longest %s ms - want at least one, each at most %s ms"):format(dotFrames, dotLongest, ns.RouteRound.BUDGET))
         assert(plan:find("redraws without a plan: %d+, [%d.]+ ms %(longest [%d.]+%)"), "no redraws: " .. plan)
         local seen = tonumber(plan:match("frames of the client: (%d+),"))
         assert(seen and seen >= 3, "the client's frames: " .. plan)
@@ -19451,7 +19514,7 @@ step("/gcr perf on: the re-plan in its parts - per cause (start, arrival, harves
     if ns.run then ns.StopRun(true) end
     for _, k in ipairs(saved.keep or {}) do k[1][k[2]] = k[3] end
     Pn.AddMinimapIconWorld, H.GetPlayerWorldPosition = saved.addMini, saved.me
-    ns.RouteClock, GetTime, ns.RouteTune.refine = saved.clock, saved.getTime, saved.refine
+    ns.RouteClock, GetTime, ns.RouteTune.refine, debugprofilestop = saved.clock, saved.getTime, saved.refine, saved.dp
     StaticPopup_Show, StaticPopupDialogs = saved.popup, saved.dialogs
     ns.db.nodes[Z] = saved.list
     ns.NotifyNodesChanged()
@@ -36987,6 +37050,7 @@ end)
 -- (11.12.2026) The release 0.2.8 (Codex' yes for 0.2.8-b2, Sven's play test passed): the TOC says 0.2.8. The first
 -- login after 0.2.7 and older shows the What's new window of 0.2.8, once; after a test build of 0.2.8 it does not
 -- show (whoever ran one has seen what is new) and the release is remembered.
+-- (0.2.9-l2) Since the first test build of 0.2.9 the TOC says its mark (own step); the window checked here is 0.2.8's.
 step("Version 0.2.8: the TOC says it, /gcr shows it, the What's new window of 0.2.8 once after 0.2.7, 0.2.7-questie3, 0.2.7-a3, 0.2.7-a1, 0.2.6, 0.2.4 or 0.2.3, not after its own test builds - 0.2.8-b2, 0.2.8-b1, 0.2.8-ahscan3, 0.2.8-ahscan2, 0.2.8-ahscan1, 0.2.8-a1, 0.2.8-linie9, 0.2.8-linie8, 0.2.8-linie7, 0.2.8-linie6, 0.2.8-linie5, 0.2.8-linie4, 0.2.8-linie3, 0.2.8-geteilt5, 0.2.8-perf3, 0.2.8-perf2, 0.2.8-perf1, 0.2.8-geteilt4, 0.2.8-geteilt3, 0.2.8-geteilt2, 0.2.8-geteilt1 (release 0.2.8)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.9 test build: the TOC says its mark (own step); the window checked is 0.2.8's
@@ -37940,10 +38004,12 @@ step("World map pins 0.2.2 W-B1: the route line on the world map only while the 
         player.map, player.x, player.y = Z, 0.25, 0.50
         ns.StartRun("ore", Z) advance(2)
         assert(ns.run and ns.run.target and ns.run.path, "no run with a path")
-        -- the world map closed: the line is drawn again - on the minimap as before, not on the world map
+        -- the world map closed: the line is drawn again - not on the world map. ((0.2.8-linie10, Codex' M1 of linie9) the
+        -- minimap's line stays as it is: up to linie9 it was drawn anew in the call, every dot of it)
+        MiniLine()
         local lineMini0 = HBD_ADDS[LINE] and HBD_ADDS[LINE].mini or 0
         WorldMapFrame:Hide() advance(1)
-        assert((HBD_ADDS[LINE] and HBD_ADDS[LINE].mini or 0) > lineMini0, "the world map closed: the route line on the minimap was not drawn again")
+        assert((HBD_ADDS[LINE] and HBD_ADDS[LINE].mini or 0) == lineMini0, "the world map closed: the route line on the minimap was drawn again")
         -- riding with it closed: no world map dots, the head on the minimap goes on
         local function Mini() return HBD_ADDS[HEAD] and HBD_ADDS[HEAD].mini or 0 end
         local a0 = { head = W.adds[HEAD] or 0, line = W.adds[LINE] or 0, mini = Mini(), all = W.rmAll[HEAD] or 0 }
@@ -37964,14 +38030,15 @@ step("World map pins 0.2.2 W-B1: the route line on the world map only while the 
         -- the same line every time it is drawn on the open map ((0.2.6-karte3 (2b)) its world map dots come in portions
         -- of at most 2 ms a frame: the rest of them put on here, frame after frame, without moving the mock's clock - the
         -- Terrain T2 steps later in the run cut their frames by the tickers' phase)
+        -- ((0.2.9-l1) and the job before them - the dots' places, the old dots off: RouteRound.Busy)
         local function Drain()
             local RR = ns.RouteRound
-            for _ = 1, 1000 do
-                if RR.qi > #RR.q then break end
+            for _ = 1, 3000 do
+                if not RR.Busy() then break end
                 RR.workFrame = nil
                 RR.Work()
             end
-            assert(RR.qi > #RR.q, "the line's portions did not end")
+            assert(not RR.Busy(), "the line's portions did not end")
         end
         LINE_PTS = {}
         ns.RedrawRouteLine() Drain()
@@ -37980,8 +38047,8 @@ step("World map pins 0.2.2 W-B1: the route line on the world map only while the 
         ns.RedrawRouteLine() Drain()
         assert(#first > 0 and #first == #LINE_PTS, ("the line on the open map: %d dots, then %d"):format(#first, #LINE_PTS))
         for i, p in ipairs(first) do assert(p[1] == LINE_PTS[i][1] and p[2] == LINE_PTS[i][2], "the line on the open map moved at dot " .. i) end
-        -- closed again: off the world map
-        WorldMapFrame:Hide() advance(0.5)
+        -- closed again: off the world map ((0.2.9-l1) the line's dots in portions)
+        WorldMapFrame:Hide() advance(0.5) Drain()
         assert(Count(HEAD) == 0 and Count(LINE) == 0, ("closed again, still %d head and %d line dots on the world map"):format(Count(HEAD), Count(LINE)))
     end)
     ns.StopRun()
@@ -39524,7 +39591,9 @@ end)
 -- (0.2.8-linie6) "taint": nothing of the map written by us (tools/taint_trace.lua), Sven's ADDON_ACTION_BLOCKED.
 -- (0.2.8-linie6) "widths": thin, line and thick line - widths, account and thinning at every strength.
 -- (0.2.8-linie9) "views": the changes of the view at their real price - Sven's "view 11.861 ms" with 800 pieces.
-for _, part in ipairs({ "level", "scan", "prio", "copy", "groups", "ways", "zoom", "time", "route", "status", "widths", "taint", "views" }) do
+-- (0.2.8-linie10) "redraw": Route.lua's whole redraw (map opened, closed, the minimap's zoom) - every whole frame by the
+-- clock, with the minimap's line and a preview of 800 places (Codex' M1 of linie9).
+for _, part in ipairs({ "level", "scan", "prio", "copy", "groups", "ways", "zoom", "time", "route", "status", "widths", "taint", "views", "redraw" }) do
     step("Overlay line 0.2.8: " .. part, function()
         assert(loadfile(ROOT .. "/tools/overlay_test.lua"))()(part, { ns = ns, methods = methods, newObject = newObject, slash = slash,
             log = log, fire = fire, advance = advance, note = note, root = ROOT })
@@ -47206,9 +47275,15 @@ step("Route 0.2.6-karte3 (2): Whole route on the open world map - dots by the zo
     local P = LibStub("HereBeDragons-Pins-2.0")
     local keep = { nodes = ns.db.nodes[Z], mode = ns.db.routeMode, len = ns.db.routeLineLength, style = ns.db.routeLineStyle,
         add = P.AddWorldMapIconWorld, all = P.RemoveAllWorldMapIcons, addM = P.AddMinimapIconWorld, x = player.x, y = player.y,
-        map = player.map, gcs = WorldMapFrame.GetCanvasScale, gc = WorldMapFrame.GetCanvas, dps = debugprofilestop }
+        map = player.map, gcs = WorldMapFrame.GetCanvasScale, gc = WorldMapFrame.GetCanvas, dps = debugprofilestop,
+        one = P.RemoveWorldMapIcon }
     local LINE, HEAD = "GathercraftRoute", "GathercraftRouteHead"
     local live, adds, alls, miniHead = {}, { [LINE] = 0, [HEAD] = 0 }, { [LINE] = 0, [HEAD] = 0 }, 0
+    -- ((0.2.9-l1) the old dots of a drawing stay until the new ones stand, then off one by one, in portions)
+    P.RemoveWorldMapIcon = function(self, ref, icon, ...)
+        if ref == LINE then live[icon] = nil end
+        return keep.one(self, ref, icon, ...)
+    end
     local fake, cost, byFrame = nil, 0.02, {}
     P.AddWorldMapIconWorld = function(self, ref, icon, inst, x, y, ...)
         if ref == LINE then
@@ -47279,25 +47354,33 @@ step("Route 0.2.6-karte3 (2): Whole route on the open world map - dots by the zo
             assert(stray == 0 and gaps == 0, ("%s: %d dots, %d off the path, %d parts over %.0f yd without dots"):format(what, #pts, stray, gaps, 4 * spacing))
         end
         -- (a) zoomed in (scale 4: about 1.2 yd a pixel) against zoomed out (0.554: about 9 yd a pixel)
-        ns.RedrawRouteLine() advance(1)
+        -- ((0.2.9-l1) each drawing's job and its old dots done: LineDone; drawn anew - new dots put on, the old ones off)
+        ns.RedrawRouteLine() advance(1) LineDone()
         local zoomedIn = Registered()
         OnPath("zoomed in", 25)
         SCALE = 0.554
-        local a0 = alls[LINE]
+        local a0, old = adds[LINE], {}
+        for icon in pairs(live) do old[icon] = true end
         advance(0.5) -- (the head's tick sees the zoom)
-        local zoomedOut = Registered()
-        assert(alls[LINE] > a0, "the zoom changed: the line was not drawn anew")
+        LineDone()
+        local zoomedOut, left = Registered(), 0
+        for icon in pairs(old) do if live[icon] then left = left + 1 end end
+        assert(adds[LINE] > a0 and left == 0, "the zoom changed: the line was not drawn anew")
         assert(zoomedOut > 20 and zoomedOut * 2 <= zoomedIn, ("zoomed out %d dots, zoomed in %d - want at most half"):format(zoomedOut, zoomedIn))
         OnPath("zoomed out", 4 * 4 * 9)
         -- (b) a whole drawing anew (another look), zoomed in: in portions of at most 2 ms a frame of the test's clock
         SCALE = 4
-        ns.RedrawRouteLine() advance(1)
+        ns.RedrawRouteLine() advance(1) LineDone()
         local want = Registered()
+        -- ((0.2.9-l1) the new drawing's dots counted: the old ones stay until it stands)
+        local old = {}
+        for icon in pairs(live) do old[icon] = true end
+        local function New() local n = 0 for icon in pairs(live) do if not old[icon] then n = n + 1 end end return n end
         fake, byFrame = 0, {}
         debugprofilestop = function() return fake end
         ns.db.routeLineStyle = "dots"
         ns.RedrawRouteLine()
-        local first = Registered()
+        local first = New()
         for _ = 1, 120 do advance(1 / 30) end
         debugprofilestop = keep.dps
         local most, frames = 0, 0
@@ -47309,8 +47392,10 @@ step("Route 0.2.6-karte3 (2): Whole route on the open world map - dots by the zo
         fake = 0
         debugprofilestop = function() return fake end
         ns.db.routeLineStyle = nil
+        old = {}
+        for icon in pairs(live) do old[icon] = true end
         ns.RedrawRouteLine()
-        assert(Registered() < all, "test setup: the drawing done at once")
+        assert(New() < all, "test setup: the drawing done at once")
         WorldMapFrame:Hide()
         local after = adds[LINE]
         for _ = 1, 30 do advance(1 / 30) end
@@ -47337,6 +47422,7 @@ step("Route 0.2.6-karte3 (2): Whole route on the open world map - dots by the zo
     end)
     debugprofilestop = keep.dps
     P.AddWorldMapIconWorld, P.RemoveAllWorldMapIcons, P.AddMinimapIconWorld = keep.add, keep.all, keep.addM
+    P.RemoveWorldMapIcon = keep.one
     WorldMapFrame.GetCanvasScale, WorldMapFrame.GetCanvas = keep.gcs, keep.gc
     if ns.run then ns.StopRun(true) end
     ns.db.nodes[Z], ns.db.routeMode, ns.db.routeLineLength, ns.db.routeLineStyle = keep.nodes, keep.mode, keep.len, keep.style
@@ -47357,9 +47443,15 @@ step("Route 0.2.6-karte3 (3): Codex' M1-M3 of m4c - the zoom looked at with a wa
     local keep = { nodes = ns.db.nodes[Z], mode = ns.db.routeMode, len = ns.db.routeLineLength, style = ns.db.routeLineStyle,
         add = P.AddWorldMapIconWorld, all = P.RemoveAllWorldMapIcons, x = player.x, y = player.y, map = player.map,
         gcs = WorldMapFrame.GetCanvasScale, gc = WorldMapFrame.GetCanvas, dps = debugprofilestop, read = ns.WaysRead,
-        tick = ns.WaysTick, redraw = ns.RedrawRouteLine }
+        tick = ns.WaysTick, redraw = ns.RedrawRouteLine, one = P.RemoveWorldMapIcon }
     local LINE = "GathercraftRoute"
     local live, redraws = {}, 0
+    -- ((0.2.9-l1) a drawing's job and its old dots - kept until the new ones stand, then off one by one - drained by
+    -- RouteRound.Busy, as the queue up to 0.2.8)
+    P.RemoveWorldMapIcon = function(self, ref, icon, ...)
+        if ref == LINE then live[icon] = nil end
+        return keep.one(self, ref, icon, ...)
+    end
     local fake, costOf, n, byFrame = nil, nil, 0, {}
     P.AddWorldMapIconWorld = function(self, ref, icon, inst, x, y, ...)
         if ref == LINE then
@@ -47402,7 +47494,7 @@ step("Route 0.2.6-karte3 (3): Codex' M1-M3 of m4c - the zoom looked at with a wa
         local run = assert(ns.run, "no run")
         assert(run.loopMode and #run.loop >= 250, "test setup: the loop")
         RR.workFrame = nil
-        while RR.qi <= #RR.q do RR.workFrame = nil RR.Work() end
+        while RR.Busy() do RR.workFrame = nil RR.Work() end
         local dense = Registered()
         -- the way of the net: S1 says it is shown and the same (its drawer has nothing to do); the line's own drawing
         -- (when the zoom changed) gets the straight head, as the drawer of the net's dots is not what is looked at here
@@ -47422,13 +47514,13 @@ step("Route 0.2.6-karte3 (3): Codex' M1-M3 of m4c - the zoom looked at with a wa
         local tp = run.targetPoint
         SCALE = 0.554
         advance(0.5)
-        while RR.qi <= #RR.q do RR.workFrame = nil RR.Work() end
+        while RR.Busy() do RR.workFrame = nil RR.Work() end
         assert(run.targetPoint == tp, "test setup: the target changed")
         assert(redraws >= 1 and Registered() * 2 <= dense, ("M1, a way of the net shown, zoomed out: %d redraws, %d dots of %d zoomed in - want drawn anew, at most half"):format(redraws, Registered(), dense))
         local r0 = redraws
         SCALE = 4
         advance(0.5)
-        while RR.qi <= #RR.q do RR.workFrame = nil RR.Work() end
+        while RR.Busy() do RR.workFrame = nil RR.Work() end
         assert(redraws > r0 and Registered() == dense, ("M1, zoomed in again: %d redraws, %d dots - want %d"):format(redraws - r0, Registered(), dense))
         ns.WaysRead, ns.WaysTick, ns.RedrawRouteLine = keep.read, keep.tick, keep.redraw
         ns.StopRun(true)
@@ -47450,7 +47542,7 @@ step("Route 0.2.6-karte3 (3): Codex' M1-M3 of m4c - the zoom looked at with a wa
             ns.StartRun("ore", Z) advance(1)
             run = assert(ns.run, "no run")
             ns.RedrawRouteLine()
-            while RR.qi <= #RR.q do RR.workFrame = nil RR.Work() end
+            while RR.Busy() do RR.workFrame = nil RR.Work() end
             local seen = Seen()
             local path, empty, long = run.path, 0, 0
             for k = 1, #path - 1 do
@@ -47478,7 +47570,7 @@ step("Route 0.2.6-karte3 (3): Codex' M1-M3 of m4c - the zoom looked at with a wa
         player.x, player.y = 0.5, 0.5
         SCALE = 4
         ns.StartRun("ore", Z) advance(1)
-        while RR.qi <= #RR.q do RR.workFrame = nil RR.Work() end
+        while RR.Busy() do RR.workFrame = nil RR.Work() end
         -- (Codex' release check of m7, M3) and the outlier: the profiler moves 0.001 ms at every reading, only the 4th
         -- call costs 1.55 ms - after it the drawing stood (the dearest call of the job, 1.551 ms, over the 1.5 ms planned:
         -- no dot of a new frame came; after 120 and after 1,200 frames 4 of 1,118 dots, the driver still shown)
@@ -47518,7 +47610,7 @@ step("Route 0.2.6-karte3 (3): Codex' M1-M3 of m4c - the zoom looked at with a wa
     end)
     debugprofilestop = keep.dps
     ns.WaysRead, ns.WaysTick, ns.RedrawRouteLine = keep.read, keep.tick, keep.redraw
-    P.AddWorldMapIconWorld, P.RemoveAllWorldMapIcons = keep.add, keep.all
+    P.AddWorldMapIconWorld, P.RemoveAllWorldMapIcons, P.RemoveWorldMapIcon = keep.add, keep.all, keep.one
     WorldMapFrame.GetCanvasScale, WorldMapFrame.GetCanvas = keep.gcs, keep.gc
     if ns.run then ns.StopRun(true) end
     ns.db.nodes[Z], ns.db.routeMode, ns.db.routeLineLength, ns.db.routeLineStyle = keep.nodes, keep.mode, keep.len, keep.style
