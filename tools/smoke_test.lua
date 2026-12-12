@@ -1618,8 +1618,31 @@ step("Route line: dense around you on the minimap, even all along on the map", f
     ns.db.routeLineStyle = "line"
     ns.StartRun("herb", Z) advance(1)
     assert(ns.run and ns.run.path and #ns.run.path >= 8, "no route")
-    LINE_PTS, MINI_PTS, LINE_DOTS = {}, {}, 0
-    ns.RedrawRouteLine() MiniLine()
+    -- (0.2.9-a2, Codex' check of a1) The world map's dots are put on within a frame's budget (RouteRound.Work, on
+    -- debugprofilestop): what does not fit waits for the next frames. Read at once, a drawing cut by a slow moment
+    -- showed 253 of 334 dots and a gap of 23.9 yd (red once under load, on 0.2.8 the same). So the dots are read when
+    -- the line's work is done - the world map's waiting dots and the minimap's line in portions (linie10; MiniLine
+    -- before) - and the frames it took are counted against a limit of their own.
+    local RR = ns.RouteRound
+    -- (measured in the mock: 3 frames for the calm drawing - 272 of 334 dots stand at once - and 113 with the budget
+    -- run out below)
+    local function Draw(FRAMES, clock)
+        local keepClock, keepTime = debugprofilestop, GetTime
+        if clock then debugprofilestop = clock end
+        LINE_PTS, MINI_PTS, LINE_DOTS = {}, {}, 0
+        ns.RedrawRouteLine()
+        local first, frames = #LINE_PTS, 0
+        GetTime = function() return NOW + 0.001 + frames * 1e-6 end
+        while RR.Busy() and frames < FRAMES do
+            frames = frames + 1
+            RR.Work()
+        end
+        debugprofilestop, GetTime = keepClock, keepTime
+        assert(not RR.Busy(), ("the route line's waiting work not done in %d frames (%d dots at first, %d then)"):format(FRAMES, first, #LINE_PTS))
+        return first, frames
+    end
+    local first, frames = Draw(60) -- a second of frames at most for a drawing's waiting work
+    note("route line world dots at the first reading", first, "frames after it", frames)
     local pxw, pyw = player.x * 5000 + (Z - 1400) * 6000, player.y * 3333
     local function Gaps(pts, within)
         local count, worst = 0, 0
@@ -1647,6 +1670,17 @@ step("Route line: dense around you on the minimap, even all along on the map", f
     note("route line world dots", all, "worst gap", worst)
     assert(worst <= 13, ("world map line falls apart: gap %.1f yd"):format(worst))
     assert(LINE_DOTS <= 1220, "too many dots: " .. LINE_DOTS)
+    -- the same drawing with a frame's budget running out for sure: a clock of the test's own, 0.05 ms a look at it.
+    -- Dots wait after the drawing's frame; when they stand, the line is the same as the calm one
+    local calm, calmNear = all, near
+    local c = 0
+    first, frames = Draw(200, function() c = c + 0.05 return c end)
+    note("route line world dots, budget run out: at the first reading", first, "frames after it", frames, "then", #LINE_PTS)
+    assert(first < calm and frames >= 1, ("test setup: no dot waited with the budget run out (%d of %d at first)"):format(first, calm))
+    near, worstNear = Gaps(MINI_PTS, 450)
+    all, worst = Gaps(LINE_PTS)
+    assert(all == calm and near == calmNear, ("another line after the waiting dots: %d world dots (calm %d), %d near (calm %d)"):format(all, calm, near, calmNear))
+    assert(worst <= 13 and worstNear <= 8, ("the line falls apart after the waiting dots: gap %.1f yd, near you %.1f yd"):format(worst, worstNear))
     ns.StopRun()
     ns.db.routeLineStyle = nil
     ns.db.nodes[Z] = nil
