@@ -2365,12 +2365,23 @@ return function(part, H)
                 -- one frame of the game: what comes before our step (`first` in the case's first frame, then the dots'
                 -- drawer by its OnUpdate - it leaves its work to our step while that runs), our step, what comes after it
                 -- (`after` in the first frame); the whole frame by the clock
+                -- ((0.2.9-l3, Codex' M1 of l2) probe: the dots' drawer's frames that did work, counted here by the clock -
+                -- apart from /gcr perf's count: each call of the drawer that took time, its time)
+                local probe
                 local function Game(first, after, where)
                     local c0 = env.clk
                     Frame(function()
                         if first then first() end
                         local u = RR.driver and RR.driver:IsShown() and RR.driver.__scripts.OnUpdate
-                        if u then u(RR.driver, 1 / 60) end
+                        if u then
+                            local d0 = env.clk
+                            u(RR.driver, 1 / 60)
+                            local ms = env.clk - d0
+                            if probe and ms > 0 then
+                                probe.n, probe.sum = probe.n + 1, probe.sum + ms
+                                if ms > probe.max then probe.max = ms end
+                            end
+                        end
                     end, where, after)
                     return env.clk - c0
                 end
@@ -2464,6 +2475,23 @@ return function(part, H)
                     Hook("OnHide")
                     Until(Quiet, 300, function() local u = RR.driver and RR.driver:IsShown() and RR.driver.__scripts.OnUpdate if u then u(RR.driver, 1 / 60) end end, "closed " .. order) -- ((0.2.9-l1) the old dots go by the drawer)
                     Case("all of the line drawn anew, the map closed", function() keep.redraw() end, order)
+                    -- ((0.2.9-l3, Codex' M1 of l2) the same with /gcr perf on: the line's dots of later frames - with the
+                    -- map closed the minimap's alone - are counted by frames, one a frame, as the drawer's frames that did
+                    -- work; the longest is the dearest of them, not their sum)
+                    probe = { n = 0, sum = 0, max = 0 }
+                    ns.RoutePlanPerf(true)
+                    local okP, errP = pcall(Case, "all of the line drawn anew, the map closed, /gcr perf on", function() keep.redraw() end, order)
+                    local perf = ns.RoutePlanPerf()
+                    local got = probe
+                    probe = nil
+                    if not okP then error(errP, 0) end
+                    local fN, fMs, fMax = perf:match("line dots in later frames: (%d+) frames ([%d.]+) ms %(longest ([%d.]+)%)")
+                    assert(fN, "/gcr perf: no line dots of later frames: " .. perf)
+                    local s = ("%s %s, /gcr perf on: the drawer's frames with work %d, %.2f ms, the dearest %.3f ms; /gcr perf: %s frames %s ms (longest %s)"):format(
+                        curLabel, order, got.n, got.sum, got.max, fN, fMs, fMax)
+                    res[#res + 1] = s
+                    assert(got.n >= 2, s .. " - want a line drawn over several frames")
+                    assert(tonumber(fN) == got.n and fMs == ("%.2f"):format(got.sum) and fMax == ("%.2f"):format(got.max), s)
                     env.open = true
                     Hook("OnShow")
                     Until(Quiet, 300, function() local u = RR.driver and RR.driver:IsShown() and RR.driver.__scripts.OnUpdate if u then u(RR.driver, 1 / 60) end end, "open " .. order)

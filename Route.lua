@@ -3353,7 +3353,10 @@ end
 --     "loop", apart from the plan that follows a change; a route preview
 --     (PreviewRoute) under "preview";
 --   - the line's world map dots that come in later frames (ns.RouteRound.Work),
---     a line drawn without a plan (a redraw);
+--     a line drawn without a plan (a redraw); (0.2.9-l3) in "line dots in
+--     later frames" also the minimap's dots of the line (since 0.2.8-linie10
+--     in portions), the world map's job of a style of dots and its old dots
+--     taken off (since 0.2.9-l1) - every frame with such work one frame;
 --   - the frame with the most of all this, in its parts, and how long the
 --     client's frame lasted in which that work fell (from a frame's GetTime()
 --     to the next one's) - per cause the longest such frame too.
@@ -3522,18 +3525,24 @@ do
         if not ok then error(err, 0) end
     end
 
-    -- the world map dots that wait for a later frame (inside a drawing they are the drawing's)
+    -- the line's work that waits for a later frame (inside a drawing it is the drawing's): the world map's dots, the
+    -- minimap's (0.2.8-linie10), the world map's job and its old dots (0.2.9-l1) - all that RouteRound.Busy names
     local function MeasuredWork()
         if P.depth > 0 or P.drawDepth > 0 then return real.Work() end
         local RR = ns.RouteRound
-        local waiting = RR.qArgs and RR.qi <= #RR.q
+        -- ((0.2.9-l3, Codex' M1 of l2) any work of the line, not the world map's queued dots alone: with the world map
+        -- closed the minimap's portions were 0 frames, their time summed into one "longest" frame)
+        local waiting = RR.Busy()
         local t0 = Clock()
         local ok, err = pcall(real.Work)
         local ms = Clock() - t0
-        -- (perf2) its frames: one GetTime() value with dots waiting each, however often it is called in it
+        -- (perf2) its frames: one GetTime() value with work waiting each, however often it is called in it
+        -- ((0.2.9-l3) a new GetTime() begins a frame of its own also when nothing waits: the time of a frame is never
+        -- added to one before it)
         local now = GetTime()
-        if waiting and P.dotsAt ~= now then P.dotsAt, P.dotsN, P.dotsCur = now, P.dotsN + 1, 0 end
-        P.dots, P.dotsCur = P.dots + ms, (P.dotsCur or 0) + ms
+        if P.dotsAt ~= now then P.dotsAt, P.dotsCur, P.dotsHad = now, 0, false end
+        if waiting and not P.dotsHad then P.dotsHad, P.dotsN = true, P.dotsN + 1 end
+        P.dots, P.dotsCur = P.dots + ms, P.dotsCur + ms
         if P.dotsCur > P.dotsMax then P.dotsMax = P.dotsCur end
         Frame("dots", ms)
         if not ok then error(err, 0) end
@@ -3600,6 +3609,7 @@ do
         wipe(P.books)
         P.depth, P.drawDepth, P.drawAcc, P.calls, P.callMs, P.job, P.jobWhy = 0, 0, 0, 0, 0, nil, nil
         P.redrawN, P.redraw, P.redrawMax, P.dotsN, P.dots, P.dotsMax, P.dotsAt, P.dotsCur = 0, 0, 0, 0, 0, 0, nil, 0
+        P.dotsHad = false
         P.frame.at, P.worst.sum, P.tick, P.frames, P.t0 = nil, nil, nil, 0, GetTime()
         real.Plan, real.DrawLine, real.ClearLine, real.HBD, real.HBDPins = Plan, DrawLine, ClearLine, HBD, HBDPins
         real.Step, real.Work = Refine.Step, ns.RouteRound.Work
