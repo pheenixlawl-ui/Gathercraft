@@ -164,13 +164,18 @@ local function deliver(from, prefix, msg, dist, onlyOwn)
         if c.online and (dist == "CHANNEL" or (dist == "GUILD" and c.guild and c.guild == from.guild)) then
             local own = c == from
             if (onlyOwn and own) or (not onlyOwn and not (own and EchoMode(c))) then
+                -- (0.2.8 sync1: the message being delivered - a refusal for the limit per player is booked on it, see Watch)
+                c.inMsg = { from = from, msg = msg, dist = dist }
                 c.fire("CHAT_MSG_ADDON", prefix, msg, dist, from.fullName)
+                c.inMsg = nil
             end
         end
     end
 end
 
 local function serverSend(from, prefix, msg, dist)
+    -- (0.2.8 sync2b) an addon instance gone with a /reload (Reload) sends nothing more - its timers may still run here
+    if from.dead then return 0 end
     if #msg > 255 then addError("message too long (" .. #msg .. ") from " .. from.name) end
     local sec = math.floor(NOW)
     net.bySecond[sec] = (net.bySecond[sec] or 0) + (dist == "CHANNEL" and 1 or 0)
@@ -188,6 +193,8 @@ local function serverSend(from, prefix, msg, dist)
         local _, count = msg:gsub(";", ";")
         net.log[#net.log + 1] = { at = NOW, from = from.name, kind = msg:sub(1, 1), nodes = count }
     end
+    -- (0.2.8 sync1) every message of every kind and recipient, when the scenario wants it (BudgetCase)
+    if net.all then net.all[#net.all + 1] = { at = NOW, from = from, dist = dist, msg = msg, prefix = prefix } end
     local ps = net.perSender[from.name] or { times = {} }
     net.perSender[from.name] = ps
     ps.times[#ps.times + 1] = NOW
@@ -414,6 +421,7 @@ local function NewClient(name, guild, root)
     E.GathercraftQuestieData = QUESTIE -- shared, read only
 
     c.fire = function(event, ...)
+        if c.dead then return end -- (0.2.8 sync2b: gone with a /reload)
         local t0 = os.clock()
         for f in pairs(eventFrames[event] or {}) do
             local fn = f.__scripts.OnEvent
@@ -441,6 +449,24 @@ local function NewClient(name, guild, root)
         return function(text, ...)
             local m = type(text) == "string" and text:match("answering zone %d+ with %d+ nodes in (%d+) packets")
             if m then c.planned = tonumber(m) end
+            -- (0.2.8 sync1, BudgetCase) the same lines, kept: every answer this player starts (zone, nodes, packets,
+            -- when), the answers the rule of the first three stopped, and every message it refused for the limit per
+            -- player (the message being delivered, see deliver)
+            if type(text) == "string" then
+                local z, n, p = text:match("answering zone (%d+) with (%d+) nodes in (%d+) packets")
+                if z then
+                    c.answers = c.answers or {}
+                    c.answers[#c.answers + 1] = { zone = tonumber(z), nodes = tonumber(n), packets = tonumber(p), at = NOW }
+                end
+                local s = text:match("stopped answering zone (%d+)")
+                if s then
+                    c.stopped = c.stopped or {}
+                    c.stopped[tonumber(s)] = true
+                end
+                if text:find("rate limit hit by", 1, true) and c.inMsg and net.refused then
+                    net.refused[#net.refused + 1] = { to = c, from = c.inMsg.from, msg = c.inMsg.msg, dist = c.inMsg.dist, at = NOW }
+                end
+            end
             return debug(text, ...)
         end
     end
@@ -470,7 +496,22 @@ local function NewClient(name, guild, root)
     return c
 end
 
-local function Login(c)
+-- (0.2.8 sync2b) A /reload: the game tells the old instance PLAYER_LOGOUT and keeps its saved variables; a new
+-- instance of the same player (name, guild, folder, place) loads with them and logs in. Everybody else goes on as
+-- before - their windows for this player too.
+local Login
+local function Reload(c)
+    c.fire("PLAYER_LOGOUT")
+    c.dead, c.online = true, false
+    local n = NewClient(c.name, c.guild, c.root)
+    n.E.GathercraftDB, n.E.WoWFFarmDB = c.E.GathercraftDB, c.E.WoWFFarmDB
+    n.player.map, n.player.x, n.player.y = c.player.map, c.player.x, c.player.y
+    for i, other in ipairs(clients) do if other == c then clients[i] = n end end
+    Login(n)
+    return n
+end
+
+function Login(c)
     c.online = true
     Trace("logins", NOW * 1000, c.name)
     c.fire("ADDON_LOADED", "Gathercraft")
@@ -1127,7 +1168,468 @@ scenarios.echo = function()
     EchoCase("Echo: 3 start together, nobody hears himself", 3, 120, "missing")
 end
 
-local order = { "fuzz", "normal", "mixed", "attack", "launch", "mega", "mega3k", "answers", "echo" }
+---------------------------------------------------------------------------
+-- (0.2.8 sync1) The send budget. Sven's debug log of 06.12.2026, 19:50-19:52: four players answered zone
+-- questions one after another (one of them six zones in two minutes) - a message every 1.2 s with about 8
+-- nodes, while a receiver takes at most 150 nodes a minute from one player: 179 of 290 node messages were
+-- refused ("rate limit hit"). Here `knowers` players know `perZone` new nodes in each of six zones; six askers
+-- ask for one zone each, 20 s apart (six zones in two minutes); the knowers harvest meanwhile (their pushes).
+-- Booked per delivery: every message a receiver refused for the limit per player.
+--   Checked for the senders of this folder (in a mixed case not for those of GC_OLD_ROOT, whose sending is as it
+-- was):
+--   - no receiver, of either version, refuses any of their messages;
+--   - what the receivers count of them (N: its nodes, Q: 10; channel and guild together - one count per player):
+--     at most 150 in any 62 s (the receiver's window, from its first message in whole seconds, and the way),
+--     at most 140 in any 65 s (the budget's own window);
+--   - every answer they start goes out whole, all its packets - unless the rule of the first three stops it;
+--   - every harvest they push goes out (the answers leave it a share of its own).
+---------------------------------------------------------------------------
+local BUDGET_ZONES = { 1415, 1416, 1417, 1418, 1419, 1420 }
+local function Cost(msg)
+    local kind = msg:sub(1, 2)
+    if kind == "N:" then
+        local _, n = msg:gsub(";", ";")
+        return n
+    end
+    return kind == "Q:" and 10 or 0
+end
+local function MostIn(list, span)
+    -- the largest sum of costs sent in any `span` seconds (list sorted by time)
+    local most, sum, j = 0, 0, 1
+    for i = 1, #list do
+        sum = sum + list[i].cost
+        while list[i].at - list[j].at >= span do
+            sum = sum - list[j].cost
+            j = j + 1
+        end
+        most = math.max(most, sum)
+    end
+    return most
+end
+-- opts: knowers, from/to (nodes each knows per zone), guild (everybody in one guild), old (function(i) -> true: knower
+-- i runs GC_OLD_ROOT; askers alternate), gap (seconds between the questions), harvest (seconds between a knower's
+-- harvests), seed; (0.2.8 sync2) shared: the knowers know spots of one world of this many per zone (the same nodes, as
+-- in the game - the popular ones known by more of them and harvested more often), instead of nodes nobody else knows
+local function BudgetCase(title, opts)
+    Reset()
+    -- (sync2) GC_BUDGET_SEEDS=k: the seed moved by k (other worlds of the same case, to tell a rule from chance)
+    Seed((opts.seed or 31) + 1000 * (tonumber(os.getenv("GC_BUDGET_SEEDS") or "") or 0))
+    local OLD = os.getenv("GC_OLD_ROOT")
+    if opts.old and not (OLD and OLD ~= "") then
+        print(("\n=== %s: skipped (GC_OLD_ROOT = the folder of an older Gathercraft) ==="):format(title))
+        return
+    end
+    local guild = opts.guild and "G1" or nil
+    local knowers, askers = {}, {}
+    for i = 1, opts.knowers or 4 do
+        local c = NewClient("K" .. i, guild, opts.old and opts.old(i) and OLD or nil)
+        clients[#clients + 1] = c
+        knowers[i] = c
+        hpush({ at = NOW + wrandom() * 30, fn = function() Login(c) end })
+    end
+    for i = 1, #BUDGET_ZONES do
+        local c = NewClient("A" .. i, guild, opts.old and opts.old(i) and OLD or nil)
+        clients[#clients + 1] = c
+        askers[i] = c
+        hpush({ at = NOW + wrandom() * 30, fn = function() Login(c) end })
+    end
+    -- their own questions at login are over and forgotten
+    runUntil(NOW + 20 * 60)
+    local id = 7000000
+    -- (sync2) the shared world: per zone `shared` spots, each with how popular it is
+    local world = {}
+    if opts.shared then
+        for _, z in ipairs(BUDGET_ZONES) do
+            local spots = {}
+            for j = 1, opts.shared do
+                local pop = wrandom() ^ 2
+                spots[j] = { id = "o" .. (6000000 + z * 1000 + j), x = 0.1 + wrandom() * 0.8, y = 0.1 + wrandom() * 0.8, pop = pop }
+            end
+            world[z] = spots
+        end
+    end
+    for _, c in ipairs(knowers) do
+        for _, z in ipairs(BUDGET_ZONES) do
+            local list = {}
+            c.ns.db.nodes[z] = list
+            if opts.shared then
+                -- the spots this knower found: the popular ones first (weighted), counts by how popular
+                local order = {}
+                for j, sp in ipairs(world[z]) do order[j] = { sp = sp, key = (sp.pop + 0.05) * wrandom() } end
+                table.sort(order, function(a, b) return a.key > b.key end)
+                for j = 1, math.min(#order, wrandom(opts.from or 150, opts.to or 250)) do
+                    local sp = order[j].sp
+                    list[#list + 1] = { id = sp.id, type = "herb", x = sp.x, y = sp.y, name = "Forever Herb", item = 2447,
+                        count = 1 + math.floor(sp.pop * 8 * (0.5 + wrandom())) }
+                end
+            end
+            for _ = 1, opts.shared and 0 or wrandom(opts.from or 150, opts.to or 250) do
+                id = id + 1
+                list[#list + 1] = { id = "o" .. id, type = "herb", x = 0.1 + wrandom() * 0.8, y = 0.1 + wrandom() * 0.8, name = "Forever Herb", item = 2447,
+                    count = wrandom(1, 9) }
+            end
+        end
+        c.ns.NotifyNodesChanged()
+        c.answers, c.stopped, c.harvests = {}, {}, {}
+    end
+    net.all, net.refused = {}, {}
+    local start = NOW
+    -- the questions: six zones in two minutes
+    for i, c in ipairs(askers) do
+        hpush({ at = start + (i - 1) * (opts.gap or 20), fn = function()
+            c.player.map = BUDGET_ZONES[i]
+            c.ns.SyncCommand("ask")
+        end })
+    end
+    -- the knowers' harvests meanwhile: a new node each time (nobody knows it yet - it is pushed)
+    for _, c in ipairs(knowers) do
+        local function harvest()
+            if NOW > start + 180 then return end
+            id = id + 1
+            local spot = { id = id, x = 0.1 + wrandom() * 0.8, y = 0.1 + wrandom() * 0.8, type = "herb", name = "Forever Herb", item = 2447 }
+            c.harvests[#c.harvests + 1] = { id = id, at = NOW }
+            Gather(c, spot)
+            hpush({ at = NOW + (opts.harvest or 15) * (0.5 + wrandom()), fn = harvest })
+        end
+        hpush({ at = start + wrandom() * (opts.harvest or 15), fn = harvest })
+    end
+    runUntil(start + 5 * 60)
+    -- what the askers learned (at five minutes, as since sync1 - the numbers stay comparable); (sync2) in all, and the
+    -- questions asked again (GC_BUDGET_SEEDS: other worlds)
+    local learned, sum, nodes, again = {}, 0, 0, 0
+    for i, c in ipairs(askers) do
+        local n = 0
+        for _ in pairs(c.ns.db.nodes[BUDGET_ZONES[i]] or {}) do n = n + 1 end
+        local pend = c.ns.SyncPending(BUDGET_ZONES[i])
+        local have = n + (pend and #pend or 0)
+        learned[i] = ("%d:%d+%d"):format(BUDGET_ZONES[i], n, pend and #pend or 0)
+        sum, nodes = sum + have, nodes + n
+        local b = c.ns.SyncBudget and c.ns.SyncBudget()
+        again = again + (b and b.askedAgain or 0)
+    end
+    -- (0.2.8 sync3) what a listener keeps: the reports waiting for confirmation at each asker at five minutes (with
+    -- the askers' numbers), in all zones - and of them in the zones of other players' questions (heard, not asked
+    -- for; the memory sync3 limits)
+    local waitAll, waitHeard, waitMost = 0, 0, 0
+    for i, c in ipairs(askers) do
+        local all = 0
+        for m, list in pairs(c.ns.db.sync.pending or {}) do
+            all = all + #list
+            if m ~= BUDGET_ZONES[i] then waitHeard = waitHeard + #list end
+        end
+        waitAll, waitMost = waitAll + all, math.max(waitMost, all)
+    end
+    -- (0.2.8 sync2b; Codex' check of sync2) two minutes more before the answers are checked whole: since sync2 the last
+    -- question asked again comes about 280 s after the start - at five minutes an answer begun at 294 s was cut by the
+    -- end of the simulation, not by the rules (GC_BUDGET_SEEDS=3)
+    runUntil(start + 7 * 60)
+
+    local isNew = {}
+    for _, c in ipairs(clients) do isNew[c] = c.root == ROOT end
+    print(("\n=== %s ==="):format(title))
+    -- refusals, by the sender's version
+    local refusedNew, refusedOld, byPair = 0, 0, {}
+    for _, r in ipairs(net.refused) do
+        if isNew[r.from] then refusedNew = refusedNew + 1 else refusedOld = refusedOld + 1 end
+        local key = r.from.name .. " -> " .. r.to.name
+        byPair[key] = (byPair[key] or 0) + 1
+    end
+    local nodeMsgs = 0
+    for _, m in ipairs(net.all) do if m.prefix == "Gathercraft" and m.msg:sub(1, 2) == "N:" then nodeMsgs = nodeMsgs + 1 end end
+    print(("  %d knowers (%s), %d-%d nodes each per zone, %s; six questions %d s apart; %d node messages sent (all recipients)"):format(#knowers,
+        opts.old and "every second one of GC_OLD_ROOT" or "all of this folder", opts.from or 150, opts.to or 250,
+        guild and "all in one guild (channel and guild)" or "no guild", opts.gap or 20, nodeMsgs))
+    print(("  Refused for the limit per player (deliveries): %d of this folder's senders, %d of the old ones"):format(refusedNew, refusedOld))
+    if refusedNew > 0 then
+        local pairs_ = {}
+        for k, n in pairs(byPair) do pairs_[#pairs_ + 1] = k .. ": " .. n end
+        table.sort(pairs_)
+        addError(("%s: %d deliveries of this folder's senders refused for the limit per player (%s)"):format(title, refusedNew,
+            table.concat(pairs_, ", ", 1, math.min(#pairs_, 6))))
+    end
+    -- per knower: what the receivers count, the answers, the pushes
+    for _, c in ipairs(knowers) do
+        local list = {}
+        for _, m in ipairs(net.all) do
+            if m.from == c and m.prefix == "Gathercraft" then
+                local cost = Cost(m.msg)
+                if cost > 0 then list[#list + 1] = { at = m.at, cost = cost } end
+            end
+        end
+        local in62, in65 = MostIn(list, 62), MostIn(list, 65)
+        local whole, cut, stopped = 0, 0, 0
+        local zones = {}
+        for _, a in ipairs(c.answers) do
+            local sent = 0
+            for _, m in ipairs(net.all) do
+                if m.from == c and m.at >= a.at and m.msg:match("^N:(%d+);") == tostring(a.zone) then sent = sent + 1 end
+            end
+            zones[#zones + 1] = ("%d:%d/%d"):format(a.zone, a.nodes, sent)
+            if sent >= a.packets then whole = whole + 1
+            elseif c.stopped[a.zone] then stopped = stopped + 1
+            else cut = cut + 1 end
+        end
+        local pushed, lost, wait = 0, 0, 0
+        for _, h in ipairs(c.harvests) do
+            local at
+            for _, m in ipairs(net.all) do
+                if m.from == c and m.at >= h.at and m.msg:find(";o" .. h.id .. ",", 1, true) then at = m.at break end
+            end
+            if at then pushed, wait = pushed + 1, math.max(wait, at - h.at) else lost = lost + 1 end
+        end
+        local b = c.ns.SyncBudget and c.ns.SyncBudget()
+        print(("  %s (%s): counted by the receivers at most %d in 62 s, %d in 65 s; answers whole %d, stopped by the rule %d, cut %d (zone:nodes/packets sent %s); pushes %d of %d, the longest wait %.1f s%s"):format(
+            c.name, isNew[c] and "this folder" or "old", in62, in65, whole, stopped, cut, #zones > 0 and table.concat(zones, " ") or "-",
+            pushed, #c.harvests, wait,
+            b and (" - budget: not started %d, shortened %d, waited %d"):format(b.notStarted, b.shortened, b.waited) or ""))
+        if isNew[c] then
+            if in62 > 150 then addError(("%s: %s sent %d counted nodes in 62 s, the receivers take 150"):format(title, c.name, in62)) end
+            if in65 > 140 then addError(("%s: %s sent %d counted nodes in 65 s, the budget is 140"):format(title, c.name, in65)) end
+            if cut > 0 then addError(("%s: %s started %d answer(s) that did not go out whole"):format(title, c.name, cut)) end
+            if lost > 0 then addError(("%s: %s pushed %d of %d harvests"):format(title, c.name, pushed, #c.harvests)) end
+        end
+    end
+    print("  The askers' zones (zone:nodes+waiting for confirmation): " .. table.concat(learned, " "))
+    print(("  In all: %d (%d of them nodes, confirmed or from the guild); questions asked again: %d"):format(sum, nodes, again))
+    print(("  Waiting for confirmation at a listener (the askers, all zones): %.1f on average, at most %d; of them in other players' zones: %.1f on average"):format(
+        waitAll / #askers, waitMost, waitHeard / #askers))
+end
+
+scenarios.budget = function()
+    BudgetCase("Send budget: 4 answer 6 zones in 2 minutes (Sven's log of 06.12.)", { knowers = 4 })
+    BudgetCase("Send budget: 4 answer 6 zones in 2 minutes, all in one guild (channel and guild count together)", { knowers = 4, guild = true, seed = 32 })
+    BudgetCase("Send budget: 8 answer 6 zones in 1 minute, harvesting every 5 s", { knowers = 8, gap = 10, harvest = 5, seed = 33 })
+    BudgetCase("Send budget: 4 answer with 20-60 nodes each (several answers fit in a minute)", { knowers = 4, from = 20, to = 60, seed = 34 })
+    BudgetCase("Send budget: mixed with GC_OLD_ROOT (every second knower and asker old)", { knowers = 4, old = function(i) return i % 2 == 1 end, seed = 35 })
+    BudgetCase("Send budget: mixed with GC_OLD_ROOT, all in one guild", { knowers = 4, guild = true, old = function(i) return i % 2 == 1 end, seed = 36 })
+    -- (0.2.8 sync2) the same with a world the knowers share (300 spots a zone): what an answer beyond the asker's 30 new
+    -- reports does - it confirms - is measured here
+    BudgetCase("Send budget, shared world: 4 answer 6 zones in 2 minutes", { knowers = 4, shared = 300, seed = 41 })
+    BudgetCase("Send budget, shared world: 8 answer 6 zones in 1 minute, harvesting every 5 s", { knowers = 8, gap = 10, harvest = 5, shared = 300, seed = 43 })
+    BudgetCase("Send budget, shared world: 4 answer with 20-60 nodes each", { knowers = 4, from = 20, to = 60, shared = 300, seed = 44 })
+    BudgetCase("Send budget, shared world: mixed with GC_OLD_ROOT (every second knower and asker old)", { knowers = 4, shared = 300, old = function(i) return i % 2 == 1 end, seed = 45 })
+end
+
+---------------------------------------------------------------------------
+-- (0.2.8 sync2b; Codex' check of sync2, M1) A /reload of the sender. The send budget's book was in memory only: after
+-- a /reload it began empty, while every receiver that stayed logged in kept its window for this player (RateOK, 150 a
+-- minute) - in Codex' mock 27 of 120 nodes of the next answer arrived, and the harvest after it was refused for good.
+-- Here: one player knows two zones (200 nodes each); a guild member with 0.2.7 (GC_OLD_ROOT) and one with this
+-- folder ask for the first zone (channel and guild) and get the answer; the knower reloads at once; the second asks
+-- for the second zone; then the knower harvests one new node in a third zone.
+--   Checked: no receiver refuses any of the knower's messages (before and after the reload); the harvest reaches
+-- both receivers, sent exactly once to the channel and once to the guild; the budget after the reload counts what
+-- went before it.
+---------------------------------------------------------------------------
+local function ReloadCase(title, opts)
+    Reset()
+    Seed(opts.seed or 61)
+    local OLD = os.getenv("GC_OLD_ROOT")
+    local old = OLD and OLD ~= "" and OLD or nil
+    local zones = { 1415, 1416, 1417 }
+    local knower = NewClient("K1", "G1")
+    local r1 = NewClient("R1", "G1", old)
+    local r2 = NewClient("R2", "G1")
+    clients = { knower, r1, r2 }
+    for _, c in ipairs(clients) do Login(c) end
+    runUntil(NOW + 20 * 60) -- (the questions at login are over and forgotten)
+    local id = 7100000
+    for z = 1, 2 do
+        local list = {}
+        for _ = 1, 200 do
+            id = id + 1
+            list[#list + 1] = { id = "o" .. id, type = "herb", x = 0.1 + wrandom() * 0.8, y = 0.1 + wrandom() * 0.8, name = "Forever Herb", item = 2447, count = wrandom(1, 9) }
+        end
+        knower.ns.db.nodes[zones[z]] = list
+    end
+    knower.ns.NotifyNodesChanged()
+    knower.answers, knower.stopped = {}, {}
+    net.all, net.refused = {}, {}
+    -- the first zone: both ask (the channel and the guild)
+    r1.player.map, r2.player.map = zones[1], zones[1]
+    r1.ns.SyncCommand("ask")
+    runUntil(NOW + 1)
+    r2.ns.SyncCommand("ask")
+    runUntil(NOW + (opts.before or 40))
+    local spentBefore = knower.ns.SyncBudget and knower.ns.SyncBudget().spent or 0
+    -- the /reload, and right after it the question for the second zone
+    knower = Reload(knower)
+    local spentAfter = knower.ns.SyncBudget and knower.ns.SyncBudget().spent or 0
+    runUntil(NOW + 2)
+    r2.player.map = zones[2]
+    r2.ns.SyncCommand("ask")
+    runUntil(NOW + (opts.harvest or 12))
+    -- a harvest of a node nobody knows, in the third zone
+    knower.player.map = zones[3]
+    id = id + 1
+    local spot = { id = id, x = 0.5, y = 0.5, type = "herb", name = "Forever Herb", item = 2447 }
+    Gather(knower, spot)
+    runUntil(NOW + 180)
+
+    print(("\n=== %s ==="):format(title))
+    local refused = 0
+    for _, r in ipairs(net.refused) do if r.from.name == "K1" then refused = refused + 1 end end
+    local channel, guild = 0, 0
+    for _, m in ipairs(net.all) do
+        if m.from.name == "K1" and m.msg:find(";o" .. id .. ",", 1, true) then
+            if m.dist == "CHANNEL" then channel = channel + 1 else guild = guild + 1 end
+        end
+    end
+    local function Has(c, mapID)
+        local n = 0
+        for _ in pairs(c.ns.db.nodes[mapID] or {}) do n = n + 1 end
+        local p = c.ns.SyncPending(mapID)
+        return n + (p and #p or 0)
+    end
+    local function Knows3(c)
+        for _, n in ipairs(c.ns.db.nodes[zones[3]] or {}) do if n.id == "o" .. id then return true end end
+        for _, p in ipairs(c.ns.SyncPending(zones[3]) or {}) do if p.id == "o" .. id then return true end end
+        return false
+    end
+    print(("  Receivers: R1 (%s) zone 1: %d, R2 zone 1: %d, zone 2: %d; the knower's budget before the reload %d, after it %d"):format(
+        old and "0.2.7" or "this folder", Has(r1, zones[1]), Has(r2, zones[1]), Has(r2, zones[2]), spentBefore, spentAfter))
+    print(("  Refused for the limit per player (deliveries of the knower's messages): %d; the harvest sent to the channel %d, to the guild %d time(s); known to R1 %s, R2 %s"):format(
+        refused, channel, guild, tostring(Knows3(r1)), tostring(Knows3(r2))))
+    if refused > 0 then addError(("%s: %d deliveries of the knower's messages refused for the limit per player"):format(title, refused)) end
+    if channel ~= 1 or guild ~= 1 then addError(("%s: the harvest went %d time(s) to the channel and %d to the guild, want once each"):format(title, channel, guild)) end
+    if not (Knows3(r1) and Knows3(r2)) then addError(("%s: the harvest after the reload did not reach every receiver"):format(title)) end
+    if spentAfter < spentBefore - 10 then addError(("%s: the budget began at %d after the reload, it counted %d before"):format(title, spentAfter, spentBefore)) end
+end
+
+scenarios.reload = function()
+    ReloadCase("Reload: the knower reloads right after an answer, the receivers stay", {})
+    ReloadCase("Reload: the knower reloads while the answer still goes out", { before = 18, seed = 62 })
+end
+
+---------------------------------------------------------------------------
+-- (0.2.8 sync2b; Codex' check of sync2, M2) A guild question in the answer's wait, delivered: one knower (K1, guild
+-- G1) with 100 nodes nobody else has; a public asker (P, no guild - 0.2.7 with GC_OLD_ROOT) asks, and once his
+-- question is out another guild member (M, G1) asks - he heard P's question, so he asks the guild only (Codex' probe).
+-- Then one player (S, G1) asking in the channel and in the guild alone.
+--   Checked, 110 s after the question: P has at least the 30 a stranger keeps (sync2 gave all to the guild: 0), M
+-- has nodes too; S has all 100 (the answer went to the guild, whole); no refusal for the limit per player.
+--   `listen`: measured only, not checked - M asks first (the channel and the guild), P a second later hears M's
+-- public question and only listens to its answers (no question of his own): the answer is M's, it goes to the guild
+-- (one player asking both), and P gets none of it - 4805449 answered in the channel (P: 30). See the sync2b report.
+--   `together` (0.2.8 sync2c; Codex' check of sync2b, M2): M (on GC_OLD_ROOT too) and P ask at the same moment - each
+-- one's question may go before he hears the other's (their dice at their least: Codex' probe); whenever P's public
+-- question went out, P has his 30 (sync2b:
+-- guild member public, outsider public, guild member guild - the answer went to the guild, P had 0).
+---------------------------------------------------------------------------
+local function GuildCase(title, seed, listen, together)
+    Reset()
+    Seed(seed)
+    local OLD = os.getenv("GC_OLD_ROOT")
+    local old = OLD and OLD ~= "" and OLD or nil
+    local zones = { 1418, 1419 }
+    local knower = NewClient("K1", "G1")
+    local p = NewClient("P1", nil, old)
+    local m = NewClient("M1", "G1", together and old or nil)
+    local s = NewClient("S1", "G1")
+    clients = { knower, p, m, s }
+    for _, c in ipairs(clients) do Login(c) end
+    runUntil(NOW + 20 * 60) -- (the questions at login are over and forgotten)
+    local id = 7200000
+    for z = 1, 2 do
+        local list = {}
+        for _ = 1, 100 do
+            id = id + 1
+            list[#list + 1] = { id = "o" .. id, type = "herb", x = 0.1 + wrandom() * 0.8, y = 0.1 + wrandom() * 0.8, name = "Forever Herb", item = 2447, count = wrandom(1, 9) }
+        end
+        knower.ns.db.nodes[zones[z]] = list
+    end
+    knower.ns.NotifyNodesChanged()
+    net.all, net.refused = {}, {}
+    local function Has(c, mapID)
+        local n = 0
+        for _ in pairs(c.ns.db.nodes[mapID] or {}) do n = n + 1 end
+        local q = c.ns.SyncPending and c.ns.SyncPending(mapID)
+        return n + (q and #q or 0)
+    end
+    local function Sent(mapID, from)
+        local nodes = { CHANNEL = 0, GUILD = 0 }
+        for i = from + 1, #net.all do
+            local x = net.all[i]
+            if x.from.name == "K1" and x.msg:find("^N:" .. mapID .. ";") then
+                local _, k = x.msg:gsub(";", ";")
+                nodes[x.dist] = nodes[x.dist] + k
+            end
+        end
+        return nodes
+    end
+    -- the public asker, then (his question out) another guild member; `listen`: the guild member first
+    p.player.map, m.player.map = zones[1], zones[1]
+    local from = #net.all
+    local function Out(name)
+        for i = from + 1, #net.all do
+            local x = net.all[i]
+            if x.from.name == name and x.msg:find("^Q:" .. zones[1] .. ":") then return true end
+        end
+        return false
+    end
+    local firstAsker, second = p, m
+    if listen then firstAsker, second = m, p end
+    -- (together: both clients' dice at their least - the questions go at once, as in Codex' probe, neither waits to
+    -- hear the other's; the knower's wait before the answer is its least too, 2 s)
+    if together then addonRandom = function(a, b) if a then return a end return 0 end end
+    firstAsker.ns.SyncCommand("ask")
+    local t0 = NOW
+    if together then
+        second.ns.SyncCommand("ask")
+        runUntil(t0 + 60)
+        addonRandom = nil
+    else
+        while not Out(firstAsker.name) and NOW < t0 + 30 do runUntil(NOW + 0.1) end
+        if listen then runUntil(NOW + 1) end
+        second.ns.SyncCommand("ask")
+    end
+    runUntil(t0 + 110)
+    local pAsked = Out("P1")
+    local a1, hasP, hasM = Sent(zones[1], from), Has(p, zones[1]), Has(m, zones[1])
+    local first, order = "?", {}
+    for i = from + 1, #net.all do
+        local x = net.all[i]
+        if x.msg:find("^Q:" .. zones[1] .. ":") and (x.from.name == "P1" or x.from.name == "M1") then
+            order[#order + 1] = (x.from.name == "P1" and "outsider" or "guild member") .. " " .. (x.dist == "GUILD" and "guild" or "public")
+        end
+    end
+    for i = from + 1, #net.all do
+        local x = net.all[i]
+        if x.msg:find("^Q:" .. zones[1] .. ":") and (x.from.name == "P1" or (x.from.name == "M1" and x.dist == "GUILD")) then
+            first = x.from.name == "P1" and "the public question" or "the guild's question"
+            break
+        end
+    end
+    runUntil(NOW + 10 * 60)
+    -- one player asking in both
+    s.player.map = zones[2]
+    from = #net.all
+    s.ns.SyncCommand("ask")
+    runUntil(NOW + 110)
+    local a2, hasS = Sent(zones[2], from), Has(s, zones[2])
+
+    print(("\n=== %s ==="):format(title))
+    local refused = 0
+    for _, r in ipairs(net.refused) do if r.from.name == "K1" then refused = refused + 1 end end
+    print(("  %s (%s went first; the public player asked: %s): the knower sent %d nodes to the channel, %d to the guild; after 110 s the public player (%s) has %d, the guild member %d"):format(
+        together and ("Both ask at once (" .. table.concat(order, ", ") .. ")") or listen and "A guild member asks in both, a public player listens" or "Another guild member asks in the wait", first, pAsked and "yes" or "no, he listened",
+        a1.CHANNEL, a1.GUILD, old and "0.2.7" or "this folder", hasP, hasM))
+    print(("  One player asks in the channel and the guild: %d nodes to the channel, %d to the guild; after 110 s the asker has %d of 100"):format(a2.CHANNEL, a2.GUILD, hasS))
+    print(("  Refused for the limit per player (deliveries of the knower's messages): %d"):format(refused))
+    if (together and pAsked or not (together or listen)) and hasP < 30 then addError(("%s: the public asker has %d after another guild member's question, want at least 30"):format(title, hasP)) end
+    if hasM < 1 then addError(("%s: the other guild member got nothing"):format(title)) end
+    if hasS < 100 then addError(("%s: the player asking in both has %d of 100"):format(title, hasS)) end
+    if refused > 0 then addError(("%s: %d deliveries of the knower's messages refused for the limit per player"):format(title, refused)) end
+end
+
+scenarios.guild = function()
+    GuildCase("Guild: another guild member asks in the wait of a public question", 72)
+    GuildCase("Guild: another guild member asks in the wait of a public question (other dice)", 73)
+    GuildCase("Guild, measured only: a guild member asks in both, a public player listens", 72, true)
+    for k = 81, 96 do GuildCase("Guild: a guild member and an outsider ask at once, both 0.2.7 (seed " .. k .. ")", k, false, true) end
+end
+
+local order = { "fuzz", "normal", "mixed", "attack", "launch", "mega", "mega3k", "answers", "echo", "budget", "reload", "guild" }
 for _, name in ipairs(order) do
     if (ONLY == "all" and name ~= "mega3k") or ONLY == name then
         local t0 = os.clock()

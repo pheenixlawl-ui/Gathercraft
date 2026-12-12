@@ -774,6 +774,7 @@ ns.Locales.koKR = {
     ["Learning the nodes you point at works with every setting."] = "가리킨 채집물 배우기는 어떤 설정에서도 작동합니다.",
     ["  Versions of the players seen (1h): %s"] = "  본 플레이어의 버전 (1시간): %s",
     ["no version heard: %d"] = "버전 정보 없음: %d",
+    ["  Send budget: %d of %d nodes in the last %d s, at most %d since login; answers not started for it: %d, shortened: %d; waited %d times"] = "  전송 한도: 최근 %d/%d개 채집물 (%d초), 접속 후 최대 %d개; 한도 때문에 시작하지 않은 응답: %d, 줄인 응답: %d; 대기 %d회",
     ["  Refused by the game when sending (since login): %d throttled, %d channel throttled, %d channel not valid"] = "  보낼 때 게임이 거부함 (접속 후): 제한 %d, 채널 제한 %d, 잘못된 채널 %d",
     ["  Received but not counted (all sessions): %d repeats (the same player again), %d for spots already confirmed by %d players"] = "  받았지만 세지 않음 (모든 세션): 반복 %d (같은 플레이어가 다시), 확인이 끝난 곳 %d (이미 플레이어 %d명이 확인)",
     ["First counted run here."] = "이곳에서 처음 집계된 채집 경로입니다.",

@@ -774,6 +774,7 @@ ns.Locales.frFR = {
     ["Learning the nodes you point at works with every setting."] = "L'apprentissage des ressources pointées fonctionne avec chaque réglage.",
     ["  Versions of the players seen (1h): %s"] = "  Versions des joueurs vus (1 h) : %s",
     ["no version heard: %d"] = "aucune version reçue : %d",
+    ["  Send budget: %d of %d nodes in the last %d s, at most %d since login; answers not started for it: %d, shortened: %d; waited %d times"] = "  Budget d'envoi : %d sur %d gisements dans les %d dernières s, au plus %d depuis la connexion ; réponses non commencées à cause de lui : %d, raccourcies : %d ; attendu %d fois",
     ["  Refused by the game when sending (since login): %d throttled, %d channel throttled, %d channel not valid"] = "  Refusés par le jeu à l'envoi (depuis la connexion) : %d limités, %d canal limité, %d canal non valide",
     ["  Received but not counted (all sessions): %d repeats (the same player again), %d for spots already confirmed by %d players"] = "  Reçus mais non comptés (toutes les sessions) : %d répétitions (le même joueur à nouveau), %d pour des points déjà confirmés par %d joueurs",
     ["First counted run here."] = "Première tournée comptée ici.",

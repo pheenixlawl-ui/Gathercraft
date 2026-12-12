@@ -774,6 +774,7 @@ ns.Locales.zhTW = {
     ["Learning the nodes you point at works with every setting."] = "學習你指向的採集點在任何設定下都有效。",
     ["  Versions of the players seen (1h): %s"] = "  看到的玩家的版本（1 小時）：%s",
     ["no version heard: %d"] = "未收到版本：%d",
+    ["  Send budget: %d of %d nodes in the last %d s, at most %d since login; answers not started for it: %d, shortened: %d; waited %d times"] = "  傳送預算：%d / %d 個採集點（最近 %d 秒），登入以來最多 %d；因此未開始的回答：%d，縮短的回答：%d；等待 %d 次",
     ["  Refused by the game when sending (since login): %d throttled, %d channel throttled, %d channel not valid"] = "  傳送時被遊戲拒絕（登入以來）：%d 次限流，%d 次頻道限流，%d 次頻道無效",
     ["  Received but not counted (all sessions): %d repeats (the same player again), %d for spots already confirmed by %d players"] = "  收到但未計入（所有工作階段）：%d 次重複（同一玩家再次傳送），%d 次針對已被 %d 名玩家確認的點位",
     ["First counted run here."] = "這裡第一次計入的採集路線。",

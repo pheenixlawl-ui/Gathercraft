@@ -774,6 +774,7 @@ ns.Locales.ptBR = {
     ["Learning the nodes you point at works with every setting."] = "Aprender os nós que você aponta funciona com qualquer configuração.",
     ["  Versions of the players seen (1h): %s"] = "  Versões dos jogadores vistos (1 h): %s",
     ["no version heard: %d"] = "nenhuma versão recebida: %d",
+    ["  Send budget: %d of %d nodes in the last %d s, at most %d since login; answers not started for it: %d, shortened: %d; waited %d times"] = "  Orçamento de envio: %d de %d nós nos últimos %d s, no máximo %d desde o login; respostas não iniciadas por ele: %d, encurtadas: %d; esperou %d vezes",
     ["  Refused by the game when sending (since login): %d throttled, %d channel throttled, %d channel not valid"] = "  Recusados pelo jogo ao enviar (desde o login): %d limitados, %d canal limitado, %d canal inválido",
     ["  Received but not counted (all sessions): %d repeats (the same player again), %d for spots already confirmed by %d players"] = "  Recebidos mas não contados (todas as sessões): %d repetições (o mesmo jogador de novo), %d de pontos já confirmados por %d jogadores",
     ["First counted run here."] = "Primeira rota contada aqui.",

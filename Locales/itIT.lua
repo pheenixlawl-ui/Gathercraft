@@ -774,6 +774,7 @@ ns.Locales.itIT = {
     ["Learning the nodes you point at works with every setting."] = "Imparare i nodi che indichi funziona con ogni impostazione.",
     ["  Versions of the players seen (1h): %s"] = "  Versioni dei giocatori visti (1 h): %s",
     ["no version heard: %d"] = "nessuna versione ricevuta: %d",
+    ["  Send budget: %d of %d nodes in the last %d s, at most %d since login; answers not started for it: %d, shortened: %d; waited %d times"] = "  Budget di invio: %d di %d nodi negli ultimi %d s, al massimo %d dall'accesso; risposte non avviate per esso: %d, accorciate: %d; atteso %d volte",
     ["  Refused by the game when sending (since login): %d throttled, %d channel throttled, %d channel not valid"] = "  Rifiutati dal gioco all'invio (dall'accesso): %d limitati, %d canale limitato, %d canale non valido",
     ["  Received but not counted (all sessions): %d repeats (the same player again), %d for spots already confirmed by %d players"] = "  Ricevuti ma non contati (tutte le sessioni): %d ripetizioni (lo stesso giocatore di nuovo), %d per punti già confermati da %d giocatori",
     ["First counted run here."] = "Primo giro contato qui.",
