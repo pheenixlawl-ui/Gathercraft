@@ -10,4 +10,8 @@
 - **Guild and channel:** when a guild member asks in the guild, the answer goes to the guild. Players outside the guild who asked in the public channel still get their answer there.
 - **Nodes overheard for other zones keep to a share of their own:** unconfirmed nodes you hear for zones you neither are in nor asked for have their own limit per player, so they no longer use up the room for the zones you asked for. If the target zone still has room, a new report can replace that player's oldest overheard report. When the zone is full, the new report may be turned away instead, so that what other players reported and confirmed is kept.
 - **The minimap's route line stays when you open or close the world map:** it is no longer drawn anew each time. Where it has to be drawn, it is drawn in portions over several frames, and so are the world map's dots of the dot styles. /gcr perf on counts every frame of this work and names the costliest one.
+- **Ridden ways from the high-level zones are shared first:** when you share ridden ways, those from the zones at the end of the levelling road go out before the others. The last part of each day's sharing is kept for the other zones.
 - **Every language:** the new line of /gcr sync is translated into all ten languages.
+
+### Fixed
+- **No wide bow just before your target:** the way shown to your next node could lead past it in a wide bow when the node was close. A way that is much longer than the straight distance is now dropped while you follow it. Gathercraft then looks for a shorter way or shows the straight line.
