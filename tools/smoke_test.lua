@@ -47196,7 +47196,7 @@ for _, part in ipairs({ "fair", "own", "fit", "waves", "spread", "ridden", "bite
     end)
 end
 -- (0.2.6-teilen1) "Schlaues Teilen": confirmed pieces are sent after the others; the day's limits 4,800 / 6,000
-for _, part in ipairs({ "tiers", "phases", "restart", "limits", "order", "reader", "day", "upgrade", "status", "frame", "roundtrip", "grid", "rest", "reride", "room", "dense", "ends", "quota", "noends" }) do
+for _, part in ipairs({ "tiers", "phases", "restart", "limits", "order", "reader", "day", "upgrade", "status", "frame", "roundtrip", "grid", "rest", "reride", "room", "dense", "ends", "share", "starve", "places", "endure", "random", "noends" }) do
     step("Smart sharing: " .. part, function()
         assert(loadfile(ROOT .. "/tools/ways_smart_test.lua"))()(part, { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note, timers = timers })
     end)
