@@ -47179,7 +47179,7 @@ for _, part in ipairs({ "fair", "own", "fit", "waves", "spread", "ridden", "bite
     end)
 end
 -- (0.2.6-teilen1) "Schlaues Teilen": confirmed pieces are sent after the others; the day's limits 4,800 / 6,000
-for _, part in ipairs({ "tiers", "phases", "restart", "limits", "order", "reader", "day", "upgrade", "status", "frame", "roundtrip", "grid", "rest", "reride", "room", "dense" }) do
+for _, part in ipairs({ "tiers", "phases", "restart", "limits", "order", "reader", "day", "upgrade", "status", "frame", "roundtrip", "grid", "rest", "reride", "room", "dense", "ends", "quota", "noends" }) do
     step("Smart sharing: " .. part, function()
         assert(loadfile(ROOT .. "/tools/ways_smart_test.lua"))()(part, { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note, timers = timers })
     end)
@@ -47194,6 +47194,12 @@ end
 for _, part in ipairs({ "result", "style", "window", "chat", "legend", "border" }) do
     step("Luftlinie: " .. part, function()
         assert(loadfile(ROOT .. "/tools/ways_estimated_test.lua"))()(part, { ns = ns, fire = fire, advance = advance, slash = slash, root = ROOT, WAYS = WAYS, player = player })
+    end)
+end
+-- (0.2.9-w1) W1: a way shown keeps the near rule and the length rule of a search (no bow past the target)
+for _, part in ipairs({ "bow", "long", "same", "detour" }) do
+    step("W1: " .. part, function()
+        assert(loadfile(ROOT .. "/tools/ways_w1_test.lua"))()(part, { ns = ns, advance = advance, WAYS = WAYS })
     end)
 end
 -- (0.2.5 a9, the merge of the release 0.2.4 - Codex' points from the look at the probe merge) the node messages'

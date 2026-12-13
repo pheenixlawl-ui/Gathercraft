@@ -942,8 +942,39 @@ S.Longest = Longest -- (the tests)
 -- (0.2.6-teilen1) The order the zones take turns in: the fair order of 0.2.6-m4b (S.Longest: the zone that waited
 -- longest first; since the merge with 0.2.6 it is always there - without it, the map number). The phases only ask
 -- "who is first", and for the pass that gives its place "who waited shortest": the last in that order.
+-- (0.2.9-w2) The end zones first: zones that reach level 50 or more (Classic's ranges; the net inventory of
+-- 11.12.2026: their ways are known at 0-60 % of the places, the start zones' at up to 90 % - the donations are there).
+-- (Moonglade has no level of its own and no nodes: not one of them.) Their passes go before the others', in the fair order among them; the others' among them as before. Without a
+-- pass of an end zone nothing changes. The others' share (LOW_STEPS, 1,200 of the day's 4,800 steps, a quarter):
+--   the day's last 1,200 steps go to the other zones first - the work's order turns as soon as the next message of
+--   an end zone (MSG_STEPS at the most) could cut into them (S.Quota: more than 3,360 sent today): the others have
+--   1,200 to 1,440 steps of room; what of it goes is all but the bit no message fits into any more (under 240);
+--   while another zone waits for a place, the end zones hold two of the three places at the most.
+-- The share: Sven's own ways of 01.12. - 11,705 pieces in end zones, 16,110 in 27 others (median 365): the end zones
+-- are shared in 3.3 days instead of 2.4, and about three other zones a day go on meanwhile; a zone nobody farms
+-- now never waits for days. No zone's place in the store or message changes: the receiver and the format are 0.2.8's.
+local END_ZONES = {
+    [1444] = true, [1446] = true, [1447] = true, [1448] = true, [1449] = true, [1451] = true, [1452] = true, -- Feralas, Tanaris, Azshara, Felwood, Un'Goro, Silithus, Winterspring
+    [1419] = true, [1422] = true, [1423] = true, [1425] = true, [1427] = true, [1428] = true, [1430] = true,                 -- Blasted Lands, Western/Eastern Plaguelands, The Hinterlands, Searing Gorge, Burning Steppes, Deadwind Pass
+}
+local LOW_STEPS = 1200
+S.END_ZONES, S.LOW_STEPS = END_ZONES, LOW_STEPS
+-- the others' share of the day is due: one more message could reach into the day's last LOW_STEPS steps
+function S.Quota(today)
+    return S.DaySteps(today or Today()) + MSG_STEPS > S.LIMITS.daySteps - LOW_STEPS
+end
 local function Turn(marks)
-    return S.Longest and S.Longest(marks) or nil
+    local fair = S.Longest and S.Longest(marks) or nil
+    if not fair then return nil end
+    local quota = S.Quota()
+    return function(a, b)
+        local ea, eb = END_ZONES[a] == true, END_ZONES[b] == true
+        if ea ~= eb then
+            if quota then return eb end
+            return ea
+        end
+        return fair(a, b)
+    end
 end
 
 -- The passes of a batch: open ones first, then zones with due pieces as new ones (3 open at the most)
@@ -963,6 +994,23 @@ function S.Begin(today)
     -- size back the pass takes a free place again, a pass in its first phase before any new zone. S.gridWaits: a
     -- zone waits for its size - the batch looks again now and then (Work).)
     S.gridWaits = false
+    -- ((0.2.9-w2) another zone waits for a place: one with a pass that rests, or one without a pass that may have
+    -- pieces due - then the end zones hold OPEN_MAX - 1 places at the most)
+    local lowWaits, endOpen = false, 0
+    for zone in pairs(zones) do
+        if not END_ZONES[zone] then
+            local pass = passes and passes[zone]
+            local mark = marks and marks[zone]
+            if pass then
+                if pass.resting and not pass.nogrid and ns.PathsGrid(zone) then lowWaits = true end
+            elseif ns.PathsGrid(zone) and not (mark and mark >= today - 1) then
+                lowWaits = true
+            end
+        end
+    end
+    local function EndFull(zone)
+        return END_ZONES[zone] and lowWaits and endOpen >= OPEN_MAX - 1
+    end
     local open, back = 0, {}
     for zone, pass in pairs(passes or {}) do
         if not ns.PathsGrid(zone) then
@@ -974,13 +1022,19 @@ function S.Begin(today)
         elseif pass.resting and pass.phase ~= 2 then
             back[#back + 1] = zone
         end
-        if not pass.resting then open = open + 1 end
+        if not pass.resting then
+            open = open + 1
+            if END_ZONES[zone] then endOpen = endOpen + 1 end
+        end
     end
     table.sort(back, Turn(marks))
     for _, zone in ipairs(back) do
         if open >= OPEN_MAX then break end
-        passes[zone].resting = nil
-        open = open + 1
+        if not EndFull(zone) then
+            passes[zone].resting = nil
+            open = open + 1
+            if END_ZONES[zone] then endOpen = endOpen + 1 end
+        end
     end
     local candidates = {}
     for zone in pairs(zones) do
@@ -998,7 +1052,7 @@ function S.Begin(today)
     for _, zone in ipairs(candidates) do
         -- (a zone marked up to yesterday has nothing due; one with nothing due closes at once)
         local mark = marks and marks[zone]
-        if not (mark and mark >= today - 1) then
+        if not (mark and mark >= today - 1) and not EndFull(zone) then
             if open >= OPEN_MAX then
                 -- the active pass in its second phase that waited shortest gives its place
                 local second = {}
@@ -1007,8 +1061,10 @@ function S.Begin(today)
                 end
                 if #second > 0 then
                     table.sort(second, Turn(marks))
-                    passes[second[#second]].resting = true
+                    local gives = second[#second]
+                    passes[gives].resting = true
                     open = open - 1
+                    if END_ZONES[gives] then endOpen = endOpen - 1 end
                 end
             end
             if open >= OPEN_MAX then
@@ -1018,6 +1074,7 @@ function S.Begin(today)
             passes = Passes(true)
             passes[zone] = { cut = today, cursor = -1, rest = {}, phase = 1 }
             open = open + 1
+            if END_ZONES[zone] then endOpen = endOpen + 1 end
         end
     end
     passes = Passes(false)
@@ -1029,8 +1086,11 @@ function S.Begin(today)
         table.sort(resting, Turn(marks))
         for _, zone in ipairs(resting) do
             if open >= OPEN_MAX then break end
-            passes[zone].resting = nil
-            open = open + 1
+            if not EndFull(zone) then
+                passes[zone].resting = nil
+                open = open + 1
+                if END_ZONES[zone] then endOpen = endOpen + 1 end
+            end
         end
     end
     local first, second = {}, {}
@@ -1853,6 +1913,11 @@ local function Work(budget)
         run.day, run.list, run.zi = today, nil, 1
         for k in pairs(run.seen) do run.seen[k] = nil end
     end
+    -- ((0.2.9-w2) the others' share of the day begins: the batch is set up anew in the order that turns)
+    do
+        local quota = S.Quota(today)
+        if run.quota ~= quota then run.quota, run.list = quota, nil end
+    end
     -- ((0.2.6-teilen1, F2.3 P3) a piece's step waited for the store in this frame: asked again in the next one)
     if run.holdAt == GetTime() then return 0 end
     if not run.list then
@@ -1958,7 +2023,7 @@ S.Work = Work
 -- (the tests, and Sync.lua's coordinator) the session begins anew: nothing waits, the batch begins again
 function S.Reset()
     Drop(false)
-    run.gen, run.day = nil, nil
+    run.gen, run.day, run.quota = nil, nil, nil
     for k in pairs(run.seen) do run.seen[k] = nil end
     for i = #windowT, 1, -1 do windowT[i], windowN[i] = nil, nil end
     fails, retryAt, pauseUntil = 0, -math.huge, -math.huge
