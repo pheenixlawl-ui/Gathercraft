@@ -942,56 +942,15 @@ S.Longest = Longest -- (the tests)
 -- (0.2.6-teilen1) The order the zones take turns in: the fair order of 0.2.6-m4b (S.Longest: the zone that waited
 -- longest first; since the merge with 0.2.6 it is always there - without it, the map number). The phases only ask
 -- "who is first", and for the pass that gives its place "who waited shortest": the last in that order.
--- (0.2.9-w2) The end zones first: zones that reach level 50 or more (Classic's ranges; the net inventory of
--- 11.12.2026: their ways are known at 0-60 % of the places, the start zones' at up to 90 % - the donations are there).
--- (Moonglade has no level of its own and no nodes: not one of them.) Their passes go before the others', in the fair
--- order among them; the others' among them as before. Without a pass of an end zone nothing changes.
--- (0.2.9-a4, Codex' check of a3, M1-M3) The others' share is a turn of their own, counted in messages that went and
--- saved with the day's account (waysDay.ends: the end zones' messages since the last message of another zone;
--- waysDay.endsDay: the day of the last of them):
---   after END_RUN (3) messages of end zones in a row the other zones are first in turn (S.LowTurn), and on a new
---   day as well when an end zone sent last; one message of another zone - of any phase - begins the count anew.
---   So of four messages that go one is another zone's while one of them has a message to send in the phase that is
---   worked, and no day begins twice with an end zone while another zone waits. The count holds over days and logins.
---   (a3 turned the order only near the day's limit, every day anew: a zone that waited got no message for 60 days.)
---   The phases are as they were (0.2.6-teilen1): first phases before second ones, whatever the zone - the turn
---   holds among the passes of the phase that is worked.
---   The places: while another zone waits for a place (a pass that rests, or a zone that may have pieces due), the
---   end zones hold two of the three places at the most - looked at anew at every place given (S.Begin).
--- No zone's place in the store or message changes: the receiver and the format are 0.2.8's.
-local END_ZONES = {
-    [1444] = true, [1446] = true, [1447] = true, [1448] = true, [1449] = true, [1451] = true, [1452] = true, -- Feralas, Tanaris, Azshara, Felwood, Un'Goro, Silithus, Winterspring
-    [1419] = true, [1422] = true, [1423] = true, [1425] = true, [1427] = true, [1428] = true, [1430] = true, -- Blasted Lands, Western/Eastern Plaguelands, The Hinterlands, Searing Gorge, Burning Steppes, Deadwind Pass
-}
-local END_RUN = 3
-S.END_ZONES, S.END_RUN = END_ZONES, END_RUN
--- the other zones are first in turn now
-function S.LowTurn(today)
-    local d = ns.db and ns.db.waysDay
-    if type(d) ~= "table" then return false end
-    local n = type(d.ends) == "number" and d.ends or 0
-    if n >= END_RUN then return true end
-    return n >= 1 and type(d.endsDay) == "number" and d.endsDay < (today or Today())
-end
 local function Turn(marks)
-    local fair = S.Longest and S.Longest(marks) or nil
-    if not fair then return nil end
-    local low = S.LowTurn()
-    return function(a, b)
-        local ea, eb = END_ZONES[a] == true, END_ZONES[b] == true
-        if ea ~= eb then
-            if low then return eb end
-            return ea
-        end
-        return fair(a, b)
-    end
+    return S.Longest and S.Longest(marks) or nil
 end
 
 -- The passes of a batch: open ones first, then zones with due pieces as new ones (3 open at the most)
 -- (0.2.6-teilen1, F2.1 M2) Active passes: 3 at the most, as before. A zone whose first phase is due and that finds no
 -- place takes the place of an active pass in its SECOND phase - the one that waited shortest: it rests
 -- (pass.resting, saved with its phase, cursor and later) and holds no place. A pass in its first phase (or one
--- without phases) never gives its place - but an end zone's to another zone that waits ((0.2.9-a4), below). Resting passes come back when no first phase waits for a place, the one
+-- without phases) never gives its place. Resting passes come back when no first phase waits for a place, the one
 -- that waited longest first. The list: the active passes, first phases before second ones, each in turn.
 function S.Begin(today)
     local zones = Zones()
@@ -1004,28 +963,6 @@ function S.Begin(today)
     -- size back the pass takes a free place again, a pass in its first phase before any new zone. S.gridWaits: a
     -- zone waits for its size - the batch looks again now and then (Work).)
     S.gridWaits = false
-    -- ((0.2.9-w2) another zone waits for a place: one with a pass that rests, or one without a pass that may have
-    -- pieces due - then the end zones hold OPEN_MAX - 1 places at the most.
-    -- (0.2.9-a4, Codex' M2) Asked anew at every place given, as the passes are then: a3 asked once before any place
-    -- was given - a zone whose pass gave its place in the same call was not counted as waiting.)
-    local endOpen = 0
-    local function LowWaits()
-        for zone in pairs(zones) do
-            if not END_ZONES[zone] and ns.PathsGrid(zone) then
-                local pass = passes and passes[zone]
-                if pass then
-                    if pass.resting and not pass.nogrid then return true end
-                else
-                    local mark = marks and marks[zone]
-                    if not (mark and mark >= today - 1) then return true end
-                end
-            end
-        end
-        return false
-    end
-    local function EndFull(zone)
-        return END_ZONES[zone] and endOpen >= OPEN_MAX - 1 and LowWaits()
-    end
     local open, back = 0, {}
     for zone, pass in pairs(passes or {}) do
         if not ns.PathsGrid(zone) then
@@ -1037,37 +974,13 @@ function S.Begin(today)
         elseif pass.resting and pass.phase ~= 2 then
             back[#back + 1] = zone
         end
-        if not pass.resting then
-            open = open + 1
-            if END_ZONES[zone] then endOpen = endOpen + 1 end
-        end
-    end
-    -- ((0.2.9-a4, Codex' M2/M3) Passes brought along: end zones hold all the places (they began when no other zone
-    -- waited) and another zone waits now - the end zone's pass that waited shortest rests, one in its second phase
-    -- before one in its first. It keeps its cursor and lists and comes back when no other zone waits or a place is
-    -- free for it (back, below: first phases; the batch's end: second ones).)
-    if endOpen >= OPEN_MAX and LowWaits() then
-        local first, second = {}, {}
-        for zone, pass in pairs(passes) do
-            if END_ZONES[zone] and not pass.resting then
-                if pass.phase == 2 then second[#second + 1] = zone else first[#first + 1] = zone end
-            end
-        end
-        local from = #second > 0 and second or first
-        table.sort(from, S.Longest(marks))
-        local gives = from[#from]
-        passes[gives].resting = true
-        open, endOpen = open - 1, endOpen - 1
-        if passes[gives].phase ~= 2 then back[#back + 1] = gives end
+        if not pass.resting then open = open + 1 end
     end
     table.sort(back, Turn(marks))
     for _, zone in ipairs(back) do
         if open >= OPEN_MAX then break end
-        if not EndFull(zone) then
-            passes[zone].resting = nil
-            open = open + 1
-            if END_ZONES[zone] then endOpen = endOpen + 1 end
-        end
+        passes[zone].resting = nil
+        open = open + 1
     end
     local candidates = {}
     for zone in pairs(zones) do
@@ -1085,37 +998,26 @@ function S.Begin(today)
     for _, zone in ipairs(candidates) do
         -- (a zone marked up to yesterday has nothing due; one with nothing due closes at once)
         local mark = marks and marks[zone]
-        local isEnd = END_ZONES[zone] == true
-        if not (mark and mark >= today - 1) and not (open < OPEN_MAX and EndFull(zone)) then
+        if not (mark and mark >= today - 1) then
             if open >= OPEN_MAX then
                 -- the active pass in its second phase that waited shortest gives its place
-                -- ((0.2.9-a4, Codex' M2) to an end zone only when the end zones hold two places at the most after
-                -- it: another end zone's pass, or - with fewer than two places theirs - any)
                 local second = {}
                 for z2, pass in pairs(passes or {}) do
-                    if pass.phase == 2 and not pass.resting and (not isEnd or END_ZONES[z2] or endOpen < OPEN_MAX - 1) then
-                        second[#second + 1] = z2
-                    end
+                    if pass.phase == 2 and not pass.resting then second[#second + 1] = z2 end
                 end
                 if #second > 0 then
                     table.sort(second, Turn(marks))
-                    local gives = second[#second]
-                    passes[gives].resting = true
+                    passes[second[#second]].resting = true
                     open = open - 1
-                    if END_ZONES[gives] then endOpen = endOpen - 1 end
                 end
             end
             if open >= OPEN_MAX then
                 waiting = true
-                -- ((0.2.9-a4) an end zone that finds no place: another zone after it in line still may - a second
-                -- phase gives its place to it)
-                if not isEnd then break end
-            else
-                passes = Passes(true)
-                passes[zone] = { cut = today, cursor = -1, rest = {}, phase = 1 }
-                open = open + 1
-                if isEnd then endOpen = endOpen + 1 end
+                break
             end
+            passes = Passes(true)
+            passes[zone] = { cut = today, cursor = -1, rest = {}, phase = 1 }
+            open = open + 1
         end
     end
     passes = Passes(false)
@@ -1127,11 +1029,8 @@ function S.Begin(today)
         table.sort(resting, Turn(marks))
         for _, zone in ipairs(resting) do
             if open >= OPEN_MAX then break end
-            if not EndFull(zone) then
-                passes[zone].resting = nil
-                open = open + 1
-                if END_ZONES[zone] then endOpen = endOpen + 1 end
-            end
+            passes[zone].resting = nil
+            open = open + 1
         end
     end
     local first, second = {}, {}
@@ -1157,7 +1056,7 @@ S.Wrap = Wrap
 --   the prefix GathercraftW into the public Sync channel - never the guild,
 --   never under Gathercraft.
 --   Limits per client: in the last 60 s (sliding, GetTime) 3 messages and
---   240 steps at the most; 4,800 steps a day (waysDay = {day, steps, later, ends, endsDay}, saved
+--   240 steps at the most; 4,800 steps a day (waysDay = {day, steps, later}, saved
 --   - over /reload). A message goes only when it fits into both; it never
 --   has more than 240 steps. At most 10 messages made and waiting.
 --   Success is only the success value of the result (Enum, where there is
@@ -1506,17 +1405,10 @@ local function Result(ok, now, result)
         local today = Today()
         local d = ns.db.waysDay
         if type(d) ~= "table" or d.day ~= today then
-            -- ((0.2.9-a4) the end zones' count goes on over the days: S.LowTurn)
-            local old = type(d) == "table" and d or nil
-            d = { day = today, steps = 0, ends = old and old.ends, endsDay = old and old.endsDay }
+            d = { day = today, steps = 0 }
             ns.db.waysDay = d
         end
         d.steps = d.steps + msg.steps
-        if END_ZONES[msg.zone] then
-            d.ends, d.endsDay = (type(d.ends) == "number" and d.ends or 0) + 1, today
-        else
-            d.ends, d.endsDay = 0, nil
-        end
         -- (the steps of second phases, for /gcr ways: "held back and sent later")
         if msg.later then d.later = (type(d.later) == "number" and d.later or 0) + msg.steps end
         Window(now)
@@ -1961,11 +1853,6 @@ local function Work(budget)
         run.day, run.list, run.zi = today, nil, 1
         for k in pairs(run.seen) do run.seen[k] = nil end
     end
-    -- ((0.2.9-w2; a4) the turn goes to the other zones or back to the end zones: the batch is set up anew in that order)
-    do
-        local low = S.LowTurn(today)
-        if run.low ~= low then run.low, run.list = low, nil end
-    end
     -- ((0.2.6-teilen1, F2.3 P3) a piece's step waited for the store in this frame: asked again in the next one)
     if run.holdAt == GetTime() then return 0 end
     if not run.list then
@@ -2071,7 +1958,7 @@ S.Work = Work
 -- (the tests, and Sync.lua's coordinator) the session begins anew: nothing waits, the batch begins again
 function S.Reset()
     Drop(false)
-    run.gen, run.day, run.low = nil, nil, nil
+    run.gen, run.day = nil, nil
     for k in pairs(run.seen) do run.seen[k] = nil end
     for i = #windowT, 1, -1 do windowT[i], windowN[i] = nil, nil end
     fails, retryAt, pauseUntil = 0, -math.huge, -math.huge
