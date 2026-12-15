@@ -47787,8 +47787,9 @@ step("Farm run 0.2.9-b: with the goal Skill-ups chosen, nodes that give no skill
         -- a kind whose requirement is not known (0: new Forever nodes) stays with the goal Skill-ups
         local unknown
         for _, p in ipairs(ns.run.points) do
-            if p.node.type == "herb" and Grey(p) then unknown = p break end
+            if p.node.type == "herb" and p.mapID == 1413 and Grey(p) then unknown = p break end
         end
+        assert(unknown, "test setup: no grey herb in the zone")
         ns.RequiredSkill = function(id, name)
             if id == unknown.node.id and name == unknown.node.name then return 0 end
             return keep.req(id, name)
@@ -47799,7 +47800,7 @@ step("Farm run 0.2.9-b: with the goal Skill-ups chosen, nodes that give no skill
         ns.RequiredSkill = keep.req
         -- a plan run's candidates: what you can gather, grey or not
         local _, planWeights = ns.PlanRouteCandidates("herb", 1413)
-        assert(planWeights and planWeights[unknown.kind] == 1, "a plan run leaves a grey kind out with the goal Skill-ups")
+        assert(planWeights and planWeights[unknown.kind] == 1, "a plan run leaves a grey kind out with the goal Skill-ups (" .. tostring(planWeights and planWeights[unknown.kind]) .. ")")
         -- nothing gives a skill-up any more (Herbalism 300): by gold, the run goes on
         PROFS[1][2], PROFS[1][3] = 300, 300
         ns.RouteGoalChanged()
