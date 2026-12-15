@@ -10,6 +10,7 @@
 - **Guild and channel:** when a guild member asks in the guild, the answer goes to the guild. Players outside the guild who asked in the public channel still get their answer there.
 - **Nodes overheard for other zones keep to a share of their own:** unconfirmed nodes you hear for zones you neither are in nor asked for have their own limit per player, so they no longer use up the room for the zones you asked for. If the target zone still has room, a new report can replace that player's oldest overheard report. When the zone is full, the new report may be turned away instead, so that what other players reported and confirmed is kept.
 - **The minimap's route line stays when you open or close the world map:** it is no longer drawn anew each time. Where it has to be drawn, it is drawn in portions over several frames, and so are the world map's dots of the dot styles. /gcr perf on counts every frame of this work and names the costliest one.
+- **Recipe materials after Blizzard's hotfixes:** many Tailoring, Leatherworking, Blacksmithing, Enchanting and Engineering recipes need fewer materials, and so do a number of Alchemy elixirs, potions and flasks. The recipe data is brought up to date as well: new recipes, and some changed skill requirements and skill-up colours.
 - **Every language:** the new line of /gcr sync is translated into all ten languages.
 
 ### Fixed

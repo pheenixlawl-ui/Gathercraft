@@ -8,7 +8,8 @@
 --   luajit tools/import_skillup.lua <skillup-forever checkout> Data/ItemNames.lua tools/HotfixReagents.lua > Data/RecipeData.lua
 -- (13.12.2026) tools/HotfixReagents.lua: recipe materials of the client's hotfix cache (tools/hotfix_reagents.py,
 -- from a copy of Cache/ADB/<locale>/DBCache.bin) - laid over SkillUp's reagents, recipe by recipe: SkillUp reads the
--- client tables of a build, a hotfix of the server later (08.12.2026: 191 recipes with fewer materials) is not in them.
+-- client tables of a build, a hotfix of the server later (08.12.2026: 191 recipes with fewer materials; a later
+-- Alchemy hotfix: 26 recipes) is not in them.
 -- They must be of the same build as SkillUp's data.
 local root, namesFile, hotfixFile = arg[1], arg[2], arg[3]
 assert(root, "usage: import_skillup.lua <skillup-forever dir> [Data/ItemNames.lua] [tools/HotfixReagents.lua]")
