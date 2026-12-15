@@ -36624,6 +36624,10 @@ local function VisitPicture(logOn)
     -- its zone, and a full zone list shifts by one: what that changes depends on
     -- what the run before left, not on the visit log)
     if visitHistory then ns.db.runHistory = DetestCopy(visitHistory.v) end
+    -- (0.2.9-rezepte, test only) and with the same send budget: an empty one. Since the sync budget of 0.2.9 (sync1,
+    -- db.sync.budgetBook) the runs shared it - what one run had sent counted in the next one, and whether a send of
+    -- the third run waited a second depended on where the test clock stood (red at some places, green at others)
+    if visitHistory then ns.db.sync.budgetBook = {} end
     local before = VisitDbCopy()
     local mark, sent = #log, #sentMessages
     local ok, r = pcall(VisitRun)
@@ -36644,7 +36648,7 @@ local function VisitPicture(logOn)
 end
 step("Visit log: on only writes - the same run off, on, and on with an error in every entry leaves the same nodes, choices, lines, sync messages and saved data behind (0.2.2 P1 point 3, from dev-0.2-diag 3)", function()
     local realConcat = table.concat
-    visitHistory = { v = DetestCopy(ns.db.runHistory) }
+    visitHistory = { v = DetestCopy(ns.db.runHistory), b = ns.db.sync.budgetBook }
     local ok, err = pcall(function()
         assert(not ns.VisitLogOn() and ns.db.visitLog == nil, "the visit log is on or has entries at the start")
         -- (once before, not compared: a first gather of a kind makes its
@@ -36682,6 +36686,7 @@ step("Visit log: on only writes - the same run off, on, and on with an error in 
     end)
     table.concat = realConcat
     ns.db.visitLogOn, ns.db.visitLog, ns.db.visitLogDropped = nil, nil, nil
+    ns.db.sync.budgetBook = visitHistory.b -- (the send budget as the steps before left it)
     ns.db.runHistory, visitHistory = DetestCopy(visitHistory.v), nil
     if not ok then error(err, 0) end
 end)
