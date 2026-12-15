@@ -21999,180 +21999,6 @@ step("Run window: one slim line or hidden, fishing too, Stop still works (v0.1.1
     assert(not ns.FishingSession() and not ns.run, "right-click did not end the hidden fishing session (or started a run)")
     ns.db.fishPanelHidden = nil
 end)
--- (0.2.9-b, order of 15.12.2026; a player on CurseForge: with the goal Skill-ups the route still went to Silverleaf and
--- Peacebloom) With the goal Skill-ups chosen, a kind that gives no skill-up counts 0 and is not on the route. "auto"
--- keeps it at 0.1 (right on the way), "gold" and "nodes" as before. A kind whose requirement is not known stays. No
--- kind left: the weights are gold's and the run goes on. A plan run takes what you can gather, grey or not.
-step("Farm run 0.2.9-b: with the goal Skill-ups chosen, nodes that give no skill-ups are left out; auto, gold, nodes and plan runs as before; nothing left: by gold, the run goes on", function()
-    ns.ImportQuestieZone(1413, true)
-    local keep = { rank = PROFS[1][2], max = PROFS[1][3], goal = ns.db.routeGoal, req = ns.RequiredSkill, map = player.map, x = player.x, y = player.y }
-    local ok, err = pcall(function()
-        PROFS[1][2], PROFS[1][3] = 150, 225 -- Herbalism 150 of 225: grey from a requirement of 50 down
-        player.map, player.x, player.y = 1413, 0.5, 0.5
-        local function Grey(p)
-            local req = ns.RequiredSkill(p.node.id, p.node.name)
-            return req > 0 and 150 - req >= 100
-        end
-        -- what the run has for the kinds: how many grey kinds and others, and their weights' range
-        local function Kinds()
-            local grey, other, seen = {}, {}, {}
-            for _, p in ipairs(ns.run.points) do
-                if p.node.type == "herb" and not seen[p.kind] then
-                    seen[p.kind] = true
-                    local w = ns.run.weights[p.kind]
-                    if w and (w > 0 or Grey(p)) then
-                        local t = Grey(p) and grey or other
-                        t[#t + 1] = w
-                    end
-                end
-            end
-            return grey, other
-        end
-        local function All(t, fn) for _, w in ipairs(t) do if not fn(w) then return false end end return true end
-        ns.db.routeGoal = "skill"
-        slash("run herb") advance(2)
-        assert(ns.run and ns.run.path and #ns.run.path > 0, "no route with the goal Skill-ups")
-        local grey, other = Kinds()
-        assert(#grey >= 2 and #other >= 1, ("test setup: grey kinds and others at Herbalism 150 (%d, %d)"):format(#grey, #other))
-        assert(ns.run.goal == "skill", "the goal is not Skill-ups: " .. tostring(ns.run.goal))
-        assert(All(grey, function(w) return w == 0 end), "goal Skill-ups: a kind that gives no skill-up has a weight")
-        assert(All(other, function(w) return w > 0 end), "goal Skill-ups: a kind that gives skill-ups has no weight")
-        local onRoute = 0
-        for _, p in ipairs(ns.run.path) do if Grey(p) then onRoute = onRoute + 1 end end
-        assert(onRoute == 0, onRoute .. " nodes on the route give no skill-ups")
-        assert(not Grey(ns.run.targetPoint or ns.run.path[1]), "the next node gives no skill-ups")
-        -- auto: grey stays, right on the way (0.1)
-        ns.db.routeGoal = nil
-        ns.RouteGoalChanged()
-        grey, other = Kinds()
-        assert(ns.run.goal == "skill" and #grey >= 2 and All(grey, function(w) return w == 0.1 end), "auto: a grey kind is not kept at 0.1")
-        for _, g in ipairs({ "gold", "nodes" }) do
-            ns.db.routeGoal = g
-            ns.RouteGoalChanged()
-            grey = Kinds()
-            assert(ns.run.goal == g and #grey >= 2 and All(grey, function(w) return w > 0 end), g .. ": a grey kind is left out")
-        end
-        -- a kind whose requirement is not known (0: new Forever nodes) stays with the goal Skill-ups
-        local unknown
-        for _, p in ipairs(ns.run.points) do
-            if p.node.type == "herb" and Grey(p) then unknown = p break end
-        end
-        ns.RequiredSkill = function(id, name)
-            if id == unknown.node.id and name == unknown.node.name then return 0 end
-            return keep.req(id, name)
-        end
-        ns.db.routeGoal = "skill"
-        ns.RouteGoalChanged()
-        assert((ns.run.weights[unknown.kind] or 0) > 0, "goal Skill-ups: a kind whose requirement is not known is left out")
-        ns.RequiredSkill = keep.req
-        -- a plan run's candidates: what you can gather, grey or not
-        local _, planWeights = ns.PlanRouteCandidates("herb", 1413)
-        assert(planWeights and planWeights[unknown.kind] == 1, "a plan run leaves a grey kind out with the goal Skill-ups")
-        -- nothing gives a skill-up any more (Herbalism 300): by gold, the run goes on
-        PROFS[1][2], PROFS[1][3] = 300, 300
-        ns.RouteGoalChanged()
-        advance(2)
-        assert(ns.run and ns.run.path and #ns.run.path > 0, "goal Skill-ups, nothing gives a skill-up: the run ended or has no route")
-        assert(ns.run.goal == "gold", "goal Skill-ups, nothing gives a skill-up: not by gold but " .. tostring(ns.run.goal))
-        local any = false
-        for _, w in pairs(ns.run.weights) do if w > 0 then any = true end end
-        assert(any, "goal Skill-ups, nothing gives a skill-up: no kind has a weight")
-    end)
-    slash("stop")
-    PROFS[1][2], PROFS[1][3], ns.db.routeGoal, ns.RequiredSkill = keep.rank, keep.max, keep.goal, keep.req
-    player.map, player.x, player.y = keep.map, keep.x, keep.y
-    if not ok then error(err, 0) end
-end)
--- (0.2.9-b, F1 of the list for 0.2.9; a player on CurseForge) The fishing window closes when the pole is put away,
--- not only after five idle minutes; the session's numbers are kept and come back with the next cast. The first time
--- the window opens by itself one line says where it is turned off - once.
-step("Fishing 0.2.9-b: the window closes when the pole is put away and comes back with the next cast; the hint to the option once, in every language", function()
-    local panel = _G.GathercraftPanel
-    local keep = { inv = GetInventoryItemID, print = ns.Print, hidden = ns.db.fishPanelHidden, hint = ns.db.fishPanelHint }
-    local said = {}
-    local ok, err = pcall(function()
-        if ns.run then slash("stop") end
-        ns.StopFishing()
-        advance(1)
-        assert(not panel:IsShown(), "test setup: a window is shown")
-        ns.Print = function(t) said[#said + 1] = tostring(t) end
-        ns.db.fishPanelHidden, ns.db.fishPanelHint = nil, nil
-        local hand = 6256 -- (the pole in the main hand)
-        GetInventoryItemID = function(_, slot) if slot == 16 then return hand end end
-        local function Cast(catch)
-            fire("UNIT_SPELLCAST_CHANNEL_START", "player", "fb", 7620)
-            fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", "fb", 7620)
-            if catch then
-                IsFishingLoot = function() return true end
-                loot = { { guid = "GameObject-0-1-1-1-35591-FFFB0" .. catch, item = 6303, qty = 1 } }
-                fire("LOOT_READY") loot = {} fire("LOOT_CLOSED")
-                IsFishingLoot = nil
-            end
-            advance(1)
-        end
-        Cast(1)
-        local f = ns.FishingSession()
-        assert(f and f.catches == 1 and panel:IsShown(), "test setup: no fishing session with its window")
-        -- the hint: once, with the page's and the switch's names
-        local hint = (ns.L["The fishing window opens by itself while you fish. Turn it off: Options \226\128\186 %s \226\128\186 %s."]):format(ns.L["Fishing"], ns.L["Hide the fishing window"])
-        local n = 0
-        for _, t in ipairs(said) do if t == hint then n = n + 1 end end
-        assert(n == 1, ("the hint to the option was said %d times at the window's first opening"):format(n))
-        assert(hint:find(ns.L["Hide the fishing window"], 1, true) and not hint:find("%s", 1, true), "the hint does not name the switch")
-        -- another weapon in the hand, the game's event: the window closes at once (within the window's own look)
-        hand = 2092
-        fire("UNIT_INVENTORY_CHANGED", "player")
-        advance(1)
-        assert(not panel:IsShown(), "the fishing window stays open after the pole was put away")
-        assert(not ns.FishingSession(), "a fishing session is shown although the pole was put away")
-        -- the pole again and a cast within the idle time: the same session, its catch kept; no second hint
-        hand = 6256
-        fire("UNIT_INVENTORY_CHANGED", "player")
-        advance(1)
-        assert(not panel:IsShown(), "the window came back without a cast")
-        Cast(2)
-        f = ns.FishingSession()
-        assert(f and f.catches == 2 and panel:IsShown(), "the session did not go on with the next cast (catches " .. tostring(f and f.catches) .. ")")
-        n = 0
-        for _, t in ipairs(said) do if t == hint then n = n + 1 end end
-        assert(n == 1, "the hint was said again (" .. n .. ")")
-        -- the pole put away while the line is out: nothing closes before the line is in
-        fire("UNIT_SPELLCAST_CHANNEL_START", "player", "fb", 7620)
-        hand = nil
-        fire("UNIT_INVENTORY_CHANGED", "player")
-        advance(1)
-        assert(panel:IsShown(), "the window closed while the line was out")
-        fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", "fb", 7620)
-        advance(1)
-        assert(not panel:IsShown(), "the window stays open: the pole went while the line was out")
-        -- a session without a pole in the main hand: nothing to see go - it ends by the idle time, as before
-        ns.StopFishing()
-        Cast(3)
-        assert(ns.FishingSession() and panel:IsShown(), "test setup: no session cast without a pole")
-        fire("UNIT_INVENTORY_CHANGED", "player")
-        advance(1)
-        assert(panel:IsShown(), "a session cast without a pole closed at a change of the equipment")
-        advance(301)
-        assert(not ns.FishingSession() and not panel:IsShown(), "the idle time does not end the session any more")
-        -- with the window hidden by the option no hint is said
-        ns.db.fishPanelHidden, ns.db.fishPanelHint = true, nil
-        hand = 6256
-        Cast(4)
-        assert(ns.FishingSession() and not panel:IsShown() and not ns.db.fishPanelHint, "the hint was noted although the window is hidden")
-        -- every translation has the line, with both places for the names
-        for _, lang in ipairs({ "deDE", "esES", "frFR", "itIT", "koKR", "ptBR", "ruRU", "zhCN", "zhTW" }) do
-            local text = assert(io.open(ROOT .. "/Locales/" .. lang .. ".lua", "rb")):read("*a")
-            local line = text:match('%["The fishing window opens by itself while you fish%. Turn it off: Options \226\128\186 %%s \226\128\186 %%s%."%] = "([^"]*)"')
-            assert(line, lang .. ": the hint is not translated")
-            local _, places = line:gsub("%%s", "")
-            assert(places == 2, lang .. ": the hint has " .. places .. " places for names")
-        end
-    end)
-    ns.StopFishing()
-    GetInventoryItemID, ns.Print, ns.db.fishPanelHidden, ns.db.fishPanelHint = keep.inv, keep.print, keep.hidden, keep.hint
-    advance(1)
-    if not ok then error(err, 0) end
-end)
 step("Run window: a long title is cut before the time, the time before the button (v0.1.17)", function()
     -- Sven's find (08.11.): "Farm run  Herbs + Ores · Hillsbrad Foothills" ran
     -- into "0:09" and "-". Here the left and right edges are worked out from
@@ -47902,6 +47728,182 @@ end)
 -- their rides compare frames whose cut depends on the tickers' phase at the start)
 step("S4a-2: fair", function()
     assert(loadfile(ROOT .. "/tools/ways_send_test.lua"))()("fair", { ns = ns, fire = fire, sent = sentMessages, slash = slash, advance = advance, root = ROOT, note = note, timers = timers })
+end)
+-- (0.2.9-b) The two steps of 0.2.9-b after the last one: the steps before them see the mock's clock as they did without
+-- them (the fishing step alone takes more than five minutes of it; "S4a-2: send" depends on the tickers' phase).
+-- (0.2.9-b, order of 15.12.2026; a player on CurseForge: with the goal Skill-ups the route still went to Silverleaf and
+-- Peacebloom) With the goal Skill-ups chosen, a kind that gives no skill-up counts 0 and is not on the route. "auto"
+-- keeps it at 0.1 (right on the way), "gold" and "nodes" as before. A kind whose requirement is not known stays. No
+-- kind left: the weights are gold's and the run goes on. A plan run takes what you can gather, grey or not.
+step("Farm run 0.2.9-b: with the goal Skill-ups chosen, nodes that give no skill-ups are left out; auto, gold, nodes and plan runs as before; nothing left: by gold, the run goes on", function()
+    ns.ImportQuestieZone(1413, true)
+    local keep = { rank = PROFS[1][2], max = PROFS[1][3], goal = ns.db.routeGoal, req = ns.RequiredSkill, map = player.map, x = player.x, y = player.y }
+    local ok, err = pcall(function()
+        PROFS[1][2], PROFS[1][3] = 150, 225 -- Herbalism 150 of 225: grey from a requirement of 50 down
+        player.map, player.x, player.y = 1413, 0.5, 0.5
+        local function Grey(p)
+            local req = ns.RequiredSkill(p.node.id, p.node.name)
+            return req > 0 and 150 - req >= 100
+        end
+        -- what the run has for the kinds: how many grey kinds and others, and their weights' range
+        local function Kinds()
+            local grey, other, seen = {}, {}, {}
+            for _, p in ipairs(ns.run.points) do
+                if p.node.type == "herb" and not seen[p.kind] then
+                    seen[p.kind] = true
+                    local w = ns.run.weights[p.kind]
+                    if w and (w > 0 or Grey(p)) then
+                        local t = Grey(p) and grey or other
+                        t[#t + 1] = w
+                    end
+                end
+            end
+            return grey, other
+        end
+        local function All(t, fn) for _, w in ipairs(t) do if not fn(w) then return false end end return true end
+        ns.db.routeGoal = "skill"
+        slash("run herb") advance(2)
+        assert(ns.run and ns.run.path and #ns.run.path > 0, "no route with the goal Skill-ups")
+        local grey, other = Kinds()
+        assert(#grey >= 2 and #other >= 1, ("test setup: grey kinds and others at Herbalism 150 (%d, %d)"):format(#grey, #other))
+        assert(ns.run.goal == "skill", "the goal is not Skill-ups: " .. tostring(ns.run.goal))
+        assert(All(grey, function(w) return w == 0 end), "goal Skill-ups: a kind that gives no skill-up has a weight")
+        assert(All(other, function(w) return w > 0 end), "goal Skill-ups: a kind that gives skill-ups has no weight")
+        local onRoute = 0
+        for _, p in ipairs(ns.run.path) do if Grey(p) then onRoute = onRoute + 1 end end
+        assert(onRoute == 0, onRoute .. " nodes on the route give no skill-ups")
+        assert(not Grey(ns.run.targetPoint or ns.run.path[1]), "the next node gives no skill-ups")
+        -- auto: grey stays, right on the way (0.1)
+        ns.db.routeGoal = nil
+        ns.RouteGoalChanged()
+        grey, other = Kinds()
+        assert(ns.run.goal == "skill" and #grey >= 2 and All(grey, function(w) return w == 0.1 end), "auto: a grey kind is not kept at 0.1")
+        for _, g in ipairs({ "gold", "nodes" }) do
+            ns.db.routeGoal = g
+            ns.RouteGoalChanged()
+            grey = Kinds()
+            assert(ns.run.goal == g and #grey >= 2 and All(grey, function(w) return w > 0 end), g .. ": a grey kind is left out")
+        end
+        -- a kind whose requirement is not known (0: new Forever nodes) stays with the goal Skill-ups
+        local unknown
+        for _, p in ipairs(ns.run.points) do
+            if p.node.type == "herb" and Grey(p) then unknown = p break end
+        end
+        ns.RequiredSkill = function(id, name)
+            if id == unknown.node.id and name == unknown.node.name then return 0 end
+            return keep.req(id, name)
+        end
+        ns.db.routeGoal = "skill"
+        ns.RouteGoalChanged()
+        assert((ns.run.weights[unknown.kind] or 0) > 0, "goal Skill-ups: a kind whose requirement is not known is left out")
+        ns.RequiredSkill = keep.req
+        -- a plan run's candidates: what you can gather, grey or not
+        local _, planWeights = ns.PlanRouteCandidates("herb", 1413)
+        assert(planWeights and planWeights[unknown.kind] == 1, "a plan run leaves a grey kind out with the goal Skill-ups")
+        -- nothing gives a skill-up any more (Herbalism 300): by gold, the run goes on
+        PROFS[1][2], PROFS[1][3] = 300, 300
+        ns.RouteGoalChanged()
+        advance(2)
+        assert(ns.run and ns.run.path and #ns.run.path > 0, "goal Skill-ups, nothing gives a skill-up: the run ended or has no route")
+        assert(ns.run.goal == "gold", "goal Skill-ups, nothing gives a skill-up: not by gold but " .. tostring(ns.run.goal))
+        local any = false
+        for _, w in pairs(ns.run.weights) do if w > 0 then any = true end end
+        assert(any, "goal Skill-ups, nothing gives a skill-up: no kind has a weight")
+    end)
+    slash("stop")
+    PROFS[1][2], PROFS[1][3], ns.db.routeGoal, ns.RequiredSkill = keep.rank, keep.max, keep.goal, keep.req
+    player.map, player.x, player.y = keep.map, keep.x, keep.y
+    if not ok then error(err, 0) end
+end)
+-- (0.2.9-b, F1 of the list for 0.2.9; a player on CurseForge) The fishing window closes when the pole is put away,
+-- not only after five idle minutes; the session's numbers are kept and come back with the next cast. The first time
+-- the window opens by itself one line says where it is turned off - once.
+step("Fishing 0.2.9-b: the window closes when the pole is put away and comes back with the next cast; the hint to the option once, in every language", function()
+    local panel = _G.GathercraftPanel
+    local keep = { inv = GetInventoryItemID, print = ns.Print, hidden = ns.db.fishPanelHidden, hint = ns.db.fishPanelHint }
+    local said = {}
+    local ok, err = pcall(function()
+        if ns.run then slash("stop") end
+        ns.StopFishing()
+        advance(1)
+        assert(not panel:IsShown(), "test setup: a window is shown")
+        ns.Print = function(t) said[#said + 1] = tostring(t) end
+        ns.db.fishPanelHidden, ns.db.fishPanelHint = nil, nil
+        local hand = 6256 -- (the pole in the main hand)
+        GetInventoryItemID = function(_, slot) if slot == 16 then return hand end end
+        local function Cast(catch)
+            fire("UNIT_SPELLCAST_CHANNEL_START", "player", "fb", 7620)
+            fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", "fb", 7620)
+            if catch then
+                IsFishingLoot = function() return true end
+                loot = { { guid = "GameObject-0-1-1-1-35591-FFFB0" .. catch, item = 6303, qty = 1 } }
+                fire("LOOT_READY") loot = {} fire("LOOT_CLOSED")
+                IsFishingLoot = nil
+            end
+            advance(1)
+        end
+        Cast(1)
+        local f = ns.FishingSession()
+        assert(f and f.catches == 1 and panel:IsShown(), "test setup: no fishing session with its window")
+        -- the hint: once, with the page's and the switch's names
+        local hint = (ns.L["The fishing window opens by itself while you fish. Turn it off: Options \226\128\186 %s \226\128\186 %s."]):format(ns.L["Fishing"], ns.L["Hide the fishing window"])
+        local n = 0
+        for _, t in ipairs(said) do if t == hint then n = n + 1 end end
+        assert(n == 1, ("the hint to the option was said %d times at the window's first opening"):format(n))
+        assert(hint:find(ns.L["Hide the fishing window"], 1, true) and not hint:find("%s", 1, true), "the hint does not name the switch")
+        -- another weapon in the hand, the game's event: the window closes at once (within the window's own look)
+        hand = 2092
+        fire("UNIT_INVENTORY_CHANGED", "player")
+        advance(1)
+        assert(not panel:IsShown(), "the fishing window stays open after the pole was put away")
+        assert(not ns.FishingSession(), "a fishing session is shown although the pole was put away")
+        -- the pole again and a cast within the idle time: the same session, its catch kept; no second hint
+        hand = 6256
+        fire("UNIT_INVENTORY_CHANGED", "player")
+        advance(1)
+        assert(not panel:IsShown(), "the window came back without a cast")
+        Cast(2)
+        f = ns.FishingSession()
+        assert(f and f.catches == 2 and panel:IsShown(), "the session did not go on with the next cast (catches " .. tostring(f and f.catches) .. ")")
+        n = 0
+        for _, t in ipairs(said) do if t == hint then n = n + 1 end end
+        assert(n == 1, "the hint was said again (" .. n .. ")")
+        -- the pole put away while the line is out: nothing closes before the line is in
+        fire("UNIT_SPELLCAST_CHANNEL_START", "player", "fb", 7620)
+        hand = nil
+        fire("UNIT_INVENTORY_CHANGED", "player")
+        advance(1)
+        assert(panel:IsShown(), "the window closed while the line was out")
+        fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", "fb", 7620)
+        advance(1)
+        assert(not panel:IsShown(), "the window stays open: the pole went while the line was out")
+        -- a session without a pole in the main hand: nothing to see go - it ends by the idle time, as before
+        ns.StopFishing()
+        Cast(3)
+        assert(ns.FishingSession() and panel:IsShown(), "test setup: no session cast without a pole")
+        fire("UNIT_INVENTORY_CHANGED", "player")
+        advance(1)
+        assert(panel:IsShown(), "a session cast without a pole closed at a change of the equipment")
+        advance(301)
+        assert(not ns.FishingSession() and not panel:IsShown(), "the idle time does not end the session any more")
+        -- with the window hidden by the option no hint is said
+        ns.db.fishPanelHidden, ns.db.fishPanelHint = true, nil
+        hand = 6256
+        Cast(4)
+        assert(ns.FishingSession() and not panel:IsShown() and not ns.db.fishPanelHint, "the hint was noted although the window is hidden")
+        -- every translation has the line, with both places for the names
+        for _, lang in ipairs({ "deDE", "esES", "frFR", "itIT", "koKR", "ptBR", "ruRU", "zhCN", "zhTW" }) do
+            local text = assert(io.open(ROOT .. "/Locales/" .. lang .. ".lua", "rb")):read("*a")
+            local line = text:match('%["The fishing window opens by itself while you fish%. Turn it off: Options \226\128\186 %%s \226\128\186 %%s%."%] = "([^"]*)"')
+            assert(line, lang .. ": the hint is not translated")
+            local _, places = line:gsub("%%s", "")
+            assert(places == 2, lang .. ": the hint has " .. places .. " places for names")
+        end
+    end)
+    ns.StopFishing()
+    GetInventoryItemID, ns.Print, ns.db.fishPanelHidden, ns.db.fishPanelHint = keep.inv, keep.print, keep.hidden, keep.hint
+    advance(1)
+    if not ok then error(err, 0) end
 end)
 io.write("\n--- errors: " .. #errors .. "\n")
 for _, e in ipairs(errors) do io.write("  " .. e .. "\n") end
