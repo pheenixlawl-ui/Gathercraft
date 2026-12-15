@@ -361,7 +361,15 @@ local function UpdateFishingPanel(f)
     nextText:SetText(lure and (L["|cffaaaaaaLure:|r %d min left  |cffaaaaaa· worth %s|r"]):format(math.ceil(lure / 60), ns.Money(f.value))
         or (L["|cffaaaaaaNo lure  · worth|r %s"]):format(ns.Money and ns.Money(f.value) or "-"))
     skipButton:Hide()
-    if not panel:IsShown() then panel:Show() end
+    if not panel:IsShown() then
+        panel:Show()
+        -- (0.2.9-b, F1) the first time the window opens by itself for fishing: one line says where it is turned off
+        -- (the switch has been there since 0.1.17, a player on CurseForge did not find it). Once per saved profile.
+        if not ns.db.fishPanelHint then
+            ns.db.fishPanelHint = true
+            ns.Print((L["The fishing window opens by itself while you fish. Turn it off: Options \226\128\186 %s \226\128\186 %s."]):format(L["Fishing"], L["Hide the fishing window"]))
+        end
+    end
 end
 
 local function UpdatePanel()

@@ -586,6 +586,18 @@ local function StartFishingSession()
     fishing.catches, fishing.items, fishing.value = 0, 0, 0
     fishing.skillStart = ns.GetSkill and ns.GetSkill("fish") or 0
     fishing.source = nil
+    fishing.pole, fishing.away = nil, nil
+end
+
+-- (0.2.9-b, F1 of the list for 0.2.9; a player on CurseForge: the fishing window stayed after the pole was put
+-- away) The pole in the main hand at a cast is noted; when it is there no more - another weapon, or none - the
+-- window closes at once (fishing.away: ns.FishingSession says "none"). The session's numbers are kept: a cast
+-- within the idle time takes it up again, the window comes back with them. A session cast without a pole in the
+-- main hand (nothing to see go) ends by the idle time alone, as before. Nothing closes while the line is out.
+local function PoleAway()
+    if not (fishing.active and fishing.pole) or fishing.away then return end
+    if lineOut or IsPole(GetInventoryItemID("player", 16)) then return end
+    fishing.away = true -- (the window's quarter-second look closes it: UI.lua)
 end
 
 local events = CreateFrame("Frame")
@@ -607,6 +619,9 @@ events:SetScript("OnEvent", function(_, event, _, _, spellID)
             -- mode goes off (Codex 09.11., B1); the session goes on
             if ns.QuestModeOff then ns.QuestModeOff("fishing") end
             fishing.last = GetTime()
+            -- ((0.2.9-b) the pole in hand at this cast; a session set aside with the pole goes on)
+            fishing.away = nil
+            if IsPole(GetInventoryItemID("player", 16)) then fishing.pole = true end
             lootGuard.counted = false
             lineOut = true
             SetReelBinding(true)
@@ -622,6 +637,7 @@ events:SetScript("OnEvent", function(_, event, _, _, spellID)
             SetReelBinding(false)
             RestoreInteract(event, "fish")
             C_Timer.After(0.3, Prepare)
+            PoleAway() -- ((0.2.9-b) the pole went while the line was out: seen now)
         end
     elseif event == "PLAYER_LOGOUT" then
         -- logout (or /reload) with the line out or a run with the gathering
@@ -659,6 +675,7 @@ events:SetScript("OnEvent", function(_, event, _, _, spellID)
         end
         Prepare()
     else
+        if event == "UNIT_INVENTORY_CHANGED" then PoleAway() end -- (0.2.9-b)
         Prepare()
     end
 end)
@@ -746,6 +763,8 @@ ns.FishingSession = function()
     if fishing.active and GetTime() - (fishing.last or fishing.start) > SESSION_IDLE and not lineOut then
         fishing.active = false
     end
+    -- ((0.2.9-b) the pole is put away: no session to show or to stop until the next cast)
+    if fishing.away then return nil end
     return fishing.active and fishing or nil
 end
 -- Stop on the panel (or /gcr stop): the session ends, with the same summary

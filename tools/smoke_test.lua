@@ -6907,7 +6907,7 @@ step("Skill plan 2.0: texts in every language, the release 0.2.0 - its what's ne
     -- which stays for players who skip a version. The changelog holds the
     -- current version only: the 0.2.0 section is in the history (tag v0.2.0).
     -- the changelog is the next release's, 0.2.9's (0.2.8's is in the history, tag v0.2.8); the TOC says the build's version
-    assert(version == "0.2.9-a5", "TOC version: " .. tostring(version))
+    assert(version == "0.2.9-b", "TOC version: " .. tostring(version))
     version = "0.2.0"
     -- the two files of building block 2 load last: they read the data files only after login
     assert(toc:gsub("\r", ""):match("\nStarter%.lua\nSpawnCounts%.lua\nItemTooltip%.lua\n?$"), "the TOC does not end with Starter.lua, SpawnCounts.lua, ItemTooltip.lua")
@@ -21999,6 +21999,180 @@ step("Run window: one slim line or hidden, fishing too, Stop still works (v0.1.1
     assert(not ns.FishingSession() and not ns.run, "right-click did not end the hidden fishing session (or started a run)")
     ns.db.fishPanelHidden = nil
 end)
+-- (0.2.9-b, order of 15.12.2026; a player on CurseForge: with the goal Skill-ups the route still went to Silverleaf and
+-- Peacebloom) With the goal Skill-ups chosen, a kind that gives no skill-up counts 0 and is not on the route. "auto"
+-- keeps it at 0.1 (right on the way), "gold" and "nodes" as before. A kind whose requirement is not known stays. No
+-- kind left: the weights are gold's and the run goes on. A plan run takes what you can gather, grey or not.
+step("Farm run 0.2.9-b: with the goal Skill-ups chosen, nodes that give no skill-ups are left out; auto, gold, nodes and plan runs as before; nothing left: by gold, the run goes on", function()
+    ns.ImportQuestieZone(1413, true)
+    local keep = { rank = PROFS[1][2], max = PROFS[1][3], goal = ns.db.routeGoal, req = ns.RequiredSkill, map = player.map, x = player.x, y = player.y }
+    local ok, err = pcall(function()
+        PROFS[1][2], PROFS[1][3] = 150, 225 -- Herbalism 150 of 225: grey from a requirement of 50 down
+        player.map, player.x, player.y = 1413, 0.5, 0.5
+        local function Grey(p)
+            local req = ns.RequiredSkill(p.node.id, p.node.name)
+            return req > 0 and 150 - req >= 100
+        end
+        -- what the run has for the kinds: how many grey kinds and others, and their weights' range
+        local function Kinds()
+            local grey, other, seen = {}, {}, {}
+            for _, p in ipairs(ns.run.points) do
+                if p.node.type == "herb" and not seen[p.kind] then
+                    seen[p.kind] = true
+                    local w = ns.run.weights[p.kind]
+                    if w and (w > 0 or Grey(p)) then
+                        local t = Grey(p) and grey or other
+                        t[#t + 1] = w
+                    end
+                end
+            end
+            return grey, other
+        end
+        local function All(t, fn) for _, w in ipairs(t) do if not fn(w) then return false end end return true end
+        ns.db.routeGoal = "skill"
+        slash("run herb") advance(2)
+        assert(ns.run and ns.run.path and #ns.run.path > 0, "no route with the goal Skill-ups")
+        local grey, other = Kinds()
+        assert(#grey >= 2 and #other >= 1, ("test setup: grey kinds and others at Herbalism 150 (%d, %d)"):format(#grey, #other))
+        assert(ns.run.goal == "skill", "the goal is not Skill-ups: " .. tostring(ns.run.goal))
+        assert(All(grey, function(w) return w == 0 end), "goal Skill-ups: a kind that gives no skill-up has a weight")
+        assert(All(other, function(w) return w > 0 end), "goal Skill-ups: a kind that gives skill-ups has no weight")
+        local onRoute = 0
+        for _, p in ipairs(ns.run.path) do if Grey(p) then onRoute = onRoute + 1 end end
+        assert(onRoute == 0, onRoute .. " nodes on the route give no skill-ups")
+        assert(not Grey(ns.run.targetPoint or ns.run.path[1]), "the next node gives no skill-ups")
+        -- auto: grey stays, right on the way (0.1)
+        ns.db.routeGoal = nil
+        ns.RouteGoalChanged()
+        grey, other = Kinds()
+        assert(ns.run.goal == "skill" and #grey >= 2 and All(grey, function(w) return w == 0.1 end), "auto: a grey kind is not kept at 0.1")
+        for _, g in ipairs({ "gold", "nodes" }) do
+            ns.db.routeGoal = g
+            ns.RouteGoalChanged()
+            grey = Kinds()
+            assert(ns.run.goal == g and #grey >= 2 and All(grey, function(w) return w > 0 end), g .. ": a grey kind is left out")
+        end
+        -- a kind whose requirement is not known (0: new Forever nodes) stays with the goal Skill-ups
+        local unknown
+        for _, p in ipairs(ns.run.points) do
+            if p.node.type == "herb" and Grey(p) then unknown = p break end
+        end
+        ns.RequiredSkill = function(id, name)
+            if id == unknown.node.id and name == unknown.node.name then return 0 end
+            return keep.req(id, name)
+        end
+        ns.db.routeGoal = "skill"
+        ns.RouteGoalChanged()
+        assert((ns.run.weights[unknown.kind] or 0) > 0, "goal Skill-ups: a kind whose requirement is not known is left out")
+        ns.RequiredSkill = keep.req
+        -- a plan run's candidates: what you can gather, grey or not
+        local _, planWeights = ns.PlanRouteCandidates("herb", 1413)
+        assert(planWeights and planWeights[unknown.kind] == 1, "a plan run leaves a grey kind out with the goal Skill-ups")
+        -- nothing gives a skill-up any more (Herbalism 300): by gold, the run goes on
+        PROFS[1][2], PROFS[1][3] = 300, 300
+        ns.RouteGoalChanged()
+        advance(2)
+        assert(ns.run and ns.run.path and #ns.run.path > 0, "goal Skill-ups, nothing gives a skill-up: the run ended or has no route")
+        assert(ns.run.goal == "gold", "goal Skill-ups, nothing gives a skill-up: not by gold but " .. tostring(ns.run.goal))
+        local any = false
+        for _, w in pairs(ns.run.weights) do if w > 0 then any = true end end
+        assert(any, "goal Skill-ups, nothing gives a skill-up: no kind has a weight")
+    end)
+    slash("stop")
+    PROFS[1][2], PROFS[1][3], ns.db.routeGoal, ns.RequiredSkill = keep.rank, keep.max, keep.goal, keep.req
+    player.map, player.x, player.y = keep.map, keep.x, keep.y
+    if not ok then error(err, 0) end
+end)
+-- (0.2.9-b, F1 of the list for 0.2.9; a player on CurseForge) The fishing window closes when the pole is put away,
+-- not only after five idle minutes; the session's numbers are kept and come back with the next cast. The first time
+-- the window opens by itself one line says where it is turned off - once.
+step("Fishing 0.2.9-b: the window closes when the pole is put away and comes back with the next cast; the hint to the option once, in every language", function()
+    local panel = _G.GathercraftPanel
+    local keep = { inv = GetInventoryItemID, print = ns.Print, hidden = ns.db.fishPanelHidden, hint = ns.db.fishPanelHint }
+    local said = {}
+    local ok, err = pcall(function()
+        if ns.run then slash("stop") end
+        ns.StopFishing()
+        advance(1)
+        assert(not panel:IsShown(), "test setup: a window is shown")
+        ns.Print = function(t) said[#said + 1] = tostring(t) end
+        ns.db.fishPanelHidden, ns.db.fishPanelHint = nil, nil
+        local hand = 6256 -- (the pole in the main hand)
+        GetInventoryItemID = function(_, slot) if slot == 16 then return hand end end
+        local function Cast(catch)
+            fire("UNIT_SPELLCAST_CHANNEL_START", "player", "fb", 7620)
+            fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", "fb", 7620)
+            if catch then
+                IsFishingLoot = function() return true end
+                loot = { { guid = "GameObject-0-1-1-1-35591-FFFB0" .. catch, item = 6303, qty = 1 } }
+                fire("LOOT_READY") loot = {} fire("LOOT_CLOSED")
+                IsFishingLoot = nil
+            end
+            advance(1)
+        end
+        Cast(1)
+        local f = ns.FishingSession()
+        assert(f and f.catches == 1 and panel:IsShown(), "test setup: no fishing session with its window")
+        -- the hint: once, with the page's and the switch's names
+        local hint = (ns.L["The fishing window opens by itself while you fish. Turn it off: Options \226\128\186 %s \226\128\186 %s."]):format(ns.L["Fishing"], ns.L["Hide the fishing window"])
+        local n = 0
+        for _, t in ipairs(said) do if t == hint then n = n + 1 end end
+        assert(n == 1, ("the hint to the option was said %d times at the window's first opening"):format(n))
+        assert(hint:find(ns.L["Hide the fishing window"], 1, true) and not hint:find("%s", 1, true), "the hint does not name the switch")
+        -- another weapon in the hand, the game's event: the window closes at once (within the window's own look)
+        hand = 2092
+        fire("UNIT_INVENTORY_CHANGED", "player")
+        advance(1)
+        assert(not panel:IsShown(), "the fishing window stays open after the pole was put away")
+        assert(not ns.FishingSession(), "a fishing session is shown although the pole was put away")
+        -- the pole again and a cast within the idle time: the same session, its catch kept; no second hint
+        hand = 6256
+        fire("UNIT_INVENTORY_CHANGED", "player")
+        advance(1)
+        assert(not panel:IsShown(), "the window came back without a cast")
+        Cast(2)
+        f = ns.FishingSession()
+        assert(f and f.catches == 2 and panel:IsShown(), "the session did not go on with the next cast (catches " .. tostring(f and f.catches) .. ")")
+        n = 0
+        for _, t in ipairs(said) do if t == hint then n = n + 1 end end
+        assert(n == 1, "the hint was said again (" .. n .. ")")
+        -- the pole put away while the line is out: nothing closes before the line is in
+        fire("UNIT_SPELLCAST_CHANNEL_START", "player", "fb", 7620)
+        hand = nil
+        fire("UNIT_INVENTORY_CHANGED", "player")
+        advance(1)
+        assert(panel:IsShown(), "the window closed while the line was out")
+        fire("UNIT_SPELLCAST_CHANNEL_STOP", "player", "fb", 7620)
+        advance(1)
+        assert(not panel:IsShown(), "the window stays open: the pole went while the line was out")
+        -- a session without a pole in the main hand: nothing to see go - it ends by the idle time, as before
+        ns.StopFishing()
+        Cast(3)
+        assert(ns.FishingSession() and panel:IsShown(), "test setup: no session cast without a pole")
+        fire("UNIT_INVENTORY_CHANGED", "player")
+        advance(1)
+        assert(panel:IsShown(), "a session cast without a pole closed at a change of the equipment")
+        advance(301)
+        assert(not ns.FishingSession() and not panel:IsShown(), "the idle time does not end the session any more")
+        -- with the window hidden by the option no hint is said
+        ns.db.fishPanelHidden, ns.db.fishPanelHint = true, nil
+        hand = 6256
+        Cast(4)
+        assert(ns.FishingSession() and not panel:IsShown() and not ns.db.fishPanelHint, "the hint was noted although the window is hidden")
+        -- every translation has the line, with both places for the names
+        for _, lang in ipairs({ "deDE", "esES", "frFR", "itIT", "koKR", "ptBR", "ruRU", "zhCN", "zhTW" }) do
+            local text = assert(io.open(ROOT .. "/Locales/" .. lang .. ".lua", "rb")):read("*a")
+            local line = text:match('%["The fishing window opens by itself while you fish%. Turn it off: Options \226\128\186 %%s \226\128\186 %%s%."%] = "([^"]*)"')
+            assert(line, lang .. ": the hint is not translated")
+            local _, places = line:gsub("%%s", "")
+            assert(places == 2, lang .. ": the hint has " .. places .. " places for names")
+        end
+    end)
+    ns.StopFishing()
+    GetInventoryItemID, ns.Print, ns.db.fishPanelHidden, ns.db.fishPanelHint = keep.inv, keep.print, keep.hidden, keep.hint
+    advance(1)
+    if not ok then error(err, 0) end
+end)
 step("Run window: a long title is cut before the time, the time before the button (v0.1.17)", function()
     -- Sven's find (08.11.): "Farm run  Herbs + Ores · Hillsbrad Foothills" ran
     -- into "0:09" and "-". Here the left and right edges are worked out from
@@ -22797,7 +22971,7 @@ step("What's new: 0.2.7 after an update, in this language and all translations; 
     -- the release 0.2.7 (Sven, 04.12.2026: without the overlay line; the texts of the release preparation of
     -- 04.12.2026, both candidates for Fixed under Changed); a 0.2.9 test build: the TOC says its mark (own step), the
     -- window checked is 0.2.7's
-    assert(version == "0.2.9-a5", "TOC version: " .. tostring(version))
+    assert(version == "0.2.9-b", "TOC version: " .. tostring(version))
     version = "0.2.7"
     assert(toc:match("## Interface: (%d+)") == "16001", "TOC interface changed")
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
@@ -22913,7 +23087,7 @@ step("What's new: 0.2.7 after an update, in this language and all translations; 
     local fixed = changelog:find("\n### Fixed\n", 1, true)
     assert(added and changed and fixed and added < changed and changed < fixed, "CHANGELOG: not the groups Added, Changed and Fixed")
     local function Points(part) local n = 0 for _ in ("\n" .. part):gmatch("\n%- %*%*") do n = n + 1 end return n end
-    assert(Points(changelog:sub(added, changed - 1)) == 1 and Points(changelog:sub(changed, fixed - 1)) == 7 and Points(changelog:sub(fixed)) == 1, "CHANGELOG: not one Added, seven Changed and one Fixed")
+    assert(Points(changelog:sub(added, changed - 1)) == 1 and Points(changelog:sub(changed, fixed - 1)) == 9 and Points(changelog:sub(fixed)) == 1, "CHANGELOG: not one Added, nine Changed and one Fixed")
     assert(not changelog:find("PLATZHALTER", 1, true) and not changelog:find("<!--", 1, true), "CHANGELOG: a mark is left")
     assert(not changelog:sub(#heading + 1):find("%d"), "CHANGELOG: a number below the heading")
     local shown = changelog
@@ -22947,6 +23121,14 @@ step("What's new: 0.2.7 after an update, in this language and all translations; 
         "it is no longer drawn anew each time.",
         "Where it has to be drawn, it is drawn in portions over several frames, and so are the world map's dots of the dot styles.",
         "/gcr perf on counts every frame of this work and names the costliest one.",
+        "**With the goal Skill-ups the route leaves out nodes that give no skill-ups:**",
+        "if you chose Skill-ups as the route goal, nodes that no longer raise your skill are not on the route.",
+        "When none of the nodes gives a skill-up, the route goes by gold instead of stopping.",
+        "The goal Auto still takes such nodes when they are right on the way.",
+        "**The fishing window closes when you put the pole away:**",
+        "it no longer stays until you have not cast for a few minutes.",
+        "Your catch is kept, and the window comes back with your next cast.",
+        "The first time it opens, a chat line says where to turn it off.",
         "**Every language:**",
         "the new line of /gcr sync is translated into all ten languages.",
         "**No wide bow just before your target:**",
@@ -22978,6 +23160,10 @@ step("What's new: 0.2.7 after an update, in this language and all translations; 
         assert(not send:find("END_ZONES", 1, true) and not send:find("LowTurn", 1, true) and not send:find("Quota", 1, true) and not send:find("endsDay", 1, true),
             "WaysSend.lua: something of w2 is left")
         assert(not changelog:lower():find("high-level zones", 1, true), "CHANGELOG: w2 is not in 0.2.9")
+        -- (0.2.9-b) the goal Skill-ups chosen leaves grey out; the fishing window closes with the pole, the hint once
+        local route, fish, ui = Read("Route.lua"), Read("Fishing.lua"), Read("UI.lua")
+        assert(route:find("local strict = goal ==", 1, true) and fish:find("fishing.away = true", 1, true) and ui:find("fishPanelHint", 1, true),
+            "test setup: the parts of 0.2.9-b the changelog names")
     end
     do
         -- what it speaks of is in the code: the line of /gcr sync in every language, the count kept over a /reload,
@@ -32513,7 +32699,7 @@ step("Farm for plan: every text in nine languages with the same placeholders, th
     -- The order's part 6; concept test 10 (long names in all 11 language
     -- codes). Since the release 0.2.0 the changelog and "What's new" name it.
     local toc = assert(io.open(ROOT .. "/Gathercraft.toc")):read("*a")
-    assert(toc:match("## Version: ([%w%.%-]+)") == "0.2.9-a5", "TOC version: " .. tostring(toc:match("## Version: ([%w%.%-]+)"))) -- (0.2.2, 0.2.3, 0.2.4)
+    assert(toc:match("## Version: ([%w%.%-]+)") == "0.2.9-b", "TOC version: " .. tostring(toc:match("## Version: ([%w%.%-]+)"))) -- (0.2.2, 0.2.3, 0.2.4)
     local function Read(name) return assert(io.open(ROOT .. "/" .. name)):read("*a") end
     local farm = Read("PlanFarm.lua")
     -- ---- the texts: every L["..."] of PlanFarm.lua, the reasons it looks up, and the three in Route.lua and UI.lua
@@ -35400,7 +35586,7 @@ end)
 step("Version 0.2.1: the TOC says it, /gcr shows it, the What's new window of 0.2.1 once after an older version and not after its own test builds - 0.2.0, 0.2.1-a1 or 0.1.23 (0.2.1)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- the TOC says the build's version (own step); the window checked is 0.2.1's
-    assert(version == "0.2.9-a5", "TOC version: " .. tostring(version))
+    assert(version == "0.2.9-b", "TOC version: " .. tostring(version))
     version = "0.2.1"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.1, none for the test build
@@ -36773,7 +36959,7 @@ end)
 step("Version 0.2.2: the TOC says it, /gcr shows it, the What's new window of 0.2.2 once after an older version and not after its own test builds - 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.2)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.9 test build: the TOC says its mark (own step); the window checked is 0.2.2's
-    assert(version == "0.2.9-a5", "TOC version: " .. tostring(version))
+    assert(version == "0.2.9-b", "TOC version: " .. tostring(version))
     version = "0.2.2"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.2, none for a test build
@@ -36820,7 +37006,7 @@ end)
 step("Version 0.2.3: the TOC says it, /gcr shows it, the What's new window of 0.2.3 once after an older version and not after its own test builds - 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.3)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.9 test build: the TOC says its mark (own step); the window checked is 0.2.3's
-    assert(version == "0.2.9-a5", "TOC version: " .. tostring(version))
+    assert(version == "0.2.9-b", "TOC version: " .. tostring(version))
     version = "0.2.3"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.3, none for a test build; 0.2.2's stays
@@ -36894,7 +37080,7 @@ end)
 step("Version 0.2.4: the TOC says it, /gcr shows it, the What's new window of 0.2.4 once after an older version and not after its own test builds - 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0 or 0.1.23 (0.2.4)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.9 test build: the TOC says its mark (own step); the window checked is 0.2.4's
-    assert(version == "0.2.9-a5", "TOC version: " .. tostring(version))
+    assert(version == "0.2.9-b", "TOC version: " .. tostring(version))
     version = "0.2.4"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.4, none for a test build; 0.2.3's and 0.2.2's stay
@@ -37006,7 +37192,7 @@ end)
 step("Version 0.2.6: the TOC says it, /gcr shows it, the What's new window of 0.2.6 once after an older version and not after its own test builds - 0.2.6-m7, 0.2.6-grenzen2, 0.2.6-grenzen1, 0.2.6-kanal2, 0.2.6-m6, 0.2.6-m5, 0.2.6-kanal1, 0.2.6-m4c, 0.2.6-m4b, 0.2.6-m4, 0.2.6-syncfix1, 0.2.6-syncdiag, 0.2.6-t2e, 0.2.6-t2d, 0.2.6-t2c, 0.2.6-karte1, 0.2.6-m3, 0.2.6-t2b, 0.2.6-m2, 0.2.6-t2a, 0.2.6-luft2, 0.2.6-m1c, 0.2.6-terrain2, 0.2.6-m1b, 0.2.6-m1, 0.2.6-luft1, 0.2.6-terrain1, 0.2.6-pins6, 0.2.6-pins5, 0.2.6-pins4, 0.2.6-pins3, 0.2.6-pins2, 0.2.6-pins1, 0.2.6-s4a4-4, 0.2.6-s4a4-3, 0.2.6-s4a4-2, 0.2.6-a1, 0.2.5-a10, 0.2.5-a9, 0.2.5-a8, 0.2.5-a7, 0.2.5-a6, 0.2.5-a5, 0.2.5-a4, 0.2.5-a3, 0.2.5-a2, 0.2.5-a1, 0.2.4, 0.2.4-a21, 0.2.4-a20, 0.2.4-a19, 0.2.4-a18, 0.2.4-a17, 0.2.4-a16, 0.2.4-a15, 0.2.4-a14, 0.2.4-a13, 0.2.4-a12, 0.2.4-a11, 0.2.4-a10, 0.2.4-a9, 0.2.4-a8, 0.2.4-a7, 0.2.4-a6, 0.2.4-a5, 0.2.4-a4, 0.2.4-a3, 0.2.4-a2, 0.2.4-a1, 0.2.3, 0.2.3-a14, 0.2.3-a13, 0.2.3-a12, 0.2.3-a11, 0.2.3-a10, 0.2.3-a9, 0.2.3-a8, 0.2.3-a7, 0.2.3-a6, 0.2.3-a5, 0.2.3-a4, 0.2.3-a3, 0.2.3-a2, 0.2.3-a1, 0.2.2, 0.2.2-a8, 0.2.2-a7, 0.2.2-a6, 0.2.2-a5, 0.2.2-a4, 0.2.2-a3, 0.2.2-a2, 0.2.2-a1, 0.2.1, 0.2.1-a1, 0.2.0, 0.1.23", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.9 test build: the TOC says its mark (own step); the window checked is 0.2.6's
-    assert(version == "0.2.9-a5", "TOC version: " .. tostring(version))
+    assert(version == "0.2.9-b", "TOC version: " .. tostring(version))
     version = "0.2.6"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.6, none for 0.2.5 (never released) or a test build; 0.2.4's, 0.2.3's and 0.2.2's stay
@@ -37066,7 +37252,7 @@ end)
 step("Version 0.2.7: the TOC says it, /gcr shows it, the What's new window of 0.2.7 once after an older version and not after its own test builds - 0.2.7-questie3, 0.2.7-questie2, 0.2.7-a3, 0.2.7-a2, 0.2.7-wege2, 0.2.7-wege1, 0.2.7-questie1, 0.2.7-teilen9, 0.2.7-teilen8, 0.2.7-teilen7, 0.2.7-teilen6, 0.2.7-a1, 0.2.6, 0.2.6-m7, 0.2.6-m6, 0.2.5-a10, 0.2.4 or 0.2.3 (release 0.2.7)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.9 test build: the TOC says its mark (own step); the window checked is 0.2.7's
-    assert(version == "0.2.9-a5", "TOC version: " .. tostring(version))
+    assert(version == "0.2.9-b", "TOC version: " .. tostring(version))
     version = "0.2.7"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.7, none for a test build; 0.2.6's, 0.2.4's, 0.2.3's and 0.2.2's stay
@@ -37126,7 +37312,7 @@ end)
 step("Version 0.2.8: the TOC says it, /gcr shows it, the What's new window of 0.2.8 once after 0.2.7, 0.2.7-questie3, 0.2.7-a3, 0.2.7-a1, 0.2.6, 0.2.4 or 0.2.3, not after its own test builds - 0.2.8-b2, 0.2.8-b1, 0.2.8-ahscan3, 0.2.8-ahscan2, 0.2.8-ahscan1, 0.2.8-a1, 0.2.8-linie9, 0.2.8-linie8, 0.2.8-linie7, 0.2.8-linie6, 0.2.8-linie5, 0.2.8-linie4, 0.2.8-linie3, 0.2.8-geteilt5, 0.2.8-perf3, 0.2.8-perf2, 0.2.8-perf1, 0.2.8-geteilt4, 0.2.8-geteilt3, 0.2.8-geteilt2, 0.2.8-geteilt1 (release 0.2.8)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
     -- a 0.2.9 test build: the TOC says its mark (own step); the window checked is 0.2.8's
-    assert(version == "0.2.9-a5", "TOC version: " .. tostring(version))
+    assert(version == "0.2.9-b", "TOC version: " .. tostring(version))
     version = "0.2.8"
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has the entry of 0.2.8, none for a test build; 0.2.7's stays
@@ -37184,13 +37370,14 @@ end)
 -- after a2, w1 or w2 either.
 -- (0.2.9-a4) After Codex' check of a3: the other zones' turn in the ways' sharing (M1-M3 of w2): no window after a3 either.
 -- (0.2.9-a5) w2 taken out of 0.2.9 (Codex' no on a4), W1 stays: no window after a4 either.
-step("Version 0.2.9-a5: the TOC says it, /gcr shows it, no What's new window after 0.2.9-a4, 0.2.9-a3, 0.2.9-a2, 0.2.9-w2, 0.2.9-w1, 0.2.9-a1, 0.2.9-l3, 0.2.9-l2, 0.2.9-l1, 0.2.8-linie10, 0.2.8, 0.2.8-sync3e, 0.2.8-sync3d, 0.2.8-sync3c, 0.2.8-sync3b, 0.2.8-sync3, 0.2.8-sync2c, 0.2.8-sync2b, 0.2.8-sync2, 0.2.8-sync1, 0.2.8-b2, 0.2.7 or 0.2.6 (0.2.9: the node sharing of sync1 to sync3e the line of 0.2.9-l3 and the ways of 0.2.9-w2 on the release 0.2.8)", function()
+-- (0.2.9-b) dev-0.2.9-b: the goal Skill-ups and the fishing window: no window after a5 either.
+step("Version 0.2.9-b: the TOC says it, /gcr shows it, no What's new window after 0.2.9-a5, 0.2.9-a4, 0.2.9-a3, 0.2.9-a2, 0.2.9-w2, 0.2.9-w1, 0.2.9-a1, 0.2.9-l3, 0.2.9-l2, 0.2.9-l1, 0.2.8-linie10, 0.2.8, 0.2.8-sync3e, 0.2.8-sync3d, 0.2.8-sync3c, 0.2.8-sync3b, 0.2.8-sync3, 0.2.8-sync2c, 0.2.8-sync2b, 0.2.8-sync2, 0.2.8-sync1, 0.2.8-b2, 0.2.7 or 0.2.6 (0.2.9: the node sharing of sync1 to sync3e the line of 0.2.9-l3 and the ways of 0.2.9-w2 on the release 0.2.8)", function()
     local version = toc:match("## Version: ([%w%.%-]+)")
-    assert(version == "0.2.9-a5", "TOC version: " .. tostring(version))
+    assert(version == "0.2.9-b", "TOC version: " .. tostring(version))
     local function Read(name) local f = assert(io.open(ROOT .. "/" .. name)) local s = f:read("*a") f:close() return s end
     -- "What's new" has no entry for it, for 0.2.9 or for a test build of the sync; 0.2.8's stays
     local welcome = Read("Welcome.lua")
-    for _, mark in ipairs({ "0.2.9-a5", "0.2.9-a4", "0.2.9-a3", "0.2.9-a2", "0.2.9-w2", "0.2.9-w1", "0.2.9-a1", "0.2.9-l3", "0.2.9-l2", "0.2.9-l1", "0.2.8-linie10", "0.2.9", "0.2.8-sync3e", "0.2.8-sync3d", "0.2.8-sync3c", "0.2.8-sync3b", "0.2.8-sync3", "0.2.8-sync2c", "0.2.8-sync2b", "0.2.8-sync2", "0.2.8-sync1" }) do
+    for _, mark in ipairs({ "0.2.9-b", "0.2.9-a5", "0.2.9-a4", "0.2.9-a3", "0.2.9-a2", "0.2.9-w2", "0.2.9-w1", "0.2.9-a1", "0.2.9-l3", "0.2.9-l2", "0.2.9-l1", "0.2.8-linie10", "0.2.9", "0.2.8-sync3e", "0.2.8-sync3d", "0.2.8-sync3c", "0.2.8-sync3b", "0.2.8-sync3", "0.2.8-sync2c", "0.2.8-sync2b", "0.2.8-sync2", "0.2.8-sync1" }) do
         assert(not welcome:find('["' .. mark .. '"]', 1, true), "Welcome.lua has a What's new entry for " .. mark)
     end
     assert(welcome:find('["0.2.8"]', 1, true), "the What's new of 0.2.8 is gone")
@@ -37202,14 +37389,14 @@ step("Version 0.2.9-a5: the TOC says it, /gcr shows it, no What's new window aft
     local ok, err = pcall(function()
         C_AddOns.GetAddOnMetadata = function(_, field) if field == "Version" then return version end end
         ns.freshInstall = false
-        for _, before in ipairs({ "0.2.9-a4", "0.2.9-a3", "0.2.9-a2", "0.2.9-w2", "0.2.9-w1", "0.2.9-a1", "0.2.9-l3", "0.2.9-l2", "0.2.9-l1", "0.2.8-linie10", "0.2.8", "0.2.8-sync3e", "0.2.8-sync3d", "0.2.8-sync3c", "0.2.8-sync3b", "0.2.8-sync3", "0.2.8-sync2c", "0.2.8-sync2b", "0.2.8-sync2", "0.2.8-sync1", "0.2.8-b2", "0.2.7", "0.2.6" }) do
+        for _, before in ipairs({ "0.2.9-a5", "0.2.9-a4", "0.2.9-a3", "0.2.9-a2", "0.2.9-w2", "0.2.9-w1", "0.2.9-a1", "0.2.9-l3", "0.2.9-l2", "0.2.9-l1", "0.2.8-linie10", "0.2.8", "0.2.8-sync3e", "0.2.8-sync3d", "0.2.8-sync3c", "0.2.8-sync3b", "0.2.8-sync3", "0.2.8-sync2c", "0.2.8-sync2b", "0.2.8-sync2", "0.2.8-sync1", "0.2.8-b2", "0.2.7", "0.2.6" }) do
             local win = _G.GathercraftWhatsNew
             if win then win:Hide() end
             ns.db.lastVersion = before
             ns.WelcomeOnLogin()
             win = _G.GathercraftWhatsNew
             assert(not (win and win:IsShown()), "a What's new window after " .. before)
-            assert(ns.db.lastVersion == "0.2.9-a5", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
+            assert(ns.db.lastVersion == "0.2.9-b", "after " .. before .. " not remembered: " .. tostring(ns.db.lastVersion))
         end
     end)
     local win = _G.GathercraftWhatsNew
