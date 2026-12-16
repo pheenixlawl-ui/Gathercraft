@@ -621,7 +621,8 @@ events:SetScript("OnEvent", function(_, event, _, _, spellID)
             fishing.last = GetTime()
             -- ((0.2.9-b) the pole in hand at this cast; a session set aside with the pole goes on)
             fishing.away = nil
-            if IsPole(GetInventoryItemID("player", 16)) then fishing.pole = true end
+            -- (0.2.9-d, Codex' N1) the note is this cast's own: without a pole seen now, an earlier one does not count
+            fishing.pole = IsPole(GetInventoryItemID("player", 16)) and true or nil
             lootGuard.counted = false
             lineOut = true
             SetReelBinding(true)

@@ -576,14 +576,7 @@ local function SkillChance(mine, req, effective)
 end
 
 -- Weights per kind for the given points: weights[kindKey] = 0 (skip) or > 0
--- (0.2.9-b, a player on CurseForge: with the goal Skill-ups the route still went to Silverleaf and Peacebloom that
--- give no skill-ups any more) With the goal "skill" CHOSEN (Options) a kind that gives no skill-up (grey, or the
--- profession at its cap) counts 0: it is left out. "auto" keeps such nodes when they are right on the way (0.1), as
--- before; "gold" and "nodes" never asked. A kind whose requirement is not known (new Forever nodes) stays, as
--- before. When no kind is left by that, the weights are "gold"'s - the run goes on instead of ending; the goal
--- returned says so. plan (a plan run, PlanFarm.lua): what you can gather counts, grey or not - the chosen goal is
--- not asked.
-local function KindWeights(points, plan)
+local function KindWeights(points)
     local skills, maxed, effective = {}, {}, {}
     for _, t in ipairs({ "herb", "ore" }) do
         local rank, maxRank, eff
@@ -618,7 +611,6 @@ local function KindWeights(points, plan)
         end
     end
     local goal = Goal()
-    local strict = goal == "skill" and not plan
     if goal == "auto" then
         goal = "gold"
         for _, k in ipairs(list) do
@@ -631,25 +623,13 @@ local function KindWeights(points, plan)
     end
     table.sort(prices)
     local median = prices[math.ceil(#prices / 2)]
-    if strict then
-        -- (0.2.9-b) nothing here gives a skill-up: by gold, the run does not end for it
-        local any = false
-        for _, k in ipairs(list) do
-            if k.skill and k.skill > 0 then any = true break end
-        end
-        if not any then goal, strict = "gold", false end
-    end
     local weights = {}
     for key, k in pairs(kinds) do
         local w
         if not k.skill then
             w = 0
         elseif goal == "skill" then
-            if strict then
-                w = k.skill -- (0.2.9-b) the goal chosen: grey is left out
-            else
-                w = math.max(k.skill, 0.1) -- grey: only when it is right on the way
-            end
+            w = math.max(k.skill, 0.1) -- grey: only when it is right on the way
         elseif goal == "gold" then
             w = (k.price and median) and math.max(0.2, math.min(5, k.price / median)) or 1
         else
@@ -3081,7 +3061,7 @@ Plan = function(quick, why)
         -- ends itself, once (PlanFarm.lua).
         if not run.weights or run.pointsChanged or time() - (run.weightsAt or 0) > 30 then
             -- what you can gather counts 1, the rest 0: no gold, no skill-ups
-            local weights = KindWeights(points, true)
+            local weights = KindWeights(points)
             for key, w in pairs(weights) do weights[key] = w > 0 and 1 or 0 end
             run.weights, run.goal = weights, "plan"
             run.weightsAt, run.pointsChanged = time(), nil
@@ -4575,7 +4555,7 @@ ns.PlanRouteCandidates = function(filter, zone, nodes)
     else
         points = CollectPoints(filter, instance, zone, false)
     end
-    local weights = KindWeights(points, true)
+    local weights = KindWeights(points)
     for key, w in pairs(weights) do weights[key] = w > 0 and 1 or 0 end
     return points, weights
 end
