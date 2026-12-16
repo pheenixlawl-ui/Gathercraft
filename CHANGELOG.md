@@ -12,6 +12,7 @@
 - **The minimap's route line stays when you open or close the world map:** it is no longer drawn anew each time. Where it has to be drawn, it is drawn in portions over several frames, and so are the world map's dots of the dot styles. /gcr perf on counts every frame of this work and names the costliest one.
 - **With the goal Skill-ups the route leaves out nodes that give no skill-ups:** if you chose Skill-ups as the route goal, nodes that no longer raise your skill are not on the route. When none of the nodes gives a skill-up, the route goes by gold instead of stopping. The goal Auto still takes such nodes when they are right on the way.
 - **The fishing window closes when you put the pole away:** it no longer stays until you have not cast for a few minutes. Your catch is kept, and the window comes back with your next cast. The first time it opens, a chat line says where to turn it off.
+- **Recipe materials after Blizzard's hotfixes:** many Tailoring, Leatherworking, Blacksmithing, Enchanting and Engineering recipes need fewer materials, and so do a number of Alchemy elixirs, potions and flasks. The recipe data is brought up to date as well: new recipes, and some changed skill requirements and skill-up colours.
 - **Every language:** the new line of /gcr sync is translated into all ten languages.
 
 ### Fixed
