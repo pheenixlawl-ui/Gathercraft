@@ -739,6 +739,27 @@ return function(part, H)
             assert(O.view.dots, "a pin of a lower strata: not the dots")
             W:RemovePin(hi)
             hi:SetFrameStrata(nil)
+            -- (0.2.9; Sven's play test of 0.2.9-d: with Questie the world map showed the dots - "too low:
+            -- Questie-WorldMapLayer at level 4") Questie's layer (12.21.0: one canvas-sized pin without mouse and
+            -- without a drawing of its own, the parent of Questie's buttons, which keep their own level from 2016) is a
+            -- surface: the line. Only that name: another addon's layer of the same make and any other symbol too low
+            -- still give the dots.
+            local layer = W:AcquirePin("Questie-WorldMapLayer", nil, 4)
+            View("Questie's layer at 4")
+            assert(not O.view.dots and Shown("route") == 5 and Shown("head") == 1, "Questie's layer at level 4: the dots, not the line")
+            local other = W:AcquirePin("SomeAddon-WorldMapLayer", nil, 4)
+            View("another addon's layer at 4")
+            assert(O.view.dots and O.view.why == "low" and Shown("route") == 0, "another addon's layer at level 4: not the dots")
+            Status("too low: SomeAddon-WorldMapLayer at level 4")
+            W:RemovePin(other)
+            low = W:AcquirePin("SomeAddonPinTemplate", nil, 2005)
+            View("Questie's layer and a pin at 2005")
+            assert(O.view.dots and O.view.why == "low" and Shown("route") == 0, "a pin at 2005 beside Questie's layer: not the dots")
+            Status("too low: SomeAddonPinTemplate at level 2005")
+            W:RemovePin(low)
+            W:RemovePin(layer)
+            View("Questie's layer gone")
+            assert(not O.view.dots and Shown("route") == 5, "after Questie's layer: not the line")
             -- AcquirePin after the first check: the holder off at the latest in the next step, the dots once the pass is
             -- done; never both looks (Check every frame)
             View("before the new pin")

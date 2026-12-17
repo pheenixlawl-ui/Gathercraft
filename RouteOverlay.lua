@@ -27,7 +27,17 @@ local HBD = LibStub and LibStub("HereBeDragons-2.0", true)
 O.TYPE, O.ANCHOR = "PIN_FRAME_LEVEL_GATHERCRAFT_LINE", "PIN_FRAME_LEVEL_MAP_HIGHLIGHT"
 -- V1.4: the known surfaces (lie below the line by design); every other template is a symbol
 O.SURFACES = { MapExplorationPinTemplate = true, FogOfWarPinTemplate = true, QuestBlobPinTemplate = true,
-    ScenarioBlobPinTemplate = true, MapHighlightPinTemplate = true }
+    ScenarioBlobPinTemplate = true, MapHighlightPinTemplate = true,
+    -- (0.2.9; Sven's play test: with Questie the world map showed the dots - "too low: Questie-WorldMapLayer at
+    -- level 4, strata MEDIUM"; so since 0.2.8) Questie's layer, read in Questie 12.21.0 (its own make of
+    -- HereBeDragons-Pins-2.0): ONE canvas-sized pin of the map, without a drawing of its own and without mouse, on the
+    -- level of PIN_FRAME_LEVEL_AREA_POI. It is the parent of Questie's buttons; those are not pins of the map (this
+    -- check never sees them) and keep a fixed level of their own from 2016 on (QuestieMap.utils.SetDrawOrder), far
+    -- above the line. Should another addon move them below the line with Questie's own function
+    -- (QuestieMap.SetWorldMapIconBaseFrameLevel; nobody calls it in 12.21.0), the line lies over them to the eye
+    -- only: the line takes no mouse, a click still goes to them (Sven, 17.12.2026). Only this name - no pattern.
+    -- (Their check as symbols: the list for 0.3.)
+    ["Questie-WorldMapLayer"] = true }
 O.SHARE = { head = 2, ways = 400, route = 1098 } -- V4.5 (sum 1,500)
 O.PRIORITY = 0.5   -- ms: the abort threshold of the new pins' check at the start of our step (V1.5a)
 O.BLOCK = 64       -- entries between two looks at the clock while a pool is copied (V1.5a)
