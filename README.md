@@ -2,7 +2,7 @@
   <img src="docs/banner.png" alt="Gathercraft – Gather. Route. Profit." width="100%">
 </p>
 
-**New in 0.2.8:** your route as a line on the world map instead of dots – thin, normal or thick · room for 60,000 shared ways · the ways you have yourself make room first · `/gcr perf on` shows where a route's new plan takes its time.
+**New in 0.2.9:** node sharing at a steadier pace, with your send budget in `/gcr sync` · recipe materials after Blizzard's hotfixes · the fishing window closes when you put the pole away · with Questie the world map shows the route line instead of dots.
 
 <h3 align="center"><i>Peacebloom fears you now.</i></h3>
 

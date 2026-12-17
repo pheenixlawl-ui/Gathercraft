@@ -1,4 +1,4 @@
-## v0.2.9 – unreleased
+## v0.2.9 – 2026-12-17
 
 ### Added
 - **/gcr sync shows your send budget:** a new line tells you how much of your sending room is in use, how many answers were skipped or shortened for it, and how often a send had to wait.
@@ -16,3 +16,4 @@
 
 ### Fixed
 - **No wide bow just before your target:** the way shown to your next node could lead past it in a wide bow when the node was close. A way that is much longer than the straight distance is now dropped while you follow it. Gathercraft then looks for a shorter way or shows the straight line.
+- **With Questie the world map shows the route line:** with Questie installed the world map showed your route as dots instead of the line. Gathercraft took Questie's map layer for a symbol the line would cover. The line is drawn now, and Questie's icons stay on top of it and can be clicked as before.
